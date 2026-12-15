@@ -46,6 +46,7 @@ public partial class TranslateWindow : Window
     public TranslateWindow(PinClipClient core)
     {
         InitializeComponent();
+        Tag = Win32Interop.DWMSBT_MAINWINDOW;
         _core = core;
         _core.PluginsChanged += RefreshProviders;
 
@@ -59,14 +60,18 @@ public partial class TranslateWindow : Window
         Win32Interop.ApplyWin11Chrome(this, ThemeService.IsDark, Win32Interop.DWMSBT_MAINWINDOW);
     }
 
+    private void MinimizeBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void CloseBtn_Click(object sender, RoutedEventArgs e) => Close();
+
     public void RefreshLocalizedText()
     {
         Title = I18n.T("PinClip 翻译", "PinClip Translate");
-        SourceHeading.Text = I18n.T("原文 (Ctrl+Enter 翻译)", "Source (Ctrl+Enter to translate)");
+        TitleHeaderText.Text = Title;
+        SourceHeading.Text = I18n.T("原文 · Ctrl+Enter 翻译", "Source · Ctrl+Enter to translate");
         ResultHeading.Text = I18n.T("译文", "Translation");
         ClearSourceBtn.Content = I18n.T("清空", "Clear");
-        CopyResultBtn.Content = I18n.T("复制译文", "Copy");
-        RetranslateBtn.Content = I18n.T("翻译", "Translate");
+        CopyResultLabel.Text = I18n.T("复制译文", "Copy");
+        RetranslateBtnLabel.Text = I18n.T("翻译", "Translate");
         ViewOverlayBtn.Content = I18n.T("原位覆盖", "Overlay");
         ViewOriginalBtn.Content = I18n.T("原图选字", "Live-Text");
         ViewBilingualBtn.Content = I18n.T("双语对照", "Bilingual");
@@ -364,14 +369,12 @@ public partial class TranslateWindow : Window
                     ToolTip = $"{blk.Original}\n→ {blk.Translated}",
                     Child = new System.Windows.Controls.TextBox
                     {
+                        Style = (Style)FindResource("SeamlessTextBoxStyle"),
                         Text = blk.Translated,
                         IsReadOnly = true,
                         TextWrapping = TextWrapping.Wrap,
-                        BorderThickness = new Thickness(0),
-                        Background = System.Windows.Media.Brushes.Transparent,
                         Foreground = fg,
                         FontSize = Math.Clamp(bh * 0.65, 10, 22),
-                        Padding = new Thickness(0),
                         VerticalContentAlignment = VerticalAlignment.Center
                     }
                 };
@@ -400,21 +403,19 @@ public partial class TranslateWindow : Window
             var stack = new StackPanel();
             stack.Children.Add(new System.Windows.Controls.TextBox
             {
+                Style = (Style)FindResource("SeamlessTextBoxStyle"),
                 Text = blk.Original,
                 IsReadOnly = true,
                 TextWrapping = TextWrapping.Wrap,
-                BorderThickness = new Thickness(0),
-                Background = System.Windows.Media.Brushes.Transparent,
                 Foreground = (System.Windows.Media.Brush)FindResource("PinTextSecondaryBrush"),
                 FontSize = 12.5
             });
             stack.Children.Add(new System.Windows.Controls.TextBox
             {
+                Style = (Style)FindResource("SeamlessTextBoxStyle"),
                 Text = blk.Translated,
                 IsReadOnly = true,
                 TextWrapping = TextWrapping.Wrap,
-                BorderThickness = new Thickness(0),
-                Background = System.Windows.Media.Brushes.Transparent,
                 Foreground = (System.Windows.Media.Brush)FindResource("PinTextPrimaryBrush"),
                 FontSize = 14,
                 Margin = new Thickness(0, 4, 0, 0)
@@ -523,12 +524,12 @@ public partial class TranslateWindow : Window
     private void ShowError(string msg)
     {
         ErrorBanner.Text = msg;
-        ErrorBanner.Visibility = Visibility.Visible;
+        ErrorBannerBorder.Visibility = Visibility.Visible;
     }
 
     private void ClearError()
     {
         ErrorBanner.Text = string.Empty;
-        ErrorBanner.Visibility = Visibility.Collapsed;
+        ErrorBannerBorder.Visibility = Visibility.Collapsed;
     }
 }

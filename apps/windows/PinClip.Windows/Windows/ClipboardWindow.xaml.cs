@@ -25,8 +25,9 @@ public partial class ClipboardWindow : Window
     public ClipboardWindow(PinClipClient core)
     {
         InitializeComponent();
+        Tag = Win32Interop.DWMSBT_TRANSIENTWINDOW;
         _core = core;
-        _searchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
+        _searchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _searchDebounce.Tick += (_, _) =>
         {
             _searchDebounce.Stop();
@@ -35,10 +36,7 @@ public partial class ClipboardWindow : Window
 
         _core.ClipboardChanged += () =>
         {
-            if (IsVisible)
-            {
-                ReloadItems();
-            }
+            if (IsVisible) ReloadItems();
         };
 
         RefreshLocalizedText();
@@ -46,7 +44,7 @@ public partial class ClipboardWindow : Window
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        Win32Interop.ApplyWin11Chrome(this, ThemeService.IsDark, Win32Interop.DWMSBT_NONE);
+        Win32Interop.ApplyWin11Chrome(this, ThemeService.IsDark, Win32Interop.DWMSBT_TRANSIENTWINDOW);
     }
 
     public void RefreshLocalizedText()
@@ -57,10 +55,10 @@ public partial class ClipboardWindow : Window
         FilterImageBtn.Content = I18n.T("图片", "Image");
         FilterPinnedBtn.Content = I18n.T("置顶", "Pinned");
         EmptyStateText.Text = I18n.T("暂无剪贴板记录", "No clipboard history yet");
-        FooterHints.Text = I18n.T(
-            "↵ 粘贴 · Tab 分类 · Ctrl+P 置顶 · Ctrl+T 翻译 · Esc 关闭",
-            "↵ Paste · Tab Filter · Ctrl+P Pin · Ctrl+T Translate · Esc Hide");
-        ClearAllBtn.Content = I18n.T("清空", "Clear");
+        HintPaste.Text = I18n.T("粘贴", "Paste");
+        HintTab.Text = I18n.T("分类", "Filter");
+        HintEsc.Text = I18n.T("关闭", "Hide");
+        ClearAllBtn.Content = I18n.T("清空未置顶", "Clear");
     }
 
     public void ShowAndFocus()
@@ -72,6 +70,7 @@ public partial class ClipboardWindow : Window
         PositionNearCursor();
         ReloadItems();
         Show();
+        Win32Interop.ApplyWin11Chrome(this, ThemeService.IsDark, Win32Interop.DWMSBT_TRANSIENTWINDOW);
         Activate();
         SearchBox.Focus();
         Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
@@ -96,10 +95,8 @@ public partial class ClipboardWindow : Window
         double dipX = px / dpi.DpiScaleX;
         double dipY = py / dpi.DpiScaleY;
 
-        double left = Math.Clamp(dipX - Width / 2, workArea.Left + 12, workArea.Right - Width - 12);
-        double top = Math.Clamp(dipY - 60, workArea.Top + 12, workArea.Bottom - Height - 12);
-        Left = left;
-        Top = top;
+        Left = Math.Clamp(dipX - Width / 2, workArea.Left + 12, workArea.Right - Width - 12);
+        Top = Math.Clamp(dipY - 60, workArea.Top + 12, workArea.Bottom - Height - 12);
     }
 
     private void ReloadItems()
@@ -124,7 +121,7 @@ public partial class ClipboardWindow : Window
 
     private void RenderItems()
     {
-        var previousSelectedId = (ClipListBox.SelectedItem as FrameworkElement)?.Tag is ClipItem prev ? prev.Id : -1;
+        var prevId = (ClipListBox.SelectedItem as FrameworkElement)?.Tag is ClipItem prev ? prev.Id : -1;
         ClipListBox.Items.Clear();
 
         foreach (var item in _items)
@@ -133,25 +130,27 @@ public partial class ClipboardWindow : Window
         }
 
         CountBadge.Text = _items.Count > 0 ? $"{_items.Count}" : string.Empty;
-        EmptyStateText.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyStatePanel.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         if (_items.Count > 0)
         {
-            int idx = _items.FindIndex(i => i.Id == previousSelectedId);
+            int idx = _items.FindIndex(i => i.Id == prevId);
             ClipListBox.SelectedIndex = idx >= 0 ? idx : 0;
         }
     }
 
     private UIElement BuildItemCard(ClipItem item)
     {
+        var iconFont = (System.Windows.Media.FontFamily)FindResource("PinIconFont");
+
         var root = new Grid { Tag = item };
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var contentStack = new StackPanel();
+        // Leading visual: thumbnail or monoline text badge
         if (item.IsImage)
         {
-            var imgRow = new StackPanel { Orientation = Orientation.Horizontal };
             var thumbPath = !string.IsNullOrEmpty(item.ThumbnailPath) && File.Exists(item.ThumbnailPath)
                 ? item.ThumbnailPath
                 : item.ImagePath;
@@ -161,42 +160,72 @@ public partial class ClipboardWindow : Window
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.DecodePixelHeight = 58;
+                bmp.DecodePixelHeight = 52;
                 bmp.UriSource = new Uri(thumbPath);
                 bmp.EndInit();
                 bmp.Freeze();
 
-                imgRow.Children.Add(new Border
+                var imgBox = new Border
                 {
                     CornerRadius = new CornerRadius(6),
+                    BorderBrush = (System.Windows.Media.Brush)FindResource("PinBorderBrush"),
+                    BorderThickness = new Thickness(1),
                     ClipToBounds = true,
                     Margin = new Thickness(0, 0, 10, 0),
                     Child = new System.Windows.Controls.Image
                     {
                         Source = bmp,
-                        MaxHeight = 56,
-                        MaxWidth = 120,
+                        MaxHeight = 48,
+                        MaxWidth = 88,
                         Stretch = Stretch.Uniform
                     }
-                });
+                };
+                Grid.SetColumn(imgBox, 0);
+                root.Children.Add(imgBox);
             }
-
-            var meta = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            meta.Children.Add(new TextBlock
+        }
+        else
+        {
+            var badge = new Border
             {
-                Text = I18n.T("图片", "Image"),
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(7),
+                Background = (System.Windows.Media.Brush)FindResource("PinKeycapBrush"),
+                Margin = new Thickness(0, 1, 10, 0),
+                VerticalAlignment = VerticalAlignment.Top,
+                Child = new TextBlock
+                {
+                    Text = "\uE8A5",
+                    FontFamily = iconFont,
+                    FontSize = 13,
+                    Foreground = (System.Windows.Media.Brush)FindResource("PinTextSecondaryBrush"),
+                    HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            Grid.SetColumn(badge, 0);
+            root.Children.Add(badge);
+        }
+
+        // Center content
+        var contentStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        if (item.IsImage)
+        {
+            contentStack.Children.Add(new TextBlock
+            {
+                Text = I18n.T("图片截图", "Image"),
                 FontWeight = FontWeights.SemiBold,
-                FontSize = 12.5,
+                FontSize = 13,
                 Foreground = (System.Windows.Media.Brush)FindResource("PinTextPrimaryBrush")
             });
-            meta.Children.Add(new TextBlock
+            contentStack.Children.Add(new TextBlock
             {
-                Text = $"{item.ImageWidth ?? 0} × {item.ImageHeight ?? 0} px",
+                Text = $"{item.ImageWidth ?? 0} × {item.ImageHeight ?? 0} px  ·  {FormatRelativeTime(item.UpdatedAt)}",
                 FontSize = 11.5,
+                Margin = new Thickness(0, 3, 0, 0),
                 Foreground = (System.Windows.Media.Brush)FindResource("PinTextSecondaryBrush")
             });
-            imgRow.Children.Add(meta);
-            contentStack.Children.Add(imgRow);
         }
         else
         {
@@ -204,36 +233,39 @@ public partial class ClipboardWindow : Window
             {
                 Text = item.DisplayPreview,
                 FontSize = 13,
+                LineHeight = 19,
                 TextWrapping = TextWrapping.Wrap,
-                MaxHeight = 40,
+                MaxHeight = 38,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Foreground = (System.Windows.Media.Brush)FindResource("PinTextPrimaryBrush")
             });
-        }
 
-        // Subtitle: relative time + pinned badge
-        var subRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
-        if (item.Pinned)
-        {
-            subRow.Children.Add(new TextBlock
+            var metaRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+            if (item.Pinned)
             {
-                Text = "📌 ",
-                FontSize = 10.5,
-                Foreground = (System.Windows.Media.Brush)FindResource("PinAccentBrush")
+                metaRow.Children.Add(new TextBlock
+                {
+                    Text = "\uE718",
+                    FontFamily = iconFont,
+                    FontSize = 10,
+                    Margin = new Thickness(0, 0, 5, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Foreground = (System.Windows.Media.Brush)FindResource("PinAccentBrush")
+                });
+            }
+            metaRow.Children.Add(new TextBlock
+            {
+                Text = FormatRelativeTime(item.UpdatedAt),
+                FontSize = 11,
+                Foreground = (System.Windows.Media.Brush)FindResource("PinTextTertiaryBrush")
             });
+            contentStack.Children.Add(metaRow);
         }
-        subRow.Children.Add(new TextBlock
-        {
-            Text = FormatRelativeTime(item.UpdatedAt),
-            FontSize = 11,
-            Foreground = (System.Windows.Media.Brush)FindResource("PinTextSecondaryBrush")
-        });
-        contentStack.Children.Add(subRow);
 
-        Grid.SetColumn(contentStack, 0);
+        Grid.SetColumn(contentStack, 1);
         root.Children.Add(contentStack);
 
-        // Quick action buttons
+        // Trailing monoline Fluent icon actions
         var actions = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -243,47 +275,49 @@ public partial class ClipboardWindow : Window
 
         if (!item.IsImage)
         {
-            var translateBtn = CreateTinyActionButton("译", I18n.T("翻译", "Translate"), () =>
+            actions.Children.Add(CreateFluentAction("\uE8C1", I18n.T("翻译", "Translate"), false, () =>
             {
                 Hide();
                 TranslateTextRequested?.Invoke(item.Content);
-            });
-            actions.Children.Add(translateBtn);
+            }));
         }
 
-        var pinBtn = CreateTinyActionButton(item.Pinned ? "★" : "☆", I18n.T("置顶 / 取消置顶", "Pin / Unpin"), () =>
+        actions.Children.Add(CreateFluentAction("\uE718", I18n.T("置顶 / 取消", "Pin / Unpin"), item.Pinned, () =>
         {
             _core.ToggleClipboardPin(item.Id);
             ReloadItems();
-        });
-        actions.Children.Add(pinBtn);
+        }));
 
-        var delBtn = CreateTinyActionButton("✕", I18n.T("删除", "Delete"), () =>
+        actions.Children.Add(CreateFluentAction("\uE74D", I18n.T("删除", "Delete"), false, () =>
         {
             _core.DeleteClipboardItem(item.Id);
             ReloadItems();
-        });
-        actions.Children.Add(delBtn);
+        }));
 
-        Grid.SetColumn(actions, 1);
+        Grid.SetColumn(actions, 2);
         root.Children.Add(actions);
 
         return root;
     }
 
-    private static System.Windows.Controls.Button CreateTinyActionButton(string glyph, string tooltip, Action onClick)
+    private System.Windows.Controls.Button CreateFluentAction(string glyph, string tooltip, bool accent, Action onClick)
     {
         var btn = new System.Windows.Controls.Button
         {
-            Content = glyph,
+            Style = (Style)FindResource("GhostIconButtonStyle"),
             ToolTip = tooltip,
-            Width = 24,
-            Height = 24,
-            Padding = new Thickness(0),
+            Width = 26,
+            Height = 26,
             Margin = new Thickness(2, 0, 0, 0),
-            FontSize = 11.5,
-            Background = System.Windows.Media.Brushes.Transparent,
-            BorderThickness = new Thickness(0)
+            Content = new TextBlock
+            {
+                Text = glyph,
+                FontFamily = (System.Windows.Media.FontFamily)FindResource("PinIconFont"),
+                FontSize = 12,
+                Foreground = accent
+                    ? (System.Windows.Media.Brush)FindResource("PinAccentBrush")
+                    : (System.Windows.Media.Brush)FindResource("PinTextSecondaryBrush")
+            }
         };
         btn.Click += (_, e) =>
         {
@@ -293,22 +327,15 @@ public partial class ClipboardWindow : Window
         return btn;
     }
 
-    private ClipItem? SelectedClipItem =>
-        (ClipListBox.SelectedItem as FrameworkElement)?.Tag as ClipItem;
+    private ClipItem? SelectedClipItem => (ClipListBox.SelectedItem as FrameworkElement)?.Tag as ClipItem;
 
     private void PasteSelected(bool autoPaste = true)
     {
         var item = SelectedClipItem;
         if (item is null) return;
         Hide();
-        try
-        {
-            _core.CopyClipboardItem(item.Id, autoPaste);
-        }
-        catch
-        {
-            // Ignore transient OS clipboard lock.
-        }
+        try { _core.CopyClipboardItem(item.Id, autoPaste); }
+        catch { /* ignore transient lock */ }
     }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -319,7 +346,6 @@ public partial class ClipboardWindow : Window
             HideAndRestoreFocus();
             return;
         }
-
         if (e.Key == Key.Down)
         {
             e.Handled = true;
@@ -330,7 +356,6 @@ public partial class ClipboardWindow : Window
             }
             return;
         }
-
         if (e.Key == Key.Up)
         {
             e.Handled = true;
@@ -341,14 +366,12 @@ public partial class ClipboardWindow : Window
             }
             return;
         }
-
         if (e.Key == Key.Enter)
         {
             e.Handled = true;
             PasteSelected(autoPaste: true);
             return;
         }
-
         if (e.Key == Key.Tab)
         {
             e.Handled = true;
@@ -420,34 +443,21 @@ public partial class ClipboardWindow : Window
         ReloadItems();
     }
 
-    private void ClipListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
-    {
-        PasteSelected(autoPaste: true);
-    }
+    private void ClipListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e) => PasteSelected(autoPaste: true);
 
     private void ClipListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        // Keep focus on SearchBox so typing immediately filters without needing to click back.
-        if (IsVisible && !SearchBox.IsFocused)
-        {
-            SearchBox.Focus();
-        }
+        if (IsVisible && !SearchBox.IsFocused) SearchBox.Focus();
     }
 
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.LeftButton == MouseButtonState.Pressed)
-        {
-            DragMove();
-        }
+        if (e.LeftButton == MouseButtonState.Pressed) DragMove();
     }
 
     private void Window_Deactivated(object sender, EventArgs e)
     {
-        if (!_suppressDeactivate && IsVisible)
-        {
-            Hide();
-        }
+        if (!_suppressDeactivate && IsVisible) Hide();
     }
 
     private static string FormatRelativeTime(long unixMs)

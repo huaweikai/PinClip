@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 using Microsoft.Win32;
 
 namespace PinClip.Windows.Platform;
@@ -10,6 +11,7 @@ public static class Win32Interop
 {
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWA_BORDER_COLOR = 34;
     private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
 
     public const int DWMWCP_DEFAULT = 0;
@@ -35,8 +37,20 @@ public static class Win32Interop
         public int Y;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MARGINS
+    {
+        public int Left;
+        public int Right;
+        public int Top;
+        public int Bottom;
+    }
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS pMarInset);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -53,18 +67,14 @@ public static class Win32Interop
         int cy,
         uint uFlags);
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool SetForegroundWindow(IntPtr hWnd);
-
     public static (int X, int Y) GetPhysicalCursorPos()
     {
         return GetCursorPos(out var pt) ? (pt.X, pt.Y) : (0, 0);
     }
 
     /// <summary>
-    /// Applies Windows 11 native rounded corners, dark/light titlebar chrome, and optional Mica/Acrylic backdrop.
-    /// Safe no-op on older Windows 10 builds.
+    /// Enables genuine Windows 11 Mica / Acrylic hardware backdrop, rounded corners,
+    /// dark/light chrome sync, and frameless glass extension.
     /// </summary>
     public static void ApplyWin11Chrome(Window window, bool isDark, int backdropType = DWMSBT_MAINWINDOW, int cornerPref = DWMWCP_ROUND)
     {
@@ -79,26 +89,28 @@ public static class Win32Interop
 
         if (!window.AllowsTransparency && backdropType != DWMSBT_NONE)
         {
+            var src = HwndSource.FromHwnd(hwnd);
+            if (src?.CompositionTarget is not null)
+            {
+                src.CompositionTarget.BackgroundColor = Colors.Transparent;
+            }
+            var margins = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+            _ = DwmExtendFrameIntoClientArea(hwnd, ref margins);
+
             int backdrop = backdropType;
             _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+
+            // Subtle crisp native border tint
+            int borderColor = isDark ? 0x0038383E : 0x00D8DEE9; // BGR
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
         }
     }
 
-    /// <summary>
-    /// Positions a window using exact physical screen coordinates (solving HiDPI multi-monitor scaling drift).
-    /// </summary>
     public static void SetPhysicalBoundsTopmost(Window window, int x, int y, int width, int height)
     {
         var hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == IntPtr.Zero) return;
         _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
-    }
-
-    public static void SetPhysicalBounds(Window window, int x, int y, int width, int height)
-    {
-        var hwnd = new WindowInteropHelper(window).Handle;
-        if (hwnd == IntPtr.Zero) return;
-        _ = SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     public static bool IsSystemDarkTheme()

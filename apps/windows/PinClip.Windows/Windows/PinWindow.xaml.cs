@@ -52,8 +52,8 @@ public partial class PinWindow : Window
 
     private void ApplySize()
     {
-        Width = Math.Max(96, _baseWidth * _zoom + 16);
-        Height = Math.Max(72, _baseHeight * _zoom + 16);
+        Width = Math.Max(96, _baseWidth * _zoom + 20);
+        Height = Math.Max(72, _baseHeight * _zoom + 20);
         if (_ocrActive)
         {
             RenderOcrBlocks();

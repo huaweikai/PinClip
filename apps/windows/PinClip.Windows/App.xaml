@@ -6,21 +6,37 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.xaml" />
+                <ResourceDictionary Source="Styles/DesignSystem.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
-            <SolidColorBrush x:Key="PinSurfaceBrush" Color="#F2F8FAFC" />
-            <SolidColorBrush x:Key="PinSurfaceSolidBrush" Color="#F5F7FA" />
-            <SolidColorBrush x:Key="PinCardBrush" Color="#E8FFFFFF" />
-            <SolidColorBrush x:Key="PinCardHoverBrush" Color="#F1F5F9" />
-            <SolidColorBrush x:Key="PinCardSelectedBrush" Color="#262563EB" />
-            <SolidColorBrush x:Key="PinInputBrush" Color="#FFFFFF" />
-            <SolidColorBrush x:Key="PinBorderBrush" Color="#1E0F172A" />
-            <SolidColorBrush x:Key="PinTextPrimaryBrush" Color="#111827" />
-            <SolidColorBrush x:Key="PinTextSecondaryBrush" Color="#64748B" />
+            <SolidColorBrush x:Key="PinWindowBackdropTint" Color="#36F8FAFC" />
+            <SolidColorBrush x:Key="PinSidebarBrush" Color="#48F1F5F9" />
+            <SolidColorBrush x:Key="PinSurfaceBrush" Color="#A8FAFBFD" />
+            <SolidColorBrush x:Key="PinSurfaceSolidBrush" Color="#F3F5F9" />
+            <SolidColorBrush x:Key="PinCardBrush" Color="#CCFFFFFF" />
+            <SolidColorBrush x:Key="PinCardHoverBrush" Color="#F2FFFFFF" />
+            <SolidColorBrush x:Key="PinCardSelectedBrush" Color="#1E2563EB" />
+            <SolidColorBrush x:Key="PinPillTrackBrush" Color="#140F172A" />
+            <SolidColorBrush x:Key="PinPillActiveBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="PinInputBrush" Color="#DFFFFFFF" />
+            <SolidColorBrush x:Key="PinInputHoverBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="PinBorderBrush" Color="#160F172A" />
+            <SolidColorBrush x:Key="PinBorderStrongBrush" Color="#280F172A" />
+            <SolidColorBrush x:Key="PinDividerBrush" Color="#120F172A" />
+            <SolidColorBrush x:Key="PinTextPrimaryBrush" Color="#0F172A" />
+            <SolidColorBrush x:Key="PinTextSecondaryBrush" Color="#475569" />
+            <SolidColorBrush x:Key="PinTextTertiaryBrush" Color="#94A3B8" />
             <SolidColorBrush x:Key="PinAccentBrush" Color="#2563EB" />
             <SolidColorBrush x:Key="PinAccentFillBrush" Color="#2563EB" />
+            <SolidColorBrush x:Key="PinAccentHoverBrush" Color="#1D4ED8" />
+            <SolidColorBrush x:Key="PinAccentSoftBrush" Color="#1C2563EB" />
+            <SolidColorBrush x:Key="PinToggleOffBrush" Color="#300F172A" />
             <SolidColorBrush x:Key="PinDangerBrush" Color="#DC2626" />
+            <SolidColorBrush x:Key="PinDangerSoftBrush" Color="#18DC2626" />
             <SolidColorBrush x:Key="PinSuccessBrush" Color="#059669" />
+            <SolidColorBrush x:Key="PinSuccessSoftBrush" Color="#1A059669" />
+            <SolidColorBrush x:Key="PinKeycapBrush" Color="#E8F1F5F9" />
+            <SolidColorBrush x:Key="PinScrollThumbBrush" Color="#3C0F172A" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

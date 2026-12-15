@@ -55,6 +55,7 @@ public partial class EditorWindow : Window
     public EditorWindow(PinClipClient core, string pngPath, uint width, uint height)
     {
         InitializeComponent();
+        Tag = Win32Interop.DWMSBT_MAINWINDOW;
         _core = core;
         _sourcePngPath = pngPath;
         _imageWidth = width;
@@ -93,19 +94,23 @@ public partial class EditorWindow : Window
         LayoutStage();
     }
 
+    private void MinimizeBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void CloseBtn_Click(object sender, RoutedEventArgs e) => Close();
+
     private void ApplyLocalizedLabels()
     {
         Title = I18n.T("PinClip 截图标注", "PinClip Editor");
-        ToolRect.Content = I18n.T("▭ 矩形", "▭ Rect");
-        ToolArrow.Content = I18n.T("↗ 箭头", "↗ Arrow");
-        ToolPen.Content = I18n.T("✎ 画笔", "✎ Pen");
-        ToolMosaic.Content = I18n.T("▦ 马赛克", "▦ Mosaic");
-        ToolText.Content = I18n.T("T 文字", "T Text");
+        TitleHeaderText.Text = Title;
+        ToolRectLabel.Text = I18n.T("矩形", "Rect");
+        ToolArrowLabel.Text = I18n.T("箭头", "Arrow");
+        ToolPenLabel.Text = I18n.T("画笔", "Pen");
+        ToolMosaicLabel.Text = I18n.T("马赛克", "Mosaic");
+        ToolTextLabel.Text = I18n.T("文字", "Text");
         ResetBtn.Content = I18n.T("重置", "Reset");
-        TranslateBtn.Content = I18n.T("截图翻译", "Translate");
-        PinBtn.Content = I18n.T("置顶贴图 (P)", "Pin (P)");
-        SaveBtn.Content = I18n.T("保存桌面 (Ctrl+S)", "Save (Ctrl+S)");
-        CopyBtn.Content = I18n.T("复制并完成 (Enter)", "Copy & Done (Enter)");
+        TranslateBtnLabel.Text = I18n.T("截图翻译", "Translate");
+        PinBtnLabel.Text = I18n.T("置顶贴图 (P)", "Pin (P)");
+        SaveBtnLabel.Text = I18n.T("保存桌面", "Save PNG");
+        CopyBtnLabel.Text = I18n.T("复制并完成", "Copy & Done");
     }
 
     private void BuildColorPalette()

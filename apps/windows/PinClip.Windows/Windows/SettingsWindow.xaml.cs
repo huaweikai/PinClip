@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using PinClip.Windows.Core;
 using PinClip.Windows.Platform;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
@@ -22,6 +23,7 @@ public partial class SettingsWindow : Window
     public SettingsWindow(PinClipClient core, GlobalHotkeyService hotkeys)
     {
         InitializeComponent();
+        Tag = Win32Interop.DWMSBT_TABBEDWINDOW;
         _core = core;
         _hotkeys = hotkeys;
 
@@ -32,49 +34,68 @@ public partial class SettingsWindow : Window
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        Win32Interop.ApplyWin11Chrome(this, ThemeService.IsDark, Win32Interop.DWMSBT_MAINWINDOW);
+        Win32Interop.ApplyWin11Chrome(this, ThemeService.IsDark, Win32Interop.DWMSBT_TABBEDWINDOW);
     }
+
+    private void MinimizeBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void CloseBtn_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void QuickClipboard_Click(object sender, RoutedEventArgs e) => App.CurrentApp.ToggleClipboardWindow();
+    private void QuickTranslate_Click(object sender, RoutedEventArgs e) => App.CurrentApp.OpenTranslateWithText(string.Empty);
+    private void QuickShotTranslate_Click(object sender, RoutedEventArgs e) => App.CurrentApp.StartScreenshotFlow("translate");
+    private void QuickScreenshot_Click(object sender, RoutedEventArgs e) => App.CurrentApp.StartScreenshotFlow("annotate");
 
     public void RefreshLocalizedText()
     {
         Title = I18n.T("PinClip 设置", "PinClip Settings");
-        SubtitleText.Text = I18n.T("Windows 原生版", "Windows Native");
-        NavGeneral.Content = I18n.T("⚙  常规与外观", "⚙  General");
-        NavClipboard.Content = I18n.T("📋  剪贴板策略", "📋  Clipboard");
-        NavShortcuts.Content = I18n.T("⌨  全局快捷键", "⌨  Shortcuts");
-        NavPlugins.Content = I18n.T("🧩  翻译插件", "🧩  Plugins");
-        OpenDataDirBtn.Content = I18n.T("打开数据目录", "Open Data Folder");
+        SubtitleText.Text = I18n.T("Windows 原生版 · v0.2", "Windows Native · v0.2");
+        NavGeneralLabel.Text = I18n.T("常规与外观", "General");
+        NavClipboardLabel.Text = I18n.T("剪贴板策略", "Clipboard");
+        NavShortcutsLabel.Text = I18n.T("全局快捷键", "Shortcuts");
+        NavPluginsLabel.Text = I18n.T("翻译插件", "Plugins");
+        OpenDataDirLabel.Text = I18n.T("打开数据目录", "Data Folder");
 
         GeneralHeading.Text = I18n.T("常规与外观", "General & Appearance");
+        QuickLaunchTitle.Text = I18n.T("快速启动", "Quick Launch");
+        QuickClipText.Text = I18n.T("剪贴板", "Clipboard");
+        QuickTransText.Text = I18n.T("文本翻译", "Translate");
+        QuickShotTransText.Text = I18n.T("截图翻译", "OCR Trans");
+        QuickShotText.Text = I18n.T("截图标注", "Screenshot");
+        PrefsTitle.Text = I18n.T("系统偏好", "Preferences");
+
         AutostartTitle.Text = I18n.T("开机自动启动", "Launch at Login");
-        AutostartDesc.Text = I18n.T("登录 Windows 时自动常驻系统托盘", "Start PinClip automatically in the system tray");
+        AutostartDesc.Text = I18n.T("登录 Windows 时自动静默常驻系统托盘", "Start PinClip automatically in the system tray");
         LangTitle.Text = I18n.T("界面语言", "Interface Language");
-        LangDesc.Text = I18n.T("切换应用界面与托盘菜单显示语言", "Choose UI and tray menu language");
+        LangDesc.Text = I18n.T("切换原生窗口与系统托盘菜单显示语言", "Choose UI and tray menu language");
         ThemeTitle.Text = I18n.T("外观主题", "Appearance");
-        ThemeDesc.Text = I18n.T("跟随 Windows 11 系统浅色/深色，或手动固定", "Follow Windows system theme or pick Light/Dark");
+        ThemeDesc.Text = I18n.T("跟随 Windows 11 系统浅色 / 深色与 Mica 毛玻璃", "Follow Windows 11 system theme & Mica backdrop");
 
         ClipboardHeading.Text = I18n.T("剪贴板隐私与保留策略", "Clipboard Privacy & Retention");
         ConcealedTitle.Text = I18n.T("自动忽略密码管理器内容", "Ignore Password Managers");
-        ConcealedDesc.Text = I18n.T("自动跳过带有 Windows 隐私剪贴板标记（1Password / Bitwarden 等）的敏感记录", "Skip concealed clipboard items written by password managers");
+        ConcealedDesc.Text = I18n.T("跳过带有 Windows 隐私剪贴板标记（1Password / Bitwarden 等）的敏感记录", "Skip concealed clipboard items written by password managers");
         MaxItemsTitle.Text = I18n.T("最大未置顶条数（0 = 不限）", "Max Unpinned Items (0 = Unlimited)");
-        MaxItemsDesc.Text = I18n.T("超出上限自动清理最旧未置顶记录，置顶记录始终保留", "Oldest unpinned items are pruned automatically; pinned items are kept");
+        MaxItemsDesc.Text = I18n.T("超出上限自动清理最旧未置顶记录，置顶记录始终豁免", "Oldest unpinned items are pruned automatically; pinned items stay");
         RetentionTitle.Text = I18n.T("保留天数（0 = 永久）", "Retention Days (0 = Forever)");
         RetentionDesc.Text = I18n.T("超过指定天数的未置顶记录将自动清理", "Automatically expire unpinned items older than N days");
         SaveClipboardBtn.Content = I18n.T("保存策略", "Save Policy");
         ClearUnpinnedBtn.Content = I18n.T("立即清空所有未置顶记录", "Clear Unpinned Now");
 
         ShortcutsHeading.Text = I18n.T("全局快捷键", "Global Shortcuts");
-        ShortcutsSub.Text = I18n.T("点击任意快捷键框并按下新的组合键进行录制，保存后立即生效", "Click any field and press a new key combination to record");
+        ShortcutsSub.Text = I18n.T("点击任意键帽框后按下新的组合键即可录制，保存后立即全局生效", "Click any keycap box and press a new combination to record");
         ScClipboardLabel.Text = I18n.T("剪贴板历史", "Clipboard History");
+        ScClipboardHint.Text = I18n.T("唤起悬浮剪贴板搜索面板", "Toggle floating clipboard history panel");
         ScTranslateLabel.Text = I18n.T("划词 / 文本翻译", "Selection Translate");
+        ScTranslateHint.Text = I18n.T("无污染抓取选中文本并立即翻译", "Capture selected text cleanly and translate");
         ScShotTranslateLabel.Text = I18n.T("截图翻译", "Screenshot Translate");
+        ScShotTranslateHint.Text = I18n.T("框选区域 → 本地 OCR → 原位覆盖译文", "Select region → local OCR → in-place overlay");
         ScShotAnnotateLabel.Text = I18n.T("截图 & 贴图", "Screenshot & Pin");
+        ScShotAnnotateHint.Text = I18n.T("框选区域进行标注、马赛克或置顶贴图", "Select region to annotate or pin on screen");
         SaveShortcutsBtn.Content = I18n.T("保存快捷键", "Save Shortcuts");
         ResetShortcutsBtn.Content = I18n.T("恢复默认", "Reset Defaults");
 
         PluginsHeading.Text = I18n.T("翻译插件管理", "Translator Plugins");
-        ReloadPluginsBtn.Content = I18n.T("重载目录", "Reload");
-        OpenPluginsDirBtn.Content = I18n.T("打开插件目录", "Open Folder");
+        ReloadPluginsLabel.Text = I18n.T("重载", "Reload");
+        OpenPluginsDirLabel.Text = I18n.T("插件目录", "Folder");
         CustomPluginTitle.Text = I18n.T("安装自定义 HTTP / LLM 翻译插件", "Install Custom HTTP / LLM Plugin");
         InstallPluginBtn.Content = I18n.T("安装 / 更新插件", "Install / Update Plugin");
 
@@ -93,14 +114,22 @@ public partial class SettingsWindow : Window
         MaxItemsBox.Text = appSettings.Clipboard.MaxItems.ToString();
         RetentionDaysBox.Text = appSettings.Clipboard.RetentionDays.ToString();
 
-        var shortcuts = _core.GetShortcuts();
+        ApplyShortcutsToUi(_core.GetShortcuts());
+        RenderPlugins(_core.ListTranslatorPlugins());
+        _suppressEvents = false;
+    }
+
+    private void ApplyShortcutsToUi(ShortcutConfig shortcuts)
+    {
         ScClipboardBox.Text = shortcuts.Clipboard;
         ScTranslateBox.Text = shortcuts.Translate;
         ScShotTranslateBox.Text = shortcuts.ScreenshotTranslate;
         ScShotAnnotateBox.Text = shortcuts.Screenshot;
 
-        RenderPlugins(_core.ListTranslatorPlugins());
-        _suppressEvents = false;
+        QuickClipHint.Text = shortcuts.Clipboard;
+        QuickTransHint.Text = shortcuts.Translate;
+        QuickShotTransHint.Text = shortcuts.ScreenshotTranslate;
+        QuickShotHint.Text = shortcuts.Screenshot;
     }
 
     private void PopulateCombos(AppSettingsSnapshot settings)
@@ -162,10 +191,7 @@ public partial class SettingsWindow : Window
             I18n.SetLocale(res.ResolvedLocale);
             ShowStatus(I18n.T("已切换语言", "Language updated"));
         }
-        catch (Exception ex)
-        {
-            ShowError(ex.Message);
-        }
+        catch (Exception ex) { ShowError(ex.Message); }
     }
 
     private void ThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -177,10 +203,7 @@ public partial class SettingsWindow : Window
             ThemeService.Apply(saved);
             ShowStatus(I18n.T("已切换主题外观", "Theme updated"));
         }
-        catch (Exception ex)
-        {
-            ShowError(ex.Message);
-        }
+        catch (Exception ex) { ShowError(ex.Message); }
     }
 
     private void SaveClipboardBtn_Click(object sender, RoutedEventArgs e)
@@ -204,10 +227,7 @@ public partial class SettingsWindow : Window
             RetentionDaysBox.Text = saved.RetentionDays.ToString();
             ShowStatus(I18n.T("剪贴板策略已保存", "Clipboard policy saved"));
         }
-        catch (Exception ex)
-        {
-            ShowError(ex.Message);
-        }
+        catch (Exception ex) { ShowError(ex.Message); }
     }
 
     private void ClearUnpinnedBtn_Click(object sender, RoutedEventArgs e)
@@ -217,10 +237,7 @@ public partial class SettingsWindow : Window
             _core.ClearUnpinnedClipboard();
             ShowStatus(I18n.T("已清空所有未置顶记录", "Cleared all unpinned clipboard items"));
         }
-        catch (Exception ex)
-        {
-            ShowError(ex.Message);
-        }
+        catch (Exception ex) { ShowError(ex.Message); }
     }
 
     private void ShortcutBox_GotFocus(object sender, RoutedEventArgs e) => _hotkeys.SetPaused(true);
@@ -292,16 +309,10 @@ public partial class SettingsWindow : Window
                 ScreenshotTranslate = ScShotTranslateBox.Text.Trim(),
                 Screenshot = ScShotAnnotateBox.Text.Trim()
             });
-            ScClipboardBox.Text = saved.Clipboard;
-            ScTranslateBox.Text = saved.Translate;
-            ScShotTranslateBox.Text = saved.ScreenshotTranslate;
-            ScShotAnnotateBox.Text = saved.Screenshot;
+            ApplyShortcutsToUi(saved);
             ShowStatus(I18n.T("快捷键已保存并生效", "Shortcuts saved and active"));
         }
-        catch (Exception ex)
-        {
-            ShowError(ex.Message);
-        }
+        catch (Exception ex) { ShowError(ex.Message); }
     }
 
     private void ResetShortcutsBtn_Click(object sender, RoutedEventArgs e)
@@ -309,16 +320,10 @@ public partial class SettingsWindow : Window
         try
         {
             var saved = _core.ResetShortcuts();
-            ScClipboardBox.Text = saved.Clipboard;
-            ScTranslateBox.Text = saved.Translate;
-            ScShotTranslateBox.Text = saved.ScreenshotTranslate;
-            ScShotAnnotateBox.Text = saved.Screenshot;
+            ApplyShortcutsToUi(saved);
             ShowStatus(I18n.T("已恢复默认快捷键", "Shortcuts reset to defaults"));
         }
-        catch (Exception ex)
-        {
-            ShowError(ex.Message);
-        }
+        catch (Exception ex) { ShowError(ex.Message); }
     }
 
     private void BuildPresetButtons()
@@ -330,8 +335,9 @@ public partial class SettingsWindow : Window
             {
                 Content = preset.Name.Split(' ')[0],
                 ToolTip = preset.Description,
-                Padding = new Thickness(8, 3, 8, 3),
-                Margin = new Thickness(4, 0, 0, 0),
+                Style = (Style)FindResource("SecondaryButtonStyle"),
+                Padding = new Thickness(9, 4, 9, 4),
+                Margin = new Thickness(5, 0, 0, 0),
                 FontSize = 11.5
             };
             btn.Click += (_, _) => CustomPluginJsonBox.Text = preset.SpecJson;
@@ -352,76 +358,60 @@ public partial class SettingsWindow : Window
     {
         var card = new Border
         {
-            CornerRadius = new CornerRadius(10),
-            Background = (System.Windows.Media.Brush)FindResource("PinCardBrush"),
+            Style = (Style)FindResource("SettingsCardStyle"),
             BorderBrush = plugin.IsDefault
                 ? (System.Windows.Media.Brush)FindResource("PinAccentBrush")
-                : (System.Windows.Media.Brush)FindResource("PinBorderBrush"),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(14),
-            Margin = new Thickness(0, 0, 0, 10)
+                : (System.Windows.Media.Brush)FindResource("PinBorderBrush")
         };
 
         var root = new StackPanel();
-
-        // Header row
         var header = new DockPanel();
-        var titleStack = new StackPanel();
-        var titleText = plugin.IsDefault ? $"{plugin.Name}  ★ {I18n.T("默认", "Default")}" : plugin.Name;
-        titleStack.Children.Add(new TextBlock
-        {
-            Text = titleText,
-            FontWeight = FontWeights.SemiBold,
-            FontSize = 14,
-            Foreground = (System.Windows.Media.Brush)FindResource("PinTextPrimaryBrush")
-        });
-        titleStack.Children.Add(new TextBlock
-        {
-            Text = $"{plugin.Id} · v{plugin.Version} · {plugin.Description}",
-            FontSize = 11.5,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 2, 0, 0),
-            Foreground = (System.Windows.Media.Brush)FindResource("PinTextSecondaryBrush")
-        });
-        header.Children.Add(titleStack);
 
         var controls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(controls, Dock.Right);
 
-        var enabledCheck = new System.Windows.Controls.CheckBox
+        var enabledSwitch = new System.Windows.Controls.CheckBox
         {
             IsChecked = plugin.Enabled,
-            Content = I18n.T("启用", "On"),
-            VerticalAlignment = VerticalAlignment.Center,
+            Style = (Style)FindResource("FluentToggleSwitchStyle"),
             Margin = new Thickness(0, 0, 8, 0)
         };
-        enabledCheck.Click += (_, _) =>
+        enabledSwitch.Click += (_, _) =>
         {
-            try { RenderPlugins(_core.SetPluginEnabled(plugin.Id, enabledCheck.IsChecked == true)); }
+            try { RenderPlugins(_core.SetPluginEnabled(plugin.Id, enabledSwitch.IsChecked == true)); }
             catch (Exception ex) { ShowError(ex.Message); }
         };
-        controls.Children.Add(enabledCheck);
+        controls.Children.Add(enabledSwitch);
 
         if (!plugin.IsDefault)
         {
-            var defaultBtn = new System.Windows.Controls.Button { Content = I18n.T("设为默认", "Default"), Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 0, 4, 0), FontSize = 11.5 };
+            var defaultBtn = new System.Windows.Controls.Button
+            {
+                Content = I18n.T("设为默认", "Default"),
+                Style = (Style)FindResource("SecondaryButtonStyle"),
+                Padding = new Thickness(9, 4, 9, 4),
+                Margin = new Thickness(0, 0, 5, 0),
+                FontSize = 11.5
+            };
             defaultBtn.Click += (_, _) =>
             {
-                try { RenderPlugins(_core.SetPluginDefault(plugin.Id)); ShowStatus($"{plugin.Name} -> Default"); }
+                try { RenderPlugins(_core.SetPluginDefault(plugin.Id)); ShowStatus($"{plugin.Name} → {I18n.T("默认引擎", "Default")}"); }
                 catch (Exception ex) { ShowError(ex.Message); }
             };
             controls.Children.Add(defaultBtn);
         }
 
-        var upBtn = new System.Windows.Controls.Button { Content = "↑", Width = 26, Height = 26, Margin = new Thickness(0, 0, 3, 0) };
-        upBtn.Click += (_, _) => RenderPlugins(_core.MovePlugin(plugin.Id, "up"));
-        controls.Children.Add(upBtn);
+        controls.Children.Add(MakeIconBtn("\uE74A", I18n.T("上移", "Move Up"), () => RenderPlugins(_core.MovePlugin(plugin.Id, "up"))));
+        controls.Children.Add(MakeIconBtn("\uE74B", I18n.T("下移", "Move Down"), () => RenderPlugins(_core.MovePlugin(plugin.Id, "down"))));
 
-        var downBtn = new System.Windows.Controls.Button { Content = "↓", Width = 26, Height = 26, Margin = new Thickness(0, 0, 4, 0) };
-        downBtn.Click += (_, _) => RenderPlugins(_core.MovePlugin(plugin.Id, "down"));
-        controls.Children.Add(downBtn);
-
-        var testBtn = new System.Windows.Controls.Button { Content = I18n.T("测试", "Test"), Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 0, 4, 0), FontSize = 11.5 };
+        var testBtn = new System.Windows.Controls.Button
+        {
+            Content = I18n.T("测试", "Test"),
+            Style = (Style)FindResource("SecondaryButtonStyle"),
+            Padding = new Thickness(9, 4, 9, 4),
+            Margin = new Thickness(4, 0, 4, 0),
+            FontSize = 11.5
+        };
         testBtn.Click += async (_, _) =>
         {
             testBtn.IsEnabled = false;
@@ -431,41 +421,60 @@ public partial class SettingsWindow : Window
                 var res = await _core.TestProviderAsync(plugin.Id);
                 ShowStatus($"{plugin.Name} OK: {res.TranslatedText}");
             }
-            catch (Exception ex)
-            {
-                ShowError(ex.Message);
-            }
-            finally
-            {
-                testBtn.IsEnabled = true;
-            }
+            catch (Exception ex) { ShowError(ex.Message); }
+            finally { testBtn.IsEnabled = true; }
         };
         controls.Children.Add(testBtn);
 
         if (!plugin.Builtin)
         {
-            var delBtn = new System.Windows.Controls.Button { Content = I18n.T("删除", "Delete"), Padding = new Thickness(8, 3, 8, 3), FontSize = 11.5 };
-            delBtn.Click += (_, _) =>
+            controls.Children.Add(MakeIconBtn("\uE74D", I18n.T("删除插件", "Delete Plugin"), () =>
             {
                 try { RenderPlugins(_core.DeleteCustomPlugin(plugin.Id)); ShowStatus(I18n.T("已删除插件", "Plugin deleted")); }
                 catch (Exception ex) { ShowError(ex.Message); }
-            };
-            controls.Children.Add(delBtn);
+            }));
         }
 
-        header.Children.Insert(0, controls);
+        header.Children.Add(controls);
+
+        var titleStack = new StackPanel();
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = plugin.Name,
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 14,
+            Foreground = (System.Windows.Media.Brush)FindResource("PinTextPrimaryBrush")
+        });
+        if (plugin.IsDefault)
+        {
+            titleRow.Children.Add(MakePill(I18n.T("默认", "Default"), "PinAccentSoftBrush", "PinAccentBrush"));
+        }
+        if (plugin.Builtin)
+        {
+            titleRow.Children.Add(MakePill(I18n.T("内置", "Built-in"), "PinKeycapBrush", "PinTextSecondaryBrush"));
+        }
+        titleStack.Children.Add(titleRow);
+        titleStack.Children.Add(new TextBlock
+        {
+            Text = $"{plugin.Id} · v{plugin.Version} · {plugin.Description}",
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 3, 0, 0),
+            Foreground = (System.Windows.Media.Brush)FindResource("PinTextSecondaryBrush")
+        });
+        header.Children.Add(titleStack);
         root.Children.Add(header);
 
-        // Dynamic config schema fields
         if (plugin.ConfigSchema.Count > 0)
         {
             var fieldInputs = new Dictionary<string, Func<string>>();
-            var formStack = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+            var formStack = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
 
             foreach (var field in plugin.ConfigSchema)
             {
-                var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+                var row = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
                 row.Children.Add(new TextBlock
@@ -477,10 +486,13 @@ public partial class SettingsWindow : Window
                 });
 
                 var initialVal = plugin.Config.TryGetValue(field.Key, out var v) ? v : (field.DefaultValue ?? string.Empty);
-
                 if (field.FieldType == "secret")
                 {
-                    var pb = new PasswordBox { Password = initialVal };
+                    var pb = new PasswordBox
+                    {
+                        Password = initialVal,
+                        Style = (Style)FindResource("ModernPasswordBoxStyle")
+                    };
                     Grid.SetColumn(pb, 1);
                     row.Children.Add(pb);
                     fieldInputs[field.Key] = () => pb.Password;
@@ -490,9 +502,10 @@ public partial class SettingsWindow : Window
                     var tb = new System.Windows.Controls.TextBox
                     {
                         Text = initialVal,
+                        Style = (Style)FindResource("ModernTextBoxStyle"),
                         AcceptsReturn = field.FieldType == "textarea",
                         TextWrapping = field.FieldType == "textarea" ? TextWrapping.Wrap : TextWrapping.NoWrap,
-                        Height = field.FieldType == "textarea" ? 56 : double.NaN
+                        Height = field.FieldType == "textarea" ? 64 : double.NaN
                     };
                     Grid.SetColumn(tb, 1);
                     row.Children.Add(tb);
@@ -505,9 +518,10 @@ public partial class SettingsWindow : Window
             var saveCfgBtn = new System.Windows.Controls.Button
             {
                 Content = I18n.T("保存配置", "Save Config"),
+                Style = (Style)FindResource("PrimaryButtonStyle"),
                 HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
-                Padding = new Thickness(12, 4, 12, 4),
-                Margin = new Thickness(160, 4, 0, 0),
+                Padding = new Thickness(12, 5, 12, 5),
+                Margin = new Thickness(150, 4, 0, 0),
                 FontSize = 12
             };
             saveCfgBtn.Click += (_, _) =>
@@ -518,10 +532,7 @@ public partial class SettingsWindow : Window
                     RenderPlugins(_core.SavePluginConfig(plugin.Id, dict));
                     ShowStatus(I18n.T($"已保存 {plugin.Name} 配置", $"Saved {plugin.Name} config"));
                 }
-                catch (Exception ex)
-                {
-                    ShowError(ex.Message);
-                }
+                catch (Exception ex) { ShowError(ex.Message); }
             };
             formStack.Children.Add(saveCfgBtn);
             root.Children.Add(formStack);
@@ -529,6 +540,41 @@ public partial class SettingsWindow : Window
 
         card.Child = root;
         return card;
+    }
+
+    private Border MakePill(string text, string bgKey, string fgKey) => new()
+    {
+        CornerRadius = new CornerRadius(5),
+        Background = (System.Windows.Media.Brush)FindResource(bgKey),
+        Padding = new Thickness(6, 2, 6, 2),
+        Margin = new Thickness(7, 0, 0, 0),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock
+        {
+            Text = text,
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (System.Windows.Media.Brush)FindResource(fgKey)
+        }
+    };
+
+    private System.Windows.Controls.Button MakeIconBtn(string glyph, string tooltip, Action onClick)
+    {
+        var btn = new System.Windows.Controls.Button
+        {
+            Style = (Style)FindResource("GhostIconButtonStyle"),
+            ToolTip = tooltip,
+            Width = 28,
+            Height = 28,
+            Content = new TextBlock
+            {
+                Text = glyph,
+                FontFamily = (System.Windows.Media.FontFamily)FindResource("PinIconFont"),
+                FontSize = 12
+            }
+        };
+        btn.Click += (_, _) => onClick();
+        return btn;
     }
 
     private void InstallPluginBtn_Click(object sender, RoutedEventArgs e)
@@ -540,10 +586,7 @@ public partial class SettingsWindow : Window
             RenderPlugins(_core.InstallCustomPlugin(json));
             ShowStatus(I18n.T("自定义插件已安装", "Custom plugin installed"));
         }
-        catch (Exception ex)
-        {
-            ShowError(ex.Message);
-        }
+        catch (Exception ex) { ShowError(ex.Message); }
     }
 
     private void ReloadPluginsBtn_Click(object sender, RoutedEventArgs e)
@@ -553,30 +596,24 @@ public partial class SettingsWindow : Window
             RenderPlugins(_core.ReloadPlugins());
             ShowStatus(I18n.T("已重新加载插件目录", "Plugins reloaded"));
         }
-        catch (Exception ex)
-        {
-            ShowError(ex.Message);
-        }
+        catch (Exception ex) { ShowError(ex.Message); }
     }
 
-    private void OpenPluginsDirBtn_Click(object sender, RoutedEventArgs e)
-    {
-        Win32Interop.OpenFolderInExplorer(_core.GetPluginsDir());
-    }
-
-    private void OpenDataDirBtn_Click(object sender, RoutedEventArgs e)
-    {
-        Win32Interop.OpenFolderInExplorer(_core.Invoke<string>("get_data_dir"));
-    }
+    private void OpenPluginsDirBtn_Click(object sender, RoutedEventArgs e) => Win32Interop.OpenFolderInExplorer(_core.GetPluginsDir());
+    private void OpenDataDirBtn_Click(object sender, RoutedEventArgs e) => Win32Interop.OpenFolderInExplorer(_core.Invoke<string>("get_data_dir"));
 
     private void ShowStatus(string message)
     {
+        FeedbackPill.Visibility = Visibility.Visible;
+        FeedbackPill.Background = (System.Windows.Media.Brush)FindResource("PinSuccessSoftBrush");
         FeedbackBanner.Foreground = (System.Windows.Media.Brush)FindResource("PinSuccessBrush");
         FeedbackBanner.Text = message;
     }
 
     private void ShowError(string message)
     {
+        FeedbackPill.Visibility = Visibility.Visible;
+        FeedbackPill.Background = (System.Windows.Media.Brush)FindResource("PinDangerSoftBrush");
         FeedbackBanner.Foreground = (System.Windows.Media.Brush)FindResource("PinDangerBrush");
         FeedbackBanner.Text = message;
     }
