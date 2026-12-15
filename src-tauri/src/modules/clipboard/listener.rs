@@ -12,14 +12,14 @@ const POLL_INTERVAL_MS: u64 = 350;
 const MAX_IMAGE_PIXELS: usize = 33_177_600; // ~8K image safety cap
 
 #[cfg(target_os = "macos")]
-fn clipboard_change_count() -> Option<i64> {
+pub fn clipboard_change_count() -> Option<i64> {
     use objc2_app_kit::NSPasteboard;
     let pb = NSPasteboard::generalPasteboard();
     Some(pb.changeCount() as i64)
 }
 
 #[cfg(target_os = "windows")]
-fn clipboard_change_count() -> Option<i64> {
+pub fn clipboard_change_count() -> Option<i64> {
     #[link(name = "user32")]
     extern "system" {
         fn GetClipboardSequenceNumber() -> u32;
@@ -28,7 +28,7 @@ fn clipboard_change_count() -> Option<i64> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn clipboard_change_count() -> Option<i64> {
+pub fn clipboard_change_count() -> Option<i64> {
     None
 }
 
@@ -55,6 +55,10 @@ pub fn spawn_listener(app: AppHandle, manager: Arc<ClipboardManager>) {
                         continue;
                     }
                     last_seq = Some(seq);
+                }
+
+                if manager.is_capture_suppressed() {
+                    continue;
                 }
 
                 if clipboard.is_none() {

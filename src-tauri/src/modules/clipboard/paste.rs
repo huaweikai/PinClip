@@ -2,6 +2,11 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use arboard::Clipboard;
+
+use super::listener::clipboard_change_count;
+use super::ClipboardManager;
+
 static PREVIOUS_APP_PID: AtomicI32 = AtomicI32::new(0);
 
 /// Capture the currently frontmost external application before showing the clipboard panel.
@@ -40,7 +45,7 @@ pub fn restore_previous_app() {
 #[cfg(not(target_os = "macos"))]
 pub fn restore_previous_app() {}
 
-/// Check whether synthetic keyboard paste is permitted by the OS.
+/// Check whether synthetic keyboard events are permitted by the OS.
 /// On macOS, when `prompt` is true, triggers the system Accessibility prompt.
 #[cfg(target_os = "macos")]
 pub fn check_accessibility(prompt: bool) -> bool {
@@ -107,20 +112,84 @@ pub fn trigger_paste_async() -> bool {
     thread::spawn(|| {
         // Give the OS a brief moment to finish switching focus back to the previous app.
         thread::sleep(Duration::from_millis(110));
-        simulate_paste_keystroke();
+        simulate_cmd_keystroke(ShortcutKey::V);
     });
 
     true
 }
 
+/// Temporarily copies the currently selected text in the active application (via Cmd+C / Ctrl+C),
+/// without polluting clipboard history and restoring the previous clipboard text afterwards.
+pub fn capture_selected_text(clipboard_manager: &ClipboardManager) -> Option<String> {
+    if !check_accessibility(false) {
+        return None;
+    }
+
+    clipboard_manager.suppress_capture_for(Duration::from_millis(900));
+
+    let mut cb = Clipboard::new().ok()?;
+    let seq_before = clipboard_change_count();
+    let prev_text = cb.get_text().ok();
+
+    // Small settle delay so the user's global hotkey modifiers don't bleed into Cmd+C.
+    thread::sleep(Duration::from_millis(35));
+    simulate_cmd_keystroke(ShortcutKey::C);
+
+    let mut changed = false;
+    for _ in 0..10 {
+        thread::sleep(Duration::from_millis(22));
+        if let (Some(before), Some(now)) = (seq_before, clipboard_change_count()) {
+            if now != before {
+                changed = true;
+                break;
+            }
+        } else {
+            // Fallback when OS has no sequence counter (Linux)
+            if let Ok(curr) = cb.get_text() {
+                if prev_text.as_deref() != Some(curr.as_str()) {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    if !changed {
+        return None;
+    }
+
+    let selected = cb
+        .get_text()
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    // Restore previous plain text clipboard if there was one.
+    if let Some(old) = prev_text {
+        let _ = cb.set_text(old);
+    }
+
+    selected
+}
+
+#[derive(Clone, Copy)]
+enum ShortcutKey {
+    C,
+    V,
+}
+
 #[cfg(target_os = "macos")]
-fn simulate_paste_keystroke() {
+fn simulate_cmd_keystroke(key: ShortcutKey) {
     use std::ffi::c_void;
 
     const K_CG_EVENT_SOURCE_STATE_HID_SYSTEM_STATE: i32 = 1;
     const K_CG_EVENT_FLAG_MASK_COMMAND: u64 = 0x0010_0000;
     const K_CG_HID_EVENT_TAP: u32 = 0;
-    const K_VK_ANSI_V: u16 = 0x09;
+
+    let virtual_key: u16 = match key {
+        ShortcutKey::C => 0x08, // kVK_ANSI_C
+        ShortcutKey::V => 0x09, // kVK_ANSI_V
+    };
 
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
@@ -141,8 +210,8 @@ fn simulate_paste_keystroke() {
 
     unsafe {
         let source = CGEventSourceCreate(K_CG_EVENT_SOURCE_STATE_HID_SYSTEM_STATE);
-        let key_down = CGEventCreateKeyboardEvent(source, K_VK_ANSI_V, true);
-        let key_up = CGEventCreateKeyboardEvent(source, K_VK_ANSI_V, false);
+        let key_down = CGEventCreateKeyboardEvent(source, virtual_key, true);
+        let key_up = CGEventCreateKeyboardEvent(source, virtual_key, false);
 
         if !key_down.is_null() && !key_up.is_null() {
             CGEventSetFlags(key_down, K_CG_EVENT_FLAG_MASK_COMMAND);
@@ -165,11 +234,15 @@ fn simulate_paste_keystroke() {
 }
 
 #[cfg(target_os = "windows")]
-fn simulate_paste_keystroke() {
+fn simulate_cmd_keystroke(key: ShortcutKey) {
     const INPUT_KEYBOARD: u32 = 1;
     const KEYEVENTF_KEYUP: u32 = 0x0002;
     const VK_CONTROL: u16 = 0x11;
-    const VK_V: u16 = 0x56;
+
+    let vk_letter: u16 = match key {
+        ShortcutKey::C => 0x43,
+        ShortcutKey::V => 0x56,
+    };
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -226,8 +299,8 @@ fn simulate_paste_keystroke() {
 
     let inputs = [
         make_key(VK_CONTROL, 0),
-        make_key(VK_V, 0),
-        make_key(VK_V, KEYEVENTF_KEYUP),
+        make_key(vk_letter, 0),
+        make_key(vk_letter, KEYEVENTF_KEYUP),
         make_key(VK_CONTROL, KEYEVENTF_KEYUP),
     ];
 
@@ -241,4 +314,4 @@ fn simulate_paste_keystroke() {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn simulate_paste_keystroke() {}
+fn simulate_cmd_keystroke(_key: ShortcutKey) {}

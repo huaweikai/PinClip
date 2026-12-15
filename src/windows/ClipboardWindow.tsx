@@ -9,6 +9,7 @@ import {
   X,
   Eraser,
   ShieldAlert,
+  Languages,
 } from "lucide-react";
 import {
   checkAccessibilityPermission,
@@ -17,6 +18,7 @@ import {
   deleteClipboardItem,
   hideClipboardWindow,
   listClipboardItems,
+  openTranslateWithText,
   togglePinClipboardItem,
   type ClipFilter,
   type ClipItem,
@@ -469,6 +471,21 @@ export function ClipboardWindow() {
                         : "opacity-0 group-hover:opacity-100"
                     }`}
                   >
+                    {item.kind === "text" && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void hideClipboardWindow().then(() =>
+                            openTranslateWithText(item.content)
+                          );
+                        }}
+                        className="rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-blue-400"
+                        title="翻译此条文本"
+                      >
+                        <Languages className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={(e) => {

@@ -5,6 +5,7 @@ export interface ShortcutConfig {
   clipboard: string;
   screenshot: string;
   translate: string;
+  screenshot_translate: string;
 }
 
 export interface TranslatorPluginMeta {
@@ -13,6 +14,81 @@ export interface TranslatorPluginMeta {
   description: string;
   requires_api_key: boolean;
   enabled: boolean;
+}
+
+export interface VolcengineConfig {
+  access_key_id: string;
+  secret_access_key: string;
+  region: string;
+  version: string;
+}
+
+export interface TranslateSettings {
+  active_provider: string;
+  default_target_lang: string;
+  volcengine: VolcengineConfig;
+}
+
+export interface TranslateRequest {
+  text: string;
+  source_lang?: string;
+  target_lang?: string;
+  provider_id?: string;
+}
+
+export interface TranslateResponse {
+  provider_id: string;
+  translated_text: string;
+  detected_source_lang: string | null;
+  resolved_target_lang: string;
+}
+
+export interface TranslatedBlock {
+  original: string;
+  translated: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  bg_color: string;
+  text_color: string;
+}
+
+export interface ImageTranslateResult {
+  image_data_url: string;
+  image_width: number;
+  image_height: number;
+  provider_id: string;
+  detected_source_lang: string | null;
+  resolved_target_lang: string;
+  blocks: TranslatedBlock[];
+}
+
+export type PendingTranslatePayload =
+  | { kind: "text"; text: string }
+  | {
+      kind: "image_loading";
+      job_id: number;
+      image_data_url: string;
+      image_width: number;
+      image_height: number;
+    }
+  | { kind: "image"; job_id: number; result: ImageTranslateResult }
+  | { kind: "image_error"; job_id: number; message: string }
+  | { kind: "error"; message: string };
+
+export interface PendingCapturePayload {
+  data_url: string;
+  width: number;
+  height: number;
+  mode: string;
+}
+
+export interface CropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export type ClipKind = "text" | "image";
@@ -54,7 +130,7 @@ export async function hideCurrentWindow(): Promise<void> {
   try {
     await getCurrentWindow().hide();
   } catch {
-    // Running outside Tauri (e.g., plain browser preview)
+    // Running outside Tauri
   }
 }
 
@@ -75,7 +151,7 @@ export async function listTranslatorPlugins(): Promise<TranslatorPluginMeta[]> {
 }
 
 export async function openWindow(
-  label: "clipboard" | "translate" | "screenshot" | "settings"
+  label: "clipboard" | "translate" | "screenshot" | "screenshot_translate" | "settings"
 ): Promise<void> {
   return invoke<void>("open_window", { label });
 }
@@ -115,4 +191,71 @@ export async function deleteClipboardItem(id: number): Promise<void> {
 
 export async function clearUnpinnedClipboard(): Promise<void> {
   return invoke<void>("clipboard_clear_unpinned");
+}
+
+export async function getTranslateSettings(): Promise<TranslateSettings> {
+  return invoke<TranslateSettings>("translate_get_settings");
+}
+
+export async function saveTranslateSettings(
+  settings: TranslateSettings
+): Promise<TranslateSettings> {
+  return invoke<TranslateSettings>("translate_save_settings", { settings });
+}
+
+export async function translateText(
+  request: TranslateRequest
+): Promise<TranslateResponse> {
+  return invoke<TranslateResponse>("translate_text", { request });
+}
+
+export async function testTranslatorProvider(
+  providerId: string
+): Promise<TranslateResponse> {
+  return invoke<TranslateResponse>("translate_test_provider", { providerId });
+}
+
+export async function takePendingTranslate(): Promise<PendingTranslatePayload | null> {
+  return invoke<PendingTranslatePayload | null>("translate_take_pending");
+}
+
+export async function openTranslateWithText(text: string): Promise<void> {
+  return invoke<void>("translate_open_with_text", { text });
+}
+
+export async function startScreenshotCapture(
+  mode: "translate" | "annotate" = "translate"
+): Promise<void> {
+  return invoke<void>("screenshot_start_capture", { mode });
+}
+
+export async function getPendingScreenshot(): Promise<PendingCapturePayload | null> {
+  return invoke<PendingCapturePayload | null>("screenshot_get_pending");
+}
+
+export async function cancelScreenshot(): Promise<void> {
+  return invoke<void>("screenshot_cancel");
+}
+
+export async function cropAndTranslateScreenshot(
+  rect: CropRect,
+  providerId?: string,
+  targetLang?: string
+): Promise<void> {
+  return invoke<void>("screenshot_crop_and_translate", {
+    rect,
+    providerId,
+    targetLang,
+  });
+}
+
+export async function retranslateImageBlocks(
+  blocks: TranslatedBlock[],
+  providerId?: string,
+  targetLang?: string
+): Promise<[TranslatedBlock[], string, string | null, string]> {
+  return invoke<[TranslatedBlock[], string, string | null, string]>(
+    "translate_retranslate_blocks",
+    { blocks, providerId, targetLang }
+  );
 }

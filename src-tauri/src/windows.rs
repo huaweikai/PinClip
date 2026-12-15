@@ -17,7 +17,8 @@ fn create_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
             .build()?,
         "translate" => builder
             .title("PinClip 翻译")
-            .inner_size(520.0, 380.0)
+            .inner_size(640.0, 520.0)
+            .min_inner_size(460.0, 360.0)
             .resizable(true)
             .decorations(false)
             .always_on_top(true)
@@ -26,16 +27,16 @@ fn create_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
             .build()?,
         "screenshot" => builder
             .title("PinClip 截图")
-            .fullscreen(true)
             .resizable(false)
             .decorations(false)
             .always_on_top(true)
             .skip_taskbar(true)
+            .visible(false)
             .build()?,
         _ => builder
             .title("PinClip 设置")
-            .inner_size(640.0, 460.0)
-            .min_inner_size(520.0, 380.0)
+            .inner_size(680.0, 580.0)
+            .min_inner_size(540.0, 440.0)
             .resizable(true)
             .center()
             .build()?,
@@ -56,6 +57,13 @@ fn create_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
     });
 
     Ok(window)
+}
+
+pub fn ensure_screenshot_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    match app.get_webview_window("screenshot") {
+        Some(win) => Ok(win),
+        None => create_window(app, "screenshot"),
+    }
 }
 
 pub fn show_window(app: &AppHandle, label: &str) -> tauri::Result<()> {

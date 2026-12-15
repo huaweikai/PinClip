@@ -1,40 +1,237 @@
-import { useEffect, useState } from "react";
-import { Languages, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
+  Languages,
+  X,
+  Copy,
+  Check,
+  ScanText,
+  Settings,
+  Loader2,
+  Eye,
+  Columns2,
+  Layers,
+  ArrowRightLeft,
+} from "lucide-react";
+import {
+  getTranslateSettings,
   hideCurrentWindow,
   listTranslatorPlugins,
+  openWindow,
+  retranslateImageBlocks,
+  startScreenshotCapture,
+  takePendingTranslate,
+  translateText,
+  type ImageTranslateResult,
+  type TranslatedBlock,
   type TranslatorPluginMeta,
 } from "../lib/tauri";
+
+const TARGET_LANGS = [
+  { value: "auto", label: "自动 (中⇄英)" },
+  { value: "zh-CN", label: "简体中文" },
+  { value: "en", label: "English" },
+  { value: "ja", label: "日本語" },
+  { value: "ko", label: "한국어" },
+];
+
+type WindowMode = "text" | "image";
+type ImageViewMode = "overlay" | "original" | "bilingual";
 
 export function TranslateWindow() {
   const [plugins, setPlugins] = useState<TranslatorPluginMeta[]>([]);
   const [activePlugin, setActivePlugin] = useState("google-free");
+  const [targetLang, setTargetLang] = useState("auto");
+  const [mode, setMode] = useState<WindowMode>("text");
+
+  // Text mode state
   const [sourceText, setSourceText] = useState("");
+  const [translatedText, setTranslatedText] = useState("");
+  const [detectedLang, setDetectedLang] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // Image overlay mode state
+  const [imageResult, setImageResult] = useState<ImageTranslateResult | null>(null);
+  const [imageTranslating, setImageTranslating] = useState(false);
+  const [imageViewMode, setImageViewMode] = useState<ImageViewMode>("overlay");
+  const [hoveredBlock, setHoveredBlock] = useState<TranslatedBlock | null>(null);
+  const [imgRenderSize, setImgRenderSize] = useState<{ w: number; h: number }>({
+    w: 0,
+    h: 0,
+  });
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const imgContainerRef = useRef<HTMLDivElement>(null);
+  const activePluginRef = useRef(activePlugin);
+  const targetLangRef = useRef(targetLang);
+  const activeImageJobRef = useRef<number>(0);
+  const textReqSeqRef = useRef<number>(0);
+  const imageRetranslateSeqRef = useRef<number>(0);
+  activePluginRef.current = activePlugin;
+  targetLangRef.current = targetLang;
+
+  const refreshPluginsAndSettings = useCallback(async () => {
+    try {
+      const [pluginList, cfg] = await Promise.all([
+        listTranslatorPlugins(),
+        getTranslateSettings(),
+      ]);
+      setPlugins(pluginList);
+      setActivePlugin(cfg.active_provider || "google-free");
+      setTargetLang(cfg.default_target_lang || "auto");
+    } catch {
+      // Fallback for plain browser preview
+    }
+  }, []);
+
+  const runTranslate = useCallback(
+    async (text: string, providerOverride?: string, targetOverride?: string) => {
+      const seq = ++textReqSeqRef.current;
+      const trimmed = text.trim();
+      if (!trimmed) {
+        setTranslatedText("");
+        setDetectedLang(null);
+        setErrorMsg(null);
+        setLoading(false);
+        return;
+      }
+      setLoading(true);
+      setErrorMsg(null);
+      try {
+        const res = await translateText({
+          text: trimmed,
+          provider_id: providerOverride ?? activePluginRef.current,
+          target_lang: targetOverride ?? targetLangRef.current,
+        });
+        if (seq !== textReqSeqRef.current) return;
+        setTranslatedText(res.translated_text);
+        setDetectedLang(res.detected_source_lang);
+      } catch (err) {
+        if (seq !== textReqSeqRef.current) return;
+        setErrorMsg(String(err));
+      } finally {
+        if (seq === textReqSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  const runRetranslateImage = useCallback(
+    async (
+      current: ImageTranslateResult,
+      providerOverride?: string,
+      targetOverride?: string
+    ) => {
+      if (current.blocks.length === 0) return;
+      const seq = ++imageRetranslateSeqRef.current;
+      setImageTranslating(true);
+      setErrorMsg(null);
+      try {
+        const [updatedBlocks, providerId, detected, resolvedTarget] =
+          await retranslateImageBlocks(
+            current.blocks,
+            providerOverride ?? activePluginRef.current,
+            targetOverride ?? targetLangRef.current
+          );
+        if (seq !== imageRetranslateSeqRef.current) return;
+        setImageResult((prev) =>
+          prev
+            ? {
+                ...prev,
+                blocks: updatedBlocks,
+                provider_id: providerId,
+                detected_source_lang: detected,
+                resolved_target_lang: resolvedTarget,
+              }
+            : prev
+        );
+        setTranslatedText(updatedBlocks.map((b) => b.translated).join("\n"));
+        setDetectedLang(detected);
+      } catch (err) {
+        if (seq !== imageRetranslateSeqRef.current) return;
+        setErrorMsg(String(err));
+      } finally {
+        if (seq === imageRetranslateSeqRef.current) {
+          setImageTranslating(false);
+        }
+      }
+    },
+    []
+  );
+
+  const consumePending = useCallback(async () => {
+    try {
+      const payload = await takePendingTranslate();
+      if (!payload) return;
+      if (payload.kind === "text") {
+        setMode("text");
+        setSourceText(payload.text);
+        setErrorMsg(null);
+        void runTranslate(payload.text);
+      } else if (payload.kind === "image_loading") {
+        activeImageJobRef.current = payload.job_id;
+        setMode("image");
+        setImageViewMode("overlay");
+        setHoveredBlock(null);
+        setErrorMsg(null);
+        setImageTranslating(true);
+        setImageResult({
+          image_data_url: payload.image_data_url,
+          image_width: payload.image_width,
+          image_height: payload.image_height,
+          provider_id: activePluginRef.current,
+          detected_source_lang: null,
+          resolved_target_lang: targetLangRef.current,
+          blocks: [],
+        });
+      } else if (payload.kind === "image") {
+        if (payload.job_id < activeImageJobRef.current) return;
+        activeImageJobRef.current = payload.job_id;
+        setMode("image");
+        setImageTranslating(false);
+        setImageResult(payload.result);
+        setHoveredBlock(null);
+        setErrorMsg(null);
+        setSourceText(payload.result.blocks.map((b) => b.original).join("\n"));
+        setTranslatedText(payload.result.blocks.map((b) => b.translated).join("\n"));
+        setDetectedLang(payload.result.detected_source_lang);
+      } else if (payload.kind === "image_error") {
+        if (payload.job_id < activeImageJobRef.current) return;
+        setImageTranslating(false);
+        setErrorMsg(payload.message);
+      } else if (payload.kind === "error") {
+        setImageTranslating(false);
+        setErrorMsg(payload.message);
+      }
+    } catch {
+      // ignore
+    }
+  }, [runTranslate]);
 
   useEffect(() => {
-    void listTranslatorPlugins()
-      .then((list) => {
-        setPlugins(list);
-        if (list.length > 0) setActivePlugin(list[0].id);
-      })
-      .catch(() => {
-        setPlugins([
-          {
-            id: "google-free",
-            name: "Google 翻译 (免费)",
-            description: "开箱即用，无需 API Key",
-            requires_api_key: false,
-            enabled: true,
-          },
-          {
-            id: "volcengine",
-            name: "火山引擎机器翻译",
-            description: "支持官方 HMAC-SHA256 鉴权",
-            requires_api_key: true,
-            enabled: false,
-          },
-        ]);
-      });
+    void refreshPluginsAndSettings().then(() => consumePending());
+
+    let disposed = false;
+    let unlistenPending: (() => void) | undefined;
+    let unlistenSettings: (() => void) | undefined;
+
+    void listen("translate:pending", () => {
+      void consumePending();
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenPending = fn;
+    });
+
+    void listen("translate:settings-changed", () => {
+      void refreshPluginsAndSettings();
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenSettings = fn;
+    });
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -43,31 +240,160 @@ export function TranslateWindow() {
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+
+    return () => {
+      disposed = true;
+      window.removeEventListener("keydown", onKeyDown);
+      unlistenPending?.();
+      unlistenSettings?.();
+    };
+  }, [refreshPluginsAndSettings, consumePending]);
+
+  // Track rendered image dimensions so overlaid text font sizes scale cleanly.
+  useEffect(() => {
+    const el = imgContainerRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      setImgRenderSize({ w: el.clientWidth, h: el.clientHeight });
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [imageResult, mode, imageViewMode]);
+
+  const copyToClipboard = async (text: string, key: string) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(null), 1500);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleStartScreenshotTranslate = async () => {
+    setErrorMsg(null);
+    try {
+      await startScreenshotCapture("translate");
+    } catch (err) {
+      setErrorMsg(String(err));
+    }
+  };
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-900/95 text-zinc-100 shadow-2xl">
+      {/* Header */}
       <div
         data-tauri-drag-region
-        className="flex items-center justify-between border-b border-zinc-800 px-3 py-2"
+        className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2"
       >
-        <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
-          <Languages className="h-4 w-4 text-blue-400" />
-          <span>PinClip 翻译</span>
-        </div>
         <div className="flex items-center gap-2">
+          <Languages className="h-4 w-4 text-blue-400" />
+          <span className="text-xs font-semibold text-zinc-100">PinClip 翻译</span>
+
+          {imageResult && (
+            <div className="ml-1 flex rounded-md border border-zinc-700/80 bg-zinc-950/60 p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setMode("image")}
+                className={`rounded px-2 py-0.5 transition ${
+                  mode === "image"
+                    ? "bg-blue-600 text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                图片译文
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("text")}
+                className={`rounded px-2 py-0.5 transition ${
+                  mode === "text"
+                    ? "bg-blue-600 text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                文本模式
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5">
           <select
             value={activePlugin}
-            onChange={(e) => setActivePlugin(e.target.value)}
-            className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-xs text-zinc-200 outline-none"
+            onChange={(e) => {
+              const next = e.target.value;
+              setActivePlugin(next);
+              if (mode === "text" && sourceText.trim()) {
+                void runTranslate(sourceText, next, targetLang);
+              } else if (
+                mode === "image" &&
+                imageResult &&
+                !imageTranslating &&
+                imageResult.blocks.length > 0
+              ) {
+                void runRetranslateImage(imageResult, next, targetLang);
+              }
+            }}
+            className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 outline-none"
+            title="切换翻译插件"
           >
             {plugins.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
+                {p.requires_api_key && !p.enabled ? " (未配置)" : ""}
               </option>
             ))}
           </select>
+
+          <select
+            value={targetLang}
+            onChange={(e) => {
+              const next = e.target.value;
+              setTargetLang(next);
+              if (mode === "text" && sourceText.trim()) {
+                void runTranslate(sourceText, activePlugin, next);
+              } else if (
+                mode === "image" &&
+                imageResult &&
+                !imageTranslating &&
+                imageResult.blocks.length > 0
+              ) {
+                void runRetranslateImage(imageResult, activePlugin, next);
+              }
+            }}
+            className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 outline-none"
+            title="目标语言"
+          >
+            {TARGET_LANGS.map((l) => (
+              <option key={l.value} value={l.value}>
+                {l.label}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => void handleStartScreenshotTranslate()}
+            className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 hover:border-blue-500/60 hover:bg-zinc-700"
+            title="截图翻译 (Option/Alt + S)"
+          >
+            <ScanText className="h-3.5 w-3.5 text-amber-400" />
+            <span>截图翻译</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void openWindow("settings")}
+            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            title="配置翻译插件 Key"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
+
           <button
             type="button"
             onClick={() => void hideCurrentWindow()}
@@ -79,19 +405,299 @@ export function TranslateWindow() {
         </div>
       </div>
 
-      <div className="grid flex-1 grid-rows-2 gap-2 p-3">
-        <textarea
-          value={sourceText}
-          onChange={(e) => setSourceText(e.target.value)}
-          placeholder="输入或粘贴待翻译文本…"
-          autoFocus
-          className="h-full w-full resize-none rounded-lg border border-zinc-800 bg-zinc-950/70 p-2.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-blue-500/70"
-        />
-        <div className="flex flex-col justify-between rounded-lg border border-zinc-800 bg-zinc-950/40 p-2.5 text-sm text-zinc-400">
-          <span>译文区域（下一步接入 Google 免费引擎与火山引擎 TranslateText 插件）</span>
-          <span className="text-[11px] text-zinc-500">当前引擎：{activePlugin}</span>
+      {/* Error Banner */}
+      {errorMsg && (
+        <div className="flex items-center justify-between gap-2 border-b border-red-500/20 bg-red-500/10 px-3 py-1.5 text-[11px] text-red-300">
+          <span className="line-clamp-2">{errorMsg}</span>
+          {errorMsg.includes("火山引擎") && (
+            <button
+              type="button"
+              onClick={() => void openWindow("settings")}
+              className="shrink-0 rounded bg-red-500/20 px-2 py-0.5 text-red-200 hover:bg-red-500/30"
+            >
+              去配置
+            </button>
+          )}
         </div>
-      </div>
+      )}
+
+      {/* Main Content */}
+      {mode === "image" && imageResult ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {/* Image View Toolbar */}
+          <div className="flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950/50 px-3 py-1.5 text-xs">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setImageViewMode("overlay")}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition ${
+                  imageViewMode === "overlay"
+                    ? "bg-blue-600/90 text-white"
+                    : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                }`}
+              >
+                <Layers className="h-3 w-3" />
+                <span>原图覆盖译文</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setImageViewMode("original")}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition ${
+                  imageViewMode === "original"
+                    ? "bg-blue-600/90 text-white"
+                    : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                }`}
+              >
+                <Eye className="h-3 w-3" />
+                <span>查看原图</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setImageViewMode("bilingual")}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition ${
+                  imageViewMode === "bilingual"
+                    ? "bg-blue-600/90 text-white"
+                    : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                }`}
+              >
+                <Columns2 className="h-3 w-3" />
+                <span>双语对照</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+              {imageTranslating ? (
+                <span className="inline-flex items-center gap-1.5 text-blue-400">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <span>正在识别并翻译…</span>
+                </span>
+              ) : (
+                <span>识别到 {imageResult.blocks.length} 段文字</span>
+              )}
+              <button
+                type="button"
+                disabled={imageTranslating || imageResult.blocks.length === 0}
+                onClick={() =>
+                  void copyToClipboard(
+                    imageResult.blocks.map((b) => b.translated).join("\n"),
+                    "all-image"
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-md bg-zinc-800 px-2 py-0.5 text-zinc-200 hover:bg-zinc-700 disabled:opacity-40"
+              >
+                {copiedKey === "all-image" ? (
+                  <Check className="h-3 w-3 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+                <span>{copiedKey === "all-image" ? "已复制" : "复制全部译文"}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Image Stage or Bilingual List */}
+          {imageViewMode === "bilingual" ? (
+            <div className="flex-1 overflow-y-auto p-3">
+              {imageTranslating ? (
+                <div className="flex h-full items-center justify-center gap-2 text-xs text-zinc-400">
+                  <Loader2 className="h-4 w-4 animate-spin text-blue-400" />
+                  <span>正在识别文字并翻译…</span>
+                </div>
+              ) : imageResult.blocks.length === 0 ? (
+                <div className="flex h-full items-center justify-center text-xs text-zinc-500">
+                  未在截图中识别到文字
+                </div>
+              ) : (
+                <ul className="space-y-2">
+                  {imageResult.blocks.map((block, idx) => (
+                    <li
+                      key={`${idx}-${block.original.slice(0, 12)}`}
+                      onClick={() => void copyToClipboard(block.translated, `blk-${idx}`)}
+                      className="cursor-pointer rounded-lg border border-zinc-800 bg-zinc-950/60 p-2.5 text-xs transition hover:border-blue-500/50"
+                    >
+                      <div className="text-[11px] text-zinc-400">{block.original}</div>
+                      <div className="mt-1 flex items-center justify-between gap-2 text-zinc-100">
+                        <span>{block.translated}</span>
+                        {copiedKey === `blk-${idx}` && (
+                          <span className="shrink-0 text-[10px] text-emerald-400">已复制</span>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : (
+            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-zinc-950 p-3">
+              <div
+                ref={imgContainerRef}
+                className="relative inline-block max-h-full max-w-full overflow-hidden rounded-lg border border-zinc-800 shadow-lg"
+              >
+                <img
+                  src={imageResult.image_data_url}
+                  alt="translated screenshot"
+                  onLoad={() => {
+                    if (imgContainerRef.current) {
+                      setImgRenderSize({
+                        w: imgContainerRef.current.clientWidth,
+                        h: imgContainerRef.current.clientHeight,
+                      });
+                    }
+                  }}
+                  className="block max-h-[calc(100vh-140px)] max-w-full object-contain"
+                />
+
+                {/* Instant translucent loading indicator right over the displayed image */}
+                {imageTranslating && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/45 backdrop-blur-[1px]">
+                    <div className="flex items-center gap-2 rounded-full border border-zinc-700/80 bg-zinc-900/95 px-4 py-2 text-xs font-medium text-zinc-100 shadow-xl">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-400" />
+                      <span>正在识别文字并翻译…</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Overlaid Translated Text Blocks */}
+                {!imageTranslating &&
+                  imageViewMode === "overlay" &&
+                  imageResult.blocks.map((block, idx) => {
+                    const boxH = block.height * imgRenderSize.h;
+                    const fontSize = Math.max(
+                      10,
+                      Math.min(Math.round(boxH * 0.72), 22)
+                    );
+                    return (
+                      <div
+                        key={`${idx}-${block.x.toFixed(3)}-${block.y.toFixed(3)}`}
+                        onMouseEnter={() => setHoveredBlock(block)}
+                        onMouseLeave={() => setHoveredBlock(null)}
+                        onClick={() =>
+                          void copyToClipboard(block.translated, `ov-${idx}`)
+                        }
+                        style={{
+                          left: `${block.x * 100}%`,
+                          top: `${block.y * 100}%`,
+                          minWidth: `${block.width * 100}%`,
+                          minHeight: `${block.height * 100}%`,
+                          backgroundColor: block.bg_color,
+                          color: block.text_color,
+                          fontSize: `${fontSize}px`,
+                          lineHeight: 1.2,
+                        }}
+                        title={`原文：${block.original}\n（点击复制译文）`}
+                        className="absolute flex cursor-pointer items-center rounded-[3px] px-1 py-0.5 font-medium shadow-sm ring-1 ring-black/15 transition hover:z-20 hover:ring-2 hover:ring-blue-400"
+                      >
+                        <span className="break-words">{block.translated}</span>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
+          {/* Hover Peek Footer for Image Mode */}
+          <div className="flex items-center justify-between gap-2 border-t border-zinc-800/80 bg-zinc-950/70 px-3 py-1.5 text-[11px] text-zinc-400">
+            <span className="truncate">
+              {imageTranslating
+                ? "已截取原图，正在后台识别文字并请求翻译引擎…"
+                : hoveredBlock
+                  ? `原文：${hoveredBlock.original}`
+                  : imageResult.blocks.length === 0
+                    ? "未在截图中识别到文字，可点击右上角重新框选"
+                    : "悬停任意译文块可查看原文 · 点击单个译文块即可复制"}
+            </span>
+            <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+              {imageResult.provider_id}
+            </span>
+          </div>
+        </div>
+      ) : (
+        /* Text Mode */
+        <div className="grid min-h-0 flex-1 grid-rows-2 gap-2.5 p-3">
+          <div className="flex flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950/70 focus-within:border-blue-500/70">
+            <textarea
+              ref={textareaRef}
+              value={sourceText}
+              onChange={(e) => setSourceText(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  void runTranslate(sourceText);
+                }
+              }}
+              placeholder="输入或粘贴文本，按 ⌘/Ctrl + Enter 翻译；选中任意软件文本按 Option/Alt + T 可直接抓取翻译…"
+              autoFocus
+              className="min-h-0 flex-1 resize-none bg-transparent p-2.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none select-text"
+            />
+            <div className="flex items-center justify-between border-t border-zinc-800/80 px-2.5 py-1.5 text-[11px] text-zinc-500">
+              <span>{sourceText.length} 字符</span>
+              <div className="flex items-center gap-2">
+                {sourceText && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSourceText("");
+                      setTranslatedText("");
+                      setDetectedLang(null);
+                      setErrorMsg(null);
+                      textareaRef.current?.focus();
+                    }}
+                    className="text-zinc-400 hover:text-zinc-200"
+                  >
+                    清空
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={loading || !sourceText.trim()}
+                  onClick={() => void runTranslate(sourceText)}
+                  className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-blue-500 disabled:opacity-50"
+                >
+                  {loading ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <ArrowRightLeft className="h-3 w-3" />
+                  )}
+                  <span>翻译</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950/40">
+            <div className="min-h-0 flex-1 overflow-y-auto p-2.5 text-sm whitespace-pre-wrap text-zinc-100 select-text">
+              {loading ? (
+                <div className="flex h-full items-center justify-center gap-2 text-xs text-zinc-400">
+                  <Loader2 className="h-4 w-4 animate-spin text-blue-400" />
+                  <span>正在翻译…</span>
+                </div>
+              ) : translatedText ? (
+                translatedText
+              ) : (
+                <span className="text-zinc-500">译文将显示在这里</span>
+              )}
+            </div>
+            <div className="flex items-center justify-between border-t border-zinc-800/80 px-2.5 py-1.5 text-[11px] text-zinc-500">
+              <span>
+                {detectedLang ? `检测语言：${detectedLang}` : `当前引擎：${activePlugin}`}
+              </span>
+              <button
+                type="button"
+                disabled={!translatedText}
+                onClick={() => void copyToClipboard(translatedText, "text-out")}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+              >
+                {copiedKey === "text-out" ? (
+                  <Check className="h-3 w-3 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+                <span>{copiedKey === "text-out" ? "已复制" : "复制译文"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

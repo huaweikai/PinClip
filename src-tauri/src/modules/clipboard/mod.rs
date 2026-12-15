@@ -5,6 +5,7 @@ pub mod store;
 use std::borrow::Cow;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use arboard::{Clipboard, ImageData};
 use serde::Serialize;
@@ -21,6 +22,7 @@ pub struct PasteResult {
 pub struct ClipboardManager {
     store: Mutex<ClipboardStore>,
     last_hash: Mutex<Option<String>>,
+    suppress_until: Mutex<Option<Instant>>,
 }
 
 impl ClipboardManager {
@@ -30,7 +32,23 @@ impl ClipboardManager {
         Ok(Arc::new(Self {
             store: Mutex::new(store),
             last_hash: Mutex::new(initial_hash),
+            suppress_until: Mutex::new(None),
         }))
+    }
+
+    pub fn suppress_capture_for(&self, duration: Duration) {
+        if let Ok(mut guard) = self.suppress_until.lock() {
+            *guard = Some(Instant::now() + duration);
+        }
+    }
+
+    pub fn is_capture_suppressed(&self) -> bool {
+        if let Ok(guard) = self.suppress_until.lock() {
+            if let Some(until) = *guard {
+                return Instant::now() < until;
+            }
+        }
+        false
     }
 
     pub fn is_last_hash(&self, hash: &str) -> bool {

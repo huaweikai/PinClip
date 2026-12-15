@@ -4,14 +4,24 @@ use tauri::{
     AppHandle,
 };
 
-use crate::windows;
+use crate::{shortcuts, windows};
 
 pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let clipboard_item = MenuItem::with_id(app, "clipboard", "剪贴板历史 (Alt+V)", true, None::<&str>)?;
-    let screenshot_item = MenuItem::with_id(app, "screenshot", "截图 & 贴图 (Alt+A)", true, None::<&str>)?;
-    let translate_item = MenuItem::with_id(app, "translate", "快捷翻译 (Alt+T)", true, None::<&str>)?;
+    let clipboard_item =
+        MenuItem::with_id(app, "clipboard", "剪贴板历史 (Alt+V)", true, None::<&str>)?;
+    let translate_item =
+        MenuItem::with_id(app, "translate", "划词 / 文本翻译 (Alt+T)", true, None::<&str>)?;
+    let screenshot_translate_item = MenuItem::with_id(
+        app,
+        "screenshot_translate",
+        "截图翻译 (Alt+S)",
+        true,
+        None::<&str>,
+    )?;
+    let screenshot_item =
+        MenuItem::with_id(app, "screenshot", "截图 & 贴图 (Alt+A)", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
-    let settings_item = MenuItem::with_id(app, "settings", "设置与概览", true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, "settings", "设置与插件配置", true, None::<&str>)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出 PinClip", true, None::<&str>)?;
 
@@ -19,8 +29,9 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         app,
         &[
             &clipboard_item,
-            &screenshot_item,
             &translate_item,
+            &screenshot_translate_item,
+            &screenshot_item,
             &sep1,
             &settings_item,
             &sep2,
@@ -36,11 +47,14 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "clipboard" => {
                 let _ = windows::toggle_window(app, "clipboard");
             }
+            "translate" => {
+                let _ = windows::show_window(app, "translate");
+            }
+            "screenshot_translate" => {
+                shortcuts::trigger_screenshot_translate(app);
+            }
             "screenshot" => {
                 let _ = windows::toggle_window(app, "screenshot");
-            }
-            "translate" => {
-                let _ = windows::toggle_window(app, "translate");
             }
             "settings" => {
                 let _ = windows::show_window(app, "settings");
