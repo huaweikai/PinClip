@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
 
@@ -100,6 +101,7 @@ fn parse_single(label: &str, raw: &str) -> Result<Shortcut, String> {
 pub struct ShortcutManager {
     config_path: PathBuf,
     state: RwLock<(ShortcutConfig, ParsedShortcuts)>,
+    paused: AtomicBool,
 }
 
 impl ShortcutManager {
@@ -128,6 +130,7 @@ impl ShortcutManager {
         Ok(Arc::new(Self {
             config_path,
             state: RwLock::new((config, parsed)),
+            paused: AtomicBool::new(false),
         }))
     }
 
@@ -155,11 +158,20 @@ impl ShortcutManager {
             app.global_shortcut()
                 .unregister_all()
                 .map_err(|e| format!("暂停全局快捷键失败: {e}"))?;
+            self.paused.store(true, Ordering::SeqCst);
         } else {
             let _ = app.global_shortcut().unregister_all();
             self.register_current(app);
+            self.paused.store(false, Ordering::SeqCst);
         }
         Ok(())
+    }
+
+    pub fn resume_if_paused(&self, app: &AppHandle) {
+        if self.paused.swap(false, Ordering::SeqCst) {
+            let _ = app.global_shortcut().unregister_all();
+            self.register_current(app);
+        }
     }
 
     pub fn update_config(

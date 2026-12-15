@@ -287,6 +287,15 @@ impl TranslateManager {
             .and_then(|mut guard| guard.take())
     }
 
+    /// Discards any pending payload and invalidates in-flight image translation jobs
+    /// when the translate window is closed, freeing buffered base64 images immediately.
+    pub fn cancel_pending(&self) {
+        self.latest_image_job.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut guard) = self.pending_payload.lock() {
+            *guard = None;
+        }
+    }
+
     pub fn get_default_target_lang(&self) -> String {
         self.registry
             .read()

@@ -8,7 +8,7 @@ use arboard::{Clipboard, ImageData};
 use base64::Engine;
 use chrono::Local;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder, WindowEvent};
 
 use crate::modules::screenshot;
 use crate::modules::translate::TranslateManager;
@@ -83,12 +83,16 @@ impl PinManager {
         Ok(guard.clone())
     }
 
-    pub fn close_editor(&self, app: &AppHandle) {
+    pub fn clear_editor_image(&self) {
         if let Ok(mut guard) = self.editor_image.lock() {
             *guard = None;
         }
+    }
+
+    pub fn close_editor(&self, app: &AppHandle) {
+        self.clear_editor_image();
         if let Some(win) = app.get_webview_window("editor") {
-            let _ = win.hide();
+            let _ = win.destroy();
         }
     }
 
@@ -137,7 +141,7 @@ impl PinManager {
         win_w = win_w.max(120.0);
         win_h = win_h.max(80.0);
 
-        let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
+        let window = WebviewWindowBuilder::new(app, &label, windows::app_webview_url())
             .title("PinClip 贴图")
             .inner_size(win_w, win_h)
             .min_inner_size(80.0, 60.0)

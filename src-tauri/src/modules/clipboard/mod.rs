@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use arboard::{Clipboard, ImageData};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 pub use store::{ClipItem, ClipKind, ClipQuery, ClipboardStore};
 
@@ -129,10 +129,9 @@ impl ClipboardManager {
 
         let _ = app.emit("clipboard:changed", ());
 
-        // Hide clipboard panel first so OS focus can cleanly return to the target app.
-        if let Some(win) = app.get_webview_window("clipboard") {
-            let _ = win.hide();
-        }
+        // Hide clipboard panel first so OS focus can cleanly return to the target app,
+        // and schedule idle destruction to reclaim WebView memory after inactivity.
+        crate::windows::hide_clipboard(app);
 
         if auto_paste {
             if paste::trigger_paste_async() {

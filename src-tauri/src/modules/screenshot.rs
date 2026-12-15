@@ -125,7 +125,7 @@ impl ScreenshotManager {
             *guard = None;
         }
         if let Some(win) = app.get_webview_window("screenshot") {
-            let _ = win.hide();
+            let _ = win.destroy();
         }
     }
 

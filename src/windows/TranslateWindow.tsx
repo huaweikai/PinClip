@@ -17,7 +17,7 @@ import {
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/locales/zh-CN";
 import {
-  hideCurrentWindow,
+  closeCurrentWindow,
   listTranslatorPlugins,
   openWindow,
   retranslateImageBlocks,
@@ -262,7 +262,7 @@ export function TranslateWindow() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        void hideCurrentWindow();
+        void closeCurrentWindow();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -432,7 +432,7 @@ export function TranslateWindow() {
 
           <button
             type="button"
-            onClick={() => void hideCurrentWindow()}
+            onClick={() => void closeCurrentWindow()}
             className="rounded p-1 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
             title={t("common.closeEsc")}
           >

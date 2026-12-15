@@ -256,9 +256,7 @@ fn clipboard_check_accessibility(prompt: Option<bool>) -> bool {
 
 #[tauri::command]
 fn clipboard_hide(app: AppHandle) {
-    if let Some(win) = app.get_webview_window("clipboard") {
-        let _ = win.hide();
-    }
+    windows::hide_clipboard(&app);
     paste::restore_previous_app();
 }
 
@@ -347,7 +345,7 @@ fn screenshot_crop_to_editor(
     let (cropped_img, png_bytes) = screenshot_manager.take_cropped(&rect)?;
 
     if let Some(win) = app.get_webview_window("screenshot") {
-        let _ = win.hide();
+        let _ = win.destroy();
     }
 
     pin_manager.open_editor_with_png(&app, &png_bytes, cropped_img.width(), cropped_img.height())
@@ -470,7 +468,7 @@ fn screenshot_crop_and_translate(
     let (cropped_img, png_bytes) = screenshot_manager.take_cropped(&rect)?;
 
     if let Some(win) = app.get_webview_window("screenshot") {
-        let _ = win.hide();
+        let _ = win.destroy();
     }
 
     screenshot::dispatch_image_translate(
@@ -483,9 +481,54 @@ fn screenshot_crop_and_translate(
     )
 }
 
+#[cfg(target_os = "macos")]
+fn handle_pinclip_protocol(
+    app: &AppHandle,
+    request: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    let raw_path = request.uri().path().trim_start_matches('/');
+    let path = if raw_path.is_empty() {
+        "index.html"
+    } else {
+        raw_path
+    };
+
+    let resolved = app.asset_resolver().get(path.to_string()).or_else(|| {
+        if !path.contains('.') {
+            app.asset_resolver().get("index.html".to_string())
+        } else {
+            None
+        }
+    });
+
+    if let Some(asset) = resolved {
+        return tauri::http::Response::builder()
+            .status(200)
+            .header(tauri::http::header::CONTENT_TYPE, asset.mime_type)
+            .header(tauri::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .body(asset.bytes)
+            .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()));
+    }
+
+    tauri::http::Response::builder()
+        .status(404)
+        .header(
+            tauri::http::header::CONTENT_TYPE,
+            "text/plain; charset=utf-8",
+        )
+        .body(b"Not Found".to_vec())
+        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.register_uri_scheme_protocol("pinclip", |ctx, request| {
+        handle_pinclip_protocol(ctx.app_handle(), request)
+    });
+
+    let app = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
