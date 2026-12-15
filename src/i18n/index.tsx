@@ -11,7 +11,7 @@ import {
   getAppLanguage,
   setAppLanguage,
   type AppLanguageSetting,
-  type TranslatorPluginMeta,
+  type TranslatorPluginView,
 } from "../lib/tauri";
 import { zhCN, type TranslationDict, type TranslationKey } from "./locales/zh-CN";
 import { en } from "./locales/en";
@@ -34,7 +34,7 @@ interface I18nContextValue {
   languageSetting: AppLanguageSetting;
   setLanguage: (next: AppLanguageSetting) => Promise<void>;
   t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
-  localizePlugin: (plugin: TranslatorPluginMeta) => { name: string; description: string };
+  localizePlugin: (plugin: TranslatorPluginView) => { name: string; description: string };
 }
 
 const I18nContext = createContext<I18nContextValue | null>(null);
@@ -100,7 +100,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   );
 
   const localizePlugin = useCallback(
-    (plugin: TranslatorPluginMeta) => {
+    (plugin: TranslatorPluginView) => {
       if (plugin.id === "google-free") {
         return {
           name: t("plugin.google.name"),

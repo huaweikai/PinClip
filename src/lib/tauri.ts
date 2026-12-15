@@ -8,25 +8,38 @@ export interface ShortcutConfig {
   screenshot_translate: string;
 }
 
-export interface TranslatorPluginMeta {
+export type PluginFieldType = "text" | "secret" | "select" | "textarea" | "boolean";
+
+export interface PluginSelectOption {
+  label: string;
+  value: string;
+}
+
+export interface PluginFieldSpec {
+  key: string;
+  label: string;
+  field_type: PluginFieldType;
+  required: boolean;
+  default_value: string | null;
+  placeholder: string | null;
+  description: string | null;
+  options: PluginSelectOption[];
+}
+
+export interface TranslatorPluginView {
   id: string;
   name: string;
-  description: string;
-  requires_api_key: boolean;
-  enabled: boolean;
-}
-
-export interface VolcengineConfig {
-  access_key_id: string;
-  secret_access_key: string;
-  region: string;
   version: string;
-}
-
-export interface TranslateSettings {
-  active_provider: string;
-  default_target_lang: string;
-  volcengine: VolcengineConfig;
+  author: string;
+  description: string;
+  builtin: boolean;
+  enabled: boolean;
+  configured: boolean;
+  is_default: boolean;
+  priority: number;
+  config_schema: PluginFieldSpec[];
+  config: Record<string, string>;
+  custom_spec_json: string | null;
 }
 
 export interface TranslateRequest {
@@ -197,8 +210,66 @@ export async function setAutostartEnabled(enabled: boolean): Promise<boolean> {
   return invoke<boolean>("set_autostart_enabled", { enabled });
 }
 
-export async function listTranslatorPlugins(): Promise<TranslatorPluginMeta[]> {
-  return invoke<TranslatorPluginMeta[]>("list_translator_plugins");
+export async function listTranslatorPlugins(): Promise<TranslatorPluginView[]> {
+  return invoke<TranslatorPluginView[]>("list_translator_plugins");
+}
+
+export async function setPluginEnabled(
+  id: string,
+  enabled: boolean
+): Promise<TranslatorPluginView[]> {
+  return invoke<TranslatorPluginView[]>("translate_set_plugin_enabled", {
+    id,
+    enabled,
+  });
+}
+
+export async function setPluginDefault(
+  id: string
+): Promise<TranslatorPluginView[]> {
+  return invoke<TranslatorPluginView[]>("translate_set_plugin_default", { id });
+}
+
+export async function movePluginPriority(
+  id: string,
+  direction: "up" | "down"
+): Promise<TranslatorPluginView[]> {
+  return invoke<TranslatorPluginView[]>("translate_move_plugin", {
+    id,
+    direction,
+  });
+}
+
+export async function savePluginConfig(
+  id: string,
+  config: Record<string, string>
+): Promise<TranslatorPluginView[]> {
+  return invoke<TranslatorPluginView[]>("translate_save_plugin_config", {
+    id,
+    config,
+  });
+}
+
+export async function installCustomPlugin(
+  specJson: string
+): Promise<TranslatorPluginView[]> {
+  return invoke<TranslatorPluginView[]>("translate_install_custom_plugin", {
+    specJson,
+  });
+}
+
+export async function deleteCustomPlugin(
+  id: string
+): Promise<TranslatorPluginView[]> {
+  return invoke<TranslatorPluginView[]>("translate_delete_custom_plugin", { id });
+}
+
+export async function reloadTranslatorPlugins(): Promise<TranslatorPluginView[]> {
+  return invoke<TranslatorPluginView[]>("translate_reload_plugins");
+}
+
+export async function openPluginsDirectory(): Promise<void> {
+  return invoke<void>("translate_open_plugins_dir");
 }
 
 export async function openWindow(
@@ -242,16 +313,6 @@ export async function deleteClipboardItem(id: number): Promise<void> {
 
 export async function clearUnpinnedClipboard(): Promise<void> {
   return invoke<void>("clipboard_clear_unpinned");
-}
-
-export async function getTranslateSettings(): Promise<TranslateSettings> {
-  return invoke<TranslateSettings>("translate_get_settings");
-}
-
-export async function saveTranslateSettings(
-  settings: TranslateSettings
-): Promise<TranslateSettings> {
-  return invoke<TranslateSettings>("translate_save_settings", { settings });
 }
 
 export async function translateText(

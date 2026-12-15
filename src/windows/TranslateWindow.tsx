@@ -12,11 +12,11 @@ import {
   Columns2,
   Layers,
   ArrowRightLeft,
+  ChevronDown,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/locales/zh-CN";
 import {
-  getTranslateSettings,
   hideCurrentWindow,
   listTranslatorPlugins,
   openWindow,
@@ -26,7 +26,7 @@ import {
   translateText,
   type ImageTranslateResult,
   type TranslatedBlock,
-  type TranslatorPluginMeta,
+  type TranslatorPluginView,
 } from "../lib/tauri";
 
 const TARGET_LANGS: { value: string; labelKey: TranslationKey }[] = [
@@ -43,7 +43,7 @@ type ImageViewMode = "overlay" | "original" | "bilingual";
 export function TranslateWindow() {
   const { t, localizePlugin } = useI18n();
 
-  const [plugins, setPlugins] = useState<TranslatorPluginMeta[]>([]);
+  const [plugins, setPlugins] = useState<TranslatorPluginView[]>([]);
   const [activePlugin, setActivePlugin] = useState("google-free");
   const [targetLang, setTargetLang] = useState("auto");
   const [mode, setMode] = useState<WindowMode>("text");
@@ -76,13 +76,20 @@ export function TranslateWindow() {
 
   const refreshPluginsAndSettings = useCallback(async () => {
     try {
-      const [pluginList, cfg] = await Promise.all([
-        listTranslatorPlugins(),
-        getTranslateSettings(),
-      ]);
-      setPlugins(pluginList);
-      setActivePlugin(cfg.active_provider || "google-free");
-      setTargetLang(cfg.default_target_lang || "auto");
+      const allPlugins = await listTranslatorPlugins();
+      const enabledPlugins = allPlugins.filter((p) => p.enabled);
+      const visible = enabledPlugins.length > 0 ? enabledPlugins : allPlugins;
+      setPlugins(visible);
+
+      const preferred =
+        visible.find((p) => p.is_default) ??
+        visible.find((p) => p.enabled && p.configured) ??
+        visible[0];
+      if (preferred) {
+        setActivePlugin((prev) =>
+          visible.some((p) => p.id === prev) ? prev : preferred.id
+        );
+      }
     } catch {
       // Fallback for plain browser preview
     }
@@ -228,8 +235,18 @@ export function TranslateWindow() {
       else unlistenPending = fn;
     });
 
-    void listen("translate:settings-changed", () => {
-      void refreshPluginsAndSettings();
+    void listen("translate:plugins-changed", () => {
+      void listTranslatorPlugins()
+        .then((allPlugins) => {
+          const enabledPlugins = allPlugins.filter((p) => p.enabled);
+          const visible = enabledPlugins.length > 0 ? enabledPlugins : allPlugins;
+          setPlugins(visible);
+          const preferred = visible.find((p) => p.is_default) ?? visible[0];
+          if (preferred) {
+            setActivePlugin(preferred.id);
+          }
+        })
+        .catch(() => {});
     }).then((fn) => {
       if (disposed) fn();
       else unlistenSettings = fn;
@@ -325,68 +342,72 @@ export function TranslateWindow() {
         </div>
 
         <div className="flex items-center gap-1.5">
-          <select
-            value={activePlugin}
-            onChange={(e) => {
-              const next = e.target.value;
-              setActivePlugin(next);
-              if (mode === "text" && sourceText.trim()) {
-                void runTranslate(sourceText, next, targetLang);
-              } else if (
-                mode === "image" &&
-                imageResult &&
-                !imageTranslating &&
-                imageResult.blocks.length > 0
-              ) {
-                void runRetranslateImage(imageResult, next, targetLang);
-              }
-            }}
-            className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-800 outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
-            title={t("translate.switchEngine")}
-          >
-            {plugins.map((p) => {
-              const loc = localizePlugin(p);
-              return (
-                <option key={p.id} value={p.id}>
-                  {loc.name}
-                  {p.requires_api_key && !p.enabled
-                    ? ` (${t("translate.unconfigured")})`
-                    : ""}
-                </option>
-              );
-            })}
-          </select>
+          <div className="relative">
+            <select
+              value={activePlugin}
+              onChange={(e) => {
+                const next = e.target.value;
+                setActivePlugin(next);
+                if (mode === "text" && sourceText.trim()) {
+                  void runTranslate(sourceText, next, targetLang);
+                } else if (
+                  mode === "image" &&
+                  imageResult &&
+                  !imageTranslating &&
+                  imageResult.blocks.length > 0
+                ) {
+                  void runRetranslateImage(imageResult, next, targetLang);
+                }
+              }}
+              className="h-7 appearance-none rounded-md border border-zinc-200 bg-white pr-6 pl-2 text-[11px] text-zinc-800 outline-none transition hover:border-zinc-300 focus:border-blue-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:border-zinc-600"
+              title={t("translate.switchEngine")}
+            >
+              {plugins.map((p) => {
+                const loc = localizePlugin(p);
+                return (
+                  <option key={p.id} value={p.id}>
+                    {loc.name}
+                    {!p.configured ? ` (${t("translate.unconfigured")})` : ""}
+                  </option>
+                );
+              })}
+            </select>
+            <ChevronDown className="pointer-events-none absolute top-1/2 right-1.5 h-3 w-3 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
+          </div>
 
-          <select
-            value={targetLang}
-            onChange={(e) => {
-              const next = e.target.value;
-              setTargetLang(next);
-              if (mode === "text" && sourceText.trim()) {
-                void runTranslate(sourceText, activePlugin, next);
-              } else if (
-                mode === "image" &&
-                imageResult &&
-                !imageTranslating &&
-                imageResult.blocks.length > 0
-              ) {
-                void runRetranslateImage(imageResult, activePlugin, next);
-              }
-            }}
-            className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-800 outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
-            title={t("translate.targetLang")}
-          >
-            {TARGET_LANGS.map((l) => (
-              <option key={l.value} value={l.value}>
-                {t(l.labelKey)}
-              </option>
-            ))}
-          </select>
+          <div className="relative">
+            <select
+              value={targetLang}
+              onChange={(e) => {
+                const next = e.target.value;
+                setTargetLang(next);
+                if (mode === "text" && sourceText.trim()) {
+                  void runTranslate(sourceText, activePlugin, next);
+                } else if (
+                  mode === "image" &&
+                  imageResult &&
+                  !imageTranslating &&
+                  imageResult.blocks.length > 0
+                ) {
+                  void runRetranslateImage(imageResult, activePlugin, next);
+                }
+              }}
+              className="h-7 appearance-none rounded-md border border-zinc-200 bg-white pr-6 pl-2 text-[11px] text-zinc-800 outline-none transition hover:border-zinc-300 focus:border-blue-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:border-zinc-600"
+              title={t("translate.targetLang")}
+            >
+              {TARGET_LANGS.map((l) => (
+                <option key={l.value} value={l.value}>
+                  {t(l.labelKey)}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute top-1/2 right-1.5 h-3 w-3 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
+          </div>
 
           <button
             type="button"
             onClick={() => void handleStartScreenshotTranslate()}
-            className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-800 hover:border-blue-500/60 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 text-[11px] text-zinc-800 hover:border-blue-500/60 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
             title={t("translate.screenshotTranslate")}
           >
             <ScanText className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />

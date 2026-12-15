@@ -3,6 +3,7 @@ mod shortcuts;
 mod tray;
 mod windows;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use modules::app_settings::AppSettingsManager;
@@ -11,12 +12,13 @@ use modules::pin::{self, ImagePayload, PinManager};
 use modules::screenshot::{self, CropRect, PendingCapturePayload, ScreenshotManager};
 use modules::translate::{
     PendingTranslatePayload, TranslateManager, TranslateRequest, TranslateResponse,
-    TranslateSettings, TranslatedBlock, TranslatorPluginMeta,
+    TranslatedBlock, TranslatorPluginView,
 };
 use shortcuts::{ShortcutConfig, ShortcutManager};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_global_shortcut::ShortcutState;
+use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
 fn get_app_language(manager: State<'_, Arc<AppSettingsManager>>) -> String {
@@ -116,8 +118,98 @@ fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> 
 #[tauri::command]
 fn list_translator_plugins(
     manager: State<'_, Arc<TranslateManager>>,
-) -> Vec<TranslatorPluginMeta> {
+) -> Vec<TranslatorPluginView> {
     manager.list_plugins()
+}
+
+#[tauri::command]
+fn translate_set_plugin_enabled(
+    app: AppHandle,
+    manager: State<'_, Arc<TranslateManager>>,
+    id: String,
+    enabled: bool,
+) -> Result<Vec<TranslatorPluginView>, String> {
+    let list = manager.set_plugin_enabled(&id, enabled)?;
+    let _ = app.emit("translate:plugins-changed", ());
+    Ok(list)
+}
+
+#[tauri::command]
+fn translate_set_plugin_default(
+    app: AppHandle,
+    manager: State<'_, Arc<TranslateManager>>,
+    id: String,
+) -> Result<Vec<TranslatorPluginView>, String> {
+    let list = manager.set_plugin_default(&id)?;
+    let _ = app.emit("translate:plugins-changed", ());
+    Ok(list)
+}
+
+#[tauri::command]
+fn translate_move_plugin(
+    app: AppHandle,
+    manager: State<'_, Arc<TranslateManager>>,
+    id: String,
+    direction: String,
+) -> Result<Vec<TranslatorPluginView>, String> {
+    let list = manager.move_plugin(&id, &direction)?;
+    let _ = app.emit("translate:plugins-changed", ());
+    Ok(list)
+}
+
+#[tauri::command]
+fn translate_save_plugin_config(
+    app: AppHandle,
+    manager: State<'_, Arc<TranslateManager>>,
+    id: String,
+    config: HashMap<String, String>,
+) -> Result<Vec<TranslatorPluginView>, String> {
+    let list = manager.save_plugin_config(&id, config)?;
+    let _ = app.emit("translate:plugins-changed", ());
+    Ok(list)
+}
+
+#[tauri::command]
+fn translate_install_custom_plugin(
+    app: AppHandle,
+    manager: State<'_, Arc<TranslateManager>>,
+    spec_json: String,
+) -> Result<Vec<TranslatorPluginView>, String> {
+    let list = manager.install_custom_plugin(&spec_json)?;
+    let _ = app.emit("translate:plugins-changed", ());
+    Ok(list)
+}
+
+#[tauri::command]
+fn translate_delete_custom_plugin(
+    app: AppHandle,
+    manager: State<'_, Arc<TranslateManager>>,
+    id: String,
+) -> Result<Vec<TranslatorPluginView>, String> {
+    let list = manager.delete_custom_plugin(&id)?;
+    let _ = app.emit("translate:plugins-changed", ());
+    Ok(list)
+}
+
+#[tauri::command]
+fn translate_reload_plugins(
+    app: AppHandle,
+    manager: State<'_, Arc<TranslateManager>>,
+) -> Result<Vec<TranslatorPluginView>, String> {
+    let list = manager.reload_custom_plugins()?;
+    let _ = app.emit("translate:plugins-changed", ());
+    Ok(list)
+}
+
+#[tauri::command]
+fn translate_open_plugins_dir(
+    app: AppHandle,
+    manager: State<'_, Arc<TranslateManager>>,
+) -> Result<(), String> {
+    let dir = manager.plugins_dir_string();
+    app.opener()
+        .open_path(dir, None::<&str>)
+        .map_err(|e| format!("打开插件目录失败: {e}"))
 }
 
 #[tauri::command]
@@ -194,22 +286,6 @@ fn clipboard_clear_unpinned(
     manager: State<'_, Arc<ClipboardManager>>,
 ) -> Result<(), String> {
     manager.clear_unpinned(&app)
-}
-
-#[tauri::command]
-fn translate_get_settings(manager: State<'_, Arc<TranslateManager>>) -> TranslateSettings {
-    manager.get_settings()
-}
-
-#[tauri::command]
-fn translate_save_settings(
-    app: AppHandle,
-    manager: State<'_, Arc<TranslateManager>>,
-    settings: TranslateSettings,
-) -> Result<TranslateSettings, String> {
-    let saved = manager.save_settings(settings)?;
-    let _ = app.emit("translate:settings-changed", ());
-    Ok(saved)
 }
 
 #[tauri::command]
@@ -438,6 +514,14 @@ pub fn run() {
             get_autostart_enabled,
             set_autostart_enabled,
             list_translator_plugins,
+            translate_set_plugin_enabled,
+            translate_set_plugin_default,
+            translate_move_plugin,
+            translate_save_plugin_config,
+            translate_install_custom_plugin,
+            translate_delete_custom_plugin,
+            translate_reload_plugins,
+            translate_open_plugins_dir,
             open_window,
             clipboard_list,
             clipboard_copy_item,
@@ -446,8 +530,6 @@ pub fn run() {
             clipboard_toggle_pin,
             clipboard_delete,
             clipboard_clear_unpinned,
-            translate_get_settings,
-            translate_save_settings,
             translate_text,
             translate_retranslate_blocks,
             translate_test_provider,
