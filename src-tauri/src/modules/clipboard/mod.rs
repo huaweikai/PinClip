@@ -1,0 +1,172 @@
+pub mod listener;
+pub mod paste;
+pub mod store;
+
+use std::borrow::Cow;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use arboard::{Clipboard, ImageData};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+
+pub use store::{ClipItem, ClipKind, ClipQuery, ClipboardStore};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PasteResult {
+    pub pasted: bool,
+    pub needs_permission: bool,
+}
+
+pub struct ClipboardManager {
+    store: Mutex<ClipboardStore>,
+    last_hash: Mutex<Option<String>>,
+}
+
+impl ClipboardManager {
+    pub fn new(data_dir: &Path) -> Result<Arc<Self>, String> {
+        let store = ClipboardStore::open(data_dir)?;
+        let initial_hash = store.latest_hash().unwrap_or(None);
+        Ok(Arc::new(Self {
+            store: Mutex::new(store),
+            last_hash: Mutex::new(initial_hash),
+        }))
+    }
+
+    pub fn is_last_hash(&self, hash: &str) -> bool {
+        self.last_hash
+            .lock()
+            .map(|guard| guard.as_deref() == Some(hash))
+            .unwrap_or(false)
+    }
+
+    fn set_last_hash(&self, hash: String) {
+        if let Ok(mut guard) = self.last_hash.lock() {
+            *guard = Some(hash);
+        }
+    }
+
+    pub fn record_text(&self, text: &str) -> Result<bool, String> {
+        let mut store = self.store.lock().map_err(|_| "Clipboard store lock poisoned")?;
+        let (_id, hash) = store.upsert_text(text)?;
+        self.set_last_hash(hash);
+        Ok(true)
+    }
+
+    pub fn record_image(&self, width: u32, height: u32, rgba: &[u8]) -> Result<bool, String> {
+        let mut store = self.store.lock().map_err(|_| "Clipboard store lock poisoned")?;
+        let (_id, hash) = store.upsert_image(width, height, rgba)?;
+        self.set_last_hash(hash);
+        Ok(true)
+    }
+
+    pub fn list(&self, query: &ClipQuery) -> Result<Vec<ClipItem>, String> {
+        let store = self.store.lock().map_err(|_| "Clipboard store lock poisoned")?;
+        store.list(query)
+    }
+
+    pub fn copy_item(
+        &self,
+        app: &AppHandle,
+        id: i64,
+        auto_paste: bool,
+    ) -> Result<PasteResult, String> {
+        let (item, hash) = {
+            let store = self.store.lock().map_err(|_| "Clipboard store lock poisoned")?;
+            store
+                .get_by_id(id)?
+                .ok_or_else(|| format!("Clipboard item {id} not found"))?
+        };
+
+        // Mark hash before touching the OS clipboard so the watcher won't duplicate work.
+        self.set_last_hash(hash);
+
+        let mut cb = Clipboard::new().map_err(|e| format!("Failed to access clipboard: {e}"))?;
+        match item.kind {
+            ClipKind::Text => {
+                cb.set_text(item.content)
+                    .map_err(|e| format!("Failed to write text to clipboard: {e}"))?;
+            }
+            ClipKind::Image => {
+                let path = item
+                    .image_path
+                    .ok_or_else(|| "Missing image path for clipboard item".to_string())?;
+                let dyn_img =
+                    image::open(&path).map_err(|e| format!("Failed to load image from disk: {e}"))?;
+                let rgba = dyn_img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                cb.set_image(ImageData {
+                    width: w as usize,
+                    height: h as usize,
+                    bytes: Cow::Owned(rgba.into_raw()),
+                })
+                .map_err(|e| format!("Failed to write image to clipboard: {e}"))?;
+            }
+        }
+
+        {
+            let mut store = self.store.lock().map_err(|_| "Clipboard store lock poisoned")?;
+            store.touch_item(id)?;
+        }
+
+        let _ = app.emit("clipboard:changed", ());
+
+        // Hide clipboard panel first so OS focus can cleanly return to the target app.
+        if let Some(win) = app.get_webview_window("clipboard") {
+            let _ = win.hide();
+        }
+
+        if auto_paste {
+            if paste::trigger_paste_async() {
+                return Ok(PasteResult {
+                    pasted: true,
+                    needs_permission: false,
+                });
+            }
+            // Still return focus even if Accessibility permission is missing.
+            paste::restore_previous_app();
+            return Ok(PasteResult {
+                pasted: false,
+                needs_permission: true,
+            });
+        }
+
+        Ok(PasteResult {
+            pasted: false,
+            needs_permission: false,
+        })
+    }
+
+    pub fn toggle_pin(&self, app: &AppHandle, id: i64) -> Result<bool, String> {
+        let pinned = {
+            let mut store = self.store.lock().map_err(|_| "Clipboard store lock poisoned")?;
+            store.toggle_pin(id)?
+        };
+        let _ = app.emit("clipboard:changed", ());
+        Ok(pinned)
+    }
+
+    pub fn delete(&self, app: &AppHandle, id: i64) -> Result<(), String> {
+        {
+            let mut store = self.store.lock().map_err(|_| "Clipboard store lock poisoned")?;
+            store.delete(id)?;
+        }
+        if let Ok(mut guard) = self.last_hash.lock() {
+            *guard = None;
+        }
+        let _ = app.emit("clipboard:changed", ());
+        Ok(())
+    }
+
+    pub fn clear_unpinned(&self, app: &AppHandle) -> Result<(), String> {
+        {
+            let mut store = self.store.lock().map_err(|_| "Clipboard store lock poisoned")?;
+            store.clear_unpinned()?;
+        }
+        if let Ok(mut guard) = self.last_hash.lock() {
+            *guard = None;
+        }
+        let _ = app.emit("clipboard:changed", ());
+        Ok(())
+    }
+}
