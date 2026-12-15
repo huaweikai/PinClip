@@ -44,7 +44,7 @@ export function TranslateWindow() {
   const { t, localizePlugin } = useI18n();
 
   const [plugins, setPlugins] = useState<TranslatorPluginView[]>([]);
-  const [activePlugin, setActivePlugin] = useState("google-free");
+  const [activePlugin, setActivePlugin] = useState("");
   const [targetLang, setTargetLang] = useState("auto");
   const [mode, setMode] = useState<WindowMode>("text");
 
@@ -81,14 +81,10 @@ export function TranslateWindow() {
       const visible = enabledPlugins.length > 0 ? enabledPlugins : allPlugins;
       setPlugins(visible);
 
-      const preferred =
-        visible.find((p) => p.is_default) ??
-        visible.find((p) => p.enabled && p.configured) ??
-        visible[0];
+      const preferred = visible.find((p) => p.is_default) ?? visible[0];
       if (preferred) {
-        setActivePlugin((prev) =>
-          visible.some((p) => p.id === prev) ? prev : preferred.id
-        );
+        activePluginRef.current = preferred.id;
+        setActivePlugin(preferred.id);
       }
     } catch {
       // Fallback for plain browser preview
@@ -109,12 +105,17 @@ export function TranslateWindow() {
       setLoading(true);
       setErrorMsg(null);
       try {
+        const chosenProvider = (providerOverride ?? activePluginRef.current).trim();
         const res = await translateText({
           text: trimmed,
-          provider_id: providerOverride ?? activePluginRef.current,
+          provider_id: chosenProvider || undefined,
           target_lang: targetOverride ?? targetLangRef.current,
         });
         if (seq !== textReqSeqRef.current) return;
+        if (!activePluginRef.current && res.provider_id) {
+          activePluginRef.current = res.provider_id;
+          setActivePlugin(res.provider_id);
+        }
         setTranslatedText(res.translated_text);
         setDetectedLang(res.detected_source_lang);
       } catch (err) {
@@ -140,10 +141,11 @@ export function TranslateWindow() {
       setImageTranslating(true);
       setErrorMsg(null);
       try {
+        const chosenProvider = (providerOverride ?? activePluginRef.current).trim();
         const [updatedBlocks, providerId, detected, resolvedTarget] =
           await retranslateImageBlocks(
             current.blocks,
-            providerOverride ?? activePluginRef.current,
+            chosenProvider || undefined,
             targetOverride ?? targetLangRef.current
           );
         if (seq !== imageRetranslateSeqRef.current) return;
@@ -203,6 +205,10 @@ export function TranslateWindow() {
         setMode("image");
         setImageTranslating(false);
         setImageResult(payload.result);
+        if (payload.result.provider_id) {
+          activePluginRef.current = payload.result.provider_id;
+          setActivePlugin(payload.result.provider_id);
+        }
         setHoveredBlock(null);
         setErrorMsg(null);
         setSourceText(payload.result.blocks.map((b) => b.original).join("\n"));
@@ -243,6 +249,7 @@ export function TranslateWindow() {
           setPlugins(visible);
           const preferred = visible.find((p) => p.is_default) ?? visible[0];
           if (preferred) {
+            activePluginRef.current = preferred.id;
             setActivePlugin(preferred.id);
           }
         })

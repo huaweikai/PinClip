@@ -554,8 +554,10 @@ impl TranslateManager {
             return Ok(id);
         }
         let plugins = self.list_plugins();
-        // Prefer first enabled & configured plugin by priority, then first enabled plugin.
-        if let Some(p) = plugins.iter().find(|p| p.enabled && p.configured) {
+        // Strictly honor the highest-priority enabled (default) plugin.
+        // Never silently fall back to another engine (such as Google Free) if the default
+        // plugin is missing API credentials; surface its clear config error instead.
+        if let Some(p) = plugins.iter().find(|p| p.is_default) {
             return Ok(p.id.clone());
         }
         if let Some(p) = plugins.iter().find(|p| p.enabled) {
@@ -1050,6 +1052,14 @@ mod tests {
         let reordered = mgr.set_plugin_default("demo-deeplx").unwrap();
         assert_eq!(reordered[0].id, "demo-deeplx");
         assert!(reordered[0].is_default);
+        assert_eq!(mgr.resolve_provider_id(None).unwrap(), "demo-deeplx");
+
+        // Setting an unconfigured plugin (volcengine) as default must still resolve to it
+        // rather than silently falling back to google-free.
+        let volc_default = mgr.set_plugin_default("volcengine").unwrap();
+        assert_eq!(volc_default[0].id, "volcengine");
+        assert!(volc_default[0].is_default);
+        assert_eq!(mgr.resolve_provider_id(None).unwrap(), "volcengine");
 
         let after_delete = mgr.delete_custom_plugin("demo-deeplx").unwrap();
         assert!(!after_delete.iter().any(|p| p.id == "demo-deeplx"));
