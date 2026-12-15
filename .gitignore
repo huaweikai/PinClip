@@ -6,9 +6,13 @@ dist/
 dist-ssr/
 *.local
 
-# Rust / Tauri
+# Rust / Tauri / Native Apps
+target/
 src-tauri/target/
 src-tauri/gen/
+apps/windows/*/bin/
+apps/windows/*/obj/
+apps/macos/.build/
 
 # Logs
 *.log

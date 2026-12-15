@@ -1,0 +1,330 @@
+using System.Threading;
+using System.Windows;
+using PinClip.Windows.Core;
+using PinClip.Windows.Platform;
+using PinClip.Windows.Windows;
+
+namespace PinClip.Windows;
+
+public partial class App : System.Windows.Application
+{
+    private const string SingleInstanceMutexName = "Local\\PinClip_Native_SingleInstance_Mutex";
+    private const string SingleInstanceWakeEventName = "Local\\PinClip_Native_WakeEvent";
+
+    private Mutex? _instanceMutex;
+    private EventWaitHandle? _wakeEvent;
+    private CancellationTokenSource? _wakeCts;
+
+    public static App CurrentApp => (App)Current;
+    public PinClipClient Core { get; private set; } = null!;
+    public GlobalHotkeyService Hotkeys { get; private set; } = null!;
+    public TrayIconService Tray { get; private set; } = null!;
+
+    private ClipboardWindow? _clipboardWindow;
+    private TranslateWindow? _translateWindow;
+    private ScreenshotOverlayWindow? _screenshotOverlay;
+    private EditorWindow? _editorWindow;
+    private SettingsWindow? _settingsWindow;
+    private readonly List<PinWindow> _pinWindows = [];
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        // Enforce single instance; signal existing instance to focus Settings.
+        _instanceMutex = new Mutex(true, SingleInstanceMutexName, out bool isFirstInstance);
+        if (!isFirstInstance)
+        {
+            try
+            {
+                using var existingWake = EventWaitHandle.OpenExisting(SingleInstanceWakeEventName);
+                existingWake.Set();
+            }
+            catch
+            {
+                // Ignore if wakeup event is not ready.
+            }
+            Shutdown(0);
+            return;
+        }
+
+        StartSingleInstanceListener();
+
+        try
+        {
+            Core = new PinClipClient();
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(
+                $"无法加载 PinClip 核心引擎 (pinclip_ffi.dll):\n{ex.Message}",
+                "PinClip 启动失败",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            Shutdown(1);
+            return;
+        }
+
+        var settings = Core.GetAppSettings();
+        I18n.SetLocale(settings.ResolvedLocale);
+        ThemeService.Apply(settings.Theme);
+
+        Hotkeys = new GlobalHotkeyService();
+        Hotkeys.HotkeyPressed += OnHotkeyPressed;
+
+        Tray = new TrayIconService(
+            openClipboard: ToggleClipboardWindow,
+            openTranslate: () => TriggerSelectionTranslate(captureSelection: false),
+            startScreenshotTranslate: () => StartScreenshotFlow("translate"),
+            startScreenshotAnnotate: () => StartScreenshotFlow("annotate"),
+            openSettings: OpenSettingsWindow,
+            exitApp: ExitApplication);
+
+        var shortcuts = Core.GetShortcuts();
+        var hotkeyErrors = Hotkeys.ApplyConfig(shortcuts);
+        Tray.RefreshMenu(shortcuts);
+
+        Core.LanguageChanged += () =>
+        {
+            var latest = Core.GetAppSettings();
+            I18n.SetLocale(latest.ResolvedLocale);
+            Tray.RefreshMenu(Core.GetShortcuts());
+            _clipboardWindow?.RefreshLocalizedText();
+            _translateWindow?.RefreshLocalizedText();
+            _settingsWindow?.RefreshLocalizedText();
+        };
+
+        Core.ThemeChanged += () =>
+        {
+            var latest = Core.GetAppSettings();
+            ThemeService.Apply(latest.Theme);
+        };
+
+        Core.ShortcutsChanged += () =>
+        {
+            var latest = Core.GetShortcuts();
+            Hotkeys.ApplyConfig(latest);
+            Tray.RefreshMenu(latest);
+        };
+
+        Core.StartClipboardWatcher();
+
+        if (hotkeyErrors.Count > 0)
+        {
+            Tray.ShowBalloon("PinClip", string.Join("\n", hotkeyErrors));
+        }
+
+#if DEBUG
+        OpenSettingsWindow();
+#endif
+    }
+
+    private void StartSingleInstanceListener()
+    {
+        _wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, SingleInstanceWakeEventName);
+        _wakeCts = new CancellationTokenSource();
+        var token = _wakeCts.Token;
+
+        Task.Run(() =>
+        {
+            var handles = new WaitHandle[] { _wakeEvent, token.WaitHandle };
+            while (!token.IsCancellationRequested)
+            {
+                int idx = WaitHandle.WaitAny(handles);
+                if (idx == 0)
+                {
+                    Dispatcher.BeginInvoke(OpenSettingsWindow);
+                }
+                else
+                {
+                    break;
+                }
+            }
+        }, token);
+    }
+
+    private void OnHotkeyPressed(HotkeyAction action)
+    {
+        switch (action)
+        {
+            case HotkeyAction.Clipboard:
+                ToggleClipboardWindow();
+                break;
+            case HotkeyAction.Translate:
+                TriggerSelectionTranslate(captureSelection: true);
+                break;
+            case HotkeyAction.ScreenshotTranslate:
+                StartScreenshotFlow("translate");
+                break;
+            case HotkeyAction.ScreenshotAnnotate:
+                StartScreenshotFlow("annotate");
+                break;
+        }
+    }
+
+    public void ToggleClipboardWindow()
+    {
+        if (_clipboardWindow is { IsVisible: true })
+        {
+            _clipboardWindow.HideAndRestoreFocus();
+            return;
+        }
+
+        Core.CaptureFrontmostApp();
+
+        if (_clipboardWindow is null)
+        {
+            _clipboardWindow = new ClipboardWindow(Core);
+            _clipboardWindow.TranslateTextRequested += OpenTranslateWithText;
+        }
+
+        _clipboardWindow.ShowAndFocus();
+    }
+
+    public void OpenTranslateWithText(string text)
+    {
+        EnsureTranslateWindow();
+        _translateWindow!.ShowWithText(text);
+    }
+
+    public void OpenTranslateWithImageFile(string pngPath, uint width, uint height)
+    {
+        EnsureTranslateWindow();
+        _translateWindow!.ShowWithImageFile(pngPath, width, height);
+    }
+
+    private void TriggerSelectionTranslate(bool captureSelection)
+    {
+        if (!captureSelection)
+        {
+            EnsureTranslateWindow();
+            _translateWindow!.ShowEmpty();
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            string? selected = null;
+            try
+            {
+                selected = await Core.CaptureSelectedTextAsync();
+            }
+            catch
+            {
+                // Fallback to empty translate window.
+            }
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                EnsureTranslateWindow();
+                if (!string.IsNullOrWhiteSpace(selected))
+                {
+                    _translateWindow!.ShowWithText(selected);
+                }
+                else
+                {
+                    _translateWindow!.ShowEmpty();
+                }
+            });
+        });
+    }
+
+    private void EnsureTranslateWindow()
+    {
+        if (_translateWindow is null)
+        {
+            _translateWindow = new TranslateWindow(Core);
+            _translateWindow.Closed += (_, _) => _translateWindow = null;
+        }
+    }
+
+    public void StartScreenshotFlow(string mode)
+    {
+        if (_screenshotOverlay is not null)
+        {
+            _screenshotOverlay.Close();
+            _screenshotOverlay = null;
+        }
+
+        // Hide our clipboard panel if visible so it doesn't pollute the screenshot.
+        _clipboardWindow?.Hide();
+
+        var (cx, cy) = Win32Interop.GetPhysicalCursorPos();
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var info = Core.CaptureMonitor(cx, cy);
+                Dispatcher.Invoke(() =>
+                {
+                    _screenshotOverlay = new ScreenshotOverlayWindow(Core, info, mode);
+                    _screenshotOverlay.Closed += (_, _) => _screenshotOverlay = null;
+                    _screenshotOverlay.RegionCaptured += (croppedPath, w, h, captureMode) =>
+                    {
+                        if (captureMode == "translate")
+                        {
+                            OpenTranslateWithImageFile(croppedPath, w, h);
+                        }
+                        else
+                        {
+                            OpenEditorWithImageFile(croppedPath, w, h);
+                        }
+                    };
+                    _screenshotOverlay.ShowOnMonitor();
+                });
+            }
+            catch (Exception ex)
+            {
+                Dispatcher.Invoke(() => Tray.ShowBalloon("PinClip", ex.Message));
+            }
+        });
+    }
+
+    public void OpenEditorWithImageFile(string pngPath, uint width, uint height)
+    {
+        _editorWindow?.Close();
+        _editorWindow = new EditorWindow(Core, pngPath, width, height);
+        _editorWindow.Closed += (_, _) => _editorWindow = null;
+        _editorWindow.PinRequested += OpenPinWindow;
+        _editorWindow.TranslateRequested += OpenTranslateWithImageFile;
+        _editorWindow.Show();
+        _editorWindow.Activate();
+    }
+
+    public void OpenPinWindow(string pngPath, double displayWidth, double displayHeight)
+    {
+        var pin = new PinWindow(Core, pngPath, displayWidth, displayHeight);
+        pin.TranslateRequested += OpenTranslateWithImageFile;
+        pin.Closed += (_, _) => _pinWindows.Remove(pin);
+        _pinWindows.Add(pin);
+        pin.Show();
+        pin.Activate();
+    }
+
+    public void OpenSettingsWindow()
+    {
+        if (_settingsWindow is null)
+        {
+            _settingsWindow = new SettingsWindow(Core, Hotkeys);
+            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        }
+
+        _settingsWindow.Show();
+        if (_settingsWindow.WindowState == WindowState.Minimized)
+        {
+            _settingsWindow.WindowState = WindowState.Normal;
+        }
+        _settingsWindow.Activate();
+    }
+
+    public void ExitApplication()
+    {
+        _wakeCts?.Cancel();
+        _wakeEvent?.Dispose();
+        Hotkeys?.Dispose();
+        Tray?.Dispose();
+        Core?.Dispose();
+        _instanceMutex?.Dispose();
+        Shutdown(0);
+    }
+}

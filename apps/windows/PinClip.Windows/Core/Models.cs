@@ -1,0 +1,356 @@
+using System.Text.Json.Serialization;
+
+namespace PinClip.Windows.Core;
+
+public sealed class ClipboardSettings
+{
+    [JsonPropertyName("ignore_concealed")]
+    public bool IgnoreConcealed { get; set; } = true;
+
+    [JsonPropertyName("max_items")]
+    public uint MaxItems { get; set; } = 500;
+
+    [JsonPropertyName("retention_days")]
+    public uint RetentionDays { get; set; } = 30;
+}
+
+public sealed class AppSettingsSnapshot
+{
+    [JsonPropertyName("language")]
+    public string Language { get; set; } = "auto";
+
+    [JsonPropertyName("theme")]
+    public string Theme { get; set; } = "auto";
+
+    [JsonPropertyName("clipboard")]
+    public ClipboardSettings Clipboard { get; set; } = new();
+
+    [JsonPropertyName("resolved_locale")]
+    public string ResolvedLocale { get; set; } = "zh-CN";
+}
+
+public sealed class LanguageUpdateResult
+{
+    [JsonPropertyName("language")]
+    public string Language { get; set; } = "auto";
+
+    [JsonPropertyName("resolved_locale")]
+    public string ResolvedLocale { get; set; } = "zh-CN";
+}
+
+public sealed class ShortcutConfig
+{
+    [JsonPropertyName("clipboard")]
+    public string Clipboard { get; set; } = "Alt+V";
+
+    [JsonPropertyName("screenshot")]
+    public string Screenshot { get; set; } = "Alt+A";
+
+    [JsonPropertyName("translate")]
+    public string Translate { get; set; } = "Alt+T";
+
+    [JsonPropertyName("screenshot_translate")]
+    public string ScreenshotTranslate { get; set; } = "Alt+S";
+}
+
+public sealed class ClipQuery
+{
+    [JsonPropertyName("query")]
+    public string? Query { get; set; }
+
+    [JsonPropertyName("filter")]
+    public string? Filter { get; set; }
+
+    [JsonPropertyName("limit")]
+    public uint? Limit { get; set; }
+
+    [JsonPropertyName("include_thumbnail_data_url")]
+    public bool IncludeThumbnailDataUrl { get; set; } = false;
+}
+
+public sealed class ClipItem
+{
+    [JsonPropertyName("id")]
+    public long Id { get; set; }
+
+    [JsonPropertyName("kind")]
+    public string Kind { get; set; } = "text";
+
+    [JsonPropertyName("content")]
+    public string Content { get; set; } = string.Empty;
+
+    [JsonPropertyName("image_path")]
+    public string? ImagePath { get; set; }
+
+    [JsonPropertyName("thumbnail_path")]
+    public string? ThumbnailPath { get; set; }
+
+    [JsonPropertyName("image_width")]
+    public uint? ImageWidth { get; set; }
+
+    [JsonPropertyName("image_height")]
+    public uint? ImageHeight { get; set; }
+
+    [JsonPropertyName("pinned")]
+    public bool Pinned { get; set; }
+
+    [JsonPropertyName("created_at")]
+    public long CreatedAt { get; set; }
+
+    [JsonPropertyName("updated_at")]
+    public long UpdatedAt { get; set; }
+
+    [JsonIgnore]
+    public bool IsImage => string.Equals(Kind, "image", StringComparison.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public string DisplayPreview => IsImage
+        ? $"{Content}"
+        : Content.Replace("\r\n", " ").Replace('\n', ' ').Trim();
+}
+
+public sealed class PasteResult
+{
+    [JsonPropertyName("pasted")]
+    public bool Pasted { get; set; }
+
+    [JsonPropertyName("needs_permission")]
+    public bool NeedsPermission { get; set; }
+}
+
+public sealed class PluginSelectOption
+{
+    [JsonPropertyName("label")]
+    public string Label { get; set; } = string.Empty;
+
+    [JsonPropertyName("value")]
+    public string Value { get; set; } = string.Empty;
+}
+
+public sealed class PluginFieldSpec
+{
+    [JsonPropertyName("key")]
+    public string Key { get; set; } = string.Empty;
+
+    [JsonPropertyName("label")]
+    public string Label { get; set; } = string.Empty;
+
+    [JsonPropertyName("field_type")]
+    public string FieldType { get; set; } = "text";
+
+    [JsonPropertyName("required")]
+    public bool Required { get; set; }
+
+    [JsonPropertyName("default_value")]
+    public string? DefaultValue { get; set; }
+
+    [JsonPropertyName("placeholder")]
+    public string? Placeholder { get; set; }
+
+    [JsonPropertyName("description")]
+    public string? Description { get; set; }
+
+    [JsonPropertyName("options")]
+    public List<PluginSelectOption> Options { get; set; } = [];
+}
+
+public sealed class TranslatorPluginView
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("version")]
+    public string Version { get; set; } = string.Empty;
+
+    [JsonPropertyName("author")]
+    public string Author { get; set; } = string.Empty;
+
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
+
+    [JsonPropertyName("builtin")]
+    public bool Builtin { get; set; }
+
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; }
+
+    [JsonPropertyName("configured")]
+    public bool Configured { get; set; }
+
+    [JsonPropertyName("is_default")]
+    public bool IsDefault { get; set; }
+
+    [JsonPropertyName("priority")]
+    public int Priority { get; set; }
+
+    [JsonPropertyName("config_schema")]
+    public List<PluginFieldSpec> ConfigSchema { get; set; } = [];
+
+    [JsonPropertyName("config")]
+    public Dictionary<string, string> Config { get; set; } = new();
+
+    [JsonPropertyName("custom_spec_json")]
+    public string? CustomSpecJson { get; set; }
+}
+
+public sealed class TranslateRequest
+{
+    [JsonPropertyName("text")]
+    public string Text { get; set; } = string.Empty;
+
+    [JsonPropertyName("source_lang")]
+    public string? SourceLang { get; set; }
+
+    [JsonPropertyName("target_lang")]
+    public string? TargetLang { get; set; }
+
+    [JsonPropertyName("provider_id")]
+    public string? ProviderId { get; set; }
+}
+
+public sealed class TranslateResponse
+{
+    [JsonPropertyName("provider_id")]
+    public string ProviderId { get; set; } = string.Empty;
+
+    [JsonPropertyName("translated_text")]
+    public string TranslatedText { get; set; } = string.Empty;
+
+    [JsonPropertyName("detected_source_lang")]
+    public string? DetectedSourceLang { get; set; }
+
+    [JsonPropertyName("resolved_target_lang")]
+    public string ResolvedTargetLang { get; set; } = string.Empty;
+}
+
+public sealed class OcrBlock
+{
+    [JsonPropertyName("text")]
+    public string Text { get; set; } = string.Empty;
+
+    [JsonPropertyName("x")]
+    public double X { get; set; }
+
+    [JsonPropertyName("y")]
+    public double Y { get; set; }
+
+    [JsonPropertyName("width")]
+    public double Width { get; set; }
+
+    [JsonPropertyName("height")]
+    public double Height { get; set; }
+
+    [JsonPropertyName("bg_color")]
+    public string BgColor { get; set; } = "transparent";
+
+    [JsonPropertyName("text_color")]
+    public string TextColor { get; set; } = "#f8fafc";
+}
+
+public sealed class TranslatedBlock
+{
+    [JsonPropertyName("original")]
+    public string Original { get; set; } = string.Empty;
+
+    [JsonPropertyName("translated")]
+    public string Translated { get; set; } = string.Empty;
+
+    [JsonPropertyName("x")]
+    public double X { get; set; }
+
+    [JsonPropertyName("y")]
+    public double Y { get; set; }
+
+    [JsonPropertyName("width")]
+    public double Width { get; set; }
+
+    [JsonPropertyName("height")]
+    public double Height { get; set; }
+
+    [JsonPropertyName("bg_color")]
+    public string BgColor { get; set; } = "rgba(24, 24, 27, 0.92)";
+
+    [JsonPropertyName("text_color")]
+    public string TextColor { get; set; } = "#f8fafc";
+}
+
+public sealed class ImageTranslateFileResult
+{
+    [JsonPropertyName("png_path")]
+    public string PngPath { get; set; } = string.Empty;
+
+    [JsonPropertyName("image_width")]
+    public uint ImageWidth { get; set; }
+
+    [JsonPropertyName("image_height")]
+    public uint ImageHeight { get; set; }
+
+    [JsonPropertyName("provider_id")]
+    public string ProviderId { get; set; } = string.Empty;
+
+    [JsonPropertyName("detected_source_lang")]
+    public string? DetectedSourceLang { get; set; }
+
+    [JsonPropertyName("resolved_target_lang")]
+    public string ResolvedTargetLang { get; set; } = string.Empty;
+
+    [JsonPropertyName("blocks")]
+    public List<TranslatedBlock> Blocks { get; set; } = [];
+}
+
+public sealed class RetranslateBlocksResult
+{
+    [JsonPropertyName("blocks")]
+    public List<TranslatedBlock> Blocks { get; set; } = [];
+
+    [JsonPropertyName("provider_id")]
+    public string ProviderId { get; set; } = string.Empty;
+
+    [JsonPropertyName("detected_source_lang")]
+    public string? DetectedSourceLang { get; set; }
+
+    [JsonPropertyName("resolved_target_lang")]
+    public string ResolvedTargetLang { get; set; } = string.Empty;
+}
+
+public sealed class CapturedMonitorInfo
+{
+    [JsonPropertyName("x")]
+    public int X { get; set; }
+
+    [JsonPropertyName("y")]
+    public int Y { get; set; }
+
+    [JsonPropertyName("width")]
+    public uint Width { get; set; }
+
+    [JsonPropertyName("height")]
+    public uint Height { get; set; }
+
+    [JsonPropertyName("scale_factor")]
+    public float ScaleFactor { get; set; } = 1.0f;
+
+    [JsonPropertyName("image_width")]
+    public uint ImageWidth { get; set; }
+
+    [JsonPropertyName("image_height")]
+    public uint ImageHeight { get; set; }
+
+    [JsonPropertyName("png_path")]
+    public string PngPath { get; set; } = string.Empty;
+}
+
+public sealed class CropResult
+{
+    [JsonPropertyName("png_path")]
+    public string PngPath { get; set; } = string.Empty;
+
+    [JsonPropertyName("width")]
+    public uint Width { get; set; }
+
+    [JsonPropertyName("height")]
+    public uint Height { get; set; }
+}

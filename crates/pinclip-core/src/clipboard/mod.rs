@@ -1,0 +1,248 @@
+pub mod listener;
+pub mod paste;
+pub mod store;
+
+use std::borrow::Cow;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+use arboard::{Clipboard, ImageData};
+use serde::Serialize;
+
+use crate::settings::ClipboardSettings;
+
+pub use store::{ClipItem, ClipKind, ClipQuery, ClipboardStore};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PasteResult {
+    pub pasted: bool,
+    pub needs_permission: bool,
+}
+
+pub type ChangeCallback = Arc<dyn Fn() + Send + Sync>;
+
+pub struct ClipboardManager {
+    store: Mutex<ClipboardStore>,
+    last_hash: Mutex<Option<String>>,
+    suppress_until: Mutex<Option<Instant>>,
+    ignore_concealed: AtomicBool,
+    on_changed: RwLock<Option<ChangeCallback>>,
+}
+
+impl ClipboardManager {
+    pub fn new(data_dir: &Path, settings: &ClipboardSettings) -> Result<Arc<Self>, String> {
+        let mut store = ClipboardStore::open(data_dir)?;
+        let _ = store.set_retention(settings.max_items, settings.retention_days);
+        let initial_hash = store.latest_hash().unwrap_or(None);
+        Ok(Arc::new(Self {
+            store: Mutex::new(store),
+            last_hash: Mutex::new(initial_hash),
+            suppress_until: Mutex::new(None),
+            ignore_concealed: AtomicBool::new(settings.ignore_concealed),
+            on_changed: RwLock::new(None),
+        }))
+    }
+
+    pub fn set_on_changed(&self, callback: Option<ChangeCallback>) {
+        if let Ok(mut guard) = self.on_changed.write() {
+            *guard = callback;
+        }
+    }
+
+    pub fn notify_changed(&self) {
+        if let Ok(guard) = self.on_changed.read() {
+            if let Some(cb) = guard.as_ref() {
+                cb();
+            }
+        }
+    }
+
+    pub fn ignore_concealed(&self) -> bool {
+        self.ignore_concealed.load(Ordering::Relaxed)
+    }
+
+    pub fn apply_settings(&self, settings: &ClipboardSettings) -> Result<usize, String> {
+        self.ignore_concealed
+            .store(settings.ignore_concealed, Ordering::Relaxed);
+        let deleted = {
+            let mut store = self
+                .store
+                .lock()
+                .map_err(|_| "Clipboard store lock poisoned")?;
+            store.set_retention(settings.max_items, settings.retention_days)?
+        };
+        if deleted > 0 {
+            self.notify_changed();
+        }
+        Ok(deleted)
+    }
+
+    pub fn suppress_capture_for(&self, duration: Duration) {
+        if let Ok(mut guard) = self.suppress_until.lock() {
+            *guard = Some(Instant::now() + duration);
+        }
+    }
+
+    pub fn is_capture_suppressed(&self) -> bool {
+        if let Ok(guard) = self.suppress_until.lock() {
+            if let Some(until) = *guard {
+                return Instant::now() < until;
+            }
+        }
+        false
+    }
+
+    pub fn is_last_hash(&self, hash: &str) -> bool {
+        self.last_hash
+            .lock()
+            .map(|guard| guard.as_deref() == Some(hash))
+            .unwrap_or(false)
+    }
+
+    fn set_last_hash(&self, hash: String) {
+        if let Ok(mut guard) = self.last_hash.lock() {
+            *guard = Some(hash);
+        }
+    }
+
+    pub fn record_text(&self, text: &str) -> Result<bool, String> {
+        let mut store = self
+            .store
+            .lock()
+            .map_err(|_| "Clipboard store lock poisoned")?;
+        let (_id, hash) = store.upsert_text(text)?;
+        self.set_last_hash(hash);
+        Ok(true)
+    }
+
+    pub fn record_image(&self, width: u32, height: u32, rgba: &[u8]) -> Result<bool, String> {
+        let mut store = self
+            .store
+            .lock()
+            .map_err(|_| "Clipboard store lock poisoned")?;
+        let (_id, hash) = store.upsert_image(width, height, rgba)?;
+        self.set_last_hash(hash);
+        Ok(true)
+    }
+
+    pub fn list(&self, query: &ClipQuery) -> Result<Vec<ClipItem>, String> {
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| "Clipboard store lock poisoned")?;
+        store.list(query)
+    }
+
+    /// Writes the selected clipboard item to the OS clipboard and optionally triggers
+    /// synthetic paste into the previously focused application.
+    /// Native callers should hide their clipboard window immediately before (or right after) calling.
+    pub fn copy_item(&self, id: i64, auto_paste: bool) -> Result<PasteResult, String> {
+        let (item, hash) = {
+            let store = self
+                .store
+                .lock()
+                .map_err(|_| "Clipboard store lock poisoned")?;
+            store
+                .get_by_id(id)?
+                .ok_or_else(|| format!("Clipboard item {id} not found"))?
+        };
+
+        self.set_last_hash(hash);
+
+        let mut cb = Clipboard::new().map_err(|e| format!("Failed to access clipboard: {e}"))?;
+        match item.kind {
+            ClipKind::Text => {
+                cb.set_text(item.content)
+                    .map_err(|e| format!("Failed to write text to clipboard: {e}"))?;
+            }
+            ClipKind::Image => {
+                let path = item
+                    .image_path
+                    .ok_or_else(|| "Missing image path for clipboard item".to_string())?;
+                let dyn_img = image::open(&path)
+                    .map_err(|e| format!("Failed to load image from disk: {e}"))?;
+                let rgba = dyn_img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                cb.set_image(ImageData {
+                    width: w as usize,
+                    height: h as usize,
+                    bytes: Cow::Owned(rgba.into_raw()),
+                })
+                .map_err(|e| format!("Failed to write image to clipboard: {e}"))?;
+            }
+        }
+
+        {
+            let mut store = self
+                .store
+                .lock()
+                .map_err(|_| "Clipboard store lock poisoned")?;
+            store.touch_item(id)?;
+        }
+
+        self.notify_changed();
+
+        if auto_paste {
+            if paste::trigger_paste_async() {
+                return Ok(PasteResult {
+                    pasted: true,
+                    needs_permission: false,
+                });
+            }
+            paste::restore_previous_app();
+            return Ok(PasteResult {
+                pasted: false,
+                needs_permission: true,
+            });
+        }
+
+        Ok(PasteResult {
+            pasted: false,
+            needs_permission: false,
+        })
+    }
+
+    pub fn toggle_pin(&self, id: i64) -> Result<bool, String> {
+        let pinned = {
+            let mut store = self
+                .store
+                .lock()
+                .map_err(|_| "Clipboard store lock poisoned")?;
+            store.toggle_pin(id)?
+        };
+        self.notify_changed();
+        Ok(pinned)
+    }
+
+    pub fn delete(&self, id: i64) -> Result<(), String> {
+        {
+            let mut store = self
+                .store
+                .lock()
+                .map_err(|_| "Clipboard store lock poisoned")?;
+            store.delete(id)?;
+        }
+        if let Ok(mut guard) = self.last_hash.lock() {
+            *guard = None;
+        }
+        self.notify_changed();
+        Ok(())
+    }
+
+    pub fn clear_unpinned(&self) -> Result<(), String> {
+        {
+            let mut store = self
+                .store
+                .lock()
+                .map_err(|_| "Clipboard store lock poisoned")?;
+            store.clear_unpinned()?;
+        }
+        if let Ok(mut guard) = self.last_hash.lock() {
+            *guard = None;
+        }
+        self.notify_changed();
+        Ok(())
+    }
+}

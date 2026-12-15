@@ -1,0 +1,4 @@
+module CPinClipFFI {
+    header "pinclip.h"
+    export *
+}

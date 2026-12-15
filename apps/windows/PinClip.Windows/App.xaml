@@ -1,0 +1,26 @@
+<Application x:Class="PinClip.Windows.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <SolidColorBrush x:Key="PinSurfaceBrush" Color="#F2F8FAFC" />
+            <SolidColorBrush x:Key="PinSurfaceSolidBrush" Color="#F5F7FA" />
+            <SolidColorBrush x:Key="PinCardBrush" Color="#E8FFFFFF" />
+            <SolidColorBrush x:Key="PinCardHoverBrush" Color="#F1F5F9" />
+            <SolidColorBrush x:Key="PinCardSelectedBrush" Color="#262563EB" />
+            <SolidColorBrush x:Key="PinInputBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="PinBorderBrush" Color="#1E0F172A" />
+            <SolidColorBrush x:Key="PinTextPrimaryBrush" Color="#111827" />
+            <SolidColorBrush x:Key="PinTextSecondaryBrush" Color="#64748B" />
+            <SolidColorBrush x:Key="PinAccentBrush" Color="#2563EB" />
+            <SolidColorBrush x:Key="PinAccentFillBrush" Color="#2563EB" />
+            <SolidColorBrush x:Key="PinDangerBrush" Color="#DC2626" />
+            <SolidColorBrush x:Key="PinSuccessBrush" Color="#059669" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

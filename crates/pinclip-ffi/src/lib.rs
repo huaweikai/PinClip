@@ -1,0 +1,627 @@
+use std::collections::HashMap;
+use std::ffi::{c_char, c_void, CStr, CString};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use pinclip_core::clipboard::{paste, ClipQuery};
+use pinclip_core::imaging::{self, CropRect};
+use pinclip_core::settings::{AppSettings, ClipboardSettings};
+use pinclip_core::shortcuts::ShortcutConfig;
+use pinclip_core::translate::{ocr, TranslateRequest, TranslatedBlock};
+use pinclip_core::{default_data_dir, PinClipCore};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+pub type PinClipEventCallback = extern "C" fn(*const c_char, *mut c_void);
+
+#[derive(Clone, Copy)]
+struct CallbackSlot {
+    cb: PinClipEventCallback,
+    user_data: usize,
+}
+
+pub struct PinClipHandle {
+    core: PinClipCore,
+    callback: Arc<Mutex<Option<CallbackSlot>>>,
+}
+
+impl PinClipHandle {
+    fn emit_event(&self, name: &str) {
+        emit_to_slot(&self.callback, name);
+    }
+}
+
+fn emit_to_slot(slot_lock: &Arc<Mutex<Option<CallbackSlot>>>, name: &str) {
+    let slot = slot_lock.lock().ok().and_then(|g| *g);
+    if let Some(slot) = slot {
+        if let Ok(c_name) = CString::new(name) {
+            (slot.cb)(c_name.as_ptr(), slot.user_data as *mut c_void);
+        }
+    }
+}
+
+fn to_c_string(s: String) -> *mut c_char {
+    CString::new(s)
+        .unwrap_or_else(|_| CString::new("{\"ok\":false,\"error\":\"Invalid UTF-8/NUL in response\"}").unwrap())
+        .into_raw()
+}
+
+fn ok_envelope<T: Serialize>(data: T) -> String {
+    serde_json::to_string(&json!({ "ok": true, "data": data }))
+        .unwrap_or_else(|e| err_envelope(format!("Serialization error: {e}")))
+}
+
+fn err_envelope(message: impl Into<String>) -> String {
+    serde_json::to_string(&json!({ "ok": false, "error": message.into() }))
+        .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"Serialization error\"}".to_string())
+}
+
+fn read_optional_cstr(ptr: *const c_char) -> Option<String> {
+    if ptr.is_null() {
+        return None;
+    }
+    unsafe { CStr::from_ptr(ptr) }
+        .to_str()
+        .ok()
+        .map(str::to_string)
+}
+
+/// # Safety
+/// `data_dir_utf8` may be null or a valid NUL-terminated UTF-8 string.
+/// `out_error` may be null or a valid writable pointer to receive an allocated error string.
+#[no_mangle]
+pub unsafe extern "C" fn pinclip_create(
+    data_dir_utf8: *const c_char,
+    out_error: *mut *mut c_char,
+) -> *mut PinClipHandle {
+    let data_dir = match read_optional_cstr(data_dir_utf8) {
+        Some(s) if !s.trim().is_empty() => PathBuf::from(s),
+        _ => default_data_dir(),
+    };
+
+    match PinClipCore::new(&data_dir) {
+        Ok(core) => {
+            let callback: Arc<Mutex<Option<CallbackSlot>>> = Arc::new(Mutex::new(None));
+            let cb_for_clip = callback.clone();
+            core.clipboard
+                .set_on_changed(Some(Arc::new(move || emit_to_slot(&cb_for_clip, "clipboard:changed"))));
+
+            Box::into_raw(Box::new(PinClipHandle { core, callback }))
+        }
+        Err(err) => {
+            if !out_error.is_null() {
+                unsafe {
+                    *out_error = to_c_string(err);
+                }
+            }
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// # Safety
+/// `handle` must be null or a pointer previously returned by `pinclip_create`, called at most once.
+#[no_mangle]
+pub unsafe extern "C" fn pinclip_destroy(handle: *mut PinClipHandle) {
+    if handle.is_null() {
+        return;
+    }
+    let boxed = unsafe { Box::from_raw(handle) };
+    boxed.core.stop_clipboard_watcher();
+    if let Ok(mut guard) = boxed.callback.lock() {
+        *guard = None;
+    };
+}
+
+/// # Safety
+/// `handle` must be null or a valid live `PinClipHandle` pointer.
+#[no_mangle]
+pub unsafe extern "C" fn pinclip_set_event_callback(
+    handle: *mut PinClipHandle,
+    callback: Option<PinClipEventCallback>,
+    user_data: *mut c_void,
+) {
+    if handle.is_null() {
+        return;
+    }
+    let handle = unsafe { &*handle };
+    if let Ok(mut guard) = handle.callback.lock() {
+        *guard = callback.map(|cb| CallbackSlot {
+            cb,
+            user_data: user_data as usize,
+        });
+    }
+}
+
+/// # Safety
+/// `handle` must be null or a valid live `PinClipHandle` pointer.
+#[no_mangle]
+pub unsafe extern "C" fn pinclip_start_clipboard_watcher(handle: *mut PinClipHandle) {
+    if handle.is_null() {
+        return;
+    }
+    let handle = unsafe { &*handle };
+    handle.core.start_clipboard_watcher();
+}
+
+/// # Safety
+/// `handle` must be null or a valid live `PinClipHandle` pointer.
+#[no_mangle]
+pub unsafe extern "C" fn pinclip_stop_clipboard_watcher(handle: *mut PinClipHandle) {
+    if handle.is_null() {
+        return;
+    }
+    let handle = unsafe { &*handle };
+    handle.core.stop_clipboard_watcher();
+}
+
+/// # Safety
+/// `ptr` must be null or a string previously returned by `pinclip_ffi`, freed at most once.
+#[no_mangle]
+pub unsafe extern "C" fn pinclip_string_free(ptr: *mut c_char) {
+    if ptr.is_null() {
+        return;
+    }
+    unsafe {
+        let _ = CString::from_raw(ptr);
+    }
+}
+
+/// # Safety
+/// `handle` must be a valid live `PinClipHandle`; `action_utf8` and `payload_json_utf8` must be valid UTF-8 C strings (or null).
+#[no_mangle]
+pub unsafe extern "C" fn pinclip_invoke(
+    handle: *mut PinClipHandle,
+    action_utf8: *const c_char,
+    payload_json_utf8: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() {
+        return to_c_string(err_envelope("Null PinClipHandle"));
+    }
+    let Some(action) = read_optional_cstr(action_utf8) else {
+        return to_c_string(err_envelope("Missing or invalid UTF-8 action name"));
+    };
+    let payload_str = read_optional_cstr(payload_json_utf8).unwrap_or_else(|| "{}".to_string());
+    let payload: Value = if payload_str.trim().is_empty() {
+        Value::Object(serde_json::Map::new())
+    } else {
+        match serde_json::from_str(&payload_str) {
+            Ok(v) => v,
+            Err(e) => return to_c_string(err_envelope(format!("Invalid JSON payload: {e}"))),
+        }
+    };
+
+    let handle = unsafe { &*handle };
+    let response = match dispatch(handle, &action, payload) {
+        Ok(data) => ok_envelope(data),
+        Err(err) => err_envelope(err),
+    };
+    to_c_string(response)
+}
+
+#[derive(Serialize)]
+struct AppSettingsSnapshot {
+    #[serde(flatten)]
+    settings: AppSettings,
+    resolved_locale: &'static str,
+}
+
+#[derive(Serialize)]
+struct ImageTranslateFileResult {
+    png_path: String,
+    image_width: u32,
+    image_height: u32,
+    provider_id: String,
+    detected_source_lang: Option<String>,
+    resolved_target_lang: String,
+    blocks: Vec<TranslatedBlock>,
+}
+
+fn parse_payload<T: for<'de> Deserialize<'de>>(payload: Value) -> Result<T, String> {
+    serde_json::from_value(payload).map_err(|e| format!("Invalid action payload: {e}"))
+}
+
+fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Value, String> {
+    let core = &handle.core;
+
+    match action {
+        "get_data_dir" => Ok(json!(core.data_dir.to_string_lossy().to_string())),
+
+        "get_app_settings" => {
+            let snapshot = AppSettingsSnapshot {
+                settings: core.settings.get_all(),
+                resolved_locale: core.settings.resolved_locale(),
+            };
+            serde_json::to_value(snapshot).map_err(|e| e.to_string())
+        }
+
+        "set_language" => {
+            #[derive(Deserialize)]
+            struct Req {
+                language: String,
+            }
+            let req: Req = parse_payload(payload)?;
+            let saved = core.settings.set_language(&req.language)?;
+            handle.emit_event("app:language-changed");
+            Ok(json!({
+                "language": saved,
+                "resolved_locale": core.settings.resolved_locale(),
+            }))
+        }
+
+        "set_theme" => {
+            #[derive(Deserialize)]
+            struct Req {
+                theme: String,
+            }
+            let req: Req = parse_payload(payload)?;
+            let saved = core.settings.set_theme(&req.theme)?;
+            handle.emit_event("app:theme-changed");
+            Ok(json!(saved))
+        }
+
+        "save_clipboard_settings" => {
+            let req: ClipboardSettings = parse_payload(payload)?;
+            let saved = core.settings.set_clipboard_settings(req)?;
+            let _ = core.clipboard.apply_settings(&saved)?;
+            serde_json::to_value(saved).map_err(|e| e.to_string())
+        }
+
+        "get_system_permissions" => {
+            #[derive(Deserialize, Default)]
+            struct Req {
+                #[serde(default)]
+                prompt_accessibility: bool,
+                #[serde(default)]
+                prompt_screen: bool,
+            }
+            let req: Req = parse_payload(payload).unwrap_or_default();
+            let status = core
+                .system_permissions(req.prompt_accessibility, req.prompt_screen);
+            serde_json::to_value(status).map_err(|e| e.to_string())
+        }
+
+        "get_shortcuts" => {
+            serde_json::to_value(core.shortcuts.get()).map_err(|e| e.to_string())
+        }
+
+        "save_shortcuts" => {
+            let cfg: ShortcutConfig = parse_payload(payload)?;
+            let saved = core.shortcuts.update(cfg)?;
+            handle.emit_event("shortcuts:changed");
+            serde_json::to_value(saved).map_err(|e| e.to_string())
+        }
+
+        "reset_shortcuts" => {
+            let saved = core.shortcuts.reset()?;
+            handle.emit_event("shortcuts:changed");
+            serde_json::to_value(saved).map_err(|e| e.to_string())
+        }
+
+        "clipboard_list" => {
+            let query: ClipQuery = parse_payload(payload).unwrap_or_default();
+            let items = core.clipboard.list(&query)?;
+            serde_json::to_value(items).map_err(|e| e.to_string())
+        }
+
+        "clipboard_capture_frontmost" => {
+            paste::capture_frontmost_app();
+            Ok(Value::Null)
+        }
+
+        "clipboard_restore_previous" => {
+            paste::restore_previous_app();
+            Ok(Value::Null)
+        }
+
+        "clipboard_copy_item" => {
+            #[derive(Deserialize)]
+            struct Req {
+                id: i64,
+                #[serde(default = "default_true")]
+                auto_paste: bool,
+            }
+            let req: Req = parse_payload(payload)?;
+            let res = core.clipboard.copy_item(req.id, req.auto_paste)?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+
+        "clipboard_toggle_pin" => {
+            #[derive(Deserialize)]
+            struct Req {
+                id: i64,
+            }
+            let req: Req = parse_payload(payload)?;
+            let pinned = core.clipboard.toggle_pin(req.id)?;
+            Ok(json!(pinned))
+        }
+
+        "clipboard_delete" => {
+            #[derive(Deserialize)]
+            struct Req {
+                id: i64,
+            }
+            let req: Req = parse_payload(payload)?;
+            core.clipboard.delete(req.id)?;
+            Ok(Value::Null)
+        }
+
+        "clipboard_clear_unpinned" => {
+            core.clipboard.clear_unpinned()?;
+            Ok(Value::Null)
+        }
+
+        "capture_selected_text" => {
+            let selected = paste::capture_selected_text(&core.clipboard);
+            Ok(json!(selected))
+        }
+
+        "list_translator_plugins" => {
+            serde_json::to_value(core.translate.list_plugins()).map_err(|e| e.to_string())
+        }
+
+        "translate_set_plugin_enabled" => {
+            #[derive(Deserialize)]
+            struct Req {
+                id: String,
+                enabled: bool,
+            }
+            let req: Req = parse_payload(payload)?;
+            let list = core.translate.set_plugin_enabled(&req.id, req.enabled)?;
+            handle.emit_event("translate:plugins-changed");
+            serde_json::to_value(list).map_err(|e| e.to_string())
+        }
+
+        "translate_set_plugin_default" => {
+            #[derive(Deserialize)]
+            struct Req {
+                id: String,
+            }
+            let req: Req = parse_payload(payload)?;
+            let list = core.translate.set_plugin_default(&req.id)?;
+            handle.emit_event("translate:plugins-changed");
+            serde_json::to_value(list).map_err(|e| e.to_string())
+        }
+
+        "translate_move_plugin" => {
+            #[derive(Deserialize)]
+            struct Req {
+                id: String,
+                direction: String,
+            }
+            let req: Req = parse_payload(payload)?;
+            let list = core.translate.move_plugin(&req.id, &req.direction)?;
+            handle.emit_event("translate:plugins-changed");
+            serde_json::to_value(list).map_err(|e| e.to_string())
+        }
+
+        "translate_save_plugin_config" => {
+            #[derive(Deserialize)]
+            struct Req {
+                id: String,
+                config: HashMap<String, String>,
+            }
+            let req: Req = parse_payload(payload)?;
+            let list = core.translate.save_plugin_config(&req.id, req.config)?;
+            handle.emit_event("translate:plugins-changed");
+            serde_json::to_value(list).map_err(|e| e.to_string())
+        }
+
+        "translate_install_custom_plugin" => {
+            #[derive(Deserialize)]
+            struct Req {
+                spec_json: String,
+            }
+            let req: Req = parse_payload(payload)?;
+            let list = core.translate.install_custom_plugin(&req.spec_json)?;
+            handle.emit_event("translate:plugins-changed");
+            serde_json::to_value(list).map_err(|e| e.to_string())
+        }
+
+        "translate_delete_custom_plugin" => {
+            #[derive(Deserialize)]
+            struct Req {
+                id: String,
+            }
+            let req: Req = parse_payload(payload)?;
+            let list = core.translate.delete_custom_plugin(&req.id)?;
+            handle.emit_event("translate:plugins-changed");
+            serde_json::to_value(list).map_err(|e| e.to_string())
+        }
+
+        "translate_reload_plugins" => {
+            let list = core.translate.reload_custom_plugins()?;
+            handle.emit_event("translate:plugins-changed");
+            serde_json::to_value(list).map_err(|e| e.to_string())
+        }
+
+        "translate_get_plugins_dir" => Ok(json!(core.translate.plugins_dir_string())),
+
+        "translate_text" => {
+            let req: TranslateRequest = parse_payload(payload)?;
+            let resp = core.runtime.block_on(core.translate.translate(req))?;
+            serde_json::to_value(resp).map_err(|e| e.to_string())
+        }
+
+        "translate_test_provider" => {
+            #[derive(Deserialize)]
+            struct Req {
+                provider_id: String,
+            }
+            let req: Req = parse_payload(payload)?;
+            let resp = core
+                .runtime
+                .block_on(core.translate.test_provider(&req.provider_id))?;
+            serde_json::to_value(resp).map_err(|e| e.to_string())
+        }
+
+        "translate_retranslate_blocks" => {
+            #[derive(Deserialize)]
+            struct Req {
+                blocks: Vec<TranslatedBlock>,
+                provider_id: Option<String>,
+                target_lang: Option<String>,
+            }
+            let req: Req = parse_payload(payload)?;
+            let (blocks, provider_id, detected_source_lang, resolved_target_lang) = core
+                .runtime
+                .block_on(core.translate.retranslate_blocks(
+                    req.blocks,
+                    req.provider_id,
+                    req.target_lang,
+                ))?;
+            Ok(json!({
+                "blocks": blocks,
+                "provider_id": provider_id,
+                "detected_source_lang": detected_source_lang,
+                "resolved_target_lang": resolved_target_lang,
+            }))
+        }
+
+        "capture_monitor" => {
+            #[derive(Deserialize, Default)]
+            struct Req {
+                cursor_x: Option<i32>,
+                cursor_y: Option<i32>,
+            }
+            let req: Req = parse_payload(payload).unwrap_or_default();
+            let info = imaging::capture_monitor_to_temp(req.cursor_x, req.cursor_y)?;
+            serde_json::to_value(info).map_err(|e| e.to_string())
+        }
+
+        "crop_image_file" => {
+            #[derive(Deserialize)]
+            struct Req {
+                png_path: String,
+                rect: CropRect,
+            }
+            let req: Req = parse_payload(payload)?;
+            let (cropped, png_bytes) = imaging::crop_png_file(Path::new(&req.png_path), &req.rect)?;
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let out_path = std::env::temp_dir().join(format!(
+                "pinclip_crop_{}_{nanos}.png",
+                std::process::id()
+            ));
+            fs::write(&out_path, &png_bytes).map_err(|e| format!("写入裁切 PNG 失败: {e}"))?;
+            Ok(json!({
+                "png_path": out_path.to_string_lossy().to_string(),
+                "width": cropped.width(),
+                "height": cropped.height(),
+            }))
+        }
+
+        "ocr_image_file" => {
+            #[derive(Deserialize)]
+            struct Req {
+                png_path: String,
+            }
+            let req: Req = parse_payload(payload)?;
+            let png_bytes = fs::read(&req.png_path).map_err(|e| format!("读取图片失败: {e}"))?;
+            let blocks = ocr::recognize_png_text_only(&png_bytes)?;
+            serde_json::to_value(blocks).map_err(|e| e.to_string())
+        }
+
+        "translate_image_file" => {
+            #[derive(Deserialize)]
+            struct Req {
+                png_path: String,
+                provider_id: Option<String>,
+                target_lang: Option<String>,
+            }
+            let req: Req = parse_payload(payload)?;
+            let png_bytes = fs::read(&req.png_path).map_err(|e| format!("读取图片失败: {e}"))?;
+            let rgba = image::load_from_memory(&png_bytes)
+                .map_err(|e| format!("解码图片失败: {e}"))?
+                .to_rgba8();
+            let result = core.runtime.block_on(core.translate.translate_image(
+                rgba,
+                png_bytes,
+                String::new(),
+                req.provider_id,
+                req.target_lang,
+            ))?;
+            let out = ImageTranslateFileResult {
+                png_path: req.png_path,
+                image_width: result.image_width,
+                image_height: result.image_height,
+                provider_id: result.provider_id,
+                detected_source_lang: result.detected_source_lang,
+                resolved_target_lang: result.resolved_target_lang,
+                blocks: result.blocks,
+            };
+            serde_json::to_value(out).map_err(|e| e.to_string())
+        }
+
+        "copy_image_file_to_clipboard" => {
+            #[derive(Deserialize)]
+            struct Req {
+                png_path: String,
+            }
+            let req: Req = parse_payload(payload)?;
+            let png_bytes = fs::read(&req.png_path).map_err(|e| format!("读取图片失败: {e}"))?;
+            imaging::write_png_bytes_to_clipboard(&png_bytes)?;
+            Ok(Value::Null)
+        }
+
+        "save_image_file_to_desktop" => {
+            #[derive(Deserialize)]
+            struct Req {
+                png_path: String,
+            }
+            let req: Req = parse_payload(payload)?;
+            let png_bytes = fs::read(&req.png_path).map_err(|e| format!("读取图片失败: {e}"))?;
+            let saved = imaging::save_png_bytes_to_desktop(&png_bytes)?;
+            Ok(json!(saved))
+        }
+
+        other => Err(format!("Unsupported PinClip FFI action: {other}")),
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ffi_lifecycle_and_invoke_roundtrip() {
+        let dir = std::env::temp_dir().join(format!(
+            "pinclip_ffi_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let c_dir = CString::new(dir.to_string_lossy().as_ref()).unwrap();
+        let mut err_ptr: *mut c_char = std::ptr::null_mut();
+
+        let handle = unsafe { pinclip_create(c_dir.as_ptr(), &mut err_ptr) };
+        assert!(!handle.is_null(), "handle creation should succeed");
+        assert!(err_ptr.is_null());
+
+        let action = CString::new("get_shortcuts").unwrap();
+        let empty = CString::new("{}").unwrap();
+        let resp_ptr = unsafe { pinclip_invoke(handle, action.as_ptr(), empty.as_ptr()) };
+        assert!(!resp_ptr.is_null());
+
+        let resp_str = unsafe { CStr::from_ptr(resp_ptr) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        unsafe { pinclip_string_free(resp_ptr) };
+
+        let parsed: Value = serde_json::from_str(&resp_str).unwrap();
+        assert_eq!(parsed["ok"], true);
+        assert_eq!(parsed["data"]["clipboard"], "Alt+V");
+
+        unsafe { pinclip_destroy(handle) };
+        let _ = fs::remove_dir_all(dir);
+    }
+}

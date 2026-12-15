@@ -1,0 +1,186 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace PinClip.Windows.Core;
+
+public sealed class PinClipClient : IDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    private IntPtr _handle;
+    private readonly PinClipNative.EventCallbackDelegate _callbackDelegate;
+    private bool _disposed;
+
+    public event Action? ClipboardChanged;
+    public event Action? PluginsChanged;
+    public event Action? LanguageChanged;
+    public event Action? ThemeChanged;
+    public event Action? ShortcutsChanged;
+
+    private sealed class FfiEnvelope<T>
+    {
+        [JsonPropertyName("ok")]
+        public bool Ok { get; set; }
+
+        [JsonPropertyName("data")]
+        public T? Data { get; set; }
+
+        [JsonPropertyName("error")]
+        public string? Error { get; set; }
+    }
+
+    public PinClipClient(string? dataDir = null)
+    {
+        _handle = PinClipNative.pinclip_create(dataDir, out var errPtr);
+        if (_handle == IntPtr.Zero)
+        {
+            var err = PinClipNative.ReadAndFreeUtf8(errPtr);
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(err)
+                ? "Failed to initialize PinClip Rust core."
+                : err);
+        }
+
+        _callbackDelegate = OnCoreEvent;
+        PinClipNative.pinclip_set_event_callback(_handle, _callbackDelegate, IntPtr.Zero);
+    }
+
+    public void StartClipboardWatcher()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        PinClipNative.pinclip_start_clipboard_watcher(_handle);
+    }
+
+    public void StopClipboardWatcher()
+    {
+        if (_disposed || _handle == IntPtr.Zero) return;
+        PinClipNative.pinclip_stop_clipboard_watcher(_handle);
+    }
+
+    private void OnCoreEvent(IntPtr eventNameUtf8, IntPtr _)
+    {
+        if (_disposed || eventNameUtf8 == IntPtr.Zero) return;
+        var name = Marshal.PtrToStringUTF8(eventNameUtf8);
+        if (string.IsNullOrEmpty(name)) return;
+
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        void DispatchEvent()
+        {
+            switch (name)
+            {
+                case "clipboard:changed":
+                    ClipboardChanged?.Invoke();
+                    break;
+                case "translate:plugins-changed":
+                    PluginsChanged?.Invoke();
+                    break;
+                case "app:language-changed":
+                    LanguageChanged?.Invoke();
+                    break;
+                case "app:theme-changed":
+                    ThemeChanged?.Invoke();
+                    break;
+                case "shortcuts:changed":
+                    ShortcutsChanged?.Invoke();
+                    break;
+            }
+        }
+
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.BeginInvoke(DispatchEvent);
+        }
+        else
+        {
+            DispatchEvent();
+        }
+    }
+
+    public T Invoke<T>(string action, object? payload = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var jsonPayload = payload is null ? "{}" : JsonSerializer.Serialize(payload, JsonOptions);
+        var ptr = PinClipNative.pinclip_invoke(_handle, action, jsonPayload);
+        var raw = PinClipNative.ReadAndFreeUtf8(ptr);
+
+        var env = JsonSerializer.Deserialize<FfiEnvelope<T>>(raw, JsonOptions)
+            ?? throw new InvalidOperationException($"Invalid FFI response for action '{action}'.");
+        if (!env.Ok)
+        {
+            throw new InvalidOperationException(env.Error ?? $"PinClip core error in '{action}'.");
+        }
+        return env.Data!;
+    }
+
+    public void InvokeVoid(string action, object? payload = null)
+    {
+        _ = Invoke<JsonElement?>(action, payload);
+    }
+
+    public Task<T> InvokeAsync<T>(string action, object? payload = null)
+        => Task.Run(() => Invoke<T>(action, payload));
+
+    public Task InvokeVoidAsync(string action, object? payload = null)
+        => Task.Run(() => InvokeVoid(action, payload));
+
+    // Convenience typed APIs
+    public AppSettingsSnapshot GetAppSettings() => Invoke<AppSettingsSnapshot>("get_app_settings");
+    public LanguageUpdateResult SetLanguage(string language) => Invoke<LanguageUpdateResult>("set_language", new { language });
+    public string SetTheme(string theme) => Invoke<string>("set_theme", new { theme });
+    public ClipboardSettings SaveClipboardSettings(ClipboardSettings settings) => Invoke<ClipboardSettings>("save_clipboard_settings", settings);
+
+    public ShortcutConfig GetShortcuts() => Invoke<ShortcutConfig>("get_shortcuts");
+    public ShortcutConfig SaveShortcuts(ShortcutConfig config) => Invoke<ShortcutConfig>("save_shortcuts", config);
+    public ShortcutConfig ResetShortcuts() => Invoke<ShortcutConfig>("reset_shortcuts");
+
+    public List<ClipItem> ListClipboard(ClipQuery query) => Invoke<List<ClipItem>>("clipboard_list", query);
+    public void CaptureFrontmostApp() => InvokeVoid("clipboard_capture_frontmost");
+    public void RestorePreviousApp() => InvokeVoid("clipboard_restore_previous");
+    public PasteResult CopyClipboardItem(long id, bool autoPaste = true) => Invoke<PasteResult>("clipboard_copy_item", new { id, auto_paste = autoPaste });
+    public bool ToggleClipboardPin(long id) => Invoke<bool>("clipboard_toggle_pin", new { id });
+    public void DeleteClipboardItem(long id) => InvokeVoid("clipboard_delete", new { id });
+    public void ClearUnpinnedClipboard() => InvokeVoid("clipboard_clear_unpinned");
+    public Task<string?> CaptureSelectedTextAsync() => InvokeAsync<string?>("capture_selected_text");
+
+    public List<TranslatorPluginView> ListTranslatorPlugins() => Invoke<List<TranslatorPluginView>>("list_translator_plugins");
+    public List<TranslatorPluginView> SetPluginEnabled(string id, bool enabled) => Invoke<List<TranslatorPluginView>>("translate_set_plugin_enabled", new { id, enabled });
+    public List<TranslatorPluginView> SetPluginDefault(string id) => Invoke<List<TranslatorPluginView>>("translate_set_plugin_default", new { id });
+    public List<TranslatorPluginView> MovePlugin(string id, string direction) => Invoke<List<TranslatorPluginView>>("translate_move_plugin", new { id, direction });
+    public List<TranslatorPluginView> SavePluginConfig(string id, Dictionary<string, string> config) => Invoke<List<TranslatorPluginView>>("translate_save_plugin_config", new { id, config });
+    public List<TranslatorPluginView> InstallCustomPlugin(string specJson) => Invoke<List<TranslatorPluginView>>("translate_install_custom_plugin", new { spec_json = specJson });
+    public List<TranslatorPluginView> DeleteCustomPlugin(string id) => Invoke<List<TranslatorPluginView>>("translate_delete_custom_plugin", new { id });
+    public List<TranslatorPluginView> ReloadPlugins() => Invoke<List<TranslatorPluginView>>("translate_reload_plugins");
+    public string GetPluginsDir() => Invoke<string>("translate_get_plugins_dir");
+
+    public Task<TranslateResponse> TranslateTextAsync(TranslateRequest req) => InvokeAsync<TranslateResponse>("translate_text", req);
+    public Task<TranslateResponse> TestProviderAsync(string providerId) => InvokeAsync<TranslateResponse>("translate_test_provider", new { provider_id = providerId });
+    public Task<RetranslateBlocksResult> RetranslateBlocksAsync(List<TranslatedBlock> blocks, string? providerId, string? targetLang)
+        => InvokeAsync<RetranslateBlocksResult>("translate_retranslate_blocks", new { blocks, provider_id = providerId, target_lang = targetLang });
+
+    public CapturedMonitorInfo CaptureMonitor(int? cursorX, int? cursorY)
+        => Invoke<CapturedMonitorInfo>("capture_monitor", new { cursor_x = cursorX, cursor_y = cursorY });
+    public CropResult CropImageFile(string pngPath, double x, double y, double width, double height)
+        => Invoke<CropResult>("crop_image_file", new { png_path = pngPath, rect = new { x, y, width, height } });
+    public Task<List<OcrBlock>> OcrImageFileAsync(string pngPath)
+        => InvokeAsync<List<OcrBlock>>("ocr_image_file", new { png_path = pngPath });
+    public Task<ImageTranslateFileResult> TranslateImageFileAsync(string pngPath, string? providerId = null, string? targetLang = null)
+        => InvokeAsync<ImageTranslateFileResult>("translate_image_file", new { png_path = pngPath, provider_id = providerId, target_lang = targetLang });
+    public void CopyImageFileToClipboard(string pngPath) => InvokeVoid("copy_image_file_to_clipboard", new { png_path = pngPath });
+    public string SaveImageFileToDesktop(string pngPath) => Invoke<string>("save_image_file_to_desktop", new { png_path = pngPath });
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (_handle != IntPtr.Zero)
+        {
+            PinClipNative.pinclip_set_event_callback(_handle, null, IntPtr.Zero);
+            PinClipNative.pinclip_destroy(_handle);
+            _handle = IntPtr.Zero;
+        }
+    }
+}

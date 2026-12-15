@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/pinclip-core",
+    "crates/pinclip-ffi",
+]
+exclude = ["src-tauri"]
