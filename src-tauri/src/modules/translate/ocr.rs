@@ -33,11 +33,16 @@ extern "C" {
 }
 
 #[cfg(target_os = "macos")]
-fn recognize_raw_blocks(png_bytes: &[u8]) -> Result<Vec<RawOcrBlock>, String> {
+fn recognize_raw_blocks(
+    _img_width: u32,
+    _img_height: u32,
+    png_bytes: &[u8],
+) -> Result<Vec<RawOcrBlock>, String> {
     use std::ffi::CStr;
 
     let mut err_ptr: *mut std::ffi::c_char = std::ptr::null_mut();
-    let json_ptr = unsafe { pinclip_vision_ocr_png(png_bytes.as_ptr(), png_bytes.len(), &mut err_ptr) };
+    let json_ptr =
+        unsafe { pinclip_vision_ocr_png(png_bytes.as_ptr(), png_bytes.len(), &mut err_ptr) };
 
     if json_ptr.is_null() {
         let msg = if !err_ptr.is_null() {
@@ -61,13 +66,93 @@ fn recognize_raw_blocks(png_bytes: &[u8]) -> Result<Vec<RawOcrBlock>, String> {
         .map_err(|e| format!("Failed to parse Vision OCR JSON: {e}"))
 }
 
-#[cfg(not(target_os = "macos"))]
-fn recognize_raw_blocks(_png_bytes: &[u8]) -> Result<Vec<RawOcrBlock>, String> {
-    Err("当前平台暂未接入本地 OCR（macOS 已内置 Apple Vision，Windows OCR 即将支持）".to_string())
+#[cfg(target_os = "windows")]
+fn recognize_raw_blocks(
+    img_width: u32,
+    img_height: u32,
+    png_bytes: &[u8],
+) -> Result<Vec<RawOcrBlock>, String> {
+    use windows::Graphics::Imaging::{BitmapDecoder, BitmapPixelFormat, SoftwareBitmap};
+    use windows::Media::Ocr::OcrEngine;
+    use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+
+    let run = || -> windows::core::Result<Vec<RawOcrBlock>> {
+        let stream = InMemoryRandomAccessStream::new()?;
+        let writer = DataWriter::CreateDataWriter(&stream)?;
+        writer.WriteBytes(png_bytes)?;
+        writer.StoreAsync()?.get()?;
+        writer.FlushAsync()?.get()?;
+        let _ = writer.DetachStream()?;
+        stream.Seek(0)?;
+
+        let decoder = BitmapDecoder::CreateAsync(&stream)?.get()?;
+        let raw_bitmap = decoder.GetSoftwareBitmapAsync()?.get()?;
+        let bitmap = SoftwareBitmap::Convert(&raw_bitmap, BitmapPixelFormat::Bgra8)?;
+
+        let engine = match OcrEngine::TryCreateFromUserProfileLanguages() {
+            Ok(eng) => eng,
+            Err(_) => {
+                let langs = OcrEngine::AvailableRecognizerLanguages()?;
+                let first = langs.GetAt(0)?;
+                OcrEngine::TryCreateFromLanguage(&first)?
+            }
+        };
+
+        let result = engine.RecognizeAsync(&bitmap)?.get()?;
+        let lines = result.Lines()?;
+        let w = img_width.max(1) as f64;
+        let h = img_height.max(1) as f64;
+        let mut blocks = Vec::new();
+
+        for line in lines {
+            let text = line.Text()?.to_string();
+            if text.trim().is_empty() {
+                continue;
+            }
+            let words = line.Words()?;
+            let mut min_x = f32::MAX;
+            let mut min_y = f32::MAX;
+            let mut max_x = 0.0f32;
+            let mut max_y = 0.0f32;
+            let mut has_word = false;
+
+            for word in words {
+                let rect = word.BoundingRect()?;
+                min_x = min_x.min(rect.X);
+                min_y = min_y.min(rect.Y);
+                max_x = max_x.max(rect.X + rect.Width);
+                max_y = max_y.max(rect.Y + rect.Height);
+                has_word = true;
+            }
+
+            if has_word && max_x > min_x && max_y > min_y {
+                blocks.push(RawOcrBlock {
+                    text,
+                    x: (min_x as f64) / w,
+                    y: (min_y as f64) / h,
+                    width: ((max_x - min_x) as f64) / w,
+                    height: ((max_y - min_y) as f64) / h,
+                });
+            }
+        }
+
+        Ok(blocks)
+    };
+
+    run().map_err(|e| format!("Windows OCR failed (ensure Windows OCR language pack is installed): {e}"))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn recognize_raw_blocks(
+    _img_width: u32,
+    _img_height: u32,
+    _png_bytes: &[u8],
+) -> Result<Vec<RawOcrBlock>, String> {
+    Err("Local OCR is currently supported on macOS (Apple Vision) and Windows (WinRT OCR)".to_string())
 }
 
 pub fn recognize_image(img: &RgbaImage, png_bytes: &[u8]) -> Result<Vec<OcrBlock>, String> {
-    let raw_blocks = recognize_raw_blocks(png_bytes)?;
+    let raw_blocks = recognize_raw_blocks(img.width(), img.height(), png_bytes)?;
     let img_w = img.width().max(1) as f64;
     let img_h = img.height().max(1) as f64;
 

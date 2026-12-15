@@ -32,52 +32,58 @@ char *pinclip_vision_ocr_png(const unsigned char *data, size_t len, char **out_e
         NSMutableArray<NSDictionary *> *results = [NSMutableArray array];
         __block NSError *requestError = nil;
 
-        VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc]
-            initWithCompletionHandler:^(VNRequest *req, NSError *err) {
-                if (err) {
-                    requestError = err;
-                    return;
-                }
-                for (VNRecognizedTextObservation *obs in req.results) {
-                    VNRecognizedText *candidate = [[obs topCandidates:1] firstObject];
-                    if (!candidate || candidate.string.length == 0) {
-                        continue;
+        if (@available(macOS 10.15, *)) {
+            VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc]
+                initWithCompletionHandler:^(VNRequest *req, NSError *err) {
+                    if (err) {
+                        requestError = err;
+                        return;
                     }
-                    // Vision uses bottom-left normalized coordinates; convert to top-left.
-                    CGRect box = obs.boundingBox;
-                    double x = box.origin.x;
-                    double y = 1.0 - box.origin.y - box.size.height;
-                    double w = box.size.width;
-                    double h = box.size.height;
+                    for (VNRecognizedTextObservation *obs in req.results) {
+                        VNRecognizedText *candidate = [[obs topCandidates:1] firstObject];
+                        if (!candidate || candidate.string.length == 0) {
+                            continue;
+                        }
+                        // Vision uses bottom-left normalized coordinates; convert to top-left.
+                        CGRect box = obs.boundingBox;
+                        double x = box.origin.x;
+                        double y = 1.0 - box.origin.y - box.size.height;
+                        double w = box.size.width;
+                        double h = box.size.height;
 
-                    [results addObject:@{
-                        @"text": candidate.string,
-                        @"x": @(x),
-                        @"y": @(y),
-                        @"width": @(w),
-                        @"height": @(h),
-                    }];
-                }
-            }];
+                        [results addObject:@{
+                            @"text": candidate.string,
+                            @"x": @(x),
+                            @"y": @(y),
+                            @"width": @(w),
+                            @"height": @(h),
+                        }];
+                    }
+                }];
 
-        request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
-        request.usesLanguageCorrection = YES;
-        if (@available(macOS 13.0, *)) {
-            request.automaticallyDetectsLanguage = YES;
-        }
-        request.recognitionLanguages = @[@"zh-Hans", @"zh-Hant", @"en-US", @"ja-JP", @"ko-KR"];
+            request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+            request.usesLanguageCorrection = YES;
+            if (@available(macOS 13.0, *)) {
+                request.automaticallyDetectsLanguage = YES;
+            }
+            request.recognitionLanguages = @[@"zh-Hans", @"zh-Hant", @"en-US", @"ja-JP", @"ko-KR"];
 
-        VNImageRequestHandler *handler = [[VNImageRequestHandler alloc]
-            initWithCGImage:cgImage
-                    options:@{}];
-        NSError *performError = nil;
-        BOOL ok = [handler performRequests:@[request] error:&performError];
-        CGImageRelease(cgImage);
+            VNImageRequestHandler *handler = [[VNImageRequestHandler alloc]
+                initWithCGImage:cgImage
+                        options:@{}];
+            NSError *performError = nil;
+            BOOL ok = [handler performRequests:@[request] error:&performError];
+            CGImageRelease(cgImage);
 
-        if (!ok || performError || requestError) {
-            NSError *err = performError ?: requestError;
-            const char *msg = err ? err.localizedDescription.UTF8String : "Vision OCR failed";
-            if (out_error) *out_error = strdup(msg ?: "Vision OCR failed");
+            if (!ok || performError || requestError) {
+                NSError *err = performError ?: requestError;
+                const char *msg = err ? err.localizedDescription.UTF8String : "Vision OCR failed";
+                if (out_error) *out_error = strdup(msg ?: "Vision OCR failed");
+                return NULL;
+            }
+        } else {
+            CGImageRelease(cgImage);
+            if (out_error) *out_error = strdup("Apple Vision OCR requires macOS 10.15 or newer");
             return NULL;
         }
 
