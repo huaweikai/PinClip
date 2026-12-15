@@ -117,6 +117,7 @@ fn create_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
             .title("PinClip 截图")
             .resizable(false)
             .decorations(false)
+            .shadow(false)
             .always_on_top(true)
             .skip_taskbar(true)
             .visible(false)

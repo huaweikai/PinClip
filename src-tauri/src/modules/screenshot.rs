@@ -8,7 +8,11 @@ use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
 use image::{imageops, ColorType, DynamicImage, ImageEncoder, RgbaImage};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager};
+use tauri::{AppHandle, Emitter, Manager};
+#[cfg(target_os = "macos")]
+use tauri::{LogicalPosition, LogicalSize};
+#[cfg(not(target_os = "macos"))]
+use tauri::{PhysicalPosition, PhysicalSize};
 use xcap::Monitor;
 
 use crate::modules::translate::{PendingTranslatePayload, TranslateManager};
@@ -98,9 +102,25 @@ impl ScreenshotManager {
         }
 
         let win = windows::ensure_screenshot_window(app).map_err(|e| e.to_string())?;
-        let _ = win.set_position(LogicalPosition::new(mon_x as f64, mon_y as f64));
-        let _ = win.set_size(LogicalSize::new(mon_w as f64, mon_h as f64));
+        #[cfg(target_os = "macos")]
+        {
+            let _ = win.set_position(LogicalPosition::new(mon_x as f64, mon_y as f64));
+            let _ = win.set_size(LogicalSize::new(mon_w as f64, mon_h as f64));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            // On Windows/Linux, xcap reports monitor coordinates and dimensions in physical pixels.
+            // Passing them as LogicalPosition/LogicalSize double-scales the overlay on HiDPI displays.
+            let _ = win.set_position(PhysicalPosition::new(mon_x, mon_y));
+            let _ = win.set_size(PhysicalSize::new(mon_w, mon_h));
+        }
         win.show().map_err(|e| e.to_string())?;
+        #[cfg(not(target_os = "macos"))]
+        {
+            // Re-apply physical bounds once after show in case moving to another DPI monitor triggered WM_DPICHANGED.
+            let _ = win.set_position(PhysicalPosition::new(mon_x, mon_y));
+            let _ = win.set_size(PhysicalSize::new(mon_w, mon_h));
+        }
         win.set_focus().map_err(|e| e.to_string())?;
         let _ = win.emit("screenshot:ready", ());
 
@@ -282,14 +302,20 @@ fn pick_target_monitor(app: &AppHandle) -> Result<Monitor, String> {
             let my = m.y().unwrap_or(0) as f64;
             let mw = m.width().unwrap_or(0) as f64;
             let mh = m.height().unwrap_or(0) as f64;
-            let scale = m.scale_factor().unwrap_or(1.0) as f64;
-            let in_logical =
+            let in_direct =
                 cursor.x >= mx && cursor.x < mx + mw && cursor.y >= my && cursor.y < my + mh;
-            let in_physical = cursor.x >= mx * scale
-                && cursor.x < (mx + mw) * scale
-                && cursor.y >= my * scale
-                && cursor.y < (my + mh) * scale;
-            if in_logical || in_physical {
+            #[cfg(target_os = "macos")]
+            let matched = {
+                let scale = m.scale_factor().unwrap_or(1.0) as f64;
+                let in_scaled = cursor.x >= mx * scale
+                    && cursor.x < (mx + mw) * scale
+                    && cursor.y >= my * scale
+                    && cursor.y < (my + mh) * scale;
+                in_direct || in_scaled
+            };
+            #[cfg(not(target_os = "macos"))]
+            let matched = in_direct;
+            if matched {
                 return Ok(m.clone());
             }
         }
