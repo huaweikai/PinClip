@@ -1,3 +1,4 @@
+#[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -7,6 +8,7 @@ use arboard::Clipboard;
 use super::listener::clipboard_change_count;
 use super::ClipboardManager;
 
+#[cfg(target_os = "macos")]
 static PREVIOUS_APP_PID: AtomicI32 = AtomicI32::new(0);
 
 /// Capture the currently frontmost external application before showing the clipboard panel.
@@ -118,26 +120,41 @@ pub fn trigger_paste_async() -> bool {
     true
 }
 
-/// Temporarily copies the currently selected text in the active application (via Cmd+C / Ctrl+C),
-/// without polluting clipboard history and restoring the previous clipboard text afterwards.
+/// Captures the currently selected text in the active application.
+/// On Windows, tries UI Automation first (zero clipboard side-effects and immune to held hotkey
+/// modifiers) and falls back to synthetic Ctrl+C with modifier cleanup if unavailable.
 pub fn capture_selected_text(clipboard_manager: &ClipboardManager) -> Option<String> {
     if !check_accessibility(false) {
         return None;
     }
 
-    clipboard_manager.suppress_capture_for(Duration::from_millis(900));
+    #[cfg(target_os = "windows")]
+    if let Some(text) = capture_selected_text_uia() {
+        return Some(text);
+    }
+
+    capture_selected_text_via_clipboard(clipboard_manager)
+}
+
+fn capture_selected_text_via_clipboard(clipboard_manager: &ClipboardManager) -> Option<String> {
+    clipboard_manager.suppress_capture_for(Duration::from_millis(2000));
 
     let mut cb = Clipboard::new().ok()?;
-    let seq_before = clipboard_change_count();
-    let prev_text = cb.get_text().ok();
+    let prev_text = read_clipboard_text_with_retry(&mut cb, 3);
 
-    // Small settle delay so the user's global hotkey modifiers don't bleed into Cmd+C.
+    // Ensure hotkey modifiers are settled/released before injecting Copy so we don't send Ctrl+Alt+C.
+    #[cfg(target_os = "windows")]
+    wait_and_clear_windows_modifiers();
+    #[cfg(not(target_os = "windows"))]
     thread::sleep(Duration::from_millis(35));
+
+    clipboard_manager.suppress_capture_for(Duration::from_millis(1200));
+    let seq_before = clipboard_change_count();
     simulate_cmd_keystroke(ShortcutKey::C);
 
     let mut changed = false;
-    for _ in 0..10 {
-        thread::sleep(Duration::from_millis(22));
+    for _ in 0..18 {
+        thread::sleep(Duration::from_millis(20));
         if let (Some(before), Some(now)) = (seq_before, clipboard_change_count()) {
             if now != before {
                 changed = true;
@@ -158,18 +175,113 @@ pub fn capture_selected_text(clipboard_manager: &ClipboardManager) -> Option<Str
         return None;
     }
 
-    let selected = cb
-        .get_text()
-        .ok()
+    let selected = read_clipboard_text_with_retry(&mut cb, 5)
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
     // Restore previous plain text clipboard if there was one.
     if let Some(old) = prev_text {
-        let _ = cb.set_text(old);
+        clipboard_manager.suppress_capture_for(Duration::from_millis(900));
+        write_clipboard_text_with_retry(&mut cb, &old, 4);
     }
 
     selected
+}
+
+fn read_clipboard_text_with_retry(cb: &mut Clipboard, attempts: usize) -> Option<String> {
+    for idx in 0..attempts {
+        if let Ok(text) = cb.get_text() {
+            return Some(text);
+        }
+        if idx + 1 < attempts {
+            thread::sleep(Duration::from_millis(15));
+        }
+    }
+    None
+}
+
+fn write_clipboard_text_with_retry(cb: &mut Clipboard, text: &str, attempts: usize) {
+    for idx in 0..attempts {
+        if cb.set_text(text.to_string()).is_ok() {
+            return;
+        }
+        if idx + 1 < attempts {
+            thread::sleep(Duration::from_millis(15));
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn capture_selected_text_uia() -> Option<String> {
+    use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+    use windows::Win32::UI::Accessibility::{
+        CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationTextPattern2,
+        UIA_TextPattern2Id, UIA_TextPatternId,
+    };
+
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    let _com_guard = if hr == S_OK || hr == S_FALSE {
+        ComGuard(true)
+    } else if hr == RPC_E_CHANGED_MODE {
+        ComGuard(false)
+    } else {
+        return None;
+    };
+
+    let automation: IUIAutomation =
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL) }.ok()?;
+    let element = unsafe { automation.GetFocusedElement() }.ok()?;
+
+    let ranges = if let Ok(pattern) =
+        unsafe { element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) }
+    {
+        unsafe { pattern.GetSelection() }.ok()?
+    } else if let Ok(pattern2) =
+        unsafe { element.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id) }
+    {
+        unsafe { pattern2.GetSelection() }.ok()?
+    } else {
+        return None;
+    };
+
+    let len = unsafe { ranges.Length() }.ok()?;
+    if len <= 0 {
+        return None;
+    }
+
+    let mut parts = Vec::with_capacity(len as usize);
+    for i in 0..len {
+        let Ok(range) = (unsafe { ranges.GetElement(i) }) else {
+            continue;
+        };
+        let Ok(bstr) = (unsafe { range.GetText(-1) }) else {
+            continue;
+        };
+        let text = bstr.to_string();
+        if !text.is_empty() {
+            parts.push(text);
+        }
+    }
+
+    let joined = parts.join("\n");
+    let trimmed = joined.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -234,83 +346,116 @@ fn simulate_cmd_keystroke(key: ShortcutKey) {
 }
 
 #[cfg(target_os = "windows")]
-fn simulate_cmd_keystroke(key: ShortcutKey) {
-    const INPUT_KEYBOARD: u32 = 1;
-    const KEYEVENTF_KEYUP: u32 = 0x0002;
-    const VK_CONTROL: u16 = 0x11;
+fn is_vk_pressed(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    unsafe { (GetAsyncKeyState(i32::from(vk.0)) as u16 & 0x8000) != 0 }
+}
 
-    let vk_letter: u16 = match key {
-        ShortcutKey::C => 0x43,
-        ShortcutKey::V => 0x56,
+#[cfg(target_os = "windows")]
+fn send_windows_key(
+    vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY,
+    key_up: bool,
+) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+        KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
     };
 
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct KeybdInput {
-        w_vk: u16,
-        w_scan: u16,
-        dw_flags: u32,
-        time: u32,
-        dw_extra_info: usize,
-    }
+    let scan = unsafe { MapVirtualKeyW(u32::from(vk.0), MAPVK_VK_TO_VSC) } as u16;
+    let flags = if key_up {
+        KEYEVENTF_KEYUP
+    } else {
+        KEYBD_EVENT_FLAGS(0)
+    };
 
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct MouseInput {
-        dx: i32,
-        dy: i32,
-        mouse_data: u32,
-        dw_flags: u32,
-        time: u32,
-        dw_extra_info: usize,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    union InputUnion {
-        ki: KeybdInput,
-        _mi: MouseInput,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct Input {
-        r#type: u32,
-        u: InputUnion,
-    }
-
-    #[link(name = "user32")]
-    extern "system" {
-        fn SendInput(c_inputs: u32, p_inputs: *const Input, cb_size: i32) -> u32;
-    }
-
-    let make_key = |vk: u16, flags: u32| Input {
+    let input = INPUT {
         r#type: INPUT_KEYBOARD,
-        u: InputUnion {
-            ki: KeybdInput {
-                w_vk: vk,
-                w_scan: 0,
-                dw_flags: flags,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: scan,
+                dwFlags: flags,
                 time: 0,
-                dw_extra_info: 0,
+                dwExtraInfo: 0,
             },
         },
     };
 
-    let inputs = [
-        make_key(VK_CONTROL, 0),
-        make_key(vk_letter, 0),
-        make_key(vk_letter, KEYEVENTF_KEYUP),
-        make_key(VK_CONTROL, KEYEVENTF_KEYUP),
+    unsafe {
+        SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn wait_and_clear_windows_modifiers() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU,
+        VK_RSHIFT, VK_RWIN, VK_SHIFT,
+    };
+
+    const ALL_MODIFIERS: [windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY; 11] = [
+        VK_LMENU,
+        VK_RMENU,
+        VK_MENU,
+        VK_LSHIFT,
+        VK_RSHIFT,
+        VK_SHIFT,
+        VK_LCONTROL,
+        VK_RCONTROL,
+        VK_CONTROL,
+        VK_LWIN,
+        VK_RWIN,
+    ];
+    const CONFLICTING_MODIFIERS: [windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY; 6] = [
+        VK_LMENU,
+        VK_RMENU,
+        VK_LSHIFT,
+        VK_RSHIFT,
+        VK_LWIN,
+        VK_RWIN,
     ];
 
-    unsafe {
-        SendInput(
-            inputs.len() as u32,
-            inputs.as_ptr(),
-            std::mem::size_of::<Input>() as i32,
-        );
+    if !ALL_MODIFIERS.iter().any(|&vk| is_vk_pressed(vk)) {
+        return;
     }
+
+    // Wait briefly for the user to release the global hotkey modifiers naturally (~80-200ms typical).
+    for _ in 0..38 {
+        thread::sleep(Duration::from_millis(12));
+        if !ALL_MODIFIERS.iter().any(|&vk| is_vk_pressed(vk)) {
+            thread::sleep(Duration::from_millis(20));
+            return;
+        }
+    }
+
+    // If the user is still holding Alt/Shift/Win, explicitly release conflicting modifiers
+    // so the upcoming Ctrl+C / Ctrl+V isn't turned into Ctrl+Alt+C.
+    for &vk in &CONFLICTING_MODIFIERS {
+        if is_vk_pressed(vk) {
+            send_windows_key(vk, true);
+        }
+    }
+    thread::sleep(Duration::from_millis(20));
+}
+
+#[cfg(target_os = "windows")]
+fn simulate_cmd_keystroke(key: ShortcutKey) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_CONTROL, VK_V};
+
+    let vk_letter = match key {
+        ShortcutKey::C => VK_C,
+        ShortcutKey::V => VK_V,
+    };
+
+    wait_and_clear_windows_modifiers();
+
+    send_windows_key(VK_CONTROL, false);
+    thread::sleep(Duration::from_millis(15));
+    send_windows_key(vk_letter, false);
+    thread::sleep(Duration::from_millis(15));
+    send_windows_key(vk_letter, true);
+    thread::sleep(Duration::from_millis(15));
+    send_windows_key(VK_CONTROL, true);
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]

@@ -12,7 +12,9 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 use crate::modules::app_settings::AppSettingsManager;
 use crate::modules::clipboard::{paste, ClipboardManager};
+#[cfg(target_os = "macos")]
 use crate::modules::pin::PinManager;
+#[cfg(target_os = "macos")]
 use crate::modules::screenshot;
 #[cfg(not(target_os = "macos"))]
 use crate::modules::screenshot::ScreenshotManager;
