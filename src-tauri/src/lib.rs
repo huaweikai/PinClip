@@ -277,7 +277,7 @@ fn translate_open_plugins_dir(
 }
 
 #[tauri::command]
-fn open_window(app: AppHandle, label: String) -> Result<(), String> {
+async fn open_window(app: AppHandle, label: String) -> Result<(), String> {
     match label.as_str() {
         "clipboard" | "translate" => {
             windows::toggle_window(&app, &label).map_err(|e| e.to_string())
@@ -374,7 +374,7 @@ fn translate_take_pending(
 }
 
 #[tauri::command]
-fn translate_open_with_text(
+async fn translate_open_with_text(
     app: AppHandle,
     manager: State<'_, Arc<TranslateManager>>,
     text: String,
@@ -400,7 +400,7 @@ fn screenshot_start_capture(
 }
 
 #[tauri::command]
-fn screenshot_crop_to_editor(
+async fn screenshot_crop_to_editor(
     app: AppHandle,
     screenshot_manager: State<'_, Arc<ScreenshotManager>>,
     pin_manager: State<'_, Arc<PinManager>>,
@@ -440,7 +440,7 @@ fn editor_save_png(app: AppHandle, png_base64: String) -> Result<String, String>
 }
 
 #[tauri::command]
-fn editor_pin_png(
+async fn editor_pin_png(
     app: AppHandle,
     manager: State<'_, Arc<PinManager>>,
     png_base64: String,
@@ -453,7 +453,7 @@ fn editor_pin_png(
 }
 
 #[tauri::command]
-fn editor_translate_png(
+async fn editor_translate_png(
     app: AppHandle,
     pin_manager: State<'_, Arc<PinManager>>,
     translate_manager: State<'_, Arc<TranslateManager>>,
@@ -512,7 +512,7 @@ fn pin_copy(manager: State<'_, Arc<PinManager>>, label: String) -> Result<(), St
 }
 
 #[tauri::command]
-fn pin_translate(
+async fn pin_translate(
     app: AppHandle,
     pin_manager: State<'_, Arc<PinManager>>,
     translate_manager: State<'_, Arc<TranslateManager>>,
@@ -546,7 +546,7 @@ async fn translate_retranslate_blocks(
 }
 
 #[tauri::command]
-fn screenshot_crop_and_translate(
+async fn screenshot_crop_and_translate(
     app: AppHandle,
     screenshot_manager: State<'_, Arc<ScreenshotManager>>,
     translate_manager: State<'_, Arc<TranslateManager>>,
