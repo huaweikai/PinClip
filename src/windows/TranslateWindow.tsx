@@ -284,27 +284,27 @@ export function TranslateWindow() {
   };
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-900/95 text-zinc-100 shadow-2xl">
+    <div className="flex h-full w-full flex-col overflow-hidden rounded-xl border border-zinc-200/90 bg-[#f4f6fa] text-zinc-900 shadow-2xl dark:border-zinc-700/80 dark:bg-zinc-900/95 dark:text-zinc-100">
       {/* Header */}
       <div
         data-tauri-drag-region
-        className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2"
+        className="flex items-center justify-between gap-2 border-b border-zinc-200/80 bg-[#eaeff7]/90 px-3 py-2 dark:border-zinc-800 dark:bg-transparent"
       >
         <div className="flex items-center gap-2">
-          <Languages className="h-4 w-4 text-blue-400" />
-          <span className="text-xs font-semibold text-zinc-100">
+          <Languages className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+          <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
             {t("translate.title")}
           </span>
 
           {imageResult && (
-            <div className="ml-1 flex rounded-md border border-zinc-700/80 bg-zinc-950/60 p-0.5 text-[11px]">
+            <div className="ml-1 flex rounded-md border border-zinc-200 bg-white/80 p-0.5 text-[11px] dark:border-zinc-700/80 dark:bg-zinc-950/60">
               <button
                 type="button"
                 onClick={() => setMode("image")}
                 className={`rounded px-2 py-0.5 transition ${
                   mode === "image"
                     ? "bg-blue-600 text-white"
-                    : "text-zinc-400 hover:text-zinc-200"
+                    : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
                 }`}
               >
                 {t("translate.modeImage")}
@@ -315,7 +315,7 @@ export function TranslateWindow() {
                 className={`rounded px-2 py-0.5 transition ${
                   mode === "text"
                     ? "bg-blue-600 text-white"
-                    : "text-zinc-400 hover:text-zinc-200"
+                    : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
                 }`}
               >
                 {t("translate.modeText")}
@@ -341,7 +341,7 @@ export function TranslateWindow() {
                 void runRetranslateImage(imageResult, next, targetLang);
               }
             }}
-            className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 outline-none"
+            className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-800 outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
             title={t("translate.switchEngine")}
           >
             {plugins.map((p) => {
@@ -373,7 +373,7 @@ export function TranslateWindow() {
                 void runRetranslateImage(imageResult, activePlugin, next);
               }
             }}
-            className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 outline-none"
+            className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-800 outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
             title={t("translate.targetLang")}
           >
             {TARGET_LANGS.map((l) => (
@@ -386,17 +386,17 @@ export function TranslateWindow() {
           <button
             type="button"
             onClick={() => void handleStartScreenshotTranslate()}
-            className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 hover:border-blue-500/60 hover:bg-zinc-700"
+            className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-800 hover:border-blue-500/60 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
             title={t("translate.screenshotTranslate")}
           >
-            <ScanText className="h-3.5 w-3.5 text-amber-400" />
+            <ScanText className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
             <span>{t("translate.screenshotTranslate")}</span>
           </button>
 
           <button
             type="button"
             onClick={() => void openWindow("settings")}
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            className="rounded p-1 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
             title={t("translate.configKeys")}
           >
             <Settings className="h-3.5 w-3.5" />
@@ -405,7 +405,7 @@ export function TranslateWindow() {
           <button
             type="button"
             onClick={() => void hideCurrentWindow()}
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            className="rounded p-1 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
             title={t("common.closeEsc")}
           >
             <X className="h-3.5 w-3.5" />
@@ -415,13 +415,13 @@ export function TranslateWindow() {
 
       {/* Error Banner */}
       {errorMsg && (
-        <div className="flex items-center justify-between gap-2 border-b border-red-500/20 bg-red-500/10 px-3 py-1.5 text-[11px] text-red-300">
+        <div className="flex items-center justify-between gap-2 border-b border-red-200 bg-red-50 px-3 py-1.5 text-[11px] text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300">
           <span className="line-clamp-2">{errorMsg}</span>
           {(errorMsg.includes("火山引擎") || errorMsg.includes("Volcengine")) && (
             <button
               type="button"
               onClick={() => void openWindow("settings")}
-              className="shrink-0 rounded bg-red-500/20 px-2 py-0.5 text-red-200 hover:bg-red-500/30"
+              className="shrink-0 rounded bg-red-100 px-2 py-0.5 text-red-800 hover:bg-red-200 dark:bg-red-500/20 dark:text-red-200 dark:hover:bg-red-500/30"
             >
               {t("common.configure")}
             </button>
@@ -433,15 +433,15 @@ export function TranslateWindow() {
       {mode === "image" && imageResult ? (
         <div className="flex min-h-0 flex-1 flex-col">
           {/* Image View Toolbar */}
-          <div className="flex items-center justify-between border-b border-zinc-800/80 bg-zinc-950/50 px-3 py-1.5 text-xs">
+          <div className="flex items-center justify-between border-b border-zinc-200/80 bg-white/80 px-3 py-1.5 text-xs dark:border-zinc-800/80 dark:bg-zinc-950/50">
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => setImageViewMode("overlay")}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition ${
                   imageViewMode === "overlay"
-                    ? "bg-blue-600/90 text-white"
-                    : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                    ? "bg-blue-600 text-white"
+                    : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
                 }`}
               >
                 <Layers className="h-3 w-3" />
@@ -452,8 +452,8 @@ export function TranslateWindow() {
                 onClick={() => setImageViewMode("original")}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition ${
                   imageViewMode === "original"
-                    ? "bg-blue-600/90 text-white"
-                    : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                    ? "bg-blue-600 text-white"
+                    : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
                 }`}
               >
                 <Eye className="h-3 w-3" />
@@ -464,8 +464,8 @@ export function TranslateWindow() {
                 onClick={() => setImageViewMode("bilingual")}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition ${
                   imageViewMode === "bilingual"
-                    ? "bg-blue-600/90 text-white"
-                    : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                    ? "bg-blue-600 text-white"
+                    : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
                 }`}
               >
                 <Columns2 className="h-3 w-3" />
@@ -473,9 +473,9 @@ export function TranslateWindow() {
               </button>
             </div>
 
-            <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+            <div className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
               {imageTranslating ? (
-                <span className="inline-flex items-center gap-1.5 text-blue-400">
+                <span className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400">
                   <Loader2 className="h-3 w-3 animate-spin" />
                   <span>{t("translate.recognizing")}</span>
                 </span>
@@ -493,10 +493,10 @@ export function TranslateWindow() {
                     "all-image"
                   )
                 }
-                className="inline-flex items-center gap-1 rounded-md bg-zinc-800 px-2 py-0.5 text-zinc-200 hover:bg-zinc-700 disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 dark:border-transparent dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
               >
                 {copiedKey === "all-image" ? (
-                  <Check className="h-3 w-3 text-emerald-400" />
+                  <Check className="h-3 w-3 text-emerald-500 dark:text-emerald-400" />
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
@@ -513,8 +513,8 @@ export function TranslateWindow() {
           {imageViewMode === "bilingual" ? (
             <div className="flex-1 overflow-y-auto p-3">
               {imageTranslating ? (
-                <div className="flex h-full items-center justify-center gap-2 text-xs text-zinc-400">
-                  <Loader2 className="h-4 w-4 animate-spin text-blue-400" />
+                <div className="flex h-full items-center justify-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  <Loader2 className="h-4 w-4 animate-spin text-blue-500 dark:text-blue-400" />
                   <span>{t("translate.recognizingFull")}</span>
                 </div>
               ) : imageResult.blocks.length === 0 ? (
@@ -527,13 +527,15 @@ export function TranslateWindow() {
                     <li
                       key={`${idx}-${block.original.slice(0, 12)}`}
                       onClick={() => void copyToClipboard(block.translated, `blk-${idx}`)}
-                      className="cursor-pointer rounded-lg border border-zinc-800 bg-zinc-950/60 p-2.5 text-xs transition hover:border-blue-500/50"
+                      className="cursor-pointer rounded-lg border border-zinc-200/90 bg-white p-2.5 text-xs shadow-xs transition hover:border-blue-500/50 dark:border-zinc-800 dark:bg-zinc-950/60 dark:shadow-none"
                     >
-                      <div className="text-[11px] text-zinc-400">{block.original}</div>
-                      <div className="mt-1 flex items-center justify-between gap-2 text-zinc-100">
+                      <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {block.original}
+                      </div>
+                      <div className="mt-1 flex items-center justify-between gap-2 text-zinc-900 dark:text-zinc-100">
                         <span>{block.translated}</span>
                         {copiedKey === `blk-${idx}` && (
-                          <span className="shrink-0 text-[10px] text-emerald-400">
+                          <span className="shrink-0 text-[10px] text-emerald-600 dark:text-emerald-400">
                             {t("common.copied")}
                           </span>
                         )}
@@ -544,10 +546,10 @@ export function TranslateWindow() {
               )}
             </div>
           ) : (
-            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-zinc-950 p-3">
+            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-zinc-200/60 p-3 dark:bg-zinc-950">
               <div
                 ref={imgContainerRef}
-                className="relative inline-block max-h-full max-w-full overflow-hidden rounded-lg border border-zinc-800 shadow-lg"
+                className="relative inline-block max-h-full max-w-full overflow-hidden rounded-lg border border-zinc-300/80 shadow-lg dark:border-zinc-800"
               >
                 <img
                   src={imageResult.image_data_url}
@@ -564,9 +566,9 @@ export function TranslateWindow() {
                 />
 
                 {imageTranslating && (
-                  <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/45 backdrop-blur-[1px]">
-                    <div className="flex items-center gap-2 rounded-full border border-zinc-700/80 bg-zinc-900/95 px-4 py-2 text-xs font-medium text-zinc-100 shadow-xl">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-400" />
+                  <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/35 backdrop-blur-[1px]">
+                    <div className="flex items-center gap-2 rounded-full border border-zinc-200 bg-white/95 px-4 py-2 text-xs font-medium text-zinc-900 shadow-xl dark:border-zinc-700/80 dark:bg-zinc-900/95 dark:text-zinc-100">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400" />
                       <span>{t("translate.recognizingFull")}</span>
                     </div>
                   </div>
@@ -610,7 +612,7 @@ export function TranslateWindow() {
           )}
 
           {/* Hover Peek Footer for Image Mode */}
-          <div className="flex items-center justify-between gap-2 border-t border-zinc-800/80 bg-zinc-950/70 px-3 py-1.5 text-[11px] text-zinc-400">
+          <div className="flex items-center justify-between gap-2 border-t border-zinc-200/80 bg-white/90 px-3 py-1.5 text-[11px] text-zinc-500 dark:border-zinc-800/80 dark:bg-zinc-950/70 dark:text-zinc-400">
             <span className="truncate">
               {imageTranslating
                 ? t("translate.footerTranslating")
@@ -620,7 +622,7 @@ export function TranslateWindow() {
                     ? t("translate.noTextHint")
                     : t("translate.footerHoverHint")}
             </span>
-            <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+            <span className="shrink-0 font-mono text-[10px] text-zinc-400 dark:text-zinc-500">
               {imageResult.provider_id}
             </span>
           </div>
@@ -628,7 +630,7 @@ export function TranslateWindow() {
       ) : (
         /* Text Mode */
         <div className="grid min-h-0 flex-1 grid-rows-2 gap-2.5 p-3">
-          <div className="flex flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950/70 focus-within:border-blue-500/70">
+          <div className="flex flex-col overflow-hidden rounded-xl border border-zinc-200/90 bg-white shadow-xs focus-within:border-blue-500/70 dark:border-zinc-800 dark:bg-zinc-950/70 dark:shadow-none">
             <textarea
               ref={textareaRef}
               value={sourceText}
@@ -641,9 +643,9 @@ export function TranslateWindow() {
               }}
               placeholder={t("translate.textPlaceholder")}
               autoFocus
-              className="min-h-0 flex-1 resize-none bg-transparent p-2.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none select-text"
+              className="min-h-0 flex-1 resize-none bg-transparent p-2.5 text-sm text-zinc-900 placeholder-zinc-400 outline-none select-text dark:text-zinc-100 dark:placeholder-zinc-500"
             />
-            <div className="flex items-center justify-between border-t border-zinc-800/80 px-2.5 py-1.5 text-[11px] text-zinc-500">
+            <div className="flex items-center justify-between border-t border-zinc-100 px-2.5 py-1.5 text-[11px] text-zinc-400 dark:border-zinc-800/80 dark:text-zinc-500">
               <span>{t("clipboard.chars", { n: sourceText.length })}</span>
               <div className="flex items-center gap-2">
                 {sourceText && (
@@ -656,7 +658,7 @@ export function TranslateWindow() {
                       setErrorMsg(null);
                       textareaRef.current?.focus();
                     }}
-                    className="text-zinc-400 hover:text-zinc-200"
+                    className="text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
                   >
                     {t("common.clear")}
                   </button>
@@ -678,22 +680,22 @@ export function TranslateWindow() {
             </div>
           </div>
 
-          <div className="flex flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950/40">
-            <div className="min-h-0 flex-1 overflow-y-auto p-2.5 text-sm whitespace-pre-wrap text-zinc-100 select-text">
+          <div className="flex flex-col overflow-hidden rounded-xl border border-zinc-200/90 bg-white shadow-xs dark:border-zinc-800 dark:bg-zinc-950/40 dark:shadow-none">
+            <div className="min-h-0 flex-1 overflow-y-auto p-2.5 text-sm whitespace-pre-wrap text-zinc-900 select-text dark:text-zinc-100">
               {loading ? (
-                <div className="flex h-full items-center justify-center gap-2 text-xs text-zinc-400">
-                  <Loader2 className="h-4 w-4 animate-spin text-blue-400" />
+                <div className="flex h-full items-center justify-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  <Loader2 className="h-4 w-4 animate-spin text-blue-500 dark:text-blue-400" />
                   <span>{t("translate.translating")}</span>
                 </div>
               ) : translatedText ? (
                 translatedText
               ) : (
-                <span className="text-zinc-500">
+                <span className="text-zinc-400 dark:text-zinc-500">
                   {t("translate.outputPlaceholder")}
                 </span>
               )}
             </div>
-            <div className="flex items-center justify-between border-t border-zinc-800/80 px-2.5 py-1.5 text-[11px] text-zinc-500">
+            <div className="flex items-center justify-between border-t border-zinc-100 px-2.5 py-1.5 text-[11px] text-zinc-400 dark:border-zinc-800/80 dark:text-zinc-500">
               <span>
                 {detectedLang
                   ? t("translate.detectedLang", { lang: detectedLang })
@@ -703,10 +705,10 @@ export function TranslateWindow() {
                 type="button"
                 disabled={!translatedText}
                 onClick={() => void copyToClipboard(translatedText, "text-out")}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 dark:text-zinc-300 dark:hover:bg-zinc-800"
               >
                 {copiedKey === "text-out" ? (
-                  <Check className="h-3 w-3 text-emerald-400" />
+                  <Check className="h-3 w-3 text-emerald-500 dark:text-emerald-400" />
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}

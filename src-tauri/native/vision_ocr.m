@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #import <Vision/Vision.h>
 #import <ImageIO/ImageIO.h>
 #include <stdlib.h>
@@ -127,5 +128,19 @@ char *pinclip_system_locale(void) {
         }
         const char *utf8 = lang.UTF8String;
         return utf8 ? strdup(utf8) : NULL;
+    }
+}
+
+void pinclip_configure_unified_titlebar(void *ns_window_ptr) {
+    @autoreleasepool {
+        if (!ns_window_ptr) return;
+        NSWindow *win = (__bridge NSWindow *)ns_window_ptr;
+        win.titleVisibility = NSWindowTitleHidden;
+        win.titlebarAppearsTransparent = YES;
+        NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"PinClipUnifiedToolbar"];
+        win.toolbar = toolbar;
+        if (@available(macOS 11.0, *)) {
+            win.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
+        }
     }
 }

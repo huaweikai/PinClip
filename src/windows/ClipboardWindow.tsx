@@ -298,11 +298,11 @@ export function ClipboardWindow() {
   }, [items, selectedIndex, filter, query, handleCopyAndHide, handleDelete]);
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-900/95 text-zinc-100 shadow-2xl">
+    <div className="flex h-full w-full flex-col overflow-hidden rounded-xl border border-zinc-200/90 bg-white/95 text-zinc-900 shadow-2xl dark:border-zinc-700/80 dark:bg-zinc-900/95 dark:text-zinc-100">
       {/* Search Bar */}
       <div
         data-tauri-drag-region
-        className="flex items-center gap-2 border-b border-zinc-800 px-3 py-2.5"
+        className="flex items-center gap-2 border-b border-zinc-200/80 bg-[#f4f6fa]/80 px-3 py-2.5 dark:border-zinc-800 dark:bg-transparent"
       >
         <Search className="h-4 w-4 shrink-0 text-zinc-400" />
         <input
@@ -314,7 +314,7 @@ export function ClipboardWindow() {
             setSelectedIndex(-1);
           }}
           placeholder={t("clipboard.searchPlaceholder")}
-          className="w-full bg-transparent text-sm text-zinc-100 placeholder-zinc-500 outline-none"
+          className="w-full bg-transparent text-sm text-zinc-900 placeholder-zinc-400 outline-none dark:text-zinc-100 dark:placeholder-zinc-500"
         />
         {query && (
           <button
@@ -324,7 +324,7 @@ export function ClipboardWindow() {
               setSelectedIndex(-1);
               inputRef.current?.focus();
             }}
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+            className="rounded p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
             title={t("clipboard.clearSearch")}
           >
             <X className="h-3.5 w-3.5" />
@@ -333,7 +333,7 @@ export function ClipboardWindow() {
       </div>
 
       {/* Filter Tabs + Clear Action */}
-      <div className="flex items-center gap-1 border-b border-zinc-800/80 px-3 py-1.5 text-xs">
+      <div className="flex items-center gap-1 border-b border-zinc-200/70 px-3 py-1.5 text-xs dark:border-zinc-800/80">
         {FILTER_TABS.map((tab) => (
           <button
             key={tab.key}
@@ -345,8 +345,8 @@ export function ClipboardWindow() {
             }}
             className={`rounded-md px-2 py-0.5 transition ${
               filter === tab.key
-                ? "bg-blue-600/90 text-white"
-                : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                ? "bg-blue-600 text-white"
+                : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
             }`}
           >
             {t(tab.labelKey)}
@@ -358,8 +358,8 @@ export function ClipboardWindow() {
           onClick={() => void handleClearUnpinned()}
           className={`ml-auto inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition ${
             confirmClear
-              ? "bg-red-600/80 text-white"
-              : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300"
+              ? "bg-red-600 text-white"
+              : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-300"
           }`}
           title={t("clipboard.clearTitle")}
         >
@@ -372,7 +372,7 @@ export function ClipboardWindow() {
 
       {/* macOS Accessibility Permission Hint */}
       {!hasAccessibility && (
-        <div className="flex items-center justify-between gap-2 border-b border-amber-500/20 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-300">
+        <div className="flex items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-800 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300">
           <div className="flex items-center gap-1.5">
             <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
             <span>{t("clipboard.accessibilityBanner")}</span>
@@ -382,7 +382,7 @@ export function ClipboardWindow() {
             onClick={() => {
               void checkAccessibilityPermission(true).then(setHasAccessibility);
             }}
-            className="shrink-0 rounded bg-amber-500/20 px-2 py-0.5 font-medium text-amber-200 hover:bg-amber-500/30"
+            className="shrink-0 rounded bg-amber-200/80 px-2 py-0.5 font-medium text-amber-900 hover:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-200 dark:hover:bg-amber-500/30"
           >
             {t("clipboard.grantPermission")}
           </button>
@@ -392,10 +392,12 @@ export function ClipboardWindow() {
       {/* History List */}
       <div className="flex-1 overflow-y-auto p-2">
         {items.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-1.5 text-xs text-zinc-500">
+          <div className="flex h-full flex-col items-center justify-center gap-1.5 text-xs text-zinc-400 dark:text-zinc-500">
             <p>{query ? t("clipboard.emptySearch") : t("clipboard.emptyList")}</p>
             {!query && (
-              <p className="text-[11px] text-zinc-600">{t("clipboard.emptyHint")}</p>
+              <p className="text-[11px] text-zinc-400 dark:text-zinc-600">
+                {t("clipboard.emptyHint")}
+              </p>
             )}
           </div>
         ) : (
@@ -413,12 +415,12 @@ export function ClipboardWindow() {
                   onClick={() => void handleCopyAndHide(item.id)}
                   className={`group flex cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 text-xs transition ${
                     active
-                      ? "bg-blue-600/25 ring-1 ring-blue-500/60"
-                      : "hover:bg-zinc-800/80"
+                      ? "bg-blue-50 ring-1 ring-blue-400/70 dark:bg-blue-600/25 dark:ring-blue-500/60"
+                      : "hover:bg-zinc-100/90 dark:hover:bg-zinc-800/80"
                   }`}
                 >
                   {item.kind === "image" ? (
-                    <div className="relative h-12 w-16 shrink-0 overflow-hidden rounded-md border border-zinc-700/80 bg-zinc-950">
+                    <div className="relative h-12 w-16 shrink-0 overflow-hidden rounded-md border border-zinc-200 bg-zinc-100 dark:border-zinc-700/80 dark:bg-zinc-950">
                       {item.thumbnail_data_url ? (
                         <img
                           src={item.thumbnail_data_url}
@@ -426,38 +428,38 @@ export function ClipboardWindow() {
                           className="h-full w-full object-cover"
                         />
                       ) : (
-                        <div className="flex h-full w-full items-center justify-center text-emerald-400">
+                        <div className="flex h-full w-full items-center justify-center text-emerald-500 dark:text-emerald-400">
                           <ImageIcon className="h-4 w-4" />
                         </div>
                       )}
                     </div>
                   ) : (
-                    <FileText className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+                    <FileText className="mt-0.5 h-4 w-4 shrink-0 text-sky-500 dark:text-sky-400" />
                   )}
 
                   <div className="min-w-0 flex-1">
                     {item.kind === "image" ? (
-                      <div className="flex items-center gap-1.5 font-medium text-zinc-100">
+                      <div className="flex items-center gap-1.5 font-medium text-zinc-900 dark:text-zinc-100">
                         <span>{t("common.image")}</span>
                         {item.image_width && item.image_height && (
-                          <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                          <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
                             {item.image_width} × {item.image_height}
                           </span>
                         )}
                       </div>
                     ) : (
-                      <p className="line-clamp-2 break-all whitespace-pre-wrap text-zinc-100">
+                      <p className="line-clamp-2 break-all whitespace-pre-wrap text-zinc-800 dark:text-zinc-100">
                         {item.content}
                       </p>
                     )}
 
-                    <div className="mt-1 flex items-center gap-2 text-[10px] text-zinc-500">
+                    <div className="mt-1 flex items-center gap-2 text-[10px] text-zinc-400 dark:text-zinc-500">
                       <span>{formatRelativeTime(item.updated_at)}</span>
                       {item.kind === "text" && (
                         <span>{t("clipboard.chars", { n: item.content.length })}</span>
                       )}
                       {item.pinned && (
-                        <span className="inline-flex items-center gap-0.5 text-amber-400">
+                        <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400">
                           <Pin className="h-2.5 w-2.5" />
                           {t("clipboard.pinned")}
                         </span>
@@ -482,7 +484,7 @@ export function ClipboardWindow() {
                             openTranslateWithText(item.content)
                           );
                         }}
-                        className="rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-blue-400"
+                        className="rounded p-1 text-zinc-400 transition hover:bg-zinc-200/80 hover:text-blue-600 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-blue-400"
                         title={t("clipboard.translateItem")}
                       >
                         <Languages className="h-3.5 w-3.5" />
@@ -496,8 +498,8 @@ export function ClipboardWindow() {
                       }}
                       className={`rounded p-1 transition ${
                         item.pinned
-                          ? "text-amber-400 hover:bg-zinc-800"
-                          : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+                          ? "text-amber-500 hover:bg-zinc-200/80 dark:text-amber-400 dark:hover:bg-zinc-800"
+                          : "text-zinc-400 hover:bg-zinc-200/80 hover:text-zinc-700 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
                       }`}
                       title={item.pinned ? t("clipboard.unpin") : t("clipboard.pin")}
                     >
@@ -509,7 +511,7 @@ export function ClipboardWindow() {
                         e.stopPropagation();
                         void handleDelete(item.id);
                       }}
-                      className="rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-red-400"
+                      className="rounded p-1 text-zinc-400 transition hover:bg-zinc-200/80 hover:text-red-600 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-red-400"
                       title={t("clipboard.deleteHint")}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -523,7 +525,7 @@ export function ClipboardWindow() {
       </div>
 
       {/* Footer Keyboard Hints */}
-      <div className="flex items-center justify-between border-t border-zinc-800/80 bg-zinc-950/50 px-3 py-1.5 text-[10px] text-zinc-500">
+      <div className="flex items-center justify-between border-t border-zinc-200/80 bg-[#f4f6fa]/80 px-3 py-1.5 text-[10px] text-zinc-500 dark:border-zinc-800/80 dark:bg-zinc-950/50">
         <span>{t("clipboard.footerHints")}</span>
         <span>{t("clipboard.footerCount", { n: items.length })}</span>
       </div>

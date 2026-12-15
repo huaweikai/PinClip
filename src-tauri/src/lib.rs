@@ -39,6 +39,26 @@ fn set_app_language(
 }
 
 #[tauri::command]
+fn get_app_theme(manager: State<'_, Arc<AppSettingsManager>>) -> String {
+    manager.get_theme()
+}
+
+#[tauri::command]
+fn set_app_theme(
+    app: AppHandle,
+    app_settings: State<'_, Arc<AppSettingsManager>>,
+    theme: String,
+) -> Result<String, String> {
+    let saved = app_settings.set_theme(&theme)?;
+    let tauri_theme = app_settings.tauri_theme();
+    for (_label, win) in app.webview_windows() {
+        let _ = win.set_theme(tauri_theme);
+    }
+    let _ = app.emit("app:theme-changed", &saved);
+    Ok(saved)
+}
+
+#[tauri::command]
 fn get_shortcuts(manager: State<'_, Arc<ShortcutManager>>) -> ShortcutConfig {
     manager.get_config()
 }
@@ -409,6 +429,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_language,
             set_app_language,
+            get_app_theme,
+            set_app_theme,
             get_shortcuts,
             save_shortcuts,
             reset_shortcuts,

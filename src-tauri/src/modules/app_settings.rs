@@ -3,17 +3,27 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use serde::{Deserialize, Serialize};
+use tauri::Theme;
+
+fn default_auto() -> String {
+    "auto".to_string()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
     /// "auto" | "zh-CN" | "en"
+    #[serde(default = "default_auto")]
     pub language: String,
+    /// "auto" | "light" | "dark"
+    #[serde(default = "default_auto")]
+    pub theme: String,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             language: "auto".to_string(),
+            theme: "auto".to_string(),
         }
     }
 }
@@ -28,15 +38,21 @@ impl AppSettingsManager {
         fs::create_dir_all(data_dir).map_err(|e| format!("Failed to create data dir: {e}"))?;
         let config_path = data_dir.join("app_settings.json");
 
-        let settings = if config_path.exists() {
+        let mut settings = if config_path.exists() {
             fs::read_to_string(&config_path)
                 .ok()
                 .and_then(|s| serde_json::from_str::<AppSettings>(&s).ok())
-                .filter(|cfg| is_supported_setting(&cfg.language))
                 .unwrap_or_default()
         } else {
             AppSettings::default()
         };
+
+        if !is_supported_language(&settings.language) {
+            settings.language = "auto".to_string();
+        }
+        if !is_supported_theme(&settings.theme) {
+            settings.theme = "auto".to_string();
+        }
 
         Ok(Arc::new(Self {
             config_path,
@@ -51,15 +67,46 @@ impl AppSettingsManager {
             .unwrap_or_else(|_| "auto".to_string())
     }
 
+    pub fn get_theme(&self) -> String {
+        self.settings
+            .read()
+            .map(|g| g.theme.clone())
+            .unwrap_or_else(|_| "auto".to_string())
+    }
+
+    pub fn tauri_theme(&self) -> Option<Theme> {
+        theme_setting_to_tauri(&self.get_theme())
+    }
+
     pub fn resolved_locale(&self) -> &'static str {
         resolve_locale(&self.get_language())
     }
 
     pub fn set_language(&self, language: &str) -> Result<String, String> {
-        let normalized = normalize_setting(language)?;
-        let next = AppSettings {
-            language: normalized.to_string(),
-        };
+        let normalized = normalize_language(language)?;
+        let mut next = self
+            .settings
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        next.language = normalized.to_string();
+        self.persist(next)?;
+        Ok(normalized.to_string())
+    }
+
+    pub fn set_theme(&self, theme: &str) -> Result<String, String> {
+        let normalized = normalize_theme(theme)?;
+        let mut next = self
+            .settings
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        next.theme = normalized.to_string();
+        self.persist(next)?;
+        Ok(normalized.to_string())
+    }
+
+    fn persist(&self, next: AppSettings) -> Result<(), String> {
         let json = serde_json::to_string_pretty(&next)
             .map_err(|e| format!("Failed to serialize app settings: {e}"))?;
         fs::write(&self.config_path, json)
@@ -67,20 +114,41 @@ impl AppSettingsManager {
         if let Ok(mut guard) = self.settings.write() {
             *guard = next;
         }
-        Ok(normalized.to_string())
+        Ok(())
     }
 }
 
-fn is_supported_setting(lang: &str) -> bool {
+pub fn theme_setting_to_tauri(setting: &str) -> Option<Theme> {
+    match setting {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        _ => None, // Follow OS system appearance
+    }
+}
+
+fn is_supported_language(lang: &str) -> bool {
     matches!(lang, "auto" | "zh-CN" | "en")
 }
 
-fn normalize_setting(lang: &str) -> Result<&'static str, String> {
+fn is_supported_theme(theme: &str) -> bool {
+    matches!(theme, "auto" | "light" | "dark")
+}
+
+fn normalize_language(lang: &str) -> Result<&'static str, String> {
     match lang.trim() {
         "auto" => Ok("auto"),
         "zh-CN" | "zh" | "zh-Hans" => Ok("zh-CN"),
         "en" | "en-US" | "en-GB" => Ok("en"),
         other => Err(format!("Unsupported language: {other}")),
+    }
+}
+
+fn normalize_theme(theme: &str) -> Result<&'static str, String> {
+    match theme.trim() {
+        "auto" | "system" => Ok("auto"),
+        "light" => Ok("light"),
+        "dark" => Ok("dark"),
+        other => Err(format!("Unsupported theme: {other}")),
     }
 }
 
@@ -150,12 +218,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_and_resolves_languages() {
-        assert_eq!(normalize_setting("auto").unwrap(), "auto");
-        assert_eq!(normalize_setting("zh-CN").unwrap(), "zh-CN");
-        assert_eq!(normalize_setting("en").unwrap(), "en");
-        assert!(normalize_setting("invalid").is_err());
+    fn normalizes_and_resolves_languages_and_themes() {
+        assert_eq!(normalize_language("auto").unwrap(), "auto");
+        assert_eq!(normalize_language("zh-CN").unwrap(), "zh-CN");
+        assert_eq!(normalize_language("en").unwrap(), "en");
+        assert!(normalize_language("invalid").is_err());
         assert_eq!(resolve_locale("zh-CN"), "zh-CN");
         assert_eq!(resolve_locale("en"), "en");
+
+        assert_eq!(normalize_theme("auto").unwrap(), "auto");
+        assert_eq!(normalize_theme("light").unwrap(), "light");
+        assert_eq!(normalize_theme("dark").unwrap(), "dark");
+        assert!(normalize_theme("neon").is_err());
+        assert_eq!(theme_setting_to_tauri("light"), Some(Theme::Light));
+        assert_eq!(theme_setting_to_tauri("dark"), Some(Theme::Dark));
+        assert_eq!(theme_setting_to_tauri("auto"), None);
     }
 }

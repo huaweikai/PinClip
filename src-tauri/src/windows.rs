@@ -1,12 +1,22 @@
+use std::sync::Arc;
+
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
 };
 
+use crate::modules::app_settings::AppSettingsManager;
 use crate::modules::clipboard::paste;
 
 fn create_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
-    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()));
+    let preferred_theme = app
+        .try_state::<Arc<AppSettingsManager>>()
+        .and_then(|m| m.tauri_theme());
+
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()));
+    if let Some(theme) = preferred_theme {
+        builder = builder.theme(Some(theme));
+    }
 
     let window = match label {
         "clipboard" => builder
@@ -45,13 +55,32 @@ fn create_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
             .always_on_top(true)
             .center()
             .build()?,
-        _ => builder
-            .title("PinClip 设置")
-            .inner_size(680.0, 580.0)
-            .min_inner_size(540.0, 440.0)
-            .resizable(true)
-            .center()
-            .build()?,
+        _ => {
+            #[cfg(target_os = "macos")]
+            let builder = builder
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true);
+
+            let win = builder
+                .title("PinClip")
+                .inner_size(700.0, 620.0)
+                .min_inner_size(560.0, 460.0)
+                .resizable(true)
+                .center()
+                .build()?;
+
+            #[cfg(target_os = "macos")]
+            if let Ok(ns_win) = win.ns_window() {
+                extern "C" {
+                    fn pinclip_configure_unified_titlebar(ns_window: *mut std::ffi::c_void);
+                }
+                unsafe {
+                    pinclip_configure_unified_titlebar(ns_win);
+                }
+            }
+
+            win
+        }
     };
 
     // Hide reusable panels instead of destroying them so reopening stays instant.

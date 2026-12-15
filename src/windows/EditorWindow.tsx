@@ -661,11 +661,11 @@ export function EditorWindow() {
   ];
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-900 text-zinc-100 shadow-2xl">
+    <div className="flex h-full w-full flex-col overflow-hidden rounded-xl border border-zinc-200/90 bg-white text-zinc-900 shadow-2xl dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-100">
       {/* Top Toolbar */}
       <div
         data-tauri-drag-region
-        className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900/95 px-3 py-2"
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/80 bg-[#eaeff7]/90 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900/95"
       >
         <div className="flex items-center gap-1">
           {toolButtons.map((btn) => (
@@ -679,7 +679,7 @@ export function EditorWindow() {
               className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs transition ${
                 tool === btn.id
                   ? "bg-blue-600 text-white"
-                  : "text-zinc-300 hover:bg-zinc-800"
+                  : "text-zinc-700 hover:bg-zinc-200/80 dark:text-zinc-300 dark:hover:bg-zinc-800"
               }`}
               title={t(btn.labelKey)}
             >
@@ -688,7 +688,7 @@ export function EditorWindow() {
             </button>
           ))}
 
-          <div className="mx-1 h-4 w-px bg-zinc-800" />
+          <div className="mx-1 h-4 w-px bg-zinc-300 dark:bg-zinc-800" />
 
           <div className="flex items-center gap-1">
             {COLORS.map((c) => (
@@ -699,17 +699,17 @@ export function EditorWindow() {
                 style={{ backgroundColor: c }}
                 className={`h-4 w-4 rounded-full border transition ${
                   color === c
-                    ? "scale-110 border-blue-400 ring-2 ring-blue-400/50"
-                    : "border-zinc-600"
+                    ? "scale-110 border-blue-500 ring-2 ring-blue-400/50"
+                    : "border-zinc-300 dark:border-zinc-600"
                 }`}
                 title={c}
               />
             ))}
           </div>
 
-          <div className="mx-1 h-4 w-px bg-zinc-800" />
+          <div className="mx-1 h-4 w-px bg-zinc-300 dark:bg-zinc-800" />
 
-          <div className="flex items-center rounded-md border border-zinc-800 bg-zinc-950/60 p-0.5 text-[11px]">
+          <div className="flex items-center rounded-md border border-zinc-200 bg-white/90 p-0.5 text-[11px] dark:border-zinc-800 dark:bg-zinc-950/60">
             {(["sm", "md", "lg"] as SizePreset[]).map((preset) => (
               <button
                 key={preset}
@@ -717,8 +717,8 @@ export function EditorWindow() {
                 onClick={() => setSize(preset)}
                 className={`rounded px-1.5 py-0.5 transition ${
                   size === preset
-                    ? "bg-zinc-700 text-white"
-                    : "text-zinc-400 hover:text-zinc-200"
+                    ? "bg-zinc-800 text-white dark:bg-zinc-700"
+                    : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
                 }`}
               >
                 {t(SIZE_CONFIG[preset].labelKey)}
@@ -726,13 +726,13 @@ export function EditorWindow() {
             ))}
           </div>
 
-          <div className="mx-1 h-4 w-px bg-zinc-800" />
+          <div className="mx-1 h-4 w-px bg-zinc-300 dark:bg-zinc-800" />
 
           <button
             type="button"
             disabled={ops.length === 0}
             onClick={handleUndo}
-            className="rounded p-1 text-zinc-300 hover:bg-zinc-800 disabled:opacity-35"
+            className="rounded p-1 text-zinc-600 hover:bg-zinc-200/80 disabled:opacity-35 dark:text-zinc-300 dark:hover:bg-zinc-800"
             title={t("editor.undo")}
           >
             <Undo2 className="h-3.5 w-3.5" />
@@ -741,7 +741,7 @@ export function EditorWindow() {
             type="button"
             disabled={redoStack.length === 0}
             onClick={handleRedo}
-            className="rounded p-1 text-zinc-300 hover:bg-zinc-800 disabled:opacity-35"
+            className="rounded p-1 text-zinc-600 hover:bg-zinc-200/80 disabled:opacity-35 dark:text-zinc-300 dark:hover:bg-zinc-800"
             title={t("editor.redo")}
           >
             <Redo2 className="h-3.5 w-3.5" />
@@ -753,7 +753,7 @@ export function EditorWindow() {
               setOps([]);
               setRedoStack([]);
             }}
-            className="rounded p-1 text-zinc-300 hover:bg-zinc-800 disabled:opacity-35"
+            className="rounded p-1 text-zinc-600 hover:bg-zinc-200/80 disabled:opacity-35 dark:text-zinc-300 dark:hover:bg-zinc-800"
             title={t("editor.reset")}
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -763,7 +763,7 @@ export function EditorWindow() {
         <button
           type="button"
           onClick={() => void closeEditorWindow()}
-          className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+          className="rounded p-1 text-zinc-500 hover:bg-zinc-200/80 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
           title={t("common.closeEsc")}
         >
           <X className="h-4 w-4" />
@@ -771,7 +771,7 @@ export function EditorWindow() {
       </div>
 
       {/* Canvas Stage */}
-      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-zinc-950 p-4">
+      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-zinc-200/60 p-4 dark:bg-zinc-950">
         {image ? (
           <div className="relative inline-block max-h-full max-w-full">
             <canvas
@@ -780,7 +780,7 @@ export function EditorWindow() {
               onMouseMove={handleMouseMove}
               onMouseUp={handleMouseUp}
               onMouseLeave={handleMouseUp}
-              className={`block max-h-[calc(100vh-130px)] max-w-full rounded border border-zinc-800 shadow-2xl ${
+              className={`block max-h-[calc(100vh-130px)] max-w-full rounded border border-zinc-300/80 shadow-2xl dark:border-zinc-800 ${
                 tool === "text" ? "cursor-text" : "cursor-crosshair"
               }`}
             />
@@ -812,7 +812,7 @@ export function EditorWindow() {
                   color,
                 }}
                 placeholder={t("editor.textPlaceholder")}
-                className="absolute z-20 min-w-[120px] rounded border border-blue-400 bg-zinc-900/90 px-2 py-0.5 text-sm font-semibold shadow-lg outline-none select-text"
+                className="absolute z-20 min-w-[120px] rounded border border-blue-500 bg-white/95 px-2 py-0.5 text-sm font-semibold shadow-lg outline-none select-text dark:border-blue-400 dark:bg-zinc-900/90"
               />
             )}
           </div>
@@ -821,7 +821,7 @@ export function EditorWindow() {
         )}
 
         {toast && (
-          <div className="pointer-events-none absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-zinc-900/95 px-3.5 py-1.5 text-xs text-emerald-300 shadow-xl">
+          <div className="pointer-events-none absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-white/95 px-3.5 py-1.5 text-xs text-emerald-700 shadow-xl dark:bg-zinc-900/95 dark:text-emerald-300">
             <Check className="h-3.5 w-3.5" />
             <span>{toast}</span>
           </div>
@@ -829,7 +829,7 @@ export function EditorWindow() {
       </div>
 
       {/* Bottom Action Bar */}
-      <div className="flex items-center justify-between border-t border-zinc-800 bg-zinc-900/95 px-3 py-2 text-xs">
+      <div className="flex items-center justify-between border-t border-zinc-200/80 bg-[#f4f6fa] px-3 py-2 text-xs dark:border-zinc-800 dark:bg-zinc-900/95">
         <span className="text-[11px] text-zinc-500">
           {image ? `${image.width} × ${image.height} · ` : ""}
           {t("editor.footerHints")}
@@ -840,10 +840,10 @@ export function EditorWindow() {
             type="button"
             disabled={busy || !image}
             onClick={() => void handleTranslate()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-zinc-700 disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
             title={t("editor.translateTitle")}
           >
-            <Languages className="h-3.5 w-3.5 text-emerald-400" />
+            <Languages className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
             <span>{t("common.translate")}</span>
           </button>
 
@@ -851,10 +851,10 @@ export function EditorWindow() {
             type="button"
             disabled={busy || !image}
             onClick={() => void handleSave()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-zinc-700 disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
             title={t("editor.saveTitle")}
           >
-            <Download className="h-3.5 w-3.5 text-sky-400" />
+            <Download className="h-3.5 w-3.5 text-sky-500 dark:text-sky-400" />
             <span>{t("common.save")}</span>
           </button>
 
@@ -862,7 +862,7 @@ export function EditorWindow() {
             type="button"
             disabled={busy || !image}
             onClick={() => void handlePin()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-300 transition hover:bg-amber-500/25 disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-700 transition hover:bg-amber-100 disabled:opacity-40 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
             title={t("editor.pinTitle")}
           >
             <Pin className="h-3.5 w-3.5" />
@@ -873,7 +873,7 @@ export function EditorWindow() {
             type="button"
             disabled={busy || !image}
             onClick={() => void handleCopy()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-blue-500 disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-xs transition hover:bg-blue-500 disabled:opacity-40"
             title={t("editor.copyTitle")}
           >
             <Copy className="h-3.5 w-3.5" />

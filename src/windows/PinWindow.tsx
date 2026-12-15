@@ -102,7 +102,7 @@ export function PinWindow({ windowLabel }: PinWindowProps) {
       onWheel={handleWheel}
       onDoubleClick={() => void closeCurrentWindow()}
       style={{ opacity: semiTransparent ? 0.62 : 1 }}
-      className="group relative h-full w-full cursor-move overflow-hidden rounded-md border-2 border-blue-500/80 bg-zinc-950 shadow-2xl select-none"
+      className="group relative h-full w-full cursor-move overflow-hidden rounded-md border-2 border-blue-500/80 bg-zinc-100 shadow-2xl select-none dark:bg-zinc-950"
     >
       {data?.data_url ? (
         <img
@@ -112,7 +112,7 @@ export function PinWindow({ windowLabel }: PinWindowProps) {
           className="pointer-events-none h-full w-full object-fill"
         />
       ) : (
-        <div className="pointer-events-none flex h-full w-full items-center justify-center text-xs text-zinc-400">
+        <div className="pointer-events-none flex h-full w-full items-center justify-center text-xs text-zinc-500 dark:text-zinc-400">
           {t("pin.loading")}
         </div>
       )}
@@ -120,15 +120,15 @@ export function PinWindow({ windowLabel }: PinWindowProps) {
       {/* Hover Action Bar */}
       <div
         onDoubleClick={(e) => e.stopPropagation()}
-        className="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-lg border border-zinc-700/80 bg-zinc-900/90 p-1 opacity-0 shadow-lg backdrop-blur transition group-hover:opacity-100"
+        className="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white/90 p-1 opacity-0 shadow-lg backdrop-blur transition group-hover:opacity-100 dark:border-zinc-700/80 dark:bg-zinc-900/90"
       >
         <button
           type="button"
           onClick={() => setSemiTransparent((v) => !v)}
           className={`rounded p-1 transition ${
             semiTransparent
-              ? "bg-blue-600/80 text-white"
-              : "text-zinc-300 hover:bg-zinc-800"
+              ? "bg-blue-600 text-white"
+              : "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
           }`}
           title={t("pin.opacityTitle")}
         >
@@ -143,11 +143,11 @@ export function PinWindow({ windowLabel }: PinWindowProps) {
               window.setTimeout(() => setCopied(false), 1200);
             })
           }
-          className="rounded p-1 text-zinc-300 transition hover:bg-zinc-800"
+          className="rounded p-1 text-zinc-700 transition hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
           title={t("pin.copyTitle")}
         >
           {copied ? (
-            <Check className="h-3.5 w-3.5 text-emerald-400" />
+            <Check className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
           ) : (
             <Copy className="h-3.5 w-3.5" />
           )}
@@ -156,7 +156,7 @@ export function PinWindow({ windowLabel }: PinWindowProps) {
         <button
           type="button"
           onClick={() => void translatePinImage(windowLabel)}
-          className="rounded p-1 text-zinc-300 transition hover:bg-zinc-800 hover:text-emerald-400"
+          className="rounded p-1 text-zinc-700 transition hover:bg-zinc-100 hover:text-emerald-600 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-emerald-400"
           title={t("pin.translateTitle")}
         >
           <Languages className="h-3.5 w-3.5" />
@@ -165,7 +165,7 @@ export function PinWindow({ windowLabel }: PinWindowProps) {
         <button
           type="button"
           onClick={() => void closeCurrentWindow()}
-          className="rounded p-1 text-zinc-300 transition hover:bg-red-600/80 hover:text-white"
+          className="rounded p-1 text-zinc-700 transition hover:bg-red-600 hover:text-white dark:text-zinc-300 dark:hover:bg-red-600/80"
           title={t("pin.closeTitle")}
         >
           <X className="h-3.5 w-3.5" />
