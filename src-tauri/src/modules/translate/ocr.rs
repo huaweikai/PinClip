@@ -151,8 +151,71 @@ fn recognize_raw_blocks(
     Err("Local OCR is currently supported on macOS (Apple Vision) and Windows (WinRT OCR)".to_string())
 }
 
+/// Groups blocks into visual lines and orders top-to-bottom, left-to-right (strictly transitive).
+fn sort_blocks_reading_order(mut blocks: Vec<RawOcrBlock>) -> Vec<RawOcrBlock> {
+    blocks.sort_by(|a, b| a.y.total_cmp(&b.y).then_with(|| a.x.total_cmp(&b.x)));
+
+    let mut lines: Vec<Vec<RawOcrBlock>> = Vec::new();
+    for block in blocks {
+        if let Some(last_line) = lines.last_mut() {
+            let ref_block = &last_line[0];
+            let tol = ref_block.height.max(block.height) * 0.5;
+            if (block.y - ref_block.y).abs() <= tol {
+                last_line.push(block);
+                continue;
+            }
+        }
+        lines.push(vec![block]);
+    }
+
+    let mut ordered = Vec::new();
+    for mut line in lines {
+        line.sort_by(|a, b| a.x.total_cmp(&b.x));
+        ordered.extend(line);
+    }
+    ordered
+}
+
+/// Fast offline OCR for interactive Live-Text selection on images.
+/// Avoids decoding full RGBA pixels on macOS since Apple Vision consumes PNG bytes natively.
+pub fn recognize_png_text_only(png_bytes: &[u8]) -> Result<Vec<OcrBlock>, String> {
+    #[cfg(target_os = "macos")]
+    let raw_blocks = recognize_raw_blocks(0, 0, png_bytes)?;
+
+    #[cfg(not(target_os = "macos"))]
+    let raw_blocks = {
+        let dyn_img =
+            image::load_from_memory(png_bytes).map_err(|e| format!("解析图片失败: {e}"))?;
+        recognize_raw_blocks(dyn_img.width(), dyn_img.height(), png_bytes)?
+    };
+
+    let ordered = sort_blocks_reading_order(raw_blocks);
+    let blocks = ordered
+        .into_iter()
+        .filter(|b| !b.text.trim().is_empty())
+        .map(|b| {
+            let x = b.x.clamp(0.0, 1.0);
+            let y = b.y.clamp(0.0, 1.0);
+            let width = b.width.clamp(0.0, 1.0 - x);
+            let height = b.height.clamp(0.0, 1.0 - y);
+
+            OcrBlock {
+                text: b.text.trim().to_string(),
+                x,
+                y,
+                width,
+                height,
+                bg_color: "transparent".to_string(),
+                text_color: "transparent".to_string(),
+            }
+        })
+        .collect();
+
+    Ok(blocks)
+}
+
 pub fn recognize_image(img: &RgbaImage, png_bytes: &[u8]) -> Result<Vec<OcrBlock>, String> {
-    let raw_blocks = recognize_raw_blocks(img.width(), img.height(), png_bytes)?;
+    let raw_blocks = sort_blocks_reading_order(recognize_raw_blocks(img.width(), img.height(), png_bytes)?);
     let img_w = img.width().max(1) as f64;
     let img_h = img.height().max(1) as f64;
 
@@ -256,4 +319,40 @@ fn sample_box_colors(
     };
 
     (format!("rgba({r}, {g}, {b}, 0.94)"), text_color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sorts_ocr_blocks_in_reading_order_deterministically() {
+        let blocks = vec![
+            RawOcrBlock {
+                text: "World".to_string(),
+                x: 0.5,
+                y: 0.12,
+                width: 0.2,
+                height: 0.05,
+            },
+            RawOcrBlock {
+                text: "Line 2".to_string(),
+                x: 0.1,
+                y: 0.4,
+                width: 0.3,
+                height: 0.05,
+            },
+            RawOcrBlock {
+                text: "Hello".to_string(),
+                x: 0.1,
+                y: 0.1,
+                width: 0.2,
+                height: 0.05,
+            },
+        ];
+
+        let sorted = sort_blocks_reading_order(blocks);
+        let texts: Vec<&str> = sorted.iter().map(|b| b.text.as_str()).collect();
+        assert_eq!(texts, vec!["Hello", "World", "Line 2"]);
+    }
 }

@@ -14,6 +14,7 @@ import {
   ArrowRightLeft,
   ChevronDown,
 } from "lucide-react";
+import { OcrTextOverlay } from "../components/OcrTextOverlay";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/locales/zh-CN";
 import {
@@ -601,6 +602,24 @@ export function TranslateWindow() {
                     </div>
                   </div>
                 )}
+
+                {!imageTranslating &&
+                  imageViewMode === "original" &&
+                  imageResult.blocks.length > 0 && (
+                    <OcrTextOverlay
+                      blocks={imageResult.blocks.map((b) => ({
+                        text: b.original,
+                        x: b.x,
+                        y: b.y,
+                        width: b.width,
+                        height: b.height,
+                        bg_color: b.bg_color,
+                        text_color: b.text_color,
+                      }))}
+                      width={imgRenderSize.w}
+                      height={imgRenderSize.h}
+                    />
+                  )}
 
                 {!imageTranslating &&
                   imageViewMode === "overlay" &&

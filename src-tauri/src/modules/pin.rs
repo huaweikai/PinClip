@@ -30,6 +30,7 @@ struct StoredImage {
 
 pub struct PinManager {
     editor_image: Mutex<Option<ImagePayload>>,
+    editor_png_bytes: Mutex<Option<Vec<u8>>>,
     pins: Mutex<HashMap<String, StoredImage>>,
     next_pin_id: AtomicU64,
 }
@@ -38,6 +39,7 @@ impl PinManager {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             editor_image: Mutex::new(None),
+            editor_png_bytes: Mutex::new(None),
             pins: Mutex::new(HashMap::new()),
             next_pin_id: AtomicU64::new(1),
         })
@@ -64,6 +66,13 @@ impl PinManager {
                 height,
             });
         }
+        {
+            let mut png_guard = self
+                .editor_png_bytes
+                .lock()
+                .map_err(|_| "Editor PNG lock poisoned")?;
+            *png_guard = Some(png_bytes.to_vec());
+        }
 
         // Size the editor window comfortably around the captured image (accounting for Retina 2x).
         let scale_guess = if width > 1600 || height > 1000 { 2.0 } else { 1.0 };
@@ -83,17 +92,28 @@ impl PinManager {
         Ok(guard.clone())
     }
 
+    pub fn get_editor_png_bytes(&self) -> Result<Vec<u8>, String> {
+        let guard = self
+            .editor_png_bytes
+            .lock()
+            .map_err(|_| "Editor PNG lock poisoned")?;
+        guard
+            .clone()
+            .ok_or_else(|| "当前没有待识别的截图缓存".to_string())
+    }
+
     pub fn clear_editor_image(&self) {
         if let Ok(mut guard) = self.editor_image.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.editor_png_bytes.lock() {
             *guard = None;
         }
     }
 
     pub fn close_editor(&self, app: &AppHandle) {
         self.clear_editor_image();
-        if let Some(win) = app.get_webview_window("editor") {
-            let _ = win.destroy();
-        }
+        windows::destroy_window_async(app, "editor");
     }
 
     pub fn create_pin(
@@ -184,6 +204,13 @@ impl PinManager {
             width: entry.width,
             height: entry.height,
         }))
+    }
+
+    pub fn get_pin_png_bytes(&self, label: &str) -> Result<Vec<u8>, String> {
+        let pins = self.pins.lock().map_err(|_| "Pin map lock poisoned")?;
+        pins.get(label)
+            .map(|entry| entry.png_bytes.clone())
+            .ok_or_else(|| "未找到贴图缓存".to_string())
     }
 
     pub fn copy_pin(&self, label: &str) -> Result<(), String> {

@@ -4,12 +4,15 @@ pub mod store;
 
 use std::borrow::Cow;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use arboard::{Clipboard, ImageData};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
+
+use crate::modules::app_settings::ClipboardSettings;
 
 pub use store::{ClipItem, ClipKind, ClipQuery, ClipboardStore};
 
@@ -23,17 +26,37 @@ pub struct ClipboardManager {
     store: Mutex<ClipboardStore>,
     last_hash: Mutex<Option<String>>,
     suppress_until: Mutex<Option<Instant>>,
+    ignore_concealed: AtomicBool,
 }
 
 impl ClipboardManager {
-    pub fn new(data_dir: &Path) -> Result<Arc<Self>, String> {
-        let store = ClipboardStore::open(data_dir)?;
+    pub fn new(data_dir: &Path, settings: &ClipboardSettings) -> Result<Arc<Self>, String> {
+        let mut store = ClipboardStore::open(data_dir)?;
+        let _ = store.set_retention(settings.max_items, settings.retention_days);
         let initial_hash = store.latest_hash().unwrap_or(None);
         Ok(Arc::new(Self {
             store: Mutex::new(store),
             last_hash: Mutex::new(initial_hash),
             suppress_until: Mutex::new(None),
+            ignore_concealed: AtomicBool::new(settings.ignore_concealed),
         }))
+    }
+
+    pub fn ignore_concealed(&self) -> bool {
+        self.ignore_concealed.load(Ordering::Relaxed)
+    }
+
+    pub fn apply_settings(&self, app: &AppHandle, settings: &ClipboardSettings) -> Result<usize, String> {
+        self.ignore_concealed
+            .store(settings.ignore_concealed, Ordering::Relaxed);
+        let deleted = {
+            let mut store = self.store.lock().map_err(|_| "Clipboard store lock poisoned")?;
+            store.set_retention(settings.max_items, settings.retention_days)?
+        };
+        if deleted > 0 {
+            let _ = app.emit("clipboard:changed", ());
+        }
+        Ok(deleted)
     }
 
     pub fn suppress_capture_for(&self, duration: Duration) {

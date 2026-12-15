@@ -8,7 +8,8 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const MAX_UNPINNED_ITEMS: i64 = 500;
+const DEFAULT_MAX_UNPINNED_ITEMS: u32 = 500;
+const DEFAULT_RETENTION_DAYS: u32 = 30;
 const THUMBNAIL_MAX_DIM: u32 = 220;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +53,8 @@ pub struct ClipQuery {
 pub struct ClipboardStore {
     conn: Connection,
     images_dir: PathBuf,
+    max_unpinned_items: u32,
+    retention_days: u32,
 }
 
 impl ClipboardStore {
@@ -87,7 +90,18 @@ impl ClipboardStore {
         )
         .map_err(|e| format!("Failed to initialize clipboard schema: {e}"))?;
 
-        Ok(Self { conn, images_dir })
+        Ok(Self {
+            conn,
+            images_dir,
+            max_unpinned_items: DEFAULT_MAX_UNPINNED_ITEMS,
+            retention_days: DEFAULT_RETENTION_DAYS,
+        })
+    }
+
+    pub fn set_retention(&mut self, max_items: u32, retention_days: u32) -> Result<usize, String> {
+        self.max_unpinned_items = max_items;
+        self.retention_days = retention_days;
+        self.prune_old_unpinned()
     }
 
     pub fn latest_hash(&self) -> Result<Option<String>, String> {
@@ -420,8 +434,45 @@ impl ClipboardStore {
         Ok(())
     }
 
-    fn prune_old_unpinned(&mut self) -> Result<(), String> {
-        let stale: Vec<(i64, Option<String>, Option<String>)> = {
+    fn prune_old_unpinned(&mut self) -> Result<usize, String> {
+        let mut stale: Vec<(i64, Option<String>, Option<String>)> = Vec::new();
+
+        // 1. Time-based retention pruning (when retention_days > 0). Pinned items are exempt.
+        if self.retention_days > 0 {
+            let cutoff_ms = now_millis().saturating_sub(i64::from(self.retention_days) * 86_400_000);
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT id, image_path, thumbnail_path
+                     FROM clipboard_items
+                     WHERE pinned = 0 AND updated_at < ?1",
+                )
+                .map_err(|e| e.to_string())?;
+            let expired = stmt
+                .query_map(params![cutoff_ms], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            stale.extend(expired);
+        }
+
+        let mut deleted = 0usize;
+        for (id, img, thumb) in stale.drain(..) {
+            if self
+                .conn
+                .execute("DELETE FROM clipboard_items WHERE id = ?1", params![id])
+                .is_ok()
+            {
+                deleted += 1;
+            }
+            remove_file_if_exists(img);
+            remove_file_if_exists(thumb);
+        }
+
+        // 2. Count-based retention pruning (when max_unpinned_items > 0). Pinned items are exempt.
+        if self.max_unpinned_items > 0 {
             let mut stmt = self
                 .conn
                 .prepare(
@@ -432,24 +483,29 @@ impl ClipboardStore {
                      LIMIT -1 OFFSET ?1",
                 )
                 .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map(params![MAX_UNPINNED_ITEMS], |r| {
+            let overflow = stmt
+                .query_map(params![i64::from(self.max_unpinned_items)], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?))
                 })
                 .map_err(|e| e.to_string())?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| e.to_string())?;
-            rows
-        };
+            stale.extend(overflow);
+        }
 
         for (id, img, thumb) in stale {
-            let _ = self
+            if self
                 .conn
-                .execute("DELETE FROM clipboard_items WHERE id = ?1", params![id]);
+                .execute("DELETE FROM clipboard_items WHERE id = ?1", params![id])
+                .is_ok()
+            {
+                deleted += 1;
+            }
             remove_file_if_exists(img);
             remove_file_if_exists(thumb);
         }
-        Ok(())
+
+        Ok(deleted)
     }
 }
 
@@ -583,6 +639,44 @@ mod tests {
         let remaining = store.list(&ClipQuery::default()).unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, id1);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn prunes_by_count_and_retention_days_while_preserving_pinned() {
+        let (mut store, dir) = temp_store("retention");
+        let (pinned_id, _) = store.upsert_text("pinned old").unwrap();
+        store.toggle_pin(pinned_id).unwrap();
+        thread::sleep(Duration::from_millis(2));
+        let (old_id, _) = store.upsert_text("expired unpinned").unwrap();
+        thread::sleep(Duration::from_millis(2));
+        let (_id2, _) = store.upsert_text("recent 1").unwrap();
+        thread::sleep(Duration::from_millis(2));
+        let (_id3, _) = store.upsert_text("recent 2").unwrap();
+        thread::sleep(Duration::from_millis(2));
+        let (_id4, _) = store.upsert_text("recent 3").unwrap();
+
+        // Backdate both pinned_id and old_id by 10 days.
+        let ten_days_ago = now_millis() - 10 * 86_400_000;
+        store
+            .conn
+            .execute(
+                "UPDATE clipboard_items SET updated_at = ?1 WHERE id IN (?2, ?3)",
+                params![ten_days_ago, pinned_id, old_id],
+            )
+            .unwrap();
+
+        // Retain at most 2 unpinned items and at most 7 days.
+        let deleted = store.set_retention(2, 7).unwrap();
+        assert_eq!(deleted, 2); // old_id (expired) + recent 1 (overflow)
+
+        let remaining = store.list(&ClipQuery::default()).unwrap();
+        let contents: Vec<&str> = remaining.iter().map(|i| i.content.as_str()).collect();
+        assert_eq!(contents.len(), 3);
+        assert!(contents.contains(&"pinned old"));
+        assert!(contents.contains(&"recent 2"));
+        assert!(contents.contains(&"recent 3"));
 
         let _ = fs::remove_dir_all(dir);
     }

@@ -13,19 +13,24 @@ import {
   Pin,
   Download,
   Languages,
+  ScanText,
+  Loader2,
   X,
   Check,
 } from "lucide-react";
+import { OcrTextOverlay } from "../components/OcrTextOverlay";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/locales/zh-CN";
 import {
   closeEditorWindow,
   copyEditorPng,
   getPendingEditorImage,
+  ocrEditorCurrent,
   pinEditorPng,
   saveEditorPng,
   translateEditorPng,
   type ImagePayload,
+  type OcrBlock,
 } from "../lib/tauri";
 
 type ToolKind = "rect" | "arrow" | "pen" | "mosaic" | "text";
@@ -204,6 +209,13 @@ export function EditorWindow() {
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [ocrMode, setOcrMode] = useState(false);
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [ocrBlocks, setOcrBlocks] = useState<OcrBlock[] | null>(null);
+  const [canvasBoxSize, setCanvasBoxSize] = useState<{ w: number; h: number }>({
+    w: 0,
+    h: 0,
+  });
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const baseImageRef = useRef<HTMLImageElement | null>(null);
@@ -295,6 +307,9 @@ export function EditorWindow() {
     setTextDraft(null);
     setToast(null);
     setBusy(false);
+    setOcrMode(false);
+    setOcrLoading(false);
+    setOcrBlocks(null);
     activeOpRef.current = null;
     try {
       const payload = await getPendingEditorImage();
@@ -442,6 +457,61 @@ export function EditorWindow() {
     }
   }, [busy, exportPngDataUrl, showToast, t]);
 
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const syncSize = () => {
+      setCanvasBoxSize({ w: canvas.clientWidth, h: canvas.clientHeight });
+    };
+    syncSize();
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, [image, ocrMode]);
+
+  const handleToggleOcr = useCallback(async () => {
+    if (!image || ocrLoading) return;
+    if (ocrMode) {
+      setOcrMode(false);
+      window.getSelection()?.removeAllRanges();
+      return;
+    }
+    if (ocrBlocks !== null) {
+      if (ocrBlocks.length === 0) {
+        showToast(t("ocr.noTextFound"));
+        return;
+      }
+      setOcrMode(true);
+      return;
+    }
+    setOcrLoading(true);
+    try {
+      const blocks = await ocrEditorCurrent();
+      setOcrBlocks(blocks);
+      if (blocks.length === 0) {
+        showToast(t("ocr.noTextFound"));
+      } else {
+        setOcrMode(true);
+        showToast(t("ocr.foundCount", { count: blocks.length }));
+      }
+    } catch (err) {
+      showToast(t("ocr.failed", { err: String(err) }));
+    } finally {
+      setOcrLoading(false);
+    }
+  }, [image, ocrBlocks, ocrLoading, ocrMode, showToast, t]);
+
+  const handleCopyAllOcrText = useCallback(async () => {
+    if (!ocrBlocks || ocrBlocks.length === 0) return;
+    const fullText = ocrBlocks.map((b) => b.text).join("\n");
+    try {
+      await navigator.clipboard.writeText(fullText);
+      showToast(t("ocr.copiedAll"));
+    } catch (err) {
+      showToast(String(err));
+    }
+  }, [ocrBlocks, showToast, t]);
+
   const handleUndo = useCallback(() => {
     setOps((prev) => {
       if (prev.length === 0) return prev;
@@ -473,6 +543,11 @@ export function EditorWindow() {
 
       if (e.key === "Escape") {
         e.preventDefault();
+        if (ocrMode) {
+          setOcrMode(false);
+          window.getSelection()?.removeAllRanges();
+          return;
+        }
         void closeEditorWindow();
         return;
       }
@@ -483,6 +558,21 @@ export function EditorWindow() {
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") {
+        if (ocrMode) {
+          const selected = window.getSelection()?.toString().trim() ?? "";
+          if (selected) {
+            e.preventDefault();
+            void navigator.clipboard.writeText(selected).then(() => {
+              showToast(t("ocr.copiedSelection"));
+            });
+            return;
+          }
+          if (ocrBlocks && ocrBlocks.length > 0) {
+            e.preventDefault();
+            void handleCopyAllOcrText();
+            return;
+          }
+        }
         e.preventDefault();
         void handleCopy();
         return;
@@ -492,9 +582,14 @@ export function EditorWindow() {
         void handleSave();
         return;
       }
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !ocrMode) {
         e.preventDefault();
         void handleCopy();
+        return;
+      }
+      if (!e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        void handleToggleOcr();
         return;
       }
       if (!e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "p") {
@@ -504,7 +599,20 @@ export function EditorWindow() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [textDraft, handleUndo, handleRedo, handleCopy, handleSave, handlePin]);
+  }, [
+    textDraft,
+    ocrMode,
+    ocrBlocks,
+    handleUndo,
+    handleRedo,
+    handleCopy,
+    handleSave,
+    handlePin,
+    handleToggleOcr,
+    handleCopyAllOcrText,
+    showToast,
+    t,
+  ]);
 
   const getCanvasPoint = (e: React.MouseEvent<HTMLCanvasElement>): Point | null => {
     const canvas = canvasRef.current;
@@ -674,10 +782,11 @@ export function EditorWindow() {
               type="button"
               onClick={() => {
                 if (textDraft) commitTextDraft();
+                if (ocrMode) setOcrMode(false);
                 setTool(btn.id);
               }}
               className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs transition ${
-                tool === btn.id
+                tool === btn.id && !ocrMode
                   ? "bg-blue-600 text-white"
                   : "text-zinc-700 hover:bg-zinc-200/80 dark:text-zinc-300 dark:hover:bg-zinc-800"
               }`}
@@ -776,14 +885,26 @@ export function EditorWindow() {
           <div className="relative inline-block max-h-full max-w-full">
             <canvas
               ref={canvasRef}
-              onMouseDown={handleMouseDown}
-              onMouseMove={handleMouseMove}
-              onMouseUp={handleMouseUp}
-              onMouseLeave={handleMouseUp}
+              onMouseDown={ocrMode ? undefined : handleMouseDown}
+              onMouseMove={ocrMode ? undefined : handleMouseMove}
+              onMouseUp={ocrMode ? undefined : handleMouseUp}
+              onMouseLeave={ocrMode ? undefined : handleMouseUp}
               className={`block max-h-[calc(100vh-130px)] max-w-full rounded border border-zinc-300/80 shadow-2xl dark:border-zinc-800 ${
-                tool === "text" ? "cursor-text" : "cursor-crosshair"
+                ocrMode
+                  ? "cursor-text"
+                  : tool === "text"
+                    ? "cursor-text"
+                    : "cursor-crosshair"
               }`}
             />
+
+            {ocrMode && ocrBlocks && ocrBlocks.length > 0 && (
+              <OcrTextOverlay
+                blocks={ocrBlocks}
+                width={canvasBoxSize.w}
+                height={canvasBoxSize.h}
+              />
+            )}
 
             {textDraft && (
               <input
@@ -820,8 +941,39 @@ export function EditorWindow() {
           <span className="text-xs text-zinc-500">{t("editor.loading")}</span>
         )}
 
-        {toast && (
+        {ocrMode && ocrBlocks && ocrBlocks.length > 0 && (
+          <div className="absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-blue-500/35 bg-white/95 px-3 py-1.5 text-xs text-zinc-800 shadow-xl backdrop-blur dark:bg-zinc-900/95 dark:text-zinc-100">
+            <ScanText className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+            <span>{t("ocr.selectHint", { count: ocrBlocks.length })}</span>
+            <button
+              type="button"
+              onClick={() => void handleCopyAllOcrText()}
+              className="rounded-full bg-blue-600 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-blue-500"
+            >
+              {t("ocr.copyAll")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOcrMode(false);
+                window.getSelection()?.removeAllRanges();
+              }}
+              className="rounded-full border border-zinc-200 px-2 py-0.5 text-[11px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              {t("ocr.exitSelect")}
+            </button>
+          </div>
+        )}
+
+        {toast && !ocrMode && (
           <div className="pointer-events-none absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-white/95 px-3.5 py-1.5 text-xs text-emerald-700 shadow-xl dark:bg-zinc-900/95 dark:text-emerald-300">
+            <Check className="h-3.5 w-3.5" />
+            <span>{toast}</span>
+          </div>
+        )}
+
+        {toast && ocrMode && (
+          <div className="pointer-events-none absolute top-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-white/95 px-3.5 py-1.5 text-xs text-emerald-700 shadow-xl dark:bg-zinc-900/95 dark:text-emerald-300">
             <Check className="h-3.5 w-3.5" />
             <span>{toast}</span>
           </div>
@@ -836,6 +988,29 @@ export function EditorWindow() {
         </span>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={busy || ocrLoading || !image}
+            onClick={() => void handleToggleOcr()}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition disabled:opacity-40 ${
+              ocrMode
+                ? "border-blue-500 bg-blue-600 font-medium text-white shadow-xs"
+                : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+            }`}
+            title={t("ocr.editorBtnTitle")}
+          >
+            {ocrLoading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <ScanText
+                className={`h-3.5 w-3.5 ${
+                  ocrMode ? "text-white" : "text-blue-600 dark:text-blue-400"
+                }`}
+              />
+            )}
+            <span>{t("ocr.extractText")}</span>
+          </button>
+
           <button
             type="button"
             disabled={busy || !image}

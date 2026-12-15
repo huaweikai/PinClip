@@ -409,6 +409,56 @@ export async function translatePinImage(label: string): Promise<void> {
   return invoke<void>("pin_translate", { label });
 }
 
+export interface ClipboardSettings {
+  ignore_concealed: boolean;
+  max_items: number;
+  retention_days: number;
+}
+
+export interface SystemPermissionsStatus {
+  platform: string;
+  accessibility: boolean;
+  screen_recording: boolean;
+}
+
+export interface OcrBlock {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  bg_color: string;
+  text_color: string;
+}
+
+export async function getClipboardSettings(): Promise<ClipboardSettings> {
+  return invoke<ClipboardSettings>("get_clipboard_settings");
+}
+
+export async function saveClipboardSettings(
+  settings: ClipboardSettings
+): Promise<ClipboardSettings> {
+  return invoke<ClipboardSettings>("save_clipboard_settings", { settings });
+}
+
+export async function getSystemPermissions(): Promise<SystemPermissionsStatus> {
+  return invoke<SystemPermissionsStatus>("get_system_permissions");
+}
+
+export async function requestSystemPermission(
+  kind: "accessibility" | "screen_recording"
+): Promise<SystemPermissionsStatus> {
+  return invoke<SystemPermissionsStatus>("request_system_permission", { kind });
+}
+
+export async function ocrEditorCurrent(): Promise<OcrBlock[]> {
+  return invoke<OcrBlock[]>("editor_ocr_current");
+}
+
+export async function ocrPinWindow(label: string): Promise<OcrBlock[]> {
+  return invoke<OcrBlock[]>("pin_ocr", { label });
+}
+
 export async function retranslateImageBlocks(
   blocks: TranslatedBlock[],
   providerId?: string,

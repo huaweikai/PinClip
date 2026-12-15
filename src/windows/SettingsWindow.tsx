@@ -31,6 +31,11 @@ import {
   Eye,
   EyeOff,
   X,
+  ShieldCheck,
+  Database,
+  Clock,
+  Lock,
+  ExternalLink,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { useTheme } from "../theme";
@@ -39,14 +44,18 @@ import { PLUGIN_STARTER_TEMPLATES } from "../lib/pluginTemplates";
 import {
   deleteCustomPlugin,
   getAutostartEnabled,
+  getClipboardSettings,
   getShortcuts,
+  getSystemPermissions,
   installCustomPlugin,
   listTranslatorPlugins,
   movePluginPriority,
   openPluginsDirectory,
   openWindow,
   reloadTranslatorPlugins,
+  requestSystemPermission,
   resetShortcuts,
+  saveClipboardSettings,
   savePluginConfig,
   saveShortcuts,
   setAutostartEnabled,
@@ -56,7 +65,9 @@ import {
   testTranslatorProvider,
   type AppLanguageSetting,
   type AppThemeSetting,
+  type ClipboardSettings,
   type ShortcutConfig,
+  type SystemPermissionsStatus,
   type TranslatorPluginView,
 } from "../lib/tauri";
 
@@ -201,6 +212,21 @@ export function SettingsWindow() {
   const [autostartBusy, setAutostartBusy] = useState(false);
   const [autostartError, setAutostartError] = useState<string | null>(null);
 
+  // Clipboard privacy & retention state
+  const [clipboardCfg, setClipboardCfg] = useState<ClipboardSettings>({
+    ignore_concealed: true,
+    max_items: 500,
+    retention_days: 30,
+  });
+  const [clipboardSaving, setClipboardSaving] = useState(false);
+
+  // System permissions state
+  const [permissions, setPermissions] = useState<SystemPermissionsStatus>({
+    platform: IS_MAC ? "macos" : "other",
+    accessibility: !IS_MAC,
+    screen_recording: !IS_MAC,
+  });
+
   // Plugins state
   const [plugins, setPlugins] = useState<TranslatorPluginView[]>([]);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -230,11 +256,44 @@ export function SettingsWindow() {
   shortcutsRef.current = shortcuts;
   tRef.current = t;
 
+  const refreshPermissions = useCallback(() => {
+    void getSystemPermissions().then(setPermissions).catch(() => {});
+  }, []);
+
   useEffect(() => {
     void getShortcuts().then(setShortcuts).catch(() => {});
     void listTranslatorPlugins().then(setPlugins).catch(() => {});
     void getAutostartEnabled().then(setAutostart).catch(() => {});
-  }, []);
+    void getClipboardSettings().then(setClipboardCfg).catch(() => {});
+    refreshPermissions();
+
+    const onFocus = () => refreshPermissions();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshPermissions]);
+
+  const handleUpdateClipboardCfg = async (patch: Partial<ClipboardSettings>) => {
+    const next = { ...clipboardCfg, ...patch };
+    setClipboardCfg(next);
+    setClipboardSaving(true);
+    try {
+      const saved = await saveClipboardSettings(next);
+      setClipboardCfg(saved);
+    } catch {
+      void getClipboardSettings().then(setClipboardCfg).catch(() => {});
+    } finally {
+      setClipboardSaving(false);
+    }
+  };
+
+  const handleRequestPermission = async (kind: "accessibility" | "screen_recording") => {
+    try {
+      const updated = await requestSystemPermission(kind);
+      setPermissions(updated);
+    } catch {
+      // ignore
+    }
+  };
 
   const stopRecording = useCallback((resume = true) => {
     setRecordingField(null);
@@ -684,6 +743,258 @@ export function SettingsWindow() {
                       }`}
                     />
                   </button>
+                </div>
+              </div>
+
+              {/* Clipboard Privacy & Retention */}
+              <div className="pt-2">
+                <h2 className="mb-2.5 text-xs font-medium tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
+                  {t("settings.clipboardSectionTitle")}
+                </h2>
+                <div className="divide-y divide-zinc-200/80 rounded-xl border border-zinc-200/90 bg-white shadow-xs dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/60 dark:shadow-none">
+                  {/* Skip password managers toggle */}
+                  <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-600 dark:bg-zinc-800 dark:text-violet-400">
+                        <Lock className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
+                          {t("settings.clipboardPrivacyLabel")}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                          {t("settings.clipboardPrivacyDesc")}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={clipboardCfg.ignore_concealed}
+                      disabled={clipboardSaving}
+                      onClick={() =>
+                        void handleUpdateClipboardCfg({
+                          ignore_concealed: !clipboardCfg.ignore_concealed,
+                        })
+                      }
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition disabled:opacity-50 ${
+                        clipboardCfg.ignore_concealed
+                          ? "bg-blue-600"
+                          : "bg-zinc-300 dark:bg-zinc-700"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          clipboardCfg.ignore_concealed
+                            ? "translate-x-6"
+                            : "translate-x-1"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Max history items */}
+                  <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-zinc-800 dark:text-blue-400">
+                        <Database className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
+                          {t("settings.clipboardMaxItemsLabel")}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                          {t("settings.clipboardMaxItemsDesc")}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="relative shrink-0">
+                      <select
+                        value={clipboardCfg.max_items}
+                        disabled={clipboardSaving}
+                        onChange={(e) =>
+                          void handleUpdateClipboardCfg({
+                            max_items: Number(e.target.value),
+                          })
+                        }
+                        className="h-8 appearance-none rounded-lg border border-zinc-200 bg-zinc-50 pr-7 pl-2.5 text-xs text-zinc-900 outline-none transition hover:border-zinc-300 focus:border-blue-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:border-zinc-600"
+                      >
+                        <option value={200}>
+                          {t("settings.clipboardItemsCount", { count: 200 })}
+                        </option>
+                        <option value={500}>
+                          {t("settings.clipboardItemsCount", { count: 500 })}
+                        </option>
+                        <option value={1000}>
+                          {t("settings.clipboardItemsCount", { count: 1000 })}
+                        </option>
+                        <option value={2000}>
+                          {t("settings.clipboardItemsCount", { count: 2000 })}
+                        </option>
+                        <option value={0}>{t("settings.clipboardUnlimited")}</option>
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
+                    </div>
+                  </div>
+
+                  {/* Retention period (days) */}
+                  <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-zinc-800 dark:text-amber-400">
+                        <Clock className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
+                          {t("settings.clipboardRetentionDaysLabel")}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                          {t("settings.clipboardRetentionDaysDesc")}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="relative shrink-0">
+                      <select
+                        value={clipboardCfg.retention_days}
+                        disabled={clipboardSaving}
+                        onChange={(e) =>
+                          void handleUpdateClipboardCfg({
+                            retention_days: Number(e.target.value),
+                          })
+                        }
+                        className="h-8 appearance-none rounded-lg border border-zinc-200 bg-zinc-50 pr-7 pl-2.5 text-xs text-zinc-900 outline-none transition hover:border-zinc-300 focus:border-blue-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:border-zinc-600"
+                      >
+                        <option value={7}>{t("settings.clipboardDays7")}</option>
+                        <option value={30}>{t("settings.clipboardDays30")}</option>
+                        <option value={90}>{t("settings.clipboardDays90")}</option>
+                        <option value={365}>{t("settings.clipboardDays365")}</option>
+                        <option value={0}>{t("settings.clipboardForever")}</option>
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* System Permissions Panel */}
+              <div className="pt-2">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <h2 className="text-xs font-medium tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
+                    {t("settings.permissionsTitle")}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={refreshPermissions}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-zinc-500 transition hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>{t("settings.permissionsRefresh")}</span>
+                  </button>
+                </div>
+
+                <div className="divide-y divide-zinc-200/80 rounded-xl border border-zinc-200/90 bg-white shadow-xs dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/60 dark:shadow-none">
+                  {/* Accessibility */}
+                  <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-zinc-800 dark:text-emerald-400">
+                        <ShieldCheck className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
+                          {t("settings.permAccessibilityLabel")}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                          {t("settings.permAccessibilityDesc")}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          permissions.accessibility
+                            ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400"
+                            : "bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400"
+                        }`}
+                      >
+                        {permissions.accessibility ? (
+                          <CheckCircle2 className="h-3 w-3" />
+                        ) : (
+                          <AlertCircle className="h-3 w-3" />
+                        )}
+                        <span>
+                          {permissions.accessibility
+                            ? t("settings.permGranted")
+                            : t("settings.permMissing")}
+                        </span>
+                      </span>
+
+                      {!permissions.accessibility && permissions.platform === "macos" && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRequestPermission("accessibility")}
+                          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25"
+                        >
+                          <span>{t("settings.permGrantBtn")}</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Screen Recording */}
+                  <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-zinc-800 dark:text-sky-400">
+                        <ScanText className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
+                          {t("settings.permScreenRecordingLabel")}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                          {t("settings.permScreenRecordingDesc")}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          permissions.screen_recording
+                            ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400"
+                            : "bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400"
+                        }`}
+                      >
+                        {permissions.screen_recording ? (
+                          <CheckCircle2 className="h-3 w-3" />
+                        ) : (
+                          <AlertCircle className="h-3 w-3" />
+                        )}
+                        <span>
+                          {permissions.screen_recording
+                            ? t("settings.permGranted")
+                            : t("settings.permMissing")}
+                        </span>
+                      </span>
+
+                      {!permissions.screen_recording &&
+                        permissions.platform === "macos" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleRequestPermission("screen_recording")
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25"
+                          >
+                            <span>{t("settings.permGrantBtn")}</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </button>
+                        )}
+                    </div>
+                  </div>
                 </div>
               </div>
             </section>

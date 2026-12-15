@@ -124,9 +124,7 @@ impl ScreenshotManager {
         if let Ok(mut guard) = self.pending.lock() {
             *guard = None;
         }
-        if let Some(win) = app.get_webview_window("screenshot") {
-            let _ = win.destroy();
-        }
+        windows::destroy_window_async(app, "screenshot");
     }
 
     /// Crops the pending screenshot using normalized coordinates and immediately frees the full buffer.

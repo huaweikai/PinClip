@@ -88,19 +88,17 @@ char *pinclip_vision_ocr_png(const unsigned char *data, size_t len, char **out_e
             return NULL;
         }
 
-        // Sort reading order: top-to-bottom, then left-to-right within similar lines.
+        // Strictly transitive sort by top y (line grouping is performed safely in Rust).
         [results sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
             double ay = [a[@"y"] doubleValue];
             double by = [b[@"y"] doubleValue];
-            double ah = [a[@"height"] doubleValue];
-            double bh = [b[@"height"] doubleValue];
-            double lineTol = fmax(ah, bh) * 0.5;
-            if (fabs(ay - by) > lineTol) {
-                return ay < by ? NSOrderedAscending : NSOrderedDescending;
-            }
+            if (ay < by) return NSOrderedAscending;
+            if (ay > by) return NSOrderedDescending;
             double ax = [a[@"x"] doubleValue];
             double bx = [b[@"x"] doubleValue];
-            return ax < bx ? NSOrderedAscending : (ax > bx ? NSOrderedDescending : NSOrderedSame);
+            if (ax < bx) return NSOrderedAscending;
+            if (ax > bx) return NSOrderedDescending;
+            return NSOrderedSame;
         }];
 
         NSError *jsonError = nil;

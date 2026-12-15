@@ -6,19 +6,83 @@ mod windows;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use modules::app_settings::AppSettingsManager;
+use modules::app_settings::{AppSettingsManager, ClipboardSettings};
 use modules::clipboard::{listener, paste, ClipItem, ClipQuery, ClipboardManager, PasteResult};
 use modules::pin::{self, ImagePayload, PinManager};
 use modules::screenshot::{self, CropRect, PendingCapturePayload, ScreenshotManager};
+use modules::translate::ocr::{self, OcrBlock};
 use modules::translate::{
     PendingTranslatePayload, TranslateManager, TranslateRequest, TranslateResponse,
     TranslatedBlock, TranslatorPluginView,
 };
+use serde::Serialize;
 use shortcuts::{ShortcutConfig, ShortcutManager};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_global_shortcut::ShortcutState;
 use tauri_plugin_opener::OpenerExt;
+
+#[derive(Debug, Clone, Serialize)]
+struct SystemPermissionsStatus {
+    platform: String,
+    accessibility: bool,
+    screen_recording: bool,
+}
+
+#[tauri::command]
+fn get_clipboard_settings(manager: State<'_, Arc<AppSettingsManager>>) -> ClipboardSettings {
+    manager.get_clipboard_settings()
+}
+
+#[tauri::command]
+fn save_clipboard_settings(
+    app: AppHandle,
+    app_settings: State<'_, Arc<AppSettingsManager>>,
+    clipboard_manager: State<'_, Arc<ClipboardManager>>,
+    settings: ClipboardSettings,
+) -> Result<ClipboardSettings, String> {
+    let saved = app_settings.set_clipboard_settings(settings)?;
+    clipboard_manager.apply_settings(&app, &saved)?;
+    Ok(saved)
+}
+
+#[tauri::command]
+fn get_system_permissions() -> SystemPermissionsStatus {
+    SystemPermissionsStatus {
+        platform: std::env::consts::OS.to_string(),
+        accessibility: paste::check_accessibility(false),
+        screen_recording: screenshot::check_screen_recording(false),
+    }
+}
+
+#[tauri::command]
+fn request_system_permission(app: AppHandle, kind: String) -> SystemPermissionsStatus {
+    #[cfg(target_os = "macos")]
+    match kind.as_str() {
+        "accessibility" => {
+            let _ = paste::check_accessibility(true);
+            let _ = app.opener().open_url(
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+                None::<&str>,
+            );
+        }
+        "screen_recording" => {
+            let _ = screenshot::check_screen_recording(true);
+            let _ = app.opener().open_url(
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+                None::<&str>,
+            );
+        }
+        _ => {}
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (&app, &kind);
+    }
+
+    get_system_permissions()
+}
 
 #[tauri::command]
 fn get_app_language(manager: State<'_, Arc<AppSettingsManager>>) -> String {
@@ -344,9 +408,7 @@ fn screenshot_crop_to_editor(
 ) -> Result<(), String> {
     let (cropped_img, png_bytes) = screenshot_manager.take_cropped(&rect)?;
 
-    if let Some(win) = app.get_webview_window("screenshot") {
-        let _ = win.destroy();
-    }
+    windows::destroy_window_async(&app, "screenshot");
 
     pin_manager.open_editor_with_png(&app, &png_bytes, cropped_img.width(), cropped_img.height())
 }
@@ -410,6 +472,33 @@ fn editor_translate_png(
 }
 
 #[tauri::command]
+async fn editor_ocr_current(
+    pin_manager: State<'_, Arc<PinManager>>,
+) -> Result<Vec<OcrBlock>, String> {
+    let png_bytes = pin_manager.get_editor_png_bytes()?;
+    let task = tokio::task::spawn_blocking(move || ocr::recognize_png_text_only(&png_bytes));
+    match tokio::time::timeout(std::time::Duration::from_secs(15), task).await {
+        Ok(Ok(res)) => res,
+        Ok(Err(e)) => Err(format!("OCR 后台任务异常: {e}")),
+        Err(_) => Err("OCR 识别超时，请重试".to_string()),
+    }
+}
+
+#[tauri::command]
+async fn pin_ocr(
+    pin_manager: State<'_, Arc<PinManager>>,
+    label: String,
+) -> Result<Vec<OcrBlock>, String> {
+    let png_bytes = pin_manager.get_pin_png_bytes(&label)?;
+    let task = tokio::task::spawn_blocking(move || ocr::recognize_png_text_only(&png_bytes));
+    match tokio::time::timeout(std::time::Duration::from_secs(15), task).await {
+        Ok(Ok(res)) => res,
+        Ok(Err(e)) => Err(format!("OCR 后台任务异常: {e}")),
+        Err(_) => Err("OCR 识别超时，请重试".to_string()),
+    }
+}
+
+#[tauri::command]
 fn pin_get_data(
     manager: State<'_, Arc<PinManager>>,
     label: String,
@@ -467,9 +556,7 @@ fn screenshot_crop_and_translate(
 ) -> Result<(), String> {
     let (cropped_img, png_bytes) = screenshot_manager.take_cropped(&rect)?;
 
-    if let Some(win) = app.get_webview_window("screenshot") {
-        let _ = win.destroy();
-    }
+    windows::destroy_window_async(&app, "screenshot");
 
     screenshot::dispatch_image_translate(
         &app,
@@ -523,6 +610,13 @@ fn handle_pinclip_protocol(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
+
+    // Single-instance plugin MUST be registered first so duplicate launches focus the existing app.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        let _ = windows::show_window(app, "settings");
+    }));
+
     #[cfg(target_os = "macos")]
     let builder = builder.register_uri_scheme_protocol("pinclip", |ctx, request| {
         handle_pinclip_protocol(ctx.app_handle(), request)
@@ -550,6 +644,10 @@ pub fn run() {
             set_app_language,
             get_app_theme,
             set_app_theme,
+            get_clipboard_settings,
+            save_clipboard_settings,
+            get_system_permissions,
+            request_system_permission,
             get_shortcuts,
             save_shortcuts,
             reset_shortcuts,
@@ -589,9 +687,11 @@ pub fn run() {
             editor_save_png,
             editor_pin_png,
             editor_translate_png,
+            editor_ocr_current,
             pin_get_data,
             pin_copy,
-            pin_translate
+            pin_translate,
+            pin_ocr
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -602,7 +702,12 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
 
-            let clipboard_manager = ClipboardManager::new(&data_dir)?;
+            let app_settings = AppSettingsManager::new(&data_dir)?;
+            let initial_locale = app_settings.resolved_locale();
+            let initial_clipboard_settings = app_settings.get_clipboard_settings();
+            app.manage(app_settings);
+
+            let clipboard_manager = ClipboardManager::new(&data_dir, &initial_clipboard_settings)?;
             app.manage(clipboard_manager.clone());
             listener::spawn_listener(app.handle().clone(), clipboard_manager);
 
@@ -614,10 +719,6 @@ pub fn run() {
 
             let pin_manager = PinManager::new();
             app.manage(pin_manager);
-
-            let app_settings = AppSettingsManager::new(&data_dir)?;
-            let initial_locale = app_settings.resolved_locale();
-            app.manage(app_settings);
 
             let shortcut_manager = ShortcutManager::new(&data_dir)?;
             let current_shortcuts = shortcut_manager.get_config();

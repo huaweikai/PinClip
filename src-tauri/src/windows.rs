@@ -22,6 +22,22 @@ fn cancel_clipboard_idle_destroy() {
     CLIPBOARD_HIDE_GEN.fetch_add(1, Ordering::SeqCst);
 }
 
+pub fn destroy_window_async(app: &AppHandle, label: &str) {
+    if let Some(win) = app.get_webview_window(label) {
+        let _ = win.hide();
+    }
+    let app_handle = app.clone();
+    let label_owned = label.to_string();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        if let Some(win) = app_handle.get_webview_window(&label_owned) {
+            if !win.is_visible().unwrap_or(false) {
+                let _ = win.destroy();
+            }
+        }
+    });
+}
+
 pub fn hide_clipboard(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("clipboard") {
         let _ = win.hide();
@@ -265,7 +281,7 @@ pub fn toggle_window(app: &AppHandle, label: &str) -> tauri::Result<()> {
                         tm.cancel_pending();
                     }
                 }
-                let _ = window.destroy();
+                destroy_window_async(app, label);
             }
             return Ok(());
         }

@@ -9,6 +9,41 @@ fn default_auto() -> String {
     "auto".to_string()
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_max_items() -> u32 {
+    500
+}
+
+fn default_retention_days() -> u32 {
+    30
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardSettings {
+    /// Skip passwords / concealed clipboard items from password managers (1Password, Bitwarden, Keychain, etc.).
+    #[serde(default = "default_true")]
+    pub ignore_concealed: bool,
+    /// Maximum unpinned items to retain (0 = unlimited).
+    #[serde(default = "default_max_items")]
+    pub max_items: u32,
+    /// Maximum retention window in days for unpinned items (0 = forever).
+    #[serde(default = "default_retention_days")]
+    pub retention_days: u32,
+}
+
+impl Default for ClipboardSettings {
+    fn default() -> Self {
+        Self {
+            ignore_concealed: true,
+            max_items: default_max_items(),
+            retention_days: default_retention_days(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
     /// "auto" | "zh-CN" | "en"
@@ -17,6 +52,8 @@ pub struct AppSettings {
     /// "auto" | "light" | "dark"
     #[serde(default = "default_auto")]
     pub theme: String,
+    #[serde(default)]
+    pub clipboard: ClipboardSettings,
 }
 
 impl Default for AppSettings {
@@ -24,6 +61,7 @@ impl Default for AppSettings {
         Self {
             language: "auto".to_string(),
             theme: "auto".to_string(),
+            clipboard: ClipboardSettings::default(),
         }
     }
 }
@@ -104,6 +142,29 @@ impl AppSettingsManager {
         next.theme = normalized.to_string();
         self.persist(next)?;
         Ok(normalized.to_string())
+    }
+
+    pub fn get_clipboard_settings(&self) -> ClipboardSettings {
+        self.settings
+            .read()
+            .map(|g| g.clipboard.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn set_clipboard_settings(
+        &self,
+        mut clipboard: ClipboardSettings,
+    ) -> Result<ClipboardSettings, String> {
+        clipboard.max_items = clipboard.max_items.min(50_000);
+        clipboard.retention_days = clipboard.retention_days.min(3650);
+        let mut next = self
+            .settings
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        next.clipboard = clipboard.clone();
+        self.persist(next)?;
+        Ok(clipboard)
     }
 
     fn persist(&self, next: AppSettings) -> Result<(), String> {
