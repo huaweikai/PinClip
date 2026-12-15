@@ -16,6 +16,8 @@ import {
   X,
   Check,
 } from "lucide-react";
+import { useI18n } from "../i18n";
+import type { TranslationKey } from "../i18n/locales/zh-CN";
 import {
   closeEditorWindow,
   copyEditorPng,
@@ -74,31 +76,35 @@ type AnnotationOp =
     };
 
 interface TextDraft {
-  /** Canvas pixel coordinates */
   canvasX: number;
   canvasY: number;
-  /** CSS display coordinates relative to canvas wrapper */
   cssX: number;
   cssY: number;
   value: string;
 }
 
 const COLORS = [
-  "#ef4444", // red
-  "#f59e0b", // amber
-  "#22c55e", // green
-  "#3b82f6", // blue
-  "#ffffff", // white
-  "#111827", // black
+  "#ef4444",
+  "#f59e0b",
+  "#22c55e",
+  "#3b82f6",
+  "#ffffff",
+  "#111827",
 ];
 
 const SIZE_CONFIG: Record<
   SizePreset,
-  { stroke: number; mosaicBlock: number; mosaicRadius: number; font: number; label: string }
+  {
+    stroke: number;
+    mosaicBlock: number;
+    mosaicRadius: number;
+    font: number;
+    labelKey: TranslationKey;
+  }
 > = {
-  sm: { stroke: 3, mosaicBlock: 12, mosaicRadius: 1, font: 22, label: "细" },
-  md: { stroke: 6, mosaicBlock: 18, mosaicRadius: 1, font: 32, label: "中" },
-  lg: { stroke: 10, mosaicBlock: 26, mosaicRadius: 2, font: 44, label: "粗" },
+  sm: { stroke: 3, mosaicBlock: 12, mosaicRadius: 1, font: 22, labelKey: "editor.sizeSm" },
+  md: { stroke: 6, mosaicBlock: 18, mosaicRadius: 1, font: 32, labelKey: "editor.sizeMd" },
+  lg: { stroke: 10, mosaicBlock: 26, mosaicRadius: 2, font: 44, labelKey: "editor.sizeLg" },
 };
 
 function drawArrow(
@@ -187,6 +193,8 @@ function drawMosaicCells(
 }
 
 export function EditorWindow() {
+  const { t } = useI18n();
+
   const [image, setImage] = useState<ImagePayload | null>(null);
   const [tool, setTool] = useState<ToolKind>("rect");
   const [color, setColor] = useState<string>(COLORS[0]);
@@ -317,7 +325,6 @@ export function EditorWindow() {
     };
   }, [loadPendingImage]);
 
-  // Decode loaded image into backing canvas & cache original ImageData for mosaic tool.
   useEffect(() => {
     if (!image?.data_url) return;
     const img = new Image();
@@ -386,10 +393,10 @@ export function EditorWindow() {
     try {
       await copyEditorPng(png);
     } catch (err) {
-      showToast(`复制失败：${err}`);
+      showToast(t("editor.copyFailed", { err: String(err) }));
       setBusy(false);
     }
-  }, [busy, exportPngDataUrl, showToast]);
+  }, [busy, exportPngDataUrl, showToast, t]);
 
   const handlePin = useCallback(async () => {
     if (busy) return;
@@ -401,10 +408,10 @@ export function EditorWindow() {
     try {
       await pinEditorPng(png, rect.width || undefined, rect.height || undefined);
     } catch (err) {
-      showToast(`贴图失败：${err}`);
+      showToast(t("editor.pinFailed", { err: String(err) }));
       setBusy(false);
     }
-  }, [busy, exportPngDataUrl, showToast]);
+  }, [busy, exportPngDataUrl, showToast, t]);
 
   const handleSave = useCallback(async () => {
     if (busy) return;
@@ -414,13 +421,13 @@ export function EditorWindow() {
     try {
       const savedPath = await saveEditorPng(png);
       const name = savedPath.split(/[\\/]/).pop() ?? savedPath;
-      showToast(`已保存：${name}`);
+      showToast(t("editor.savedToast", { name }));
     } catch (err) {
-      showToast(`保存失败：${err}`);
+      showToast(t("editor.saveFailed", { err: String(err) }));
     } finally {
       setBusy(false);
     }
-  }, [busy, exportPngDataUrl, showToast]);
+  }, [busy, exportPngDataUrl, showToast, t]);
 
   const handleTranslate = useCallback(async () => {
     if (busy) return;
@@ -430,10 +437,10 @@ export function EditorWindow() {
     try {
       await translateEditorPng(png);
     } catch (err) {
-      showToast(`转翻译失败：${err}`);
+      showToast(t("editor.translateFailed", { err: String(err) }));
       setBusy(false);
     }
-  }, [busy, exportPngDataUrl, showToast]);
+  }, [busy, exportPngDataUrl, showToast, t]);
 
   const handleUndo = useCallback(() => {
     setOps((prev) => {
@@ -458,6 +465,7 @@ export function EditorWindow() {
       if (textDraft) {
         if (e.key === "Escape") {
           e.preventDefault();
+          textCanceledRef.current = true;
           setTextDraft(null);
         }
         return;
@@ -640,12 +648,16 @@ export function EditorWindow() {
     }
   };
 
-  const toolButtons: { id: ToolKind; label: string; icon: React.ReactNode }[] = [
-    { id: "rect", label: "矩形", icon: <Square className="h-3.5 w-3.5" /> },
-    { id: "arrow", label: "箭头", icon: <ArrowUpRight className="h-3.5 w-3.5" /> },
-    { id: "pen", label: "画笔", icon: <Pencil className="h-3.5 w-3.5" /> },
-    { id: "mosaic", label: "马赛克", icon: <Grid2x2 className="h-3.5 w-3.5" /> },
-    { id: "text", label: "文字", icon: <Type className="h-3.5 w-3.5" /> },
+  const toolButtons: {
+    id: ToolKind;
+    labelKey: TranslationKey;
+    icon: React.ReactNode;
+  }[] = [
+    { id: "rect", labelKey: "editor.toolRect", icon: <Square className="h-3.5 w-3.5" /> },
+    { id: "arrow", labelKey: "editor.toolArrow", icon: <ArrowUpRight className="h-3.5 w-3.5" /> },
+    { id: "pen", labelKey: "editor.toolPen", icon: <Pencil className="h-3.5 w-3.5" /> },
+    { id: "mosaic", labelKey: "editor.toolMosaic", icon: <Grid2x2 className="h-3.5 w-3.5" /> },
+    { id: "text", labelKey: "editor.toolText", icon: <Type className="h-3.5 w-3.5" /> },
   ];
 
   return (
@@ -655,7 +667,6 @@ export function EditorWindow() {
         data-tauri-drag-region
         className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900/95 px-3 py-2"
       >
-        {/* Annotation Tools */}
         <div className="flex items-center gap-1">
           {toolButtons.map((btn) => (
             <button
@@ -670,16 +681,15 @@ export function EditorWindow() {
                   ? "bg-blue-600 text-white"
                   : "text-zinc-300 hover:bg-zinc-800"
               }`}
-              title={btn.label}
+              title={t(btn.labelKey)}
             >
               {btn.icon}
-              <span>{btn.label}</span>
+              <span>{t(btn.labelKey)}</span>
             </button>
           ))}
 
           <div className="mx-1 h-4 w-px bg-zinc-800" />
 
-          {/* Colors */}
           <div className="flex items-center gap-1">
             {COLORS.map((c) => (
               <button
@@ -699,7 +709,6 @@ export function EditorWindow() {
 
           <div className="mx-1 h-4 w-px bg-zinc-800" />
 
-          {/* Stroke / Mosaic Size */}
           <div className="flex items-center rounded-md border border-zinc-800 bg-zinc-950/60 p-0.5 text-[11px]">
             {(["sm", "md", "lg"] as SizePreset[]).map((preset) => (
               <button
@@ -712,20 +721,19 @@ export function EditorWindow() {
                     : "text-zinc-400 hover:text-zinc-200"
                 }`}
               >
-                {SIZE_CONFIG[preset].label}
+                {t(SIZE_CONFIG[preset].labelKey)}
               </button>
             ))}
           </div>
 
           <div className="mx-1 h-4 w-px bg-zinc-800" />
 
-          {/* Undo / Redo / Reset */}
           <button
             type="button"
             disabled={ops.length === 0}
             onClick={handleUndo}
             className="rounded p-1 text-zinc-300 hover:bg-zinc-800 disabled:opacity-35"
-            title="撤销 (⌘/Ctrl + Z)"
+            title={t("editor.undo")}
           >
             <Undo2 className="h-3.5 w-3.5" />
           </button>
@@ -734,7 +742,7 @@ export function EditorWindow() {
             disabled={redoStack.length === 0}
             onClick={handleRedo}
             className="rounded p-1 text-zinc-300 hover:bg-zinc-800 disabled:opacity-35"
-            title="重做 (⌘/Ctrl + Shift + Z)"
+            title={t("editor.redo")}
           >
             <Redo2 className="h-3.5 w-3.5" />
           </button>
@@ -746,18 +754,17 @@ export function EditorWindow() {
               setRedoStack([]);
             }}
             className="rounded p-1 text-zinc-300 hover:bg-zinc-800 disabled:opacity-35"
-            title="清空标注"
+            title={t("editor.reset")}
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        {/* Close */}
         <button
           type="button"
           onClick={() => void closeEditorWindow()}
           className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-          title="关闭 (Esc)"
+          title={t("common.closeEsc")}
         >
           <X className="h-4 w-4" />
         </button>
@@ -804,13 +811,13 @@ export function EditorWindow() {
                   top: `${textDraft.cssY}px`,
                   color,
                 }}
-                placeholder="输入标注文字…"
+                placeholder={t("editor.textPlaceholder")}
                 className="absolute z-20 min-w-[120px] rounded border border-blue-400 bg-zinc-900/90 px-2 py-0.5 text-sm font-semibold shadow-lg outline-none select-text"
               />
             )}
           </div>
         ) : (
-          <span className="text-xs text-zinc-500">正在加载截图…</span>
+          <span className="text-xs text-zinc-500">{t("editor.loading")}</span>
         )}
 
         {toast && (
@@ -824,7 +831,8 @@ export function EditorWindow() {
       {/* Bottom Action Bar */}
       <div className="flex items-center justify-between border-t border-zinc-800 bg-zinc-900/95 px-3 py-2 text-xs">
         <span className="text-[11px] text-zinc-500">
-          {image ? `${image.width} × ${image.height}` : ""} · Enter 复制 · P 钉在屏幕 · ⌘/Ctrl+S 保存
+          {image ? `${image.width} × ${image.height} · ` : ""}
+          {t("editor.footerHints")}
         </span>
 
         <div className="flex items-center gap-2">
@@ -833,10 +841,10 @@ export function EditorWindow() {
             disabled={busy || !image}
             onClick={() => void handleTranslate()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-zinc-700 disabled:opacity-40"
-            title="对当前图片进行 OCR 覆盖翻译"
+            title={t("editor.translateTitle")}
           >
             <Languages className="h-3.5 w-3.5 text-emerald-400" />
-            <span>翻译</span>
+            <span>{t("common.translate")}</span>
           </button>
 
           <button
@@ -844,10 +852,10 @@ export function EditorWindow() {
             disabled={busy || !image}
             onClick={() => void handleSave()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-zinc-700 disabled:opacity-40"
-            title="保存到桌面 PNG (⌘/Ctrl + S)"
+            title={t("editor.saveTitle")}
           >
             <Download className="h-3.5 w-3.5 text-sky-400" />
-            <span>保存</span>
+            <span>{t("common.save")}</span>
           </button>
 
           <button
@@ -855,10 +863,10 @@ export function EditorWindow() {
             disabled={busy || !image}
             onClick={() => void handlePin()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-300 transition hover:bg-amber-500/25 disabled:opacity-40"
-            title="钉在屏幕上置顶对比 (P)"
+            title={t("editor.pinTitle")}
           >
             <Pin className="h-3.5 w-3.5" />
-            <span>钉在屏幕</span>
+            <span>{t("editor.pin")}</span>
           </button>
 
           <button
@@ -866,10 +874,10 @@ export function EditorWindow() {
             disabled={busy || !image}
             onClick={() => void handleCopy()}
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-blue-500 disabled:opacity-40"
-            title="复制到剪贴板并关闭 (Enter)"
+            title={t("editor.copyTitle")}
           >
             <Copy className="h-3.5 w-3.5" />
-            <span>复制</span>
+            <span>{t("common.copy")}</span>
           </button>
         </div>
       </div>

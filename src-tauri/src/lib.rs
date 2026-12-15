@@ -5,6 +5,7 @@ mod windows;
 
 use std::sync::Arc;
 
+use modules::app_settings::AppSettingsManager;
 use modules::clipboard::{listener, paste, ClipItem, ClipQuery, ClipboardManager, PasteResult};
 use modules::pin::{self, ImagePayload, PinManager};
 use modules::screenshot::{self, CropRect, PendingCapturePayload, ScreenshotManager};
@@ -16,6 +17,26 @@ use shortcuts::{ShortcutConfig, ShortcutManager};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_global_shortcut::ShortcutState;
+
+#[tauri::command]
+fn get_app_language(manager: State<'_, Arc<AppSettingsManager>>) -> String {
+    manager.get_language()
+}
+
+#[tauri::command]
+fn set_app_language(
+    app: AppHandle,
+    app_settings: State<'_, Arc<AppSettingsManager>>,
+    shortcut_manager: State<'_, Arc<ShortcutManager>>,
+    language: String,
+) -> Result<String, String> {
+    let saved = app_settings.set_language(&language)?;
+    let locale = app_settings.resolved_locale();
+    let cfg = shortcut_manager.get_config();
+    let _ = tray::refresh_tray_menu(&app, &cfg, locale);
+    let _ = app.emit("app:language-changed", &saved);
+    Ok(saved)
+}
 
 #[tauri::command]
 fn get_shortcuts(manager: State<'_, Arc<ShortcutManager>>) -> ShortcutConfig {
@@ -386,6 +407,8 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
+            get_app_language,
+            set_app_language,
             get_shortcuts,
             save_shortcuts,
             reset_shortcuts,
@@ -445,12 +468,16 @@ pub fn run() {
             let pin_manager = PinManager::new();
             app.manage(pin_manager);
 
+            let app_settings = AppSettingsManager::new(&data_dir)?;
+            let initial_locale = app_settings.resolved_locale();
+            app.manage(app_settings);
+
             let shortcut_manager = ShortcutManager::new(&data_dir)?;
             let current_shortcuts = shortcut_manager.get_config();
             shortcut_manager.register_current(app.handle());
             app.manage(shortcut_manager);
 
-            tray::setup_tray(app.handle(), &current_shortcuts)?;
+            tray::setup_tray(app.handle(), &current_shortcuts, initial_locale)?;
 
             if cfg!(debug_assertions) {
                 let _ = windows::show_window(app.handle(), "settings");

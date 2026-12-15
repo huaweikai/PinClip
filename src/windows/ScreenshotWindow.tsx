@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Languages, X } from "lucide-react";
+import { useI18n } from "../i18n";
 import {
   cancelScreenshot,
   cropAndTranslateScreenshot,
@@ -15,6 +16,7 @@ interface Point {
 }
 
 export function ScreenshotWindow() {
+  const { t } = useI18n();
   const [capture, setCapture] = useState<PendingCapturePayload | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -248,7 +250,7 @@ export function ScreenshotWindow() {
       {/* Top instruction badge */}
       <div className="pointer-events-none absolute top-5 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-zinc-700/80 bg-zinc-900/90 px-4 py-1.5 text-xs text-zinc-100 shadow-xl">
         <Languages className="h-3.5 w-3.5 text-blue-400" />
-        <span>拖拽框选要翻译的区域 · 松手立即展示并翻译 · Esc 或右键取消</span>
+        <span>{t("screenshot.instruction")}</span>
       </div>
 
       {/* Error banner */}

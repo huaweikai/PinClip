@@ -148,6 +148,18 @@ export async function closeCurrentWindow(): Promise<void> {
   }
 }
 
+export type AppLanguageSetting = "auto" | "zh-CN" | "en";
+
+export async function getAppLanguage(): Promise<AppLanguageSetting> {
+  return invoke<AppLanguageSetting>("get_app_language");
+}
+
+export async function setAppLanguage(
+  language: AppLanguageSetting
+): Promise<AppLanguageSetting> {
+  return invoke<AppLanguageSetting>("set_app_language", { language });
+}
+
 export async function getShortcuts(): Promise<ShortcutConfig> {
   return invoke<ShortcutConfig>("get_shortcuts");
 }

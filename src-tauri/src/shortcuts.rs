@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
+use crate::modules::app_settings::AppSettingsManager;
 use crate::modules::clipboard::{paste, ClipboardManager};
 use crate::modules::pin::PinManager;
 use crate::modules::screenshot;
@@ -202,7 +203,11 @@ impl ShortcutManager {
             *guard = (next.clone(), next_parsed);
         }
 
-        let _ = tray::refresh_tray_menu(app, &next);
+        let locale = app
+            .try_state::<Arc<AppSettingsManager>>()
+            .map(|m| m.resolved_locale())
+            .unwrap_or("zh-CN");
+        let _ = tray::refresh_tray_menu(app, &next, locale);
         let _ = app.emit("shortcuts:changed", &next);
         Ok(next)
     }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { Copy, Check, Languages, Eye, X } from "lucide-react";
+import { useI18n } from "../i18n";
 import {
   closeCurrentWindow,
   copyPinImage,
@@ -17,6 +18,8 @@ const MIN_SCALE = 0.25;
 const MAX_SCALE = 3.0;
 
 export function PinWindow({ windowLabel }: PinWindowProps) {
+  const { t } = useI18n();
+
   const [data, setData] = useState<ImagePayload | null>(null);
   const [scale, setScale] = useState(1);
   const [semiTransparent, setSemiTransparent] = useState(false);
@@ -110,7 +113,7 @@ export function PinWindow({ windowLabel }: PinWindowProps) {
         />
       ) : (
         <div className="pointer-events-none flex h-full w-full items-center justify-center text-xs text-zinc-400">
-          正在加载贴图…
+          {t("pin.loading")}
         </div>
       )}
 
@@ -127,7 +130,7 @@ export function PinWindow({ windowLabel }: PinWindowProps) {
               ? "bg-blue-600/80 text-white"
               : "text-zinc-300 hover:bg-zinc-800"
           }`}
-          title="切换半透明（方便叠图对比）"
+          title={t("pin.opacityTitle")}
         >
           <Eye className="h-3.5 w-3.5" />
         </button>
@@ -141,7 +144,7 @@ export function PinWindow({ windowLabel }: PinWindowProps) {
             })
           }
           className="rounded p-1 text-zinc-300 transition hover:bg-zinc-800"
-          title="复制图片 (⌘/Ctrl + C)"
+          title={t("pin.copyTitle")}
         >
           {copied ? (
             <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -154,7 +157,7 @@ export function PinWindow({ windowLabel }: PinWindowProps) {
           type="button"
           onClick={() => void translatePinImage(windowLabel)}
           className="rounded p-1 text-zinc-300 transition hover:bg-zinc-800 hover:text-emerald-400"
-          title="翻译此贴图"
+          title={t("pin.translateTitle")}
         >
           <Languages className="h-3.5 w-3.5" />
         </button>
@@ -163,7 +166,7 @@ export function PinWindow({ windowLabel }: PinWindowProps) {
           type="button"
           onClick={() => void closeCurrentWindow()}
           className="rounded p-1 text-zinc-300 transition hover:bg-red-600/80 hover:text-white"
-          title="关闭贴图（双击或 Esc）"
+          title={t("pin.closeTitle")}
         >
           <X className="h-3.5 w-3.5" />
         </button>

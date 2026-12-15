@@ -13,7 +13,10 @@ import {
   Power,
   Keyboard,
   RotateCcw,
+  Globe,
 } from "lucide-react";
+import { useI18n } from "../i18n";
+import type { TranslationKey } from "../i18n/locales/zh-CN";
 import {
   getAutostartEnabled,
   getShortcuts,
@@ -26,6 +29,7 @@ import {
   setAutostartEnabled,
   setShortcutsPaused,
   testTranslatorProvider,
+  type AppLanguageSetting,
   type ShortcutConfig,
   type TranslateSettings,
   type TranslatorPluginMeta,
@@ -107,37 +111,39 @@ function formatShortcutDisplay(raw: string): string {
 
 const SHORTCUT_ITEMS: {
   field: ShortcutField;
-  label: string;
+  labelKey: TranslationKey;
   windowLabel: "clipboard" | "translate" | "screenshot_translate" | "screenshot";
   icon: React.ReactNode;
 }[] = [
   {
     field: "clipboard",
-    label: "剪贴板历史",
+    labelKey: "settings.shortcutClipboard",
     windowLabel: "clipboard",
     icon: <ClipboardList className="h-4 w-4 text-sky-400" />,
   },
   {
     field: "translate",
-    label: "划词 / 文本翻译",
+    labelKey: "settings.shortcutTranslate",
     windowLabel: "translate",
     icon: <Languages className="h-4 w-4 text-emerald-400" />,
   },
   {
     field: "screenshot_translate",
-    label: "截图翻译",
+    labelKey: "settings.shortcutScreenTranslate",
     windowLabel: "screenshot_translate",
     icon: <ScanText className="h-4 w-4 text-amber-400" />,
   },
   {
     field: "screenshot",
-    label: "截图 & 贴图",
+    labelKey: "settings.shortcutScreenshot",
     windowLabel: "screenshot",
     icon: <Scissors className="h-4 w-4 text-violet-400" />,
   },
 ];
 
 export function SettingsWindow() {
+  const { t, languageSetting, setLanguage, localizePlugin } = useI18n();
+
   const [shortcuts, setShortcuts] = useState<ShortcutConfig>({
     clipboard: "Alt+V",
     screenshot: "Alt+A",
@@ -174,8 +180,10 @@ export function SettingsWindow() {
 
   const recordingRef = useRef<ShortcutField | null>(null);
   const shortcutsRef = useRef(shortcuts);
+  const tRef = useRef(t);
   recordingRef.current = recordingField;
   shortcutsRef.current = shortcuts;
+  tRef.current = t;
 
   useEffect(() => {
     void getShortcuts().then(setShortcuts).catch(() => {});
@@ -201,7 +209,6 @@ export function SettingsWindow() {
     }
   }, []);
 
-  // Capture key combination while recording a shortcut.
   useEffect(() => {
     if (!recordingField) return;
 
@@ -214,7 +221,6 @@ export function SettingsWindow() {
         return;
       }
 
-      // Wait until a non-modifier key is pressed alongside at least one modifier.
       if (["Meta", "Control", "Alt", "Shift"].includes(e.key)) {
         return;
       }
@@ -223,7 +229,7 @@ export function SettingsWindow() {
       if (!combo) {
         setShortcutFeedback({
           type: "err",
-          text: "请至少搭配一个修饰键（如 ⌥ / ⌘ / Ctrl / Shift）+ 字母或数字键",
+          text: tRef.current("settings.shortcutNeedMod"),
         });
         return;
       }
@@ -242,7 +248,9 @@ export function SettingsWindow() {
           setShortcuts(saved);
           setShortcutFeedback({
             type: "ok",
-            text: `已更新为 ${formatShortcutDisplay(combo)}，托盘菜单已同步`,
+            text: tRef.current("settings.shortcutUpdated", {
+              combo: formatShortcutDisplay(combo),
+            }),
           });
         })
         .catch((err) => {
@@ -263,7 +271,6 @@ export function SettingsWindow() {
     };
   }, [recordingField, stopRecording]);
 
-  // Safety net: ensure global shortcuts are never left paused on unmount.
   useEffect(() => {
     return () => {
       if (recordingRef.current) {
@@ -278,7 +285,7 @@ export function SettingsWindow() {
     try {
       const defaults = await resetShortcuts();
       setShortcuts(defaults);
-      setShortcutFeedback({ type: "ok", text: "已恢复默认快捷键配置" });
+      setShortcutFeedback({ type: "ok", text: t("settings.shortcutResetDone") });
     } catch (err) {
       setShortcutFeedback({ type: "err", text: String(err) });
     }
@@ -306,7 +313,7 @@ export function SettingsWindow() {
       setSettings(saved);
       const updatedPlugins = await listTranslatorPlugins();
       setPlugins(updatedPlugins);
-      setFeedback({ type: "ok", text: "翻译插件配置已保存" });
+      setFeedback({ type: "ok", text: t("settings.savedConfig") });
     } catch (err) {
       setFeedback({ type: "err", text: String(err) });
     } finally {
@@ -326,7 +333,10 @@ export function SettingsWindow() {
       const res = await testTranslatorProvider(providerId);
       setFeedback({
         type: "ok",
-        text: `测试成功（${providerId}）：Hello, PinClip! → ${res.translated_text}`,
+        text: t("settings.testSuccess", {
+          provider: providerId,
+          result: res.translated_text,
+        }),
       });
     } catch (err) {
       setFeedback({ type: "err", text: String(err) });
@@ -343,55 +353,89 @@ export function SettingsWindow() {
             <Settings className="h-4 w-4" />
           </div>
           <div>
-            <h1 className="text-sm font-semibold">PinClip</h1>
-            <p className="text-xs text-zinc-400">
-              轻量跨平台 截图 · 翻译 · 剪贴板 一体工具
-            </p>
+            <h1 className="text-sm font-semibold">{t("common.appName")}</h1>
+            <p className="text-xs text-zinc-400">{t("settings.tagline")}</p>
           </div>
         </div>
         <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-400">
-          菜单栏常驻中
+          {t("settings.trayStatus")}
         </span>
       </header>
 
       <main className="flex-1 space-y-5 overflow-y-auto p-5">
-        {/* General / Launch at Login */}
+        {/* General: Language + Launch at Login */}
         <section className="space-y-2.5">
           <h2 className="text-xs font-medium tracking-wider text-zinc-400 uppercase">
-            常规设置
+            {t("settings.generalTitle")}
           </h2>
-          <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/60 px-4 py-3">
-            <div className="flex items-center gap-3">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-emerald-400">
-                <Power className="h-4 w-4" />
-              </div>
-              <div>
-                <div className="text-xs font-medium text-zinc-100">开机自动启动</div>
-                <div className="mt-0.5 text-[11px] text-zinc-400">
-                  登录系统后自动在菜单栏/系统托盘静默运行（建议正式打包后开启）
+          <div className="divide-y divide-zinc-800 rounded-xl border border-zinc-800 bg-zinc-900/60">
+            {/* Interface Language */}
+            <div className="flex items-center justify-between px-4 py-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-sky-400">
+                  <Globe className="h-4 w-4" />
                 </div>
-                {autostartError && (
-                  <div className="mt-1 text-[11px] text-red-400">{autostartError}</div>
-                )}
+                <div>
+                  <div className="text-xs font-medium text-zinc-100">
+                    {t("settings.languageLabel")}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-zinc-400">
+                    {t("settings.languageDesc")}
+                  </div>
+                </div>
               </div>
+
+              <select
+                value={languageSetting}
+                onChange={(e) =>
+                  void setLanguage(e.target.value as AppLanguageSetting)
+                }
+                className="rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-blue-500"
+              >
+                <option value="auto">{t("settings.languageAuto")}</option>
+                <option value="zh-CN">{t("settings.languageZh")}</option>
+                <option value="en">{t("settings.languageEn")}</option>
+              </select>
             </div>
 
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autostart}
-              disabled={autostartBusy}
-              onClick={() => void handleToggleAutostart()}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition disabled:opacity-50 ${
-                autostart ? "bg-blue-600" : "bg-zinc-700"
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                  autostart ? "translate-x-6" : "translate-x-1"
+            {/* Launch at Login */}
+            <div className="flex items-center justify-between px-4 py-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 text-emerald-400">
+                  <Power className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-medium text-zinc-100">
+                    {t("settings.autostartLabel")}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-zinc-400">
+                    {t("settings.autostartDesc")}
+                  </div>
+                  {autostartError && (
+                    <div className="mt-1 text-[11px] text-red-400">
+                      {autostartError}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autostart}
+                disabled={autostartBusy}
+                onClick={() => void handleToggleAutostart()}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition disabled:opacity-50 ${
+                  autostart ? "bg-blue-600" : "bg-zinc-700"
                 }`}
-              />
-            </button>
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    autostart ? "translate-x-6" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         </section>
 
@@ -401,7 +445,7 @@ export function SettingsWindow() {
             <div className="flex items-center gap-1.5">
               <Keyboard className="h-3.5 w-3.5 text-zinc-400" />
               <h2 className="text-xs font-medium tracking-wider text-zinc-400 uppercase">
-                全局快捷键（点击右侧按键即可录制）
+                {t("settings.shortcutsTitle")}
               </h2>
             </div>
             <button
@@ -410,7 +454,7 @@ export function SettingsWindow() {
               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200"
             >
               <RotateCcw className="h-3 w-3" />
-              <span>恢复默认</span>
+              <span>{t("settings.shortcutsReset")}</span>
             </button>
           </div>
 
@@ -426,10 +470,10 @@ export function SettingsWindow() {
                     type="button"
                     onClick={() => void openWindow(item.windowLabel)}
                     className="flex items-center gap-2.5 text-left transition hover:text-blue-400"
-                    title="点击立即触发此功能"
+                    title={t("settings.shortcutTriggerHint")}
                   >
                     {item.icon}
-                    <span className="text-xs font-medium">{item.label}</span>
+                    <span className="text-xs font-medium">{t(item.labelKey)}</span>
                   </button>
 
                   <button
@@ -446,12 +490,12 @@ export function SettingsWindow() {
                     }`}
                     title={
                       isRecording
-                        ? "按下新组合键生效，Esc 取消"
-                        : "点击重新录制快捷键"
+                        ? t("settings.shortcutRecordingHint")
+                        : t("settings.shortcutClickToRecord")
                     }
                   >
                     {isRecording
-                      ? "请按组合键…"
+                      ? t("settings.shortcutRecording")
                       : formatShortcutDisplay(shortcuts[item.field])}
                   </button>
                 </div>
@@ -479,10 +523,10 @@ export function SettingsWindow() {
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-medium tracking-wider text-zinc-400 uppercase">
-              翻译引擎插件
+              {t("settings.pluginsTitle")}
             </h2>
             <div className="flex items-center gap-2 text-xs">
-              <span className="text-zinc-400">默认引擎：</span>
+              <span className="text-zinc-400">{t("settings.defaultEngine")}</span>
               <select
                 value={settings.active_provider}
                 onChange={(e) =>
@@ -495,7 +539,7 @@ export function SettingsWindow() {
               >
                 {plugins.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name}
+                    {localizePlugin(p).name}
                   </option>
                 ))}
               </select>
@@ -504,53 +548,58 @@ export function SettingsWindow() {
 
           {/* Plugin Status List */}
           <div className="divide-y divide-zinc-800 rounded-xl border border-zinc-800 bg-zinc-900/50">
-            {plugins.map((plugin) => (
-              <div
-                key={plugin.id}
-                className="flex items-center justify-between px-4 py-2.5 text-xs"
-              >
-                <div>
-                  <div className="font-medium text-zinc-200">{plugin.name}</div>
-                  <div className="mt-0.5 text-[11px] text-zinc-400">
-                    {plugin.description}
+            {plugins.map((plugin) => {
+              const loc = localizePlugin(plugin);
+              return (
+                <div
+                  key={plugin.id}
+                  className="flex items-center justify-between px-4 py-2.5 text-xs"
+                >
+                  <div>
+                    <div className="font-medium text-zinc-200">{loc.name}</div>
+                    <div className="mt-0.5 text-[11px] text-zinc-400">
+                      {loc.description}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] ${
+                        plugin.enabled
+                          ? "bg-blue-500/15 text-blue-400"
+                          : "bg-zinc-800 text-zinc-400"
+                      }`}
+                    >
+                      {plugin.enabled
+                        ? t("settings.pluginReady")
+                        : t("settings.pluginNeedsKey")}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={testingId !== null}
+                      onClick={() => void handleTest(plugin.id)}
+                      className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700 disabled:opacity-50"
+                    >
+                      {testingId === plugin.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Zap className="h-3 w-3 text-amber-400" />
+                      )}
+                      <span>{t("common.test")}</span>
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`rounded-md px-2 py-0.5 text-[11px] ${
-                      plugin.enabled
-                        ? "bg-blue-500/15 text-blue-400"
-                        : "bg-zinc-800 text-zinc-400"
-                    }`}
-                  >
-                    {plugin.enabled ? "已就绪" : "待配置 Key"}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={testingId !== null}
-                    onClick={() => void handleTest(plugin.id)}
-                    className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700 disabled:opacity-50"
-                  >
-                    {testingId === plugin.id ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <Zap className="h-3 w-3 text-amber-400" />
-                    )}
-                    <span>测试</span>
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Volcengine API Config Card */}
           <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
             <div>
               <h3 className="text-xs font-semibold text-zinc-100">
-                火山引擎机器翻译（TranslateText）配置
+                {t("settings.volcTitle")}
               </h3>
               <p className="mt-0.5 text-[11px] text-zinc-400">
-                凭证仅保存在本机应用数据目录（0600 权限），支持原生批量接口加速截图翻译
+                {t("settings.volcDesc")}
               </p>
             </div>
 
@@ -569,7 +618,7 @@ export function SettingsWindow() {
                       },
                     }))
                   }
-                  placeholder="AKLT..."
+                  placeholder={t("settings.volcAkPlaceholder")}
                   className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-blue-500 select-text"
                 />
               </label>
@@ -588,7 +637,7 @@ export function SettingsWindow() {
                       },
                     }))
                   }
-                  placeholder="输入 SecretAccessKey"
+                  placeholder={t("settings.volcSkPlaceholder")}
                   className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-blue-500 select-text"
                 />
               </label>
@@ -608,7 +657,7 @@ export function SettingsWindow() {
                     }))
                   }
                   placeholder="cn-beijing"
-                  className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-blue-500 select-text"
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-blue-500 select-text"
                 />
               </label>
 
@@ -627,7 +676,7 @@ export function SettingsWindow() {
                     }))
                   }
                   placeholder="2020-06-01"
-                  className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-blue-500 select-text"
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-blue-500 select-text"
                 />
               </label>
             </div>
@@ -661,7 +710,7 @@ export function SettingsWindow() {
                 ) : (
                   <Save className="h-3.5 w-3.5" />
                 )}
-                <span>保存配置</span>
+                <span>{t("settings.saveConfig")}</span>
               </button>
             </div>
           </div>

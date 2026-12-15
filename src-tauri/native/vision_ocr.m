@@ -118,3 +118,14 @@ void pinclip_free_string(char *ptr) {
         free(ptr);
     }
 }
+
+char *pinclip_system_locale(void) {
+    @autoreleasepool {
+        NSString *lang = [[NSLocale preferredLanguages] firstObject];
+        if (!lang || lang.length == 0) {
+            return NULL;
+        }
+        const char *utf8 = lang.UTF8String;
+        return utf8 ? strdup(utf8) : NULL;
+    }
+}

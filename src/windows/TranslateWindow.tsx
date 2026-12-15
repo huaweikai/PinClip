@@ -13,6 +13,8 @@ import {
   Layers,
   ArrowRightLeft,
 } from "lucide-react";
+import { useI18n } from "../i18n";
+import type { TranslationKey } from "../i18n/locales/zh-CN";
 import {
   getTranslateSettings,
   hideCurrentWindow,
@@ -27,24 +29,25 @@ import {
   type TranslatorPluginMeta,
 } from "../lib/tauri";
 
-const TARGET_LANGS = [
-  { value: "auto", label: "自动 (中⇄英)" },
-  { value: "zh-CN", label: "简体中文" },
-  { value: "en", label: "English" },
-  { value: "ja", label: "日本語" },
-  { value: "ko", label: "한국어" },
+const TARGET_LANGS: { value: string; labelKey: TranslationKey }[] = [
+  { value: "auto", labelKey: "translate.langAuto" },
+  { value: "zh-CN", labelKey: "translate.langZh" },
+  { value: "en", labelKey: "translate.langEn" },
+  { value: "ja", labelKey: "translate.langJa" },
+  { value: "ko", labelKey: "translate.langKo" },
 ];
 
 type WindowMode = "text" | "image";
 type ImageViewMode = "overlay" | "original" | "bilingual";
 
 export function TranslateWindow() {
+  const { t, localizePlugin } = useI18n();
+
   const [plugins, setPlugins] = useState<TranslatorPluginMeta[]>([]);
   const [activePlugin, setActivePlugin] = useState("google-free");
   const [targetLang, setTargetLang] = useState("auto");
   const [mode, setMode] = useState<WindowMode>("text");
 
-  // Text mode state
   const [sourceText, setSourceText] = useState("");
   const [translatedText, setTranslatedText] = useState("");
   const [detectedLang, setDetectedLang] = useState<string | null>(null);
@@ -52,7 +55,6 @@ export function TranslateWindow() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Image overlay mode state
   const [imageResult, setImageResult] = useState<ImageTranslateResult | null>(null);
   const [imageTranslating, setImageTranslating] = useState(false);
   const [imageViewMode, setImageViewMode] = useState<ImageViewMode>("overlay");
@@ -249,7 +251,6 @@ export function TranslateWindow() {
     };
   }, [refreshPluginsAndSettings, consumePending]);
 
-  // Track rendered image dimensions so overlaid text font sizes scale cleanly.
   useEffect(() => {
     const el = imgContainerRef.current;
     if (!el) return;
@@ -291,7 +292,9 @@ export function TranslateWindow() {
       >
         <div className="flex items-center gap-2">
           <Languages className="h-4 w-4 text-blue-400" />
-          <span className="text-xs font-semibold text-zinc-100">PinClip 翻译</span>
+          <span className="text-xs font-semibold text-zinc-100">
+            {t("translate.title")}
+          </span>
 
           {imageResult && (
             <div className="ml-1 flex rounded-md border border-zinc-700/80 bg-zinc-950/60 p-0.5 text-[11px]">
@@ -304,7 +307,7 @@ export function TranslateWindow() {
                     : "text-zinc-400 hover:text-zinc-200"
                 }`}
               >
-                图片译文
+                {t("translate.modeImage")}
               </button>
               <button
                 type="button"
@@ -315,7 +318,7 @@ export function TranslateWindow() {
                     : "text-zinc-400 hover:text-zinc-200"
                 }`}
               >
-                文本模式
+                {t("translate.modeText")}
               </button>
             </div>
           )}
@@ -339,14 +342,19 @@ export function TranslateWindow() {
               }
             }}
             className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 outline-none"
-            title="切换翻译插件"
+            title={t("translate.switchEngine")}
           >
-            {plugins.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-                {p.requires_api_key && !p.enabled ? " (未配置)" : ""}
-              </option>
-            ))}
+            {plugins.map((p) => {
+              const loc = localizePlugin(p);
+              return (
+                <option key={p.id} value={p.id}>
+                  {loc.name}
+                  {p.requires_api_key && !p.enabled
+                    ? ` (${t("translate.unconfigured")})`
+                    : ""}
+                </option>
+              );
+            })}
           </select>
 
           <select
@@ -366,11 +374,11 @@ export function TranslateWindow() {
               }
             }}
             className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 outline-none"
-            title="目标语言"
+            title={t("translate.targetLang")}
           >
             {TARGET_LANGS.map((l) => (
               <option key={l.value} value={l.value}>
-                {l.label}
+                {t(l.labelKey)}
               </option>
             ))}
           </select>
@@ -379,17 +387,17 @@ export function TranslateWindow() {
             type="button"
             onClick={() => void handleStartScreenshotTranslate()}
             className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 hover:border-blue-500/60 hover:bg-zinc-700"
-            title="截图翻译 (Option/Alt + S)"
+            title={t("translate.screenshotTranslate")}
           >
             <ScanText className="h-3.5 w-3.5 text-amber-400" />
-            <span>截图翻译</span>
+            <span>{t("translate.screenshotTranslate")}</span>
           </button>
 
           <button
             type="button"
             onClick={() => void openWindow("settings")}
             className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-            title="配置翻译插件 Key"
+            title={t("translate.configKeys")}
           >
             <Settings className="h-3.5 w-3.5" />
           </button>
@@ -398,7 +406,7 @@ export function TranslateWindow() {
             type="button"
             onClick={() => void hideCurrentWindow()}
             className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-            title="关闭 (Esc)"
+            title={t("common.closeEsc")}
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -409,13 +417,13 @@ export function TranslateWindow() {
       {errorMsg && (
         <div className="flex items-center justify-between gap-2 border-b border-red-500/20 bg-red-500/10 px-3 py-1.5 text-[11px] text-red-300">
           <span className="line-clamp-2">{errorMsg}</span>
-          {errorMsg.includes("火山引擎") && (
+          {(errorMsg.includes("火山引擎") || errorMsg.includes("Volcengine")) && (
             <button
               type="button"
               onClick={() => void openWindow("settings")}
               className="shrink-0 rounded bg-red-500/20 px-2 py-0.5 text-red-200 hover:bg-red-500/30"
             >
-              去配置
+              {t("common.configure")}
             </button>
           )}
         </div>
@@ -437,7 +445,7 @@ export function TranslateWindow() {
                 }`}
               >
                 <Layers className="h-3 w-3" />
-                <span>原图覆盖译文</span>
+                <span>{t("translate.viewOverlay")}</span>
               </button>
               <button
                 type="button"
@@ -449,7 +457,7 @@ export function TranslateWindow() {
                 }`}
               >
                 <Eye className="h-3 w-3" />
-                <span>查看原图</span>
+                <span>{t("translate.viewOriginal")}</span>
               </button>
               <button
                 type="button"
@@ -461,7 +469,7 @@ export function TranslateWindow() {
                 }`}
               >
                 <Columns2 className="h-3 w-3" />
-                <span>双语对照</span>
+                <span>{t("translate.viewBilingual")}</span>
               </button>
             </div>
 
@@ -469,10 +477,12 @@ export function TranslateWindow() {
               {imageTranslating ? (
                 <span className="inline-flex items-center gap-1.5 text-blue-400">
                   <Loader2 className="h-3 w-3 animate-spin" />
-                  <span>正在识别并翻译…</span>
+                  <span>{t("translate.recognizing")}</span>
                 </span>
               ) : (
-                <span>识别到 {imageResult.blocks.length} 段文字</span>
+                <span>
+                  {t("translate.blocksFound", { n: imageResult.blocks.length })}
+                </span>
               )}
               <button
                 type="button"
@@ -490,7 +500,11 @@ export function TranslateWindow() {
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
-                <span>{copiedKey === "all-image" ? "已复制" : "复制全部译文"}</span>
+                <span>
+                  {copiedKey === "all-image"
+                    ? t("common.copied")
+                    : t("translate.copyAll")}
+                </span>
               </button>
             </div>
           </div>
@@ -501,11 +515,11 @@ export function TranslateWindow() {
               {imageTranslating ? (
                 <div className="flex h-full items-center justify-center gap-2 text-xs text-zinc-400">
                   <Loader2 className="h-4 w-4 animate-spin text-blue-400" />
-                  <span>正在识别文字并翻译…</span>
+                  <span>{t("translate.recognizingFull")}</span>
                 </div>
               ) : imageResult.blocks.length === 0 ? (
                 <div className="flex h-full items-center justify-center text-xs text-zinc-500">
-                  未在截图中识别到文字
+                  {t("translate.noTextFound")}
                 </div>
               ) : (
                 <ul className="space-y-2">
@@ -519,7 +533,9 @@ export function TranslateWindow() {
                       <div className="mt-1 flex items-center justify-between gap-2 text-zinc-100">
                         <span>{block.translated}</span>
                         {copiedKey === `blk-${idx}` && (
-                          <span className="shrink-0 text-[10px] text-emerald-400">已复制</span>
+                          <span className="shrink-0 text-[10px] text-emerald-400">
+                            {t("common.copied")}
+                          </span>
                         )}
                       </div>
                     </li>
@@ -547,17 +563,15 @@ export function TranslateWindow() {
                   className="block max-h-[calc(100vh-140px)] max-w-full object-contain"
                 />
 
-                {/* Instant translucent loading indicator right over the displayed image */}
                 {imageTranslating && (
                   <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/45 backdrop-blur-[1px]">
                     <div className="flex items-center gap-2 rounded-full border border-zinc-700/80 bg-zinc-900/95 px-4 py-2 text-xs font-medium text-zinc-100 shadow-xl">
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-400" />
-                      <span>正在识别文字并翻译…</span>
+                      <span>{t("translate.recognizingFull")}</span>
                     </div>
                   </div>
                 )}
 
-                {/* Overlaid Translated Text Blocks */}
                 {!imageTranslating &&
                   imageViewMode === "overlay" &&
                   imageResult.blocks.map((block, idx) => {
@@ -584,7 +598,7 @@ export function TranslateWindow() {
                           fontSize: `${fontSize}px`,
                           lineHeight: 1.2,
                         }}
-                        title={`原文：${block.original}\n（点击复制译文）`}
+                        title={t("translate.blockTooltip", { text: block.original })}
                         className="absolute flex cursor-pointer items-center rounded-[3px] px-1 py-0.5 font-medium shadow-sm ring-1 ring-black/15 transition hover:z-20 hover:ring-2 hover:ring-blue-400"
                       >
                         <span className="break-words">{block.translated}</span>
@@ -599,12 +613,12 @@ export function TranslateWindow() {
           <div className="flex items-center justify-between gap-2 border-t border-zinc-800/80 bg-zinc-950/70 px-3 py-1.5 text-[11px] text-zinc-400">
             <span className="truncate">
               {imageTranslating
-                ? "已截取原图，正在后台识别文字并请求翻译引擎…"
+                ? t("translate.footerTranslating")
                 : hoveredBlock
-                  ? `原文：${hoveredBlock.original}`
+                  ? t("translate.footerOriginal", { text: hoveredBlock.original })
                   : imageResult.blocks.length === 0
-                    ? "未在截图中识别到文字，可点击右上角重新框选"
-                    : "悬停任意译文块可查看原文 · 点击单个译文块即可复制"}
+                    ? t("translate.noTextHint")
+                    : t("translate.footerHoverHint")}
             </span>
             <span className="shrink-0 font-mono text-[10px] text-zinc-500">
               {imageResult.provider_id}
@@ -625,12 +639,12 @@ export function TranslateWindow() {
                   void runTranslate(sourceText);
                 }
               }}
-              placeholder="输入或粘贴文本，按 ⌘/Ctrl + Enter 翻译；选中任意软件文本按 Option/Alt + T 可直接抓取翻译…"
+              placeholder={t("translate.textPlaceholder")}
               autoFocus
               className="min-h-0 flex-1 resize-none bg-transparent p-2.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none select-text"
             />
             <div className="flex items-center justify-between border-t border-zinc-800/80 px-2.5 py-1.5 text-[11px] text-zinc-500">
-              <span>{sourceText.length} 字符</span>
+              <span>{t("clipboard.chars", { n: sourceText.length })}</span>
               <div className="flex items-center gap-2">
                 {sourceText && (
                   <button
@@ -644,7 +658,7 @@ export function TranslateWindow() {
                     }}
                     className="text-zinc-400 hover:text-zinc-200"
                   >
-                    清空
+                    {t("common.clear")}
                   </button>
                 )}
                 <button
@@ -658,7 +672,7 @@ export function TranslateWindow() {
                   ) : (
                     <ArrowRightLeft className="h-3 w-3" />
                   )}
-                  <span>翻译</span>
+                  <span>{t("common.translate")}</span>
                 </button>
               </div>
             </div>
@@ -669,17 +683,21 @@ export function TranslateWindow() {
               {loading ? (
                 <div className="flex h-full items-center justify-center gap-2 text-xs text-zinc-400">
                   <Loader2 className="h-4 w-4 animate-spin text-blue-400" />
-                  <span>正在翻译…</span>
+                  <span>{t("translate.translating")}</span>
                 </div>
               ) : translatedText ? (
                 translatedText
               ) : (
-                <span className="text-zinc-500">译文将显示在这里</span>
+                <span className="text-zinc-500">
+                  {t("translate.outputPlaceholder")}
+                </span>
               )}
             </div>
             <div className="flex items-center justify-between border-t border-zinc-800/80 px-2.5 py-1.5 text-[11px] text-zinc-500">
               <span>
-                {detectedLang ? `检测语言：${detectedLang}` : `当前引擎：${activePlugin}`}
+                {detectedLang
+                  ? t("translate.detectedLang", { lang: detectedLang })
+                  : t("translate.currentEngine", { engine: activePlugin })}
               </span>
               <button
                 type="button"
@@ -692,7 +710,11 @@ export function TranslateWindow() {
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
-                <span>{copiedKey === "text-out" ? "已复制" : "复制译文"}</span>
+                <span>
+                  {copiedKey === "text-out"
+                    ? t("common.copied")
+                    : t("translate.copyResult")}
+                </span>
               </button>
             </div>
           </div>
