@@ -152,6 +152,28 @@ export async function getShortcuts(): Promise<ShortcutConfig> {
   return invoke<ShortcutConfig>("get_shortcuts");
 }
 
+export async function saveShortcuts(
+  config: ShortcutConfig
+): Promise<ShortcutConfig> {
+  return invoke<ShortcutConfig>("save_shortcuts", { config });
+}
+
+export async function resetShortcuts(): Promise<ShortcutConfig> {
+  return invoke<ShortcutConfig>("reset_shortcuts");
+}
+
+export async function setShortcutsPaused(paused: boolean): Promise<void> {
+  return invoke<void>("set_shortcuts_paused", { paused });
+}
+
+export async function getAutostartEnabled(): Promise<boolean> {
+  return invoke<boolean>("get_autostart_enabled");
+}
+
+export async function setAutostartEnabled(enabled: boolean): Promise<boolean> {
+  return invoke<boolean>("set_autostart_enabled", { enabled });
+}
+
 export async function listTranslatorPlugins(): Promise<TranslatorPluginMeta[]> {
   return invoke<TranslatorPluginMeta[]>("list_translator_plugins");
 }

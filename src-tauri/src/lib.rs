@@ -12,13 +12,64 @@ use modules::translate::{
     PendingTranslatePayload, TranslateManager, TranslateRequest, TranslateResponse,
     TranslateSettings, TranslatedBlock, TranslatorPluginMeta,
 };
-use shortcuts::ShortcutConfig;
+use shortcuts::{ShortcutConfig, ShortcutManager};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_global_shortcut::ShortcutState;
 
 #[tauri::command]
-fn get_shortcuts() -> ShortcutConfig {
-    ShortcutConfig::default()
+fn get_shortcuts(manager: State<'_, Arc<ShortcutManager>>) -> ShortcutConfig {
+    manager.get_config()
+}
+
+#[tauri::command]
+fn save_shortcuts(
+    app: AppHandle,
+    manager: State<'_, Arc<ShortcutManager>>,
+    config: ShortcutConfig,
+) -> Result<ShortcutConfig, String> {
+    manager.update_config(&app, config)
+}
+
+#[tauri::command]
+fn reset_shortcuts(
+    app: AppHandle,
+    manager: State<'_, Arc<ShortcutManager>>,
+) -> Result<ShortcutConfig, String> {
+    manager.update_config(&app, ShortcutConfig::default())
+}
+
+#[tauri::command]
+fn set_shortcuts_paused(
+    app: AppHandle,
+    manager: State<'_, Arc<ShortcutManager>>,
+    paused: bool,
+) -> Result<(), String> {
+    manager.set_paused(&app, paused)
+}
+
+#[tauri::command]
+fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|e| format!("读取开机自启状态失败: {e}"))
+}
+
+#[tauri::command]
+fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let autolaunch = app.autolaunch();
+    if enabled {
+        autolaunch
+            .enable()
+            .map_err(|e| format!("开启开机自启失败: {e}"))?;
+    } else {
+        autolaunch
+            .disable()
+            .map_err(|e| format!("关闭开机自启失败: {e}"))?;
+    }
+    autolaunch
+        .is_enabled()
+        .map_err(|e| format!("读取开机自启状态失败: {e}"))
 }
 
 #[tauri::command]
@@ -319,17 +370,28 @@ fn screenshot_crop_and_translate(
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
-                        shortcuts::handle_shortcut(app, shortcut);
+                        if let Some(sm) = app.try_state::<Arc<ShortcutManager>>() {
+                            sm.handle_shortcut(app, shortcut);
+                        }
                     }
                 })
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
             get_shortcuts,
+            save_shortcuts,
+            reset_shortcuts,
+            set_shortcuts_paused,
+            get_autostart_enabled,
+            set_autostart_enabled,
             list_translator_plugins,
             open_window,
             clipboard_list,
@@ -383,8 +445,12 @@ pub fn run() {
             let pin_manager = PinManager::new();
             app.manage(pin_manager);
 
-            tray::setup_tray(app.handle())?;
-            shortcuts::register_default_shortcuts(app.handle());
+            let shortcut_manager = ShortcutManager::new(&data_dir)?;
+            let current_shortcuts = shortcut_manager.get_config();
+            shortcut_manager.register_current(app.handle());
+            app.manage(shortcut_manager);
+
+            tray::setup_tray(app.handle(), &current_shortcuts)?;
 
             if cfg!(debug_assertions) {
                 let _ = windows::show_window(app.handle(), "settings");
