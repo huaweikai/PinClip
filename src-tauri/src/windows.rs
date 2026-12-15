@@ -19,25 +19,35 @@ fn create_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
     }
 
     let window = match label {
-        "clipboard" => builder
-            .title("PinClip 剪贴板")
-            .inner_size(480.0, 540.0)
-            .resizable(false)
-            .decorations(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .center()
-            .build()?,
-        "translate" => builder
-            .title("PinClip 翻译")
-            .inner_size(640.0, 520.0)
-            .min_inner_size(460.0, 360.0)
-            .resizable(true)
-            .decorations(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .center()
-            .build()?,
+        "clipboard" => {
+            let win = builder
+                .title("PinClip 剪贴板")
+                .inner_size(480.0, 540.0)
+                .resizable(false)
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .center()
+                .build()?;
+            apply_rounded_frameless_style(&win, 12.0);
+            win
+        }
+        "translate" => {
+            let win = builder
+                .title("PinClip 翻译")
+                .inner_size(640.0, 520.0)
+                .min_inner_size(460.0, 360.0)
+                .resizable(true)
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .center()
+                .build()?;
+            apply_rounded_frameless_style(&win, 12.0);
+            win
+        }
         "screenshot" => builder
             .title("PinClip 截图")
             .resizable(false)
@@ -46,15 +56,20 @@ fn create_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
             .skip_taskbar(true)
             .visible(false)
             .build()?,
-        "editor" => builder
-            .title("PinClip 截图标注")
-            .inner_size(840.0, 580.0)
-            .min_inner_size(560.0, 380.0)
-            .resizable(true)
-            .decorations(false)
-            .always_on_top(true)
-            .center()
-            .build()?,
+        "editor" => {
+            let win = builder
+                .title("PinClip 截图标注")
+                .inner_size(840.0, 580.0)
+                .min_inner_size(560.0, 380.0)
+                .resizable(true)
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .center()
+                .build()?;
+            apply_rounded_frameless_style(&win, 12.0);
+            win
+        }
         _ => {
             #[cfg(target_os = "macos")]
             let builder = builder
@@ -98,6 +113,27 @@ fn create_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
     });
 
     Ok(window)
+}
+
+pub(crate) fn apply_rounded_frameless_style(win: &WebviewWindow, radius: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(ns_win) = win.ns_window() {
+            extern "C" {
+                fn pinclip_configure_rounded_frameless_window(
+                    ns_window: *mut std::ffi::c_void,
+                    radius: f64,
+                );
+            }
+            unsafe {
+                pinclip_configure_rounded_frameless_window(ns_win, radius);
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (win, radius);
+    }
 }
 
 #[allow(dead_code)]

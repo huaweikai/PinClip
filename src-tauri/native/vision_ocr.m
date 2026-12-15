@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <Vision/Vision.h>
 #import <ImageIO/ImageIO.h>
 #include <stdlib.h>
@@ -148,5 +149,22 @@ void pinclip_configure_unified_titlebar(void *ns_window_ptr) {
         if (@available(macOS 11.0, *)) {
             win.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
         }
+    }
+}
+
+void pinclip_configure_rounded_frameless_window(void *ns_window_ptr, double radius) {
+    @autoreleasepool {
+        if (!ns_window_ptr) return;
+        NSWindow *win = (__bridge NSWindow *)ns_window_ptr;
+        win.opaque = NO;
+        win.backgroundColor = [NSColor clearColor];
+        win.hasShadow = YES;
+        NSView *content = win.contentView;
+        if (content) {
+            content.wantsLayer = YES;
+            content.layer.cornerRadius = (CGFloat)radius;
+            content.layer.masksToBounds = YES;
+        }
+        [win invalidateShadow];
     }
 }

@@ -142,6 +142,7 @@ impl PinManager {
             .inner_size(win_w, win_h)
             .min_inner_size(80.0, 60.0)
             .decorations(false)
+            .transparent(true)
             .always_on_top(true)
             .skip_taskbar(true)
             .resizable(true)
@@ -153,6 +154,8 @@ impl PinManager {
                 }
                 format!("创建置顶贴图窗口失败: {e}")
             })?;
+
+        crate::windows::apply_rounded_frameless_style(&window, 6.0);
 
         // Free image bytes immediately when the pin window is closed.
         let mgr = Arc::clone(self);
