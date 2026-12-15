@@ -91,6 +91,12 @@ export interface CropRect {
   height: number;
 }
 
+export interface ImagePayload {
+  data_url: string;
+  width: number;
+  height: number;
+}
+
 export type ClipKind = "text" | "image";
 export type ClipFilter = "all" | "text" | "image" | "pinned";
 
@@ -247,6 +253,54 @@ export async function cropAndTranslateScreenshot(
     providerId,
     targetLang,
   });
+}
+
+export async function cropScreenshotToEditor(rect: CropRect): Promise<void> {
+  return invoke<void>("screenshot_crop_to_editor", { rect });
+}
+
+export async function getPendingEditorImage(): Promise<ImagePayload | null> {
+  return invoke<ImagePayload | null>("editor_get_pending");
+}
+
+export async function closeEditorWindow(): Promise<void> {
+  return invoke<void>("editor_close");
+}
+
+export async function copyEditorPng(pngBase64: string): Promise<void> {
+  return invoke<void>("editor_copy_png", { pngBase64 });
+}
+
+export async function saveEditorPng(pngBase64: string): Promise<string> {
+  return invoke<string>("editor_save_png", { pngBase64 });
+}
+
+export async function pinEditorPng(
+  pngBase64: string,
+  displayWidth?: number,
+  displayHeight?: number
+): Promise<string> {
+  return invoke<string>("editor_pin_png", {
+    pngBase64,
+    displayWidth,
+    displayHeight,
+  });
+}
+
+export async function translateEditorPng(pngBase64: string): Promise<void> {
+  return invoke<void>("editor_translate_png", { pngBase64 });
+}
+
+export async function getPinData(label: string): Promise<ImagePayload | null> {
+  return invoke<ImagePayload | null>("pin_get_data", { label });
+}
+
+export async function copyPinImage(label: string): Promise<void> {
+  return invoke<void>("pin_copy", { label });
+}
+
+export async function translatePinImage(label: string): Promise<void> {
+  return invoke<void>("pin_translate", { label });
 }
 
 export async function retranslateImageBlocks(

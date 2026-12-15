@@ -59,6 +59,7 @@ impl ScreenshotManager {
         })
     }
 
+    #[allow(dead_code)]
     pub fn start_capture(&self, app: &AppHandle, mode: &str) -> Result<(), String> {
         if !check_screen_recording(true) {
             return Err(
@@ -270,6 +271,7 @@ pub fn capture_region_native_macos() -> Result<NativeCaptureOutcome, String> {
     Ok(NativeCaptureOutcome::Captured(rgba, png_bytes))
 }
 
+#[allow(dead_code)]
 fn pick_target_monitor(app: &AppHandle) -> Result<Monitor, String> {
     let monitors = Monitor::all().map_err(|e| format!("获取显示器列表失败: {e}"))?;
     if monitors.is_empty() {
@@ -302,6 +304,7 @@ fn pick_target_monitor(app: &AppHandle) -> Result<Monitor, String> {
     Ok(monitors[0].clone())
 }
 
+#[allow(dead_code)]
 fn encode_preview_jpeg(img: &RgbaImage, logical_w: u32, logical_h: u32) -> Result<Vec<u8>, String> {
     let rgb = if img.width() > logical_w && logical_w > 0 && logical_h > 0 {
         let resized = imageops::resize(img, logical_w, logical_h, imageops::FilterType::Nearest);
@@ -329,6 +332,7 @@ pub fn encode_fast_png(img: &RgbaImage) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
+#[allow(dead_code)]
 #[cfg(target_os = "macos")]
 pub fn check_screen_recording(prompt: bool) -> bool {
     #[link(name = "CoreGraphics", kind = "framework")]

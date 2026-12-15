@@ -1,32 +1,180 @@
-import { useEffect } from "react";
-import { closeCurrentWindow } from "../lib/tauri";
+import { useEffect, useRef, useState } from "react";
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import { Copy, Check, Languages, Eye, X } from "lucide-react";
+import {
+  closeCurrentWindow,
+  copyPinImage,
+  getPinData,
+  translatePinImage,
+  type ImagePayload,
+} from "../lib/tauri";
 
 interface PinWindowProps {
   windowLabel: string;
 }
 
+const MIN_SCALE = 0.25;
+const MAX_SCALE = 3.0;
+
 export function PinWindow({ windowLabel }: PinWindowProps) {
+  const [data, setData] = useState<ImagePayload | null>(null);
+  const [scale, setScale] = useState(1);
+  const [semiTransparent, setSemiTransparent] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [zoomBadge, setZoomBadge] = useState<string | null>(null);
+
+  const baseSizeRef = useRef<{ w: number; h: number } | null>(null);
+  const zoomTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    void getPinData(windowLabel)
+      .then((payload) => {
+        setData(payload);
+        if (!baseSizeRef.current && window.innerWidth > 0 && window.innerHeight > 0) {
+          baseSizeRef.current = {
+            w: window.innerWidth,
+            h: window.innerHeight,
+          };
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to load pin data:", err);
+      });
+  }, [windowLabel]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         void closeCurrentWindow();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        void copyPinImage(windowLabel).then(() => {
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1200);
+        });
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (zoomTimerRef.current !== null) {
+        window.clearTimeout(zoomTimerRef.current);
+      }
+    };
+  }, [windowLabel]);
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (!baseSizeRef.current) {
+      baseSizeRef.current = {
+        w: window.innerWidth || 400,
+        h: window.innerHeight || 300,
+      };
+    }
+
+    const factor = e.deltaY < 0 ? 1.08 : 0.92;
+    const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale * factor));
+    setScale(nextScale);
+
+    const nextW = Math.max(80, Math.round(baseSizeRef.current.w * nextScale));
+    const nextH = Math.max(60, Math.round(baseSizeRef.current.h * nextScale));
+    void getCurrentWindow()
+      .setSize(new LogicalSize(nextW, nextH))
+      .catch(() => {});
+
+    setZoomBadge(`${Math.round(nextScale * 100)}%`);
+    if (zoomTimerRef.current !== null) {
+      window.clearTimeout(zoomTimerRef.current);
+    }
+    zoomTimerRef.current = window.setTimeout(() => {
+      setZoomBadge(null);
+      zoomTimerRef.current = null;
+    }, 900);
+  };
 
   return (
     <div
       data-tauri-drag-region
+      onWheel={handleWheel}
       onDoubleClick={() => void closeCurrentWindow()}
-      className="flex h-full w-full cursor-move items-center justify-center rounded-lg border-2 border-blue-500/80 bg-zinc-900/95 p-4 text-xs text-zinc-200 shadow-2xl"
+      style={{ opacity: semiTransparent ? 0.62 : 1 }}
+      className="group relative h-full w-full cursor-move overflow-hidden rounded-md border-2 border-blue-500/80 bg-zinc-950 shadow-2xl select-none"
     >
-      <div className="pointer-events-none text-center">
-        <p className="font-medium">置顶贴图窗口 ({windowLabel})</p>
-        <p className="mt-1 text-[11px] text-zinc-400">拖拽移动 · 双击或 Esc 关闭</p>
+      {data?.data_url ? (
+        <img
+          src={data.data_url}
+          alt="pinned screenshot"
+          draggable={false}
+          className="pointer-events-none h-full w-full object-fill"
+        />
+      ) : (
+        <div className="pointer-events-none flex h-full w-full items-center justify-center text-xs text-zinc-400">
+          正在加载贴图…
+        </div>
+      )}
+
+      {/* Hover Action Bar */}
+      <div
+        onDoubleClick={(e) => e.stopPropagation()}
+        className="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-lg border border-zinc-700/80 bg-zinc-900/90 p-1 opacity-0 shadow-lg backdrop-blur transition group-hover:opacity-100"
+      >
+        <button
+          type="button"
+          onClick={() => setSemiTransparent((v) => !v)}
+          className={`rounded p-1 transition ${
+            semiTransparent
+              ? "bg-blue-600/80 text-white"
+              : "text-zinc-300 hover:bg-zinc-800"
+          }`}
+          title="切换半透明（方便叠图对比）"
+        >
+          <Eye className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            void copyPinImage(windowLabel).then(() => {
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1200);
+            })
+          }
+          className="rounded p-1 text-zinc-300 transition hover:bg-zinc-800"
+          title="复制图片 (⌘/Ctrl + C)"
+        >
+          {copied ? (
+            <Check className="h-3.5 w-3.5 text-emerald-400" />
+          ) : (
+            <Copy className="h-3.5 w-3.5" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void translatePinImage(windowLabel)}
+          className="rounded p-1 text-zinc-300 transition hover:bg-zinc-800 hover:text-emerald-400"
+          title="翻译此贴图"
+        >
+          <Languages className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void closeCurrentWindow()}
+          className="rounded p-1 text-zinc-300 transition hover:bg-red-600/80 hover:text-white"
+          title="关闭贴图（双击或 Esc）"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
       </div>
+
+      {/* Transient Zoom Percentage Indicator */}
+      {zoomBadge && (
+        <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-zinc-900/90 px-2.5 py-0.5 font-mono text-[11px] text-zinc-100 shadow">
+          {zoomBadge}
+        </div>
+      )}
     </div>
   );
 }

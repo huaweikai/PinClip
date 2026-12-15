@@ -6,6 +6,7 @@ mod windows;
 use std::sync::Arc;
 
 use modules::clipboard::{listener, paste, ClipItem, ClipQuery, ClipboardManager, PasteResult};
+use modules::pin::{self, ImagePayload, PinManager};
 use modules::screenshot::{self, CropRect, PendingCapturePayload, ScreenshotManager};
 use modules::translate::{
     PendingTranslatePayload, TranslateManager, TranslateRequest, TranslateResponse,
@@ -34,11 +35,8 @@ fn open_window(app: AppHandle, label: String) -> Result<(), String> {
             windows::toggle_window(&app, &label).map_err(|e| e.to_string())
         }
         "screenshot" => {
-            if let Some(sm) = app.try_state::<Arc<ScreenshotManager>>() {
-                sm.start_capture(&app, "annotate")
-            } else {
-                Err("Screenshot manager unavailable".to_string())
-            }
+            shortcuts::trigger_screenshot_annotate(&app);
+            Ok(())
         }
         "screenshot_translate" => {
             shortcuts::trigger_screenshot_translate(&app);
@@ -160,15 +158,112 @@ fn translate_open_with_text(
 #[tauri::command]
 fn screenshot_start_capture(
     app: AppHandle,
-    manager: State<'_, Arc<ScreenshotManager>>,
     mode: Option<String>,
 ) -> Result<(), String> {
     let mode_str = mode.unwrap_or_else(|| "translate".to_string());
     if mode_str == "translate" {
         shortcuts::trigger_screenshot_translate(&app);
-        return Ok(());
+    } else {
+        shortcuts::trigger_screenshot_annotate(&app);
     }
-    manager.start_capture(&app, &mode_str)
+    Ok(())
+}
+
+#[tauri::command]
+fn screenshot_crop_to_editor(
+    app: AppHandle,
+    screenshot_manager: State<'_, Arc<ScreenshotManager>>,
+    pin_manager: State<'_, Arc<PinManager>>,
+    rect: CropRect,
+) -> Result<(), String> {
+    let (cropped_img, png_bytes) = screenshot_manager.take_cropped(&rect)?;
+
+    if let Some(win) = app.get_webview_window("screenshot") {
+        let _ = win.hide();
+    }
+
+    pin_manager.open_editor_with_png(&app, &png_bytes, cropped_img.width(), cropped_img.height())
+}
+
+#[tauri::command]
+fn editor_get_pending(manager: State<'_, Arc<PinManager>>) -> Result<Option<ImagePayload>, String> {
+    manager.get_editor_image()
+}
+
+#[tauri::command]
+fn editor_close(app: AppHandle, manager: State<'_, Arc<PinManager>>) {
+    manager.close_editor(&app);
+}
+
+#[tauri::command]
+fn editor_copy_png(
+    app: AppHandle,
+    manager: State<'_, Arc<PinManager>>,
+    png_base64: String,
+) -> Result<(), String> {
+    pin::copy_png_base64_to_clipboard(&png_base64)?;
+    manager.close_editor(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn editor_save_png(app: AppHandle, png_base64: String) -> Result<String, String> {
+    pin::save_png_base64_to_desktop(&app, &png_base64)
+}
+
+#[tauri::command]
+fn editor_pin_png(
+    app: AppHandle,
+    manager: State<'_, Arc<PinManager>>,
+    png_base64: String,
+    display_width: Option<f64>,
+    display_height: Option<f64>,
+) -> Result<String, String> {
+    manager
+        .inner()
+        .create_pin(&app, &png_base64, display_width, display_height)
+}
+
+#[tauri::command]
+fn editor_translate_png(
+    app: AppHandle,
+    pin_manager: State<'_, Arc<PinManager>>,
+    translate_manager: State<'_, Arc<TranslateManager>>,
+    png_base64: String,
+) -> Result<(), String> {
+    let (png_bytes, rgba) = pin::decode_png_base64(&png_base64)?;
+    pin_manager.close_editor(&app);
+    screenshot::dispatch_image_translate(
+        &app,
+        translate_manager.inner(),
+        rgba,
+        png_bytes,
+        None,
+        None,
+    )
+}
+
+#[tauri::command]
+fn pin_get_data(
+    manager: State<'_, Arc<PinManager>>,
+    label: String,
+) -> Result<Option<ImagePayload>, String> {
+    manager.get_pin_data(&label)
+}
+
+#[tauri::command]
+fn pin_copy(manager: State<'_, Arc<PinManager>>, label: String) -> Result<(), String> {
+    manager.copy_pin(&label)
+}
+
+#[tauri::command]
+fn pin_translate(
+    app: AppHandle,
+    pin_manager: State<'_, Arc<PinManager>>,
+    translate_manager: State<'_, Arc<TranslateManager>>,
+    label: String,
+) -> Result<(), String> {
+    pin_manager.translate_pin(&app, translate_manager.inner(), &label)
 }
 
 #[tauri::command]
@@ -254,7 +349,17 @@ pub fn run() {
             screenshot_start_capture,
             screenshot_get_pending,
             screenshot_cancel,
-            screenshot_crop_and_translate
+            screenshot_crop_and_translate,
+            screenshot_crop_to_editor,
+            editor_get_pending,
+            editor_close,
+            editor_copy_png,
+            editor_save_png,
+            editor_pin_png,
+            editor_translate_png,
+            pin_get_data,
+            pin_copy,
+            pin_translate
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -274,6 +379,9 @@ pub fn run() {
 
             let screenshot_manager = ScreenshotManager::new();
             app.manage(screenshot_manager);
+
+            let pin_manager = PinManager::new();
+            app.manage(pin_manager);
 
             tray::setup_tray(app.handle())?;
             shortcuts::register_default_shortcuts(app.handle());

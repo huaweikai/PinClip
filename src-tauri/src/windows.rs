@@ -1,4 +1,7 @@
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
 
 use crate::modules::clipboard::paste;
 
@@ -33,6 +36,15 @@ fn create_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
             .skip_taskbar(true)
             .visible(false)
             .build()?,
+        "editor" => builder
+            .title("PinClip 截图标注")
+            .inner_size(840.0, 580.0)
+            .min_inner_size(560.0, 380.0)
+            .resizable(true)
+            .decorations(false)
+            .always_on_top(true)
+            .center()
+            .build()?,
         _ => builder
             .title("PinClip 设置")
             .inner_size(680.0, 580.0)
@@ -59,11 +71,26 @@ fn create_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
     Ok(window)
 }
 
+#[allow(dead_code)]
 pub fn ensure_screenshot_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     match app.get_webview_window("screenshot") {
         Some(win) => Ok(win),
         None => create_window(app, "screenshot"),
     }
+}
+
+pub fn show_editor_window(app: &AppHandle, width: f64, height: f64) -> tauri::Result<()> {
+    let window = match app.get_webview_window("editor") {
+        Some(win) => win,
+        None => create_window(app, "editor")?,
+    };
+
+    let _ = window.unminimize();
+    let _ = window.set_size(LogicalSize::new(width, height));
+    let _ = window.center();
+    window.show()?;
+    window.set_focus()?;
+    Ok(())
 }
 
 pub fn show_window(app: &AppHandle, label: &str) -> tauri::Result<()> {

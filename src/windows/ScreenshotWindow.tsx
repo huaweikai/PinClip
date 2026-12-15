@@ -4,6 +4,7 @@ import { Languages, X } from "lucide-react";
 import {
   cancelScreenshot,
   cropAndTranslateScreenshot,
+  cropScreenshotToEditor,
   getPendingScreenshot,
   type PendingCapturePayload,
 } from "../lib/tauri";
@@ -197,13 +198,18 @@ export function ScreenshotWindow() {
     }
 
     isSubmittingRef.current = true;
+    const normalized = {
+      x: left / container.width,
+      y: top / container.height,
+      width: width / container.width,
+      height: height / container.height,
+    };
     try {
-      await cropAndTranslateScreenshot({
-        x: left / container.width,
-        y: top / container.height,
-        width: width / container.width,
-        height: height / container.height,
-      });
+      if (capture?.mode === "annotate") {
+        await cropScreenshotToEditor(normalized);
+      } else {
+        await cropAndTranslateScreenshot(normalized);
+      }
     } catch (err) {
       isSubmittingRef.current = false;
       setErrorMsg(String(err));

@@ -54,7 +54,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 shortcuts::trigger_screenshot_translate(app);
             }
             "screenshot" => {
-                let _ = windows::toggle_window(app, "screenshot");
+                shortcuts::trigger_screenshot_annotate(app);
             }
             "settings" => {
                 let _ = windows::show_window(app, "settings");

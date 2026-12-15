@@ -6,7 +6,10 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
 use crate::modules::clipboard::{paste, ClipboardManager};
-use crate::modules::screenshot::{self, ScreenshotManager};
+use crate::modules::pin::PinManager;
+use crate::modules::screenshot;
+#[cfg(not(target_os = "macos"))]
+use crate::modules::screenshot::ScreenshotManager;
 use crate::modules::translate::{PendingTranslatePayload, TranslateManager};
 use crate::windows;
 
@@ -136,17 +139,53 @@ pub fn trigger_screenshot_translate(app: &AppHandle) {
     });
 }
 
+pub fn trigger_screenshot_annotate(app: &AppHandle) {
+    let app_handle = app.clone();
+    thread::spawn(move || {
+        if let Some(win) = app_handle.get_webview_window("editor") {
+            if win.is_visible().unwrap_or(false) {
+                let _ = win.hide();
+                thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            match screenshot::capture_region_native_macos() {
+                Ok(screenshot::NativeCaptureOutcome::Captured(rgba, png_bytes)) => {
+                    if let Some(pm) = app_handle.try_state::<Arc<PinManager>>() {
+                        if let Err(err) =
+                            pm.open_editor_with_png(&app_handle, &png_bytes, rgba.width(), rgba.height())
+                        {
+                            eprintln!("[PinClip] Failed to open screenshot editor: {err}");
+                        }
+                    }
+                }
+                Ok(screenshot::NativeCaptureOutcome::Cancelled) => {}
+                Err(err) => {
+                    eprintln!("[PinClip] Native screenshot failed: {err}");
+                }
+            }
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            if let Some(sm) = app_handle.try_state::<Arc<ScreenshotManager>>() {
+                if let Err(err) = sm.start_capture(&app_handle, "annotate") {
+                    eprintln!("[PinClip] Screenshot capture failed: {err}");
+                }
+            }
+        }
+    });
+}
+
 pub fn handle_shortcut(app: &AppHandle, shortcut: &Shortcut) {
     if *shortcut == clipboard_shortcut() {
         if let Err(err) = windows::toggle_window(app, "clipboard") {
             eprintln!("[PinClip] Clipboard shortcut failed: {err}");
         }
     } else if *shortcut == screenshot_shortcut() {
-        if let Some(sm) = app.try_state::<Arc<ScreenshotManager>>() {
-            if let Err(err) = sm.start_capture(app, "annotate") {
-                eprintln!("[PinClip] Screenshot shortcut failed: {err}");
-            }
-        }
+        trigger_screenshot_annotate(app);
     } else if *shortcut == translate_shortcut() {
         trigger_selection_translate(app);
     } else if *shortcut == screenshot_translate_shortcut() {
