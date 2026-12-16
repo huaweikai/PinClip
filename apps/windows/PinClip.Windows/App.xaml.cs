@@ -178,6 +178,8 @@ public partial class App : System.Windows.Application
         {
             _clipboardWindow = new ClipboardWindow(Core);
             _clipboardWindow.TranslateTextRequested += OpenTranslateWithText;
+            _clipboardWindow.TranslateImageRequested += OpenTranslateWithImageFile;
+            _clipboardWindow.PinImageRequested += OpenPinWindow;
         }
 
         _clipboardWindow.ShowAndFocus();

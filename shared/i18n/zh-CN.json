@@ -142,6 +142,8 @@
   "clipboard_tooltip_pin_win": "置顶 / 取消 (Ctrl+P)",
   "clipboard_tooltip_delete_win": "删除 (Ctrl+Backspace)",
   "clipboard_tooltip_translate_win": "翻译 (Ctrl+T)",
+  "clipboard_tooltip_preview_win": "预览 (Ctrl+Y)",
+  "clipboard_tooltip_pin_screen": "置顶贴图",
   "clipboard_footer_hide": "关闭",
 
   "translate_window_title": "PinClip 翻译",

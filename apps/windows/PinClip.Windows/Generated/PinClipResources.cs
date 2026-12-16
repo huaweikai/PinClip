@@ -143,6 +143,8 @@ public static class L10n
     public static string ClipboardTooltipPinWin => I18n.T("置顶 / 取消 (Ctrl+P)", "Pin / Unpin (Ctrl+P)");
     public static string ClipboardTooltipDeleteWin => I18n.T("删除 (Ctrl+Backspace)", "Delete (Ctrl+Backspace)");
     public static string ClipboardTooltipTranslateWin => I18n.T("翻译 (Ctrl+T)", "Translate (Ctrl+T)");
+    public static string ClipboardTooltipPreviewWin => I18n.T("预览 (Ctrl+Y)", "Preview (Ctrl+Y)");
+    public static string ClipboardTooltipPinScreen => I18n.T("置顶贴图", "Pin to Screen");
     public static string ClipboardFooterHide => I18n.T("关闭", "Hide");
     public static string TranslateWindowTitle => I18n.T("PinClip 翻译", "PinClip Translate");
     public static string TranslateSourceHeadingWin => I18n.T("原文 · Ctrl+Enter 翻译", "Source · Ctrl+Enter to translate");
@@ -337,6 +339,9 @@ public static class PinClipIcons
     public const string Save = "\uE74E";
     public const string MoveUp = "\uE74A";
     public const string MoveDown = "\uE74B";
+    public const string Preview = "\uE7B3";
+    public const string OpenExternal = "\uE8A7";
+    public const string Code = "\uE943";
     public const string ToolRect = "\uE739";
     public const string ToolArrow = "\uE72A";
     public const string ToolPen = "\uEE56";

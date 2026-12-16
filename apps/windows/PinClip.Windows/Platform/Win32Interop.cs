@@ -256,6 +256,23 @@ public static class Win32Interop
         }
     }
 
+    public static void OpenUrlInBrowser(Uri uri)
+    {
+        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = uri.AbsoluteUri,
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+            // Ignore browser launch failures.
+        }
+    }
+
     public static void TryDeleteFile(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return;

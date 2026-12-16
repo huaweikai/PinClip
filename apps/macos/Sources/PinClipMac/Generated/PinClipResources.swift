@@ -165,6 +165,8 @@ enum L10n {
         static let tooltipPinWin = L10nText(zh: "置顶 / 取消 (Ctrl+P)", en: "Pin / Unpin (Ctrl+P)")
         static let tooltipDeleteWin = L10nText(zh: "删除 (Ctrl+Backspace)", en: "Delete (Ctrl+Backspace)")
         static let tooltipTranslateWin = L10nText(zh: "翻译 (Ctrl+T)", en: "Translate (Ctrl+T)")
+        static let tooltipPreviewWin = L10nText(zh: "预览 (Ctrl+Y)", en: "Preview (Ctrl+Y)")
+        static let tooltipPinScreen = L10nText(zh: "置顶贴图", en: "Pin to Screen")
         static let footerHide = L10nText(zh: "关闭", en: "Hide")
     }
 
@@ -319,6 +321,9 @@ enum PinClipIcons {
     static let save = "square.and.arrow.down"
     static let moveUp = "arrow.up"
     static let moveDown = "arrow.down"
+    static let preview = "eye"
+    static let openExternal = "arrow.up.right.square"
+    static let code = "chevron.left.forwardslash.chevron.right"
     static let toolRect = "rectangle"
     static let toolArrow = "arrow.up.right"
     static let toolPen = "scribble.variable"

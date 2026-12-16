@@ -142,6 +142,8 @@
   "clipboard_tooltip_pin_win": "Pin / Unpin (Ctrl+P)",
   "clipboard_tooltip_delete_win": "Delete (Ctrl+Backspace)",
   "clipboard_tooltip_translate_win": "Translate (Ctrl+T)",
+  "clipboard_tooltip_preview_win": "Preview (Ctrl+Y)",
+  "clipboard_tooltip_pin_screen": "Pin to Screen",
   "clipboard_footer_hide": "Hide",
 
   "translate_window_title": "PinClip Translate",

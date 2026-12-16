@@ -27,6 +27,9 @@
   "save": { "macos": "square.and.arrow.down", "windows": "\uE74E" },
   "move_up": { "macos": "arrow.up", "windows": "\uE74A" },
   "move_down": { "macos": "arrow.down", "windows": "\uE74B" },
+  "preview": { "macos": "eye", "windows": "\uE7B3" },
+  "open_external": { "macos": "arrow.up.right.square", "windows": "\uE8A7" },
+  "code": { "macos": "chevron.left.forwardslash.chevron.right", "windows": "\uE943" },
 
   "tool_rect": { "macos": "rectangle", "windows": "\uE739" },
   "tool_arrow": { "macos": "arrow.up.right", "windows": "\uE72A" },
