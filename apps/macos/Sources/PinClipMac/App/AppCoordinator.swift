@@ -60,6 +60,10 @@ final class AppCoordinator: NSObject {
         setupStatusBar()
         refreshStatusMenu()
         client.startClipboardWatcher()
+
+        #if DEBUG
+        openSettings()
+        #endif
     }
 
     func shutdown() {
@@ -268,9 +272,18 @@ final class AppCoordinator: NSObject {
             existing.show()
             return
         }
+        let actions = SettingsQuickActions(
+            openClipboard: { [weak self] in self?.toggleClipboardPanel() },
+            openTranslate: { [weak self] in self?.openTranslate(text: "") },
+            startScreenshotTranslate: { [weak self] in self?.triggerNativeMacScreenshot(forTranslate: true) },
+            startScreenshotPin: { [weak self] in self?.triggerNativeMacScreenshot(forTranslate: false) },
+            suspendHotKeys: { [weak self] in self?.hotKeyManager.suspend() },
+            resumeHotKeys: { [weak self] in self?.hotKeyManager.resume() }
+        )
         let created = SettingsWindowController(
             client: client,
             locale: themeLocale,
+            actions: actions,
             onClose: { [weak self] in
                 self?.settingsController = nil
             }
@@ -469,11 +482,16 @@ private final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let onClose: () -> Void
     private var didClose = false
 
-    init(client: PinClipClient, locale: ThemeLocaleService, onClose: @escaping () -> Void) {
-        self.viewModel = SettingsViewModel(client: client)
+    init(
+        client: PinClipClient,
+        locale: ThemeLocaleService,
+        actions: SettingsQuickActions,
+        onClose: @escaping () -> Void
+    ) {
+        self.viewModel = SettingsViewModel(client: client, actions: actions)
         self.window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 620, height: 460),
-            styleMask: [.titled, .closable, .miniaturizable],
+            contentRect: NSRect(x: 0, y: 0, width: 860, height: 600),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
@@ -481,6 +499,10 @@ private final class SettingsWindowController: NSObject, NSWindowDelegate {
         super.init()
 
         window.title = locale.t("PinClip 设置", "PinClip Settings")
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.minSize = NSSize(width: 760, height: 520)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentView = NSHostingView(rootView: SettingsView(vm: viewModel, locale: locale))
@@ -500,6 +522,7 @@ private final class SettingsWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard !didClose else { return }
         didClose = true
+        viewModel.stopRecordingShortcut()
         window.delegate = nil
         window.contentView = nil
         onClose()
