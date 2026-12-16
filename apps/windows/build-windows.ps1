@@ -1,6 +1,7 @@
 param(
     [string]$Version = $(if ($env:APP_VERSION) { $env:APP_VERSION } else { "0.2.0" }),
     [switch]$FrameworkDependent,
+    [switch]$IncludeLite,
     [switch]$SkipRust,
     [switch]$Zip,
     [switch]$Installer
@@ -28,7 +29,8 @@ if ($NumericVersion -match '^\d+\.\d+\.\d+$') {
 $RootDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $Csproj = Join-Path $PSScriptRoot "PinClip.Windows\PinClip.Windows.csproj"
 $DistDir = Join-Path $PSScriptRoot "dist"
-$StageDir = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64"
+$StageSuffix = if ($FrameworkDependent) { "-lite" } else { "" }
+$StageDir = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64$StageSuffix"
 $FfiDll = Join-Path $RootDir "target\release\pinclip_ffi.dll"
 
 # 1. Sync generated shared resources
@@ -55,7 +57,7 @@ if (-not (Test-Path $FfiDll)) {
 }
 
 # Stop any running PinClip instance inside apps/windows/dist to avoid EXE/DLL file locks
-$RunningDist = @(Get-Process -Name "PinClip" -ErrorAction SilentlyContinue | Where-Object {
+$RunningDist = @(Get-Process -Name "PinClip*" -ErrorAction SilentlyContinue | Where-Object {
     try {
         $_.Path -and $_.Path.StartsWith($DistDir, [System.StringComparison]::OrdinalIgnoreCase)
     } catch {
@@ -68,48 +70,77 @@ if ($RunningDist.Count -gt 0) {
     Start-Sleep -Milliseconds 300
 }
 
-# 3. Publish PinClip.Windows (Release, win-x64)
-if (Test-Path $StageDir) {
-    Remove-Item -Path $StageDir -Recurse -Force
+function Invoke-PinClipPublish {
+    param(
+        [string]$OutDir,
+        [bool]$SelfContainedFlag
+    )
+    if (Test-Path $OutDir) {
+        Remove-Item -Path $OutDir -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+
+    $scText = if ($SelfContainedFlag) { "true" } else { "false" }
+    Write-Host "==> Publishing PinClip.Windows v$CleanVersion (win-x64, SelfContained=$scText)..." -ForegroundColor Cyan
+
+    $publishArgs = @(
+        "publish", $Csproj,
+        "-c", "Release",
+        "-r", "win-x64",
+        "--self-contained", $scText,
+        "-p:Platform=x64",
+        "-p:PublishSingleFile=true",
+        "-p:IncludeNativeLibrariesForSelfExtract=true",
+        "-p:IncludeAllContentForSelfExtract=true",
+        "-p:EnableCompressionInSingleFile=false",
+        "-p:DebugType=none",
+        "-p:DebugSymbols=false",
+        "-p:Version=$CleanVersion",
+        "-p:AssemblyVersion=$FourPartVersion",
+        "-p:FileVersion=$FourPartVersion",
+        "-o", $OutDir,
+        "--nologo"
+    )
+    & dotnet @publishArgs | Out-Host
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    $exe = Join-Path $OutDir "PinClip.exe"
+    if (-not (Test-Path $exe)) {
+        throw "Expected published executable at: $exe"
+    }
 }
-New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
 
-$SelfContained = if ($FrameworkDependent) { "false" } else { "true" }
-Write-Host "==> [2/4] Publishing PinClip.Windows v$CleanVersion (win-x64, SelfContained=$SelfContained)..." -ForegroundColor Cyan
-
-$publishArgs = @(
-    "publish", $Csproj,
-    "-c", "Release",
-    "-r", "win-x64",
-    "--self-contained", $SelfContained,
-    "-p:Platform=x64",
-    "-p:PublishSingleFile=true",
-    "-p:IncludeNativeLibrariesForSelfExtract=true",
-    "-p:EnableCompressionInSingleFile=false",
-    "-p:DebugType=none",
-    "-p:DebugSymbols=false",
-    "-p:Version=$CleanVersion",
-    "-p:AssemblyVersion=$FourPartVersion",
-    "-p:FileVersion=$FourPartVersion",
-    "-o", $StageDir,
-    "--nologo"
-)
-& dotnet @publishArgs
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-Copy-Item -Path $FfiDll -Destination (Join-Path $StageDir "pinclip_ffi.dll") -Force
-
+# 3. Publish primary PinClip.Windows build (Release, win-x64)
+Write-Host "==> [2/4] Primary Windows build..." -ForegroundColor Cyan
+$PrimarySelfContained = -not $FrameworkDependent
+Invoke-PinClipPublish -OutDir $StageDir -SelfContainedFlag $PrimarySelfContained
 $PublishedExe = Join-Path $StageDir "PinClip.exe"
-if (-not (Test-Path $PublishedExe)) {
-    throw "Expected published executable at: $PublishedExe"
-}
 
 Write-Host "==> [3/4] Published files in ${StageDir}:" -ForegroundColor Green
 Get-ChildItem -Path $StageDir | Select-Object Name, @{Name="SizeMB"; Expression={[Math]::Round($_.Length / 1MB, 2)}} | Format-Table -AutoSize
 
+if ($FrameworkDependent) {
+    $LiteExeOut = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64-lite.exe"
+    Copy-Item -Path $PublishedExe -Destination $LiteExeOut -Force
+    $LiteSize = [Math]::Round((Get-Item $LiteExeOut).Length / 1MB, 2)
+    Write-Host "    Created standalone lite EXE: $LiteExeOut ($LiteSize MB)" -ForegroundColor Green
+}
+
+# Optional additional lightweight framework-dependent single-file build
+if ($IncludeLite -and -not $FrameworkDependent) {
+    $LiteStageDir = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64-lite"
+    Write-Host "==> [3b] Building lightweight framework-dependent single-file EXE (requires .NET 10 Desktop Runtime)..." -ForegroundColor Cyan
+    Invoke-PinClipPublish -OutDir $LiteStageDir -SelfContainedFlag $false
+    $LitePublishedExe = Join-Path $LiteStageDir "PinClip.exe"
+    $LiteExeOut = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64-lite.exe"
+    Copy-Item -Path $LitePublishedExe -Destination $LiteExeOut -Force
+    $LiteSize = [Math]::Round((Get-Item $LiteExeOut).Length / 1MB, 2)
+    Write-Host "    Created standalone lite EXE: $LiteExeOut ($LiteSize MB)" -ForegroundColor Green
+}
+
 # 4a. Optional Portable ZIP
 if ($Zip) {
-    $ZipPath = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64.zip"
+    $ZipPath = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64$StageSuffix.zip"
     if (Test-Path $ZipPath) { Remove-Item -Path $ZipPath -Force }
     Write-Host "==> [4a] Creating portable ZIP: $ZipPath" -ForegroundColor Cyan
     Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $ZipPath -CompressionLevel Optimal

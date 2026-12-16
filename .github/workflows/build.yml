@@ -137,10 +137,10 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Build Windows Release (Self-Contained ZIP + Installer)
+      - name: Build Windows Release (Self-Contained ZIP + Installer + Lite EXE)
         shell: pwsh
         run: |
-          & .\apps\windows\build-windows.ps1 -Version "${{ steps.ver.outputs.version }}" -Zip -Installer
+          & .\apps\windows\build-windows.ps1 -Version "${{ steps.ver.outputs.version }}" -Zip -Installer -IncludeLite
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -149,6 +149,7 @@ jobs:
           path: |
             apps/windows/dist/*.zip
             apps/windows/dist/*-setup.exe
+            apps/windows/dist/*-lite.exe
           if-no-files-found: error
 
   release:

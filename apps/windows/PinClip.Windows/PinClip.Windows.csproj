@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-    <UseWindowsForms>true</UseWindowsForms>
+    <SatelliteResourceLanguages>en;zh-Hans</SatelliteResourceLanguages>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\..\shared\icons\app\icon.ico</ApplicationIcon>
@@ -30,27 +30,38 @@
     <Resource Include="..\..\..\shared\icons\app\app-icon.png" Link="Assets\app-icon.png" />
   </ItemGroup>
 
-  <!-- Copy compiled Rust pinclip_ffi.dll into build & publish output directories when available -->
-  <Target Name="CopyPinClipFfiDll" AfterTargets="Build">
-    <PropertyGroup>
-      <RustTargetDir>$(MSBuildThisFileDirectory)..\..\..\target</RustTargetDir>
-      <ReleaseFfiDll>$(RustTargetDir)\release\pinclip_ffi.dll</ReleaseFfiDll>
-      <DebugFfiDll>$(RustTargetDir)\debug\pinclip_ffi.dll</DebugFfiDll>
-    </PropertyGroup>
-    <Copy SourceFiles="$(DebugFfiDll)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="'$(Configuration)' == 'Debug' And Exists('$(DebugFfiDll)')" />
-    <Copy SourceFiles="$(ReleaseFfiDll)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="'$(Configuration)' == 'Debug' And !Exists('$(DebugFfiDll)') And Exists('$(ReleaseFfiDll)')" />
-    <Copy SourceFiles="$(ReleaseFfiDll)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="'$(Configuration)' != 'Debug' And Exists('$(ReleaseFfiDll)')" />
-    <Copy SourceFiles="$(DebugFfiDll)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="'$(Configuration)' != 'Debug' And !Exists('$(ReleaseFfiDll)') And Exists('$(DebugFfiDll)')" />
-  </Target>
+  <!-- Register compiled Rust pinclip_ffi.dll as publish content so PublishSingleFile embeds it inside PinClip.exe -->
+  <PropertyGroup>
+    <RustTargetDir>$(MSBuildThisFileDirectory)..\..\..\target</RustTargetDir>
+    <ReleaseFfiDll>$(RustTargetDir)\release\pinclip_ffi.dll</ReleaseFfiDll>
+    <DebugFfiDll>$(RustTargetDir)\debug\pinclip_ffi.dll</DebugFfiDll>
+  </PropertyGroup>
 
-  <Target Name="CopyPinClipFfiDllOnPublish" AfterTargets="Publish">
-    <PropertyGroup>
-      <RustTargetDir>$(MSBuildThisFileDirectory)..\..\..\target</RustTargetDir>
-      <ReleaseFfiDll>$(RustTargetDir)\release\pinclip_ffi.dll</ReleaseFfiDll>
-      <DebugFfiDll>$(RustTargetDir)\debug\pinclip_ffi.dll</DebugFfiDll>
-    </PropertyGroup>
-    <Copy SourceFiles="$(ReleaseFfiDll)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" Condition="Exists('$(ReleaseFfiDll)')" />
-    <Copy SourceFiles="$(DebugFfiDll)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" Condition="!Exists('$(ReleaseFfiDll)') And Exists('$(DebugFfiDll)')" />
-  </Target>
+  <ItemGroup>
+    <Content Include="$(ReleaseFfiDll)"
+             Link="pinclip_ffi.dll"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="false"
+             Condition="'$(Configuration)' != 'Debug' And Exists('$(ReleaseFfiDll)')" />
+    <Content Include="$(DebugFfiDll)"
+             Link="pinclip_ffi.dll"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="false"
+             Condition="'$(Configuration)' != 'Debug' And !Exists('$(ReleaseFfiDll)') And Exists('$(DebugFfiDll)')" />
+    <Content Include="$(DebugFfiDll)"
+             Link="pinclip_ffi.dll"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="false"
+             Condition="'$(Configuration)' == 'Debug' And Exists('$(DebugFfiDll)')" />
+    <Content Include="$(ReleaseFfiDll)"
+             Link="pinclip_ffi.dll"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="false"
+             Condition="'$(Configuration)' == 'Debug' And !Exists('$(DebugFfiDll)') And Exists('$(ReleaseFfiDll)')" />
+  </ItemGroup>
 
 </Project>
