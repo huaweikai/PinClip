@@ -12,17 +12,25 @@
     <ApplicationIcon>..\..\..\shared\icons\app\icon.ico</ApplicationIcon>
     <AssemblyName>PinClip</AssemblyName>
     <RootNamespace>PinClip.Windows</RootNamespace>
+    <Product>PinClip</Product>
+    <Version>0.2.0</Version>
     <PlatformTarget>x64</PlatformTarget>
     <Platforms>x64;AnyCPU</Platforms>
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
   </PropertyGroup>
+
+  <!-- Low-memory tray utility GC tuning: aggressively release unused heap segments back to Windows -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
+    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimitPercent" Value="15" />
+  </ItemGroup>
 
   <ItemGroup>
     <Resource Include="..\..\..\shared\icons\app\icon.ico" Link="Assets\icon.ico" />
     <Resource Include="..\..\..\shared\icons\app\app-icon.png" Link="Assets\app-icon.png" />
   </ItemGroup>
 
-  <!-- Copy compiled Rust pinclip_ffi.dll into output directory when available -->
+  <!-- Copy compiled Rust pinclip_ffi.dll into build & publish output directories when available -->
   <Target Name="CopyPinClipFfiDll" AfterTargets="Build">
     <PropertyGroup>
       <RustTargetDir>$(MSBuildThisFileDirectory)..\..\..\target</RustTargetDir>
@@ -33,6 +41,16 @@
     <Copy SourceFiles="$(ReleaseFfiDll)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="'$(Configuration)' == 'Debug' And !Exists('$(DebugFfiDll)') And Exists('$(ReleaseFfiDll)')" />
     <Copy SourceFiles="$(ReleaseFfiDll)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="'$(Configuration)' != 'Debug' And Exists('$(ReleaseFfiDll)')" />
     <Copy SourceFiles="$(DebugFfiDll)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="'$(Configuration)' != 'Debug' And !Exists('$(ReleaseFfiDll)') And Exists('$(DebugFfiDll)')" />
+  </Target>
+
+  <Target Name="CopyPinClipFfiDllOnPublish" AfterTargets="Publish">
+    <PropertyGroup>
+      <RustTargetDir>$(MSBuildThisFileDirectory)..\..\..\target</RustTargetDir>
+      <ReleaseFfiDll>$(RustTargetDir)\release\pinclip_ffi.dll</ReleaseFfiDll>
+      <DebugFfiDll>$(RustTargetDir)\debug\pinclip_ffi.dll</DebugFfiDll>
+    </PropertyGroup>
+    <Copy SourceFiles="$(ReleaseFfiDll)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" Condition="Exists('$(ReleaseFfiDll)')" />
+    <Copy SourceFiles="$(DebugFfiDll)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" Condition="!Exists('$(ReleaseFfiDll)') And Exists('$(DebugFfiDll)')" />
   </Target>
 
 </Project>

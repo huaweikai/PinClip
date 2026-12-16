@@ -122,7 +122,21 @@ public partial class App : System.Windows.Application
 
 #if DEBUG
         OpenSettingsWindow();
+#else
+        // Trim initial startup working set once WPF/tray initialization settles
+        ScheduleMemoryTrim(delayMs: 2000, compactLoh: true);
 #endif
+    }
+
+    private void ScheduleMemoryTrim(int delayMs = 350, bool compactLoh = true)
+    {
+        _ = Task.Delay(delayMs).ContinueWith(_ =>
+        {
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () =>
+            {
+                Win32Interop.TrimProcessMemory(compactLoh);
+            });
+        }, TaskScheduler.Default);
     }
 
     private void StartSingleInstanceListener()
@@ -245,7 +259,11 @@ public partial class App : System.Windows.Application
         if (_translateWindow is null)
         {
             _translateWindow = new TranslateWindow(Core);
-            _translateWindow.Closed += (_, _) => _translateWindow = null;
+            _translateWindow.Closed += (_, _) =>
+            {
+                _translateWindow = null;
+                ScheduleMemoryTrim();
+            };
         }
     }
 
@@ -274,7 +292,11 @@ public partial class App : System.Windows.Application
                 Dispatcher.Invoke(() =>
                 {
                     _screenshotOverlay = new ScreenshotOverlayWindow(Core, capture, snapWindows, mode);
-                    _screenshotOverlay.Closed += (_, _) => _screenshotOverlay = null;
+                    _screenshotOverlay.Closed += (_, _) =>
+                    {
+                        _screenshotOverlay = null;
+                        ScheduleMemoryTrim(delayMs: 250, compactLoh: true);
+                    };
                     _screenshotOverlay.PinRequested += OpenPinWindow;
                     _screenshotOverlay.TranslateRequested += OpenTranslateWithImageFile;
                     _screenshotOverlay.SaveCompleted += savedPath =>
@@ -305,7 +327,11 @@ public partial class App : System.Windows.Application
     {
         _editorWindow?.Close();
         _editorWindow = new EditorWindow(Core, pngPath, width, height, ownsTempFile);
-        _editorWindow.Closed += (_, _) => _editorWindow = null;
+        _editorWindow.Closed += (_, _) =>
+        {
+            _editorWindow = null;
+            ScheduleMemoryTrim();
+        };
         _editorWindow.PinRequested += OpenPinWindow;
         _editorWindow.TranslateRequested += OpenTranslateWithImageFile;
         _editorWindow.Show();
@@ -316,7 +342,11 @@ public partial class App : System.Windows.Application
     {
         var pin = new PinWindow(Core, pngPath, displayWidth, displayHeight, ownsTempFile);
         pin.TranslateRequested += OpenTranslateWithImageFile;
-        pin.Closed += (_, _) => _pinWindows.Remove(pin);
+        pin.Closed += (_, _) =>
+        {
+            _pinWindows.Remove(pin);
+            ScheduleMemoryTrim();
+        };
         _pinWindows.Add(pin);
         pin.Show();
         pin.Activate();
@@ -327,7 +357,11 @@ public partial class App : System.Windows.Application
         if (_settingsWindow is null)
         {
             _settingsWindow = new SettingsWindow(Core, Hotkeys);
-            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+            _settingsWindow.Closed += (_, _) =>
+            {
+                _settingsWindow = null;
+                ScheduleMemoryTrim(compactLoh: false);
+            };
         }
 
         _settingsWindow.Show();

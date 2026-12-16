@@ -17,9 +17,7 @@ public sealed record FrozenMonitorCapture(
     int Y,
     int Width,
     int Height,
-    System.Windows.Media.Imaging.BitmapSource Bitmap,
-    byte[] BgraPixels,
-    int Stride);
+    System.Windows.Media.Imaging.BitmapSource Bitmap);
 
 public static class Win32Interop
 {
@@ -165,6 +163,13 @@ public static class Win32Interop
         public BITMAPINFOHEADER bmiHeader;
         public uint bmiColors;
     }
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
@@ -503,12 +508,21 @@ public static class Win32Interop
                 scaleY = Math.Max(dy / 96.0, 1.0);
             }
 
-            var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(cx, cy));
-            var wa = screen.WorkingArea;
-            return (
-                new Rect(wa.Left / scaleX, wa.Top / scaleY, wa.Width / scaleX, wa.Height / scaleY),
-                scaleX,
-                scaleY);
+            var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (hMon != IntPtr.Zero && GetMonitorInfo(hMon, ref mi))
+            {
+                var wa = mi.rcWork;
+                return (
+                    new Rect(
+                        wa.Left / scaleX,
+                        wa.Top / scaleY,
+                        Math.Max(1, wa.Right - wa.Left) / scaleX,
+                        Math.Max(1, wa.Bottom - wa.Top) / scaleY),
+                    scaleX,
+                    scaleY);
+            }
+
+            return (SystemParameters.WorkArea, scaleX, scaleY);
         }
         catch
         {
@@ -591,21 +605,18 @@ public static class Win32Interop
                 throw new InvalidOperationException("BitBlt screen capture failed.");
             }
 
-            var pixels = new byte[stride * height];
-            Marshal.Copy(bitsPtr, pixels, 0, pixels.Length);
-
-            var bmp = System.Windows.Media.Imaging.BitmapSource.Create(
+            // Write directly from native GDI DIB pointer into a single WriteableBitmap (0 bytes on .NET LOH!)
+            var wb = new System.Windows.Media.Imaging.WriteableBitmap(
                 width,
                 height,
                 96,
                 96,
                 PixelFormats.Bgr32,
-                null,
-                pixels,
-                stride);
-            bmp.Freeze();
+                null);
+            wb.WritePixels(new Int32Rect(0, 0, width, height), bitsPtr, stride * height, stride);
+            wb.Freeze();
 
-            return new FrozenMonitorCapture(left, top, width, height, bmp, pixels, stride);
+            return new FrozenMonitorCapture(left, top, width, height, wb);
         }
         finally
         {
@@ -689,5 +700,29 @@ public static class Win32Interop
         }, IntPtr.Zero);
 
         return result;
+    }
+
+    /// <summary>
+    /// Compacts Gen2/LOH managed heaps and asks Windows Memory Manager to trim unused
+    /// working-set pages after closing heavy image windows (screenshot, editor, pin, translate).
+    /// </summary>
+    public static void TrimProcessMemory(bool compactLoh = true)
+    {
+        try
+        {
+            if (compactLoh)
+            {
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode =
+                    System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            }
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            _ = SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+        }
+        catch
+        {
+            // Ignore best-effort memory trim errors.
+        }
     }
 }

@@ -67,6 +67,16 @@ fn read_optional_cstr(ptr: *const c_char) -> Option<String> {
         .map(str::to_string)
 }
 
+fn panic_payload_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic".to_string()
+    }
+}
+
 /// # Safety
 /// `data_dir_utf8` may be null or a valid NUL-terminated UTF-8 string.
 /// `out_error` may be null or a valid writable pointer to receive an allocated error string.
@@ -80,7 +90,12 @@ pub unsafe extern "C" fn pinclip_create(
         _ => default_data_dir(),
     };
 
-    match PinClipCore::new(&data_dir) {
+    let created = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        PinClipCore::new(&data_dir)
+    }))
+    .unwrap_or_else(|p| Err(format!("Internal panic during init: {}", panic_payload_message(p))));
+
+    match created {
         Ok(core) => {
             let callback: Arc<Mutex<Option<CallbackSlot>>> = Arc::new(Mutex::new(None));
             let cb_for_clip = callback.clone();
@@ -193,9 +208,15 @@ pub unsafe extern "C" fn pinclip_invoke(
     };
 
     let handle = unsafe { &*handle };
-    let response = match dispatch(handle, &action, payload) {
-        Ok(data) => ok_envelope(data),
-        Err(err) => err_envelope(err),
+    let response = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        dispatch(handle, &action, payload)
+    })) {
+        Ok(Ok(data)) => ok_envelope(data),
+        Ok(Err(err)) => err_envelope(err),
+        Err(panic_payload) => err_envelope(format!(
+            "Internal panic in action '{action}': {}",
+            panic_payload_message(panic_payload)
+        )),
     };
     to_c_string(response)
 }

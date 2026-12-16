@@ -26,9 +26,8 @@ public partial class EditorWindow : Window
     private bool _ownsSourceFile;
     private readonly uint _imageWidth;
     private readonly uint _imageHeight;
-    private readonly BitmapSource? _sourceBitmap;
-    private readonly byte[]? _sourcePixels;
-    private readonly int _sourceStride;
+    private BitmapSource? _sourceBitmap;
+    private readonly byte[] _mosaicPixel = new byte[4];
 
     private string _activeTool = "rect";
     private MediaColor _activeColor = PaletteColors[0];
@@ -69,9 +68,6 @@ public partial class EditorWindow : Window
             var bgra = new FormatConvertedBitmap(bmp, PixelFormats.Bgra32, null, 0);
             bgra.Freeze();
             _sourceBitmap = bgra;
-            _sourceStride = bgra.PixelWidth * 4;
-            _sourcePixels = new byte[_sourceStride * bgra.PixelHeight];
-            bgra.CopyPixels(_sourcePixels, _sourceStride, 0);
         }
 
         BuildColorPalette();
@@ -85,7 +81,9 @@ public partial class EditorWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _sourceBitmap = null;
         BaseImage.Source = null;
+        AnnotationCanvas.Children.Clear();
         if (_ownsSourceFile)
         {
             Win32Interop.TryDeleteFile(_sourcePngPath);
@@ -367,17 +365,16 @@ public partial class EditorWindow : Window
 
     private void StampMosaicAt(Point pt)
     {
-        if (_activeMosaicGroup is null || _sourcePixels is null || _sourceBitmap is null) return;
+        if (_activeMosaicGroup is null || _sourceBitmap is null) return;
         double block = Math.Clamp(_strokeSize * 2.8, 8, 22);
         double gx = Math.Floor(pt.X / block) * block;
         double gy = Math.Floor(pt.Y / block) * block;
 
         int px = (int)Math.Clamp((gx + block / 2) / Math.Max(1, AnnotationCanvas.Width) * _sourceBitmap.PixelWidth, 0, _sourceBitmap.PixelWidth - 1);
         int py = (int)Math.Clamp((gy + block / 2) / Math.Max(1, AnnotationCanvas.Height) * _sourceBitmap.PixelHeight, 0, _sourceBitmap.PixelHeight - 1);
-        int offset = py * _sourceStride + px * 4;
-        if (offset + 3 >= _sourcePixels.Length) return;
+        _sourceBitmap.CopyPixels(new Int32Rect(px, py, 1, 1), _mosaicPixel, 4, 0);
 
-        var color = MediaColor.FromRgb(_sourcePixels[offset + 2], _sourcePixels[offset + 1], _sourcePixels[offset]);
+        var color = MediaColor.FromRgb(_mosaicPixel[2], _mosaicPixel[1], _mosaicPixel[0]);
         var cell = new Rectangle
         {
             Width = block + 0.5,

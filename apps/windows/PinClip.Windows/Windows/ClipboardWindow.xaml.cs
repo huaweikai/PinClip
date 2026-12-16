@@ -17,6 +17,7 @@ public partial class ClipboardWindow : Window
     private readonly PinClipClient _core;
     private readonly ThumbnailCache _thumbCache = new(maxEntries: 120);
     private readonly DispatcherTimer _searchDebounce;
+    private readonly DispatcherTimer _hideTrimTimer;
     private readonly DispatcherTimer _idleCleanupTimer;
 
     private List<ClipCardItem> _rows = [];
@@ -41,6 +42,22 @@ public partial class ClipboardWindow : Window
         {
             _searchDebounce.Stop();
             ReloadItems();
+        };
+
+        _hideTrimTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+        _hideTrimTimer.Tick += (_, _) =>
+        {
+            _hideTrimTimer.Stop();
+            if (!IsVisible)
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+                {
+                    if (!IsVisible)
+                    {
+                        Win32Interop.TrimProcessMemory(compactLoh: false);
+                    }
+                });
+            }
         };
 
         _idleCleanupTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(120) };
@@ -94,6 +111,7 @@ public partial class ClipboardWindow : Window
 
     public void ShowAndFocus()
     {
+        _hideTrimTimer.Stop();
         _idleCleanupTimer.Stop();
         _suppressDeactivate = true;
         ClosePreview();
@@ -124,16 +142,20 @@ public partial class ClipboardWindow : Window
     {
         ClosePreview();
         Hide();
+        _hideTrimTimer.Stop();
+        _hideTrimTimer.Start();
         _idleCleanupTimer.Stop();
         _idleCleanupTimer.Start();
     }
 
     private void TeardownIdleCache()
     {
+        _hideTrimTimer.Stop();
         ClosePreview();
         _rows = [];
         ClipListBox.ItemsSource = null;
         _thumbCache.Clear();
+        Win32Interop.TrimProcessMemory(compactLoh: true);
     }
 
     private void PositionNearCursor()

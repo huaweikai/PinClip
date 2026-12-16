@@ -792,18 +792,21 @@ fn extract_single_line_http_host(s: &str) -> Option<String> {
     if s.contains('\n') || s.contains('\r') || s.contains(' ') {
         return None;
     }
-    let rest = s
-        .strip_prefix("https://")
-        .or_else(|| s.strip_prefix("http://"))
-        .or_else(|| {
-            if s.len() > 8 && s[..8].eq_ignore_ascii_case("https://") {
-                Some(&s[8..])
-            } else if s.len() > 7 && s[..7].eq_ignore_ascii_case("http://") {
-                Some(&s[7..])
-            } else {
-                None
-            }
-        })?;
+    let rest = if s
+        .as_bytes()
+        .get(..8)
+        .is_some_and(|b| b.eq_ignore_ascii_case(b"https://"))
+    {
+        &s[8..]
+    } else if s
+        .as_bytes()
+        .get(..7)
+        .is_some_and(|b| b.eq_ignore_ascii_case(b"http://"))
+    {
+        &s[7..]
+    } else {
+        return None;
+    };
     let authority = rest.split(['/', '?', '#']).next()?;
     let host_port = authority.rsplit('@').next()?;
     let host = if host_port.starts_with('[') {
@@ -978,6 +981,39 @@ mod tests {
 
         let full = store.get_content_by_id(long_id).unwrap().unwrap();
         assert_eq!(full.len(), 20_000);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn handles_multibyte_utf8_without_panicking() {
+        let (mut store, dir) = temp_store("utf8_safety");
+        let samples = [
+            "你好世",                   // 9 bytes: byte 7 & 8 both land mid-character
+            "中文测试剪贴板内容",        // CJK single line > 8 bytes
+            "🎉🚀🔥✨",                 // 4-byte emoji
+            "ab中文测试123",            // mixed ASCII + CJK crossing byte 7/8
+            "HTTPS://Example.COM/中文路径",
+            "http://localhost:8080/api",
+            "https://",
+            "http://",
+        ];
+        for s in samples {
+            store.upsert_text(s).unwrap();
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        let items = store
+            .list(&ClipQuery {
+                summary_only: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(items.len(), samples.len());
+
+        let url_hosts: Vec<Option<&str>> = items.iter().map(|i| i.url_host.as_deref()).collect();
+        assert!(url_hosts.contains(&Some("Example.COM")));
+        assert!(url_hosts.contains(&Some("localhost")));
 
         let _ = fs::remove_dir_all(dir);
     }

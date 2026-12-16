@@ -63,18 +63,21 @@ public partial class ScreenshotOverlayWindow : Window
     }
 
     private readonly PinClipClient _core;
-    private readonly FrozenMonitorCapture _capture;
+    private readonly int _capX;
+    private readonly int _capY;
+    private readonly int _capWidth;
+    private readonly int _capHeight;
     private readonly List<WindowSnapCandidate> _snapWindows;
     private readonly bool _autoTranslateMode;
 
-    // Frozen pixel buffer (top-down BGRX/BGRA) for O(1) magnifier color sampling & mosaic brush
-    private readonly BitmapSource _sourceBitmap;
-    private readonly byte[] _sourcePixels;
-    private readonly int _sourceStride;
+    // Single frozen BitmapSource (0 bytes on .NET LOH); nulled immediately on Closed
+    private BitmapSource? _sourceBitmap;
     private readonly int _imgWidth;
     private readonly int _imgHeight;
     private readonly WriteableBitmap _loupeBitmap;
     private readonly byte[] _loupePixels = new byte[LoupeCols * LoupeRows * 4];
+    private readonly byte[] _patchPixels = new byte[LoupeCols * LoupeRows * 4];
+    private readonly byte[] _singlePixel = new byte[4];
 
     // Overlay state machine
     private OverlayPhase _phase = OverlayPhase.Hovering;
@@ -115,7 +118,10 @@ public partial class ScreenshotOverlayWindow : Window
     {
         InitializeComponent();
         _core = core;
-        _capture = capture;
+        _capX = capture.X;
+        _capY = capture.Y;
+        _capWidth = capture.Width;
+        _capHeight = capture.Height;
         _snapWindows = snapWindows;
         _autoTranslateMode = string.Equals(mode, "translate", StringComparison.OrdinalIgnoreCase);
 
@@ -124,8 +130,6 @@ public partial class ScreenshotOverlayWindow : Window
         MagnifierColorSwatch.Background = _magnifierSwatchBrush;
 
         _sourceBitmap = capture.Bitmap;
-        _sourcePixels = capture.BgraPixels;
-        _sourceStride = capture.Stride;
         _imgWidth = capture.Width;
         _imgHeight = capture.Height;
         BackdropImage.Source = _sourceBitmap;
@@ -137,10 +141,10 @@ public partial class ScreenshotOverlayWindow : Window
         {
             Win32Interop.SetPhysicalBoundsTopmost(
                 this,
-                _capture.X,
-                _capture.Y,
-                _capture.Width,
-                _capture.Height);
+                _capX,
+                _capY,
+                _capWidth,
+                _capHeight);
 
             SeedInitialHoverState();
             Activate();
@@ -148,7 +152,15 @@ public partial class ScreenshotOverlayWindow : Window
 
         Closed += (_, _) =>
         {
+            CancelInlineTextInput();
+            _sourceBitmap = null;
             BackdropImage.Source = null;
+            MagnifierImage.Source = null;
+            AnnotationCanvas.Children.Clear();
+            ScrimPath.Data = null;
+            _undoStack.Clear();
+            _redoStack.Clear();
+            _snapWindows.Clear();
         };
     }
 
@@ -157,10 +169,10 @@ public partial class ScreenshotOverlayWindow : Window
         Show();
         Win32Interop.SetPhysicalBoundsTopmost(
             this,
-            _capture.X,
-            _capture.Y,
-            _capture.Width,
-            _capture.Height);
+            _capX,
+            _capY,
+            _capWidth,
+            _capHeight);
         Activate();
     }
 
@@ -190,8 +202,8 @@ public partial class ScreenshotOverlayWindow : Window
         var (cx, cy) = Win32Interop.GetPhysicalCursorPos();
         double dipW = Math.Max(1, ActualWidth);
         double dipH = Math.Max(1, ActualHeight);
-        double localX = (cx - _capture.X) / Math.Max(1.0, _capture.Width) * dipW;
-        double localY = (cy - _capture.Y) / Math.Max(1.0, _capture.Height) * dipH;
+        double localX = (cx - _capX) / Math.Max(1.0, _capWidth) * dipW;
+        double localY = (cy - _capY) / Math.Max(1.0, _capHeight) * dipH;
         _cursorPt = new Point(Math.Clamp(localX, 0, dipW), Math.Clamp(localY, 0, dipH));
 
         _hoveredSnap = FindSnapCandidateAt(_cursorPt);
@@ -280,16 +292,16 @@ public partial class ScreenshotOverlayWindow : Window
 
     private Rect SnapRectToDips(WindowSnapCandidate candidate)
     {
-        double sx = Math.Max(1, ActualWidth) / Math.Max(1.0, _capture.Width);
-        double sy = Math.Max(1, ActualHeight) / Math.Max(1.0, _capture.Height);
+        double sx = Math.Max(1, ActualWidth) / Math.Max(1.0, _capWidth);
+        double sy = Math.Max(1, ActualHeight) / Math.Max(1.0, _capHeight);
         var r = candidate.PhysicalLocalRect;
         return new Rect(r.X * sx, r.Y * sy, r.Width * sx, r.Height * sy);
     }
 
     private WindowSnapCandidate? FindSnapCandidateAt(Point dipPt)
     {
-        double sx = Math.Max(1.0, _capture.Width) / Math.Max(1, ActualWidth);
-        double sy = Math.Max(1.0, _capture.Height) / Math.Max(1, ActualHeight);
+        double sx = Math.Max(1.0, _capWidth) / Math.Max(1, ActualWidth);
+        double sy = Math.Max(1.0, _capHeight) / Math.Max(1, ActualHeight);
         var physPt = new Point(dipPt.X * sx, dipPt.Y * sy);
 
         foreach (var cand in _snapWindows)
@@ -505,7 +517,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void UpdateMagnifier(Point dipPt)
     {
-        if (_sourcePixels is null || _imgWidth <= 0 || _imgHeight <= 0) return;
+        if (_sourceBitmap is null || _imgWidth <= 0 || _imgHeight <= 0) return;
 
         double fullW = Math.Max(1, ActualWidth);
         double fullH = Math.Max(1, ActualHeight);
@@ -514,21 +526,41 @@ public partial class ScreenshotOverlayWindow : Window
 
         int halfC = LoupeCols / 2;
         int halfR = LoupeRows / 2;
-        int dst = 0;
 
+        // Read ONLY the clamped 11x9 region (<= 396 bytes) directly from _sourceBitmap
+        int minX = Math.Clamp(centerPx - halfC, 0, _imgWidth - 1);
+        int minY = Math.Clamp(centerPy - halfR, 0, _imgHeight - 1);
+        int maxX = Math.Clamp(centerPx + halfC, 0, _imgWidth - 1);
+        int maxY = Math.Clamp(centerPy + halfR, 0, _imgHeight - 1);
+        int rw = maxX - minX + 1;
+        int rh = maxY - minY + 1;
+        int patchStride = rw * 4;
+        _sourceBitmap.CopyPixels(new Int32Rect(minX, minY, rw, rh), _patchPixels, patchStride, 0);
+
+        int dst = 0;
+        byte centerB = 0, centerG = 0, centerR = 0;
         for (int row = 0; row < LoupeRows; row++)
         {
             int sy = centerPy + (row - halfR);
             for (int col = 0; col < LoupeCols; col++)
             {
                 int sx = centerPx + (col - halfC);
-                if (sx >= 0 && sx < _imgWidth && sy >= 0 && sy < _imgHeight)
+                if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY)
                 {
-                    int srcOff = sy * _sourceStride + sx * 4;
-                    _loupePixels[dst++] = _sourcePixels[srcOff];
-                    _loupePixels[dst++] = _sourcePixels[srcOff + 1];
-                    _loupePixels[dst++] = _sourcePixels[srcOff + 2];
+                    int srcOff = (sy - minY) * patchStride + (sx - minX) * 4;
+                    byte b = _patchPixels[srcOff];
+                    byte g = _patchPixels[srcOff + 1];
+                    byte r = _patchPixels[srcOff + 2];
+                    _loupePixels[dst++] = b;
+                    _loupePixels[dst++] = g;
+                    _loupePixels[dst++] = r;
                     _loupePixels[dst++] = 255;
+                    if (sx == centerPx && sy == centerPy)
+                    {
+                        centerB = b;
+                        centerG = g;
+                        centerR = r;
+                    }
                 }
                 else
                 {
@@ -542,13 +574,9 @@ public partial class ScreenshotOverlayWindow : Window
 
         _loupeBitmap.WritePixels(new Int32Rect(0, 0, LoupeCols, LoupeRows), _loupePixels, LoupeCols * 4, 0);
 
-        int centerOff = centerPy * _sourceStride + centerPx * 4;
-        byte b = _sourcePixels[centerOff];
-        byte g = _sourcePixels[centerOff + 1];
-        byte r = _sourcePixels[centerOff + 2];
-        _sampledHex = $"#{r:X2}{g:X2}{b:X2}";
+        _sampledHex = $"#{centerR:X2}{centerG:X2}{centerB:X2}";
         MagnifierHexText.Text = _sampledHex;
-        _magnifierSwatchBrush.Color = MediaColor.FromRgb(r, g, b);
+        _magnifierSwatchBrush.Color = MediaColor.FromRgb(centerR, centerG, centerB);
         MagnifierCoordText.Text = $"{centerPx}, {centerPy} · C";
 
         // Position loupe offset from cursor, flipping if near right/bottom screen edge
@@ -1088,7 +1116,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void StampMosaicAt(Point pt)
     {
-        if (_activeMosaicGroup is null || _sourcePixels is null || _imgWidth <= 0 || _imgHeight <= 0) return;
+        if (_activeMosaicGroup is null || _sourceBitmap is null || _imgWidth <= 0 || _imgHeight <= 0) return;
 
         double block = Math.Clamp(_strokeSize * 2.8, 8, 22);
         double gx = Math.Floor(pt.X / block) * block;
@@ -1096,10 +1124,9 @@ public partial class ScreenshotOverlayWindow : Window
 
         int px = Math.Clamp((int)((gx + block / 2) / Math.Max(1, ActualWidth) * _imgWidth), 0, _imgWidth - 1);
         int py = Math.Clamp((int)((gy + block / 2) / Math.Max(1, ActualHeight) * _imgHeight), 0, _imgHeight - 1);
-        int offset = py * _sourceStride + px * 4;
-        if (offset + 3 >= _sourcePixels.Length) return;
+        _sourceBitmap.CopyPixels(new Int32Rect(px, py, 1, 1), _singlePixel, 4, 0);
 
-        var color = MediaColor.FromRgb(_sourcePixels[offset + 2], _sourcePixels[offset + 1], _sourcePixels[offset]);
+        var color = MediaColor.FromRgb(_singlePixel[2], _singlePixel[1], _singlePixel[0]);
         var cell = new Rectangle
         {
             Width = block + 0.5,
@@ -1160,9 +1187,15 @@ public partial class ScreenshotOverlayWindow : Window
         int ph = Math.Clamp((int)Math.Round(_selectionRect.Height * scaleY), 1, _imgHeight - py);
         if (pw < 4 || ph < 4) return null;
 
-        BitmapSource finalBitmap;
-        var cropped = new CroppedBitmap(_sourceBitmap, new Int32Rect(px, py, pw, ph));
+        // Copy ONLY the cropped region into a standalone BitmapSource so we NEVER retain
+        // a strong reference to the full-screen 4K _sourceBitmap (unlike CroppedBitmap!).
+        int cropStride = pw * 4;
+        var cropPixels = new byte[cropStride * ph];
+        _sourceBitmap.CopyPixels(new Int32Rect(px, py, pw, ph), cropPixels, cropStride, 0);
+        var cropped = BitmapSource.Create(pw, ph, 96, 96, PixelFormats.Bgr32, null, cropPixels, cropStride);
         cropped.Freeze();
+
+        BitmapSource finalBitmap;
 
         if (AnnotationCanvas.Children.Count == 0)
         {
