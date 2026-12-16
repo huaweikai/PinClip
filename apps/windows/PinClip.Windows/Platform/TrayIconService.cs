@@ -33,7 +33,7 @@ public sealed class TrayIconService : IDisposable
         _openSettings = openSettings;
         _exitApp = exitApp;
 
-        _icon = CreatePinClipIcon();
+        _icon = LoadAppIcon();
         _notifyIcon = new NotifyIcon
         {
             Icon = _icon,
@@ -70,6 +70,27 @@ public sealed class TrayIconService : IDisposable
         var item = new ToolStripMenuItem(text);
         item.Click += (_, _) => onClick();
         return item;
+    }
+
+    private static Icon LoadAppIcon()
+    {
+        try
+        {
+            var streamInfo = System.Windows.Application.GetResourceStream(
+                new Uri("pack://application:,,,/Assets/icon.ico", UriKind.Absolute));
+            if (streamInfo?.Stream is { } stream)
+            {
+                using (stream)
+                {
+                    return new Icon(stream, new Size(32, 32));
+                }
+            }
+        }
+        catch
+        {
+            // Fallback to synthesized GDI+ emblem if resource stream is unavailable.
+        }
+        return CreatePinClipIcon();
     }
 
     private static Icon CreatePinClipIcon()

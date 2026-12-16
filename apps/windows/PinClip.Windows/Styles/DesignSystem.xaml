@@ -9,6 +9,7 @@
 
     <!-- Default Window Typography -->
     <Style TargetType="Window">
+        <Setter Property="Icon" Value="pack://application:,,,/Assets/app-icon.png" />
         <Setter Property="FontFamily" Value="{StaticResource PinUiFont}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
         <Setter Property="TextOptions.TextRenderingMode" Value="ClearType" />
@@ -18,6 +19,7 @@
 
     <!-- Custom Chrome Window Template (prevents PresentationFramework.Fluent from rendering duplicate titlebar buttons) -->
     <Style x:Key="PinClipChromeWindowStyle" TargetType="Window">
+        <Setter Property="Icon" Value="pack://application:,,,/Assets/app-icon.png" />
         <Setter Property="FontFamily" Value="{StaticResource PinUiFont}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
         <Setter Property="TextOptions.TextRenderingMode" Value="ClearType" />

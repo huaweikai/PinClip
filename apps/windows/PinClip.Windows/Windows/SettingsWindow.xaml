@@ -43,20 +43,11 @@
             <DockPanel>
                 <!-- Brand Header -->
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4,2,0,22">
-                    <Border Width="34" Height="34" CornerRadius="9" Margin="0,0,11,0">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop Color="#3B82F6" Offset="0" />
-                                <GradientStop Color="#1D4ED8" Offset="1" />
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <TextBlock Text="&#xE718;"
-                                   FontFamily="{StaticResource PinIconFont}"
-                                   FontSize="16"
-                                   Foreground="White"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center" />
-                    </Border>
+                    <Image Source="pack://application:,,,/Assets/app-icon.png"
+                           Width="34"
+                           Height="34"
+                           Margin="0,0,11,0"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="PinClip"
                                    FontFamily="{StaticResource PinDisplayFont}"

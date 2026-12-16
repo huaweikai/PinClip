@@ -9,12 +9,18 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\..\shared\icons\app\icon.ico</ApplicationIcon>
     <AssemblyName>PinClip</AssemblyName>
     <RootNamespace>PinClip.Windows</RootNamespace>
     <PlatformTarget>x64</PlatformTarget>
     <Platforms>x64;AnyCPU</Platforms>
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="..\..\..\shared\icons\app\icon.ico" Link="Assets\icon.ico" />
+    <Resource Include="..\..\..\shared\icons\app\app-icon.png" Link="Assets\app-icon.png" />
+  </ItemGroup>
 
   <!-- Copy compiled Rust pinclip_ffi.dll into output directory when available -->
   <Target Name="CopyPinClipFfiDll" AfterTargets="Build">
