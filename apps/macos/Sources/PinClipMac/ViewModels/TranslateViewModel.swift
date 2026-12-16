@@ -1,0 +1,194 @@
+import AppKit
+import Foundation
+
+final class TranslateViewModel: ObservableObject {
+    @Published var sourceText: String = ""
+    @Published private(set) var translatedText: String = ""
+    @Published var targetLang: String = "auto"
+    @Published var selectedProviderId: String?
+    @Published private(set) var plugins: [TranslatorPluginView] = []
+    @Published private(set) var isLoading: Bool = false
+    @Published private(set) var statusLine: String = ""
+    @Published private(set) var errorMessage: String?
+
+    @Published private(set) var imagePath: String?
+    @Published private(set) var loadedImage: NSImage?
+    @Published private(set) var imageResult: ImageTranslateFileResult?
+    @Published var imageViewMode: Int = 0 // 0=overlay, 1=bilingual
+
+    private let client: PinClipClient
+    private var ownedTempImagePath: String?
+    private var requestGeneration: UInt64 = 0
+
+    init(client: PinClipClient) {
+        self.client = client
+        refreshPlugins()
+    }
+
+    deinit {
+        cleanupOwnedTempImage()
+    }
+
+    func refreshPlugins() {
+        let enabled = (try? client.listPlugins().filter { $0.enabled }) ?? []
+        plugins = enabled
+        if let current = selectedProviderId, enabled.contains(where: { $0.id == current }) {
+            return
+        }
+        selectedProviderId = enabled.first(where: { $0.is_default })?.id ?? enabled.first?.id
+    }
+
+    func openForText(_ text: String) {
+        cleanupOwnedTempImage()
+        imagePath = nil
+        loadedImage = nil
+        imageResult = nil
+        errorMessage = nil
+        sourceText = text
+        translatedText = ""
+        statusLine = ""
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            translateCurrentText()
+        }
+    }
+
+    func openForImage(at path: String, isOwnedTempFile: Bool) {
+        cleanupOwnedTempImage()
+        if isOwnedTempFile {
+            ownedTempImagePath = path
+        }
+        sourceText = ""
+        translatedText = ""
+        imagePath = path
+        imageResult = nil
+        errorMessage = nil
+        statusLine = ""
+        loadedImage = NSImage(contentsOfFile: path)
+        translateImage(at: path)
+    }
+
+    func runPrimaryAction() {
+        if let result = imageResult, !result.blocks.isEmpty {
+            retranslateCurrentBlocks()
+        } else if let path = imagePath {
+            translateImage(at: path)
+        } else {
+            translateCurrentText()
+        }
+    }
+
+    func translateCurrentText() {
+        let text = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+
+        requestGeneration &+= 1
+        let gen = requestGeneration
+        isLoading = true
+        errorMessage = nil
+        let provider = selectedProviderId
+        let target = targetLang
+        let clientRef = client
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let res = try clientRef.translateText(text, providerId: provider, targetLang: target)
+                DispatchQueue.main.async {
+                    guard let self, self.requestGeneration == gen else { return }
+                    self.isLoading = false
+                    self.translatedText = res.translated_text
+                    self.statusLine = "\(res.provider_id) · \(res.detected_source_lang ?? "auto") → \(res.resolved_target_lang)"
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self, self.requestGeneration == gen else { return }
+                    self.isLoading = false
+                    self.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func translateImage(at path: String) {
+        requestGeneration &+= 1
+        let gen = requestGeneration
+        isLoading = true
+        errorMessage = nil
+        let provider = selectedProviderId
+        let target = targetLang
+        let clientRef = client
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let res = try clientRef.translateImageFile(path, providerId: provider, targetLang: target)
+                DispatchQueue.main.async {
+                    guard let self, self.requestGeneration == gen else { return }
+                    self.isLoading = false
+                    self.imageResult = res
+                    self.statusLine = "\(res.provider_id) · \(res.blocks.count) blocks → \(res.resolved_target_lang)"
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self, self.requestGeneration == gen else { return }
+                    self.isLoading = false
+                    self.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func retranslateCurrentBlocks() {
+        guard let existing = imageResult, !existing.blocks.isEmpty else {
+            if let path = imagePath {
+                translateImage(at: path)
+            }
+            return
+        }
+
+        requestGeneration &+= 1
+        let gen = requestGeneration
+        isLoading = true
+        errorMessage = nil
+        let provider = selectedProviderId
+        let target = targetLang
+        let clientRef = client
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let res = try clientRef.retranslateBlocks(existing.blocks, providerId: provider, targetLang: target)
+                DispatchQueue.main.async {
+                    guard let self, self.requestGeneration == gen else { return }
+                    self.isLoading = false
+                    self.imageResult = ImageTranslateFileResult(
+                        png_path: existing.png_path,
+                        image_width: existing.image_width,
+                        image_height: existing.image_height,
+                        provider_id: res.provider_id,
+                        detected_source_lang: res.detected_source_lang,
+                        resolved_target_lang: res.resolved_target_lang,
+                        blocks: res.blocks
+                    )
+                    self.statusLine = "\(res.provider_id) · \(res.blocks.count) blocks → \(res.resolved_target_lang)"
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self, self.requestGeneration == gen else { return }
+                    self.isLoading = false
+                    self.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func copyTranslatedText() {
+        guard !translatedText.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(translatedText, forType: .string)
+    }
+
+    private func cleanupOwnedTempImage() {
+        if let path = ownedTempImagePath {
+            try? FileManager.default.removeItem(atPath: path)
+            ownedTempImagePath = nil
+        }
+    }
+}

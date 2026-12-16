@@ -9,6 +9,7 @@ use chrono::Local;
 use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
 use image::{imageops, ColorType, ImageEncoder, RgbaImage};
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_os = "macos"))]
 use xcap::Monitor;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,6 +141,7 @@ pub fn crop_png_file(png_path: &Path, rect: &CropRect) -> Result<(RgbaImage, Vec
 
 /// Captures the monitor containing `(cursor_x, cursor_y)` (or the primary monitor) and saves a
 /// temporary PNG so native UIs can display it directly without Base64 overhead.
+#[cfg(not(target_os = "macos"))]
 pub fn capture_monitor_to_temp(
     cursor_x: Option<i32>,
     cursor_y: Option<i32>,
@@ -202,6 +204,14 @@ pub fn capture_monitor_to_temp(
         image_height: captured.height(),
         png_path: tmp_path.to_string_lossy().to_string(),
     })
+}
+
+#[cfg(target_os = "macos")]
+pub fn capture_monitor_to_temp(
+    _cursor_x: Option<i32>,
+    _cursor_y: Option<i32>,
+) -> Result<CapturedMonitorInfo, String> {
+    Err("macOS uses native /usr/sbin/screencapture for interactive screen capture".to_string())
 }
 
 #[cfg(target_os = "macos")]

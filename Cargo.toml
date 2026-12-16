@@ -5,3 +5,8 @@ members = [
     "crates/pinclip-ffi",
 ]
 exclude = ["src-tauri"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

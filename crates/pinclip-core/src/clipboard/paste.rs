@@ -19,16 +19,19 @@ static PREVIOUS_HWND: AtomicIsize = AtomicIsize::new(0);
 /// Capture the currently frontmost external application / window before showing PinClip's panel.
 #[cfg(target_os = "macos")]
 pub fn capture_frontmost_app() {
+    use objc2::rc::autoreleasepool;
     use objc2_app_kit::NSWorkspace;
 
-    let workspace = NSWorkspace::sharedWorkspace();
-    if let Some(app) = workspace.frontmostApplication() {
-        let pid = app.processIdentifier();
-        let self_pid = std::process::id() as i32;
-        if pid > 0 && pid != self_pid {
-            PREVIOUS_APP_PID.store(pid, Ordering::SeqCst);
+    autoreleasepool(|_| {
+        let workspace = NSWorkspace::sharedWorkspace();
+        if let Some(app) = workspace.frontmostApplication() {
+            let pid = app.processIdentifier();
+            let self_pid = std::process::id() as i32;
+            if pid > 0 && pid != self_pid {
+                PREVIOUS_APP_PID.store(pid, Ordering::SeqCst);
+            }
         }
-    }
+    });
 }
 
 #[cfg(target_os = "windows")]
@@ -53,15 +56,18 @@ pub fn capture_frontmost_app() {}
 /// Restore focus to the previously frontmost external application / window.
 #[cfg(target_os = "macos")]
 pub fn restore_previous_app() {
+    use objc2::rc::autoreleasepool;
     use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
 
     let pid = PREVIOUS_APP_PID.load(Ordering::SeqCst);
     if pid > 0 {
-        if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
-            #[allow(deprecated)]
-            let opts = NSApplicationActivationOptions::ActivateIgnoringOtherApps;
-            let _ = app.activateWithOptions(opts);
-        }
+        autoreleasepool(|_| {
+            if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+                #[allow(deprecated)]
+                let opts = NSApplicationActivationOptions::ActivateIgnoringOtherApps;
+                let _ = app.activateWithOptions(opts);
+            }
+        });
     }
 }
 
@@ -174,7 +180,9 @@ fn capture_selected_text_via_clipboard(clipboard_manager: &ClipboardManager) -> 
 
     #[cfg(target_os = "windows")]
     wait_and_clear_windows_modifiers();
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    wait_for_macos_modifiers_release();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     thread::sleep(Duration::from_millis(35));
 
     clipboard_manager.suppress_capture_for(Duration::from_millis(1200));
@@ -313,6 +321,30 @@ fn capture_selected_text_uia() -> Option<String> {
 enum ShortcutKey {
     C,
     V,
+}
+
+#[cfg(target_os = "macos")]
+fn wait_for_macos_modifiers_release() {
+    const K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION_STATE: i32 = 0;
+    const K_MODIFIER_MASK: u64 = 0x0002_0000 // Shift
+        | 0x0004_0000 // Control
+        | 0x0008_0000 // Alternate (Option)
+        | 0x0010_0000; // Command
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceFlagsState(state_id: i32) -> u64;
+    }
+
+    for _ in 0..35 {
+        let flags = unsafe { CGEventSourceFlagsState(K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION_STATE) };
+        if (flags & K_MODIFIER_MASK) == 0 {
+            thread::sleep(Duration::from_millis(18));
+            return;
+        }
+        thread::sleep(Duration::from_millis(12));
+    }
+    thread::sleep(Duration::from_millis(20));
 }
 
 #[cfg(target_os = "macos")]

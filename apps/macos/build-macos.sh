@@ -1,13 +1,165 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
+
+MODE="universal" # universal | host
+CREATE_DMG=0
+APP_VERSION="${APP_VERSION:-0.2.0}"
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+
+for arg in "$@"; do
+    case "$arg" in
+        --universal) MODE="universal" ;;
+        --host) MODE="host" ;;
+        --dmg) CREATE_DMG=1 ;;
+        -h|--help)
+            echo "Usage: $0 [--universal | --host] [--dmg]"
+            echo "  --universal  Build Universal Binary (arm64 + x86_64) [default]"
+            echo "  --host       Build for current host architecture only"
+            echo "  --dmg        Also create a compressed .dmg image"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            exit 1
+            ;;
+    esac
+done
+
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-echo "==> Building pinclip-ffi (Rust staticlib)..."
-cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi --release
+MACOS_DIR="$ROOT_DIR/apps/macos"
+VENDOR_DIR="$MACOS_DIR/Vendor"
+VENDOR_LIB="$VENDOR_DIR/libpinclip_ffi.a"
+DIST_DIR="$MACOS_DIR/dist"
+APP_BUNDLE="$DIST_DIR/PinClip.app"
 
-echo "==> Building PinClipMac (SwiftUI + AppKit)..."
-cd "$ROOT_DIR/apps/macos"
-swift build -c release
+mkdir -p "$VENDOR_DIR" "$DIST_DIR"
 
-echo "==> Done! Run with:"
-echo "    $ROOT_DIR/apps/macos/.build/release/PinClipMac"
+if [[ "$MODE" == "universal" ]]; then
+    INSTALLED_TARGETS="$(rustup target list --installed)"
+    MISSING=()
+    for t in aarch64-apple-darwin x86_64-apple-darwin; do
+        if ! grep -qx "$t" <<< "$INSTALLED_TARGETS"; then
+            MISSING+=("$t")
+        fi
+    done
+    if [[ ${#MISSING[@]} -gt 0 ]]; then
+        echo "Missing Rust targets for Universal build: ${MISSING[*]}" >&2
+        echo "Install them with:" >&2
+        echo "    rustup target add ${MISSING[*]}" >&2
+        exit 1
+    fi
+
+    echo "==> [1/4] Building pinclip-ffi (arm64 + x86_64, macOS >= $MACOSX_DEPLOYMENT_TARGET)..."
+    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi --release --target aarch64-apple-darwin
+    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi --release --target x86_64-apple-darwin
+
+    echo "==> [2/4] Creating universal static archive via lipo..."
+    lipo -create \
+        "$ROOT_DIR/target/aarch64-apple-darwin/release/libpinclip_ffi.a" \
+        "$ROOT_DIR/target/x86_64-apple-darwin/release/libpinclip_ffi.a" \
+        -output "$VENDOR_LIB"
+    lipo -info "$VENDOR_LIB"
+
+    echo "==> [3/4] Building PinClipMac (Swift Universal: arm64 + x86_64)..."
+    cd "$MACOS_DIR"
+    swift build -c release --arch arm64 --arch x86_64
+    BUILT_BIN="$MACOS_DIR/.build/apple/Products/Release/PinClipMac"
+else
+    HOST_ARCH="$(uname -m)"
+    echo "==> [1/4] Building pinclip-ffi ($HOST_ARCH, macOS >= $MACOSX_DEPLOYMENT_TARGET)..."
+    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi --release
+    cp -f "$ROOT_DIR/target/release/libpinclip_ffi.a" "$VENDOR_LIB"
+
+    echo "==> [2/4] Skipping lipo (--host mode)..."
+    echo "==> [3/4] Building PinClipMac ($HOST_ARCH release)..."
+    cd "$MACOS_DIR"
+    swift build -c release
+    BUILT_BIN="$(swift build -c release --show-bin-path)/PinClipMac"
+fi
+
+if [[ ! -f "$BUILT_BIN" ]]; then
+    echo "Error: expected built executable at $BUILT_BIN" >&2
+    exit 1
+fi
+
+echo "==> [4/4] Assembling PinClip.app bundle..."
+rm -rf "$APP_BUNDLE"
+mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
+
+cp "$BUILT_BIN" "$APP_BUNDLE/Contents/MacOS/PinClip"
+chmod +x "$APP_BUNDLE/Contents/MacOS/PinClip"
+strip -x "$APP_BUNDLE/Contents/MacOS/PinClip" 2>/dev/null || true
+
+ICON_SRC="$ROOT_DIR/src-tauri/icons/icon.icns"
+if [[ -f "$ICON_SRC" ]]; then
+    cp "$ICON_SRC" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+fi
+
+cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh_CN</string>
+    <key>CFBundleDisplayName</key>
+    <string>PinClip</string>
+    <key>CFBundleExecutable</key>
+    <string>PinClip</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.pinclip.app</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>PinClip</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${APP_VERSION}</string>
+    <key>CFBundleVersion</key>
+    <string>${APP_VERSION}</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>${MACOSX_DEPLOYMENT_TARGET}</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>PinClip 需要录屏权限以进行截图、标注、贴图和本地 OCR 识别。</string>
+</dict>
+</plist>
+EOF
+
+codesign --force --deep --sign "$CODESIGN_IDENTITY" "$APP_BUNDLE"
+
+echo ""
+echo "==> Verification:"
+lipo -info "$APP_BUNDLE/Contents/MacOS/PinClip"
+echo "==> Linked dynamic libraries (should only be /System or /usr/lib):"
+otool -L "$APP_BUNDLE/Contents/MacOS/PinClip"
+du -sh "$APP_BUNDLE"
+
+if [[ "$CREATE_DMG" -eq 1 ]]; then
+    DMG_NAME="PinClip-${APP_VERSION}-macos-${MODE}.dmg"
+    DMG_PATH="$DIST_DIR/$DMG_NAME"
+    STAGE_DIR="$(mktemp -d)"
+    trap 'rm -rf "$STAGE_DIR"' EXIT
+    cp -R "$APP_BUNDLE" "$STAGE_DIR/"
+    ln -s /Applications "$STAGE_DIR/Applications"
+    rm -f "$DMG_PATH"
+    echo "==> Creating DMG: $DMG_PATH"
+    hdiutil create -volname "PinClip" -srcfolder "$STAGE_DIR" -ov -format UDZO "$DMG_PATH"
+    ls -lh "$DMG_PATH"
+fi
+
+echo "==> Done! Launch with:"
+echo "    open \"$APP_BUNDLE\""

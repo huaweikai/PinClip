@@ -13,9 +13,12 @@ const MAX_IMAGE_PIXELS: usize = 33_177_600; // ~8K image safety cap
 
 #[cfg(target_os = "macos")]
 pub fn clipboard_change_count() -> Option<i64> {
+    use objc2::rc::autoreleasepool;
     use objc2_app_kit::NSPasteboard;
-    let pb = NSPasteboard::generalPasteboard();
-    Some(pb.changeCount() as i64)
+    autoreleasepool(|_| {
+        let pb = NSPasteboard::generalPasteboard();
+        Some(pb.changeCount() as i64)
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -99,6 +102,7 @@ pub fn spawn_listener(manager: Arc<ClipboardManager>) -> ListenerHandle {
 
 #[cfg(target_os = "macos")]
 fn is_concealed_clipboard() -> bool {
+    use objc2::rc::autoreleasepool;
     use objc2_app_kit::NSPasteboard;
 
     const CONCEALED_TYPES: &[&str] = &[
@@ -110,17 +114,19 @@ fn is_concealed_clipboard() -> bool {
         "PasswordPboardType",
     ];
 
-    let pb = NSPasteboard::generalPasteboard();
-    let Some(types) = pb.types() else {
-        return false;
-    };
-    for pb_type in types.iter() {
-        let s = pb_type.to_string();
-        if CONCEALED_TYPES.iter().any(|&marker| s == marker) {
-            return true;
+    autoreleasepool(|_| {
+        let pb = NSPasteboard::generalPasteboard();
+        let Some(types) = pb.types() else {
+            return false;
+        };
+        for pb_type in types.iter() {
+            let s = pb_type.to_string();
+            if CONCEALED_TYPES.iter().any(|&marker| s == marker) {
+                return true;
+            }
         }
-    }
-    false
+        false
+    })
 }
 
 #[cfg(target_os = "windows")]

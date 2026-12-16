@@ -1,114 +1,175 @@
-import AppKit
 import SwiftUI
 
 struct SettingsView: View {
-    @ObservedObject var client: PinClipClient
-
-    @State private var language: String = "auto"
-    @State private var theme: String = "auto"
-    @State private var ignoreConcealed: Bool = true
-    @State private var maxItems: Int = 500
-    @State private var retentionDays: Int = 30
-    @State private var plugins: [TranslatorPluginView] = []
-    @State private var permissions = SystemPermissionsStatus(platform: "macos", accessibility: false, screen_recording: false)
+    @ObservedObject var vm: SettingsViewModel
+    @ObservedObject var locale: ThemeLocaleService
 
     var body: some View {
-        TabView {
-            Form {
-                Picker("界面语言", selection: $language) {
-                    Text("跟随系统").tag("auto")
+        VStack(spacing: 0) {
+            TabView {
+                generalTab
+                    .tabItem { Label(locale.t("常规", "General"), systemImage: "gearshape") }
+
+                clipboardTab
+                    .tabItem { Label(locale.t("剪贴板", "Clipboard"), systemImage: "doc.on.clipboard") }
+
+                shortcutsTab
+                    .tabItem { Label(locale.t("快捷键", "Shortcuts"), systemImage: "keyboard") }
+
+                pluginsTab
+                    .tabItem { Label(locale.t("翻译插件", "Plugins"), systemImage: "puzzlepiece.extension") }
+            }
+
+            if let err = vm.errorBanner {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+            } else if let status = vm.statusBanner {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+            }
+        }
+        .frame(width: 620, height: 460)
+    }
+
+    private var generalTab: some View {
+        Form {
+            Section(locale.t("偏好设置", "Preferences")) {
+                Toggle(locale.t("登录时自动启动 PinClip", "Launch PinClip at Login"), isOn: $vm.launchAtLogin)
+                    .onChange(of: vm.launchAtLogin) { val in
+                        vm.updateLaunchAtLogin(val)
+                    }
+
+                Picker(locale.t("界面语言", "Language"), selection: $vm.language) {
+                    Text(locale.t("跟随系统", "System")).tag("auto")
                     Text("简体中文").tag("zh-CN")
                     Text("English").tag("en")
                 }
-                .onChange(of: language) { _, val in
-                    try? client.invokeVoid("set_language", payload: ["language": val])
+                .onChange(of: vm.language) { val in
+                    vm.updateLanguage(val)
                 }
 
-                Picker("外观主题", selection: $theme) {
-                    Text("跟随系统").tag("auto")
-                    Text("浅色").tag("light")
-                    Text("深色").tag("dark")
+                Picker(locale.t("外观主题", "Appearance"), selection: $vm.theme) {
+                    Text(locale.t("跟随系统", "System")).tag("auto")
+                    Text(locale.t("浅色", "Light")).tag("light")
+                    Text(locale.t("深色", "Dark")).tag("dark")
                 }
-                .onChange(of: theme) { _, val in
-                    try? client.invokeVoid("set_theme", payload: ["theme": val])
+                .onChange(of: vm.theme) { val in
+                    vm.updateTheme(val)
                 }
 
-                Section("系统权限") {
-                    LabeledContent("辅助功能（划词取词 / 自动粘贴）") {
-                        Text(permissions.accessibility ? "已授权" : "未授权")
-                            .foregroundStyle(permissions.accessibility ? .green : .orange)
-                    }
-                    LabeledContent("录屏权限（截图 & OCR）") {
-                        Text(permissions.screen_recording ? "已授权" : "未授权")
-                            .foregroundStyle(permissions.screen_recording ? .green : .orange)
-                    }
-                    Button("重新检查并请求权限") {
-                        permissions = (try? client.getPermissions(promptAccessibility: true, promptScreen: true)) ?? permissions
-                    }
-                }
-            }
-            .formStyle(.grouped)
-            .tabItem { Label("常规", systemImage: "gearshape") }
-
-            Form {
-                Toggle("自动忽略密码管理器内容", isOn: $ignoreConcealed)
-                Stepper("最大未置顶条数: \(maxItems)", value: $maxItems, in: 0...5000, step: 50)
-                Stepper("保留天数: \(retentionDays) 天", value: $retentionDays, in: 0...365, step: 5)
                 HStack {
-                    Button("保存策略") {
-                        try? client.invokeVoid("save_clipboard_settings", payload: [
-                            "ignore_concealed": ignoreConcealed,
-                            "max_items": maxItems,
-                            "retention_days": retentionDays
-                        ])
+                    Button(locale.t("打开数据目录", "Open Data Folder")) {
+                        vm.openDataFolder()
                     }
-                    Button("清空未置顶记录", role: .destructive) {
-                        try? client.clearUnpinned()
+                    Button(locale.t("打开插件目录", "Open Plugins Folder")) {
+                        vm.openPluginsFolder()
                     }
                 }
             }
-            .formStyle(.grouped)
-            .tabItem { Label("剪贴板", systemImage: "doc.on.clipboard") }
 
-            List {
-                ForEach(plugins) { plugin in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            HStack {
-                                Text(plugin.name).font(.headline)
-                                if plugin.is_default {
-                                    Text("默认").font(.caption2).padding(.horizontal, 6).padding(.vertical, 2)
-                                        .background(Color.accentColor.opacity(0.2), in: Capsule())
-                                }
-                            }
-                            Text(plugin.description).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button(plugin.enabled ? "已启用" : "已停用") {
-                            plugins = (try? client.invoke("translate_set_plugin_enabled", payload: [
-                                "id": plugin.id,
-                                "enabled": !plugin.enabled
-                            ])) ?? plugins
-                        }
-                    }
-                    .padding(.vertical, 4)
+            Section(locale.t("系统权限", "System Permissions")) {
+                LabeledContent(locale.t("辅助功能（划词取词 / 自动粘贴）", "Accessibility (Selection & Auto-Paste)")) {
+                    Text(vm.permissions.accessibility ? locale.t("已授权", "Granted") : locale.t("未授权", "Not Granted"))
+                        .foregroundStyle(vm.permissions.accessibility ? .green : .orange)
+                }
+                LabeledContent(locale.t("录屏权限（截图 & OCR）", "Screen Recording (Screenshot & OCR)")) {
+                    Text(vm.permissions.screen_recording ? locale.t("已授权", "Granted") : locale.t("未授权", "Not Granted"))
+                        .foregroundStyle(vm.permissions.screen_recording ? .green : .orange)
+                }
+                Button(locale.t("重新检查并请求权限", "Recheck & Request Permissions")) {
+                    vm.checkPermissions(prompt: true)
                 }
             }
-            .tabItem { Label("翻译插件", systemImage: "puzzlepiece.extension") }
         }
-        .frame(width: 600, height: 440)
-        .onAppear { loadState() }
+        .formStyle(.grouped)
     }
 
-    private func loadState() {
-        if let s = try? client.getAppSettings() {
-            language = s.language
-            theme = s.theme
-            ignoreConcealed = s.clipboard.ignore_concealed
-            maxItems = Int(s.clipboard.max_items)
-            retentionDays = Int(s.clipboard.retention_days)
+    private var clipboardTab: some View {
+        Form {
+            Toggle(locale.t("自动忽略密码管理器内容", "Ignore Password Managers"), isOn: $vm.ignoreConcealed)
+            Stepper(
+                locale.t("最大未置顶条数: \(vm.maxItems)", "Max Unpinned Items: \(vm.maxItems)"),
+                value: $vm.maxItems,
+                in: 0...5000,
+                step: 50
+            )
+            Stepper(
+                locale.t("保留天数: \(vm.retentionDays) 天", "Retention Days: \(vm.retentionDays)d"),
+                value: $vm.retentionDays,
+                in: 0...365,
+                step: 5
+            )
+            HStack {
+                Button(locale.t("保存策略", "Save Policy")) {
+                    vm.saveClipboardPolicy()
+                }
+                Button(locale.t("清空未置顶记录", "Clear Unpinned"), role: .destructive) {
+                    vm.clearUnpinnedClipboard()
+                }
+            }
         }
-        plugins = (try? client.listPlugins()) ?? []
-        permissions = (try? client.getPermissions()) ?? permissions
+        .formStyle(.grouped)
+    }
+
+    private var shortcutsTab: some View {
+        Form {
+            Section(locale.t("全局快捷键（如 Alt+V、Cmd+Shift+A）", "Global Shortcuts (e.g. Alt+V, Cmd+Shift+A)")) {
+                TextField(locale.t("剪贴板历史", "Clipboard History"), text: $vm.shortcuts.clipboard)
+                TextField(locale.t("划词 / 文本翻译", "Selection Translate"), text: $vm.shortcuts.translate)
+                TextField(locale.t("截图翻译", "Screenshot Translate"), text: $vm.shortcuts.screenshot_translate)
+                TextField(locale.t("截图 & 贴图", "Screenshot & Pin"), text: $vm.shortcuts.screenshot)
+            }
+            HStack {
+                Button(locale.t("保存快捷键", "Save Shortcuts")) {
+                    vm.saveShortcuts()
+                }
+                Button(locale.t("恢复默认", "Reset Defaults")) {
+                    vm.resetShortcuts()
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var pluginsTab: some View {
+        List {
+            ForEach(vm.plugins) { plugin in
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(plugin.name).font(.headline)
+                            if plugin.is_default {
+                                Text(locale.t("默认", "Default"))
+                                    .font(.caption2)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.2), in: Capsule())
+                            }
+                        }
+                        Text(plugin.description)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if plugin.enabled && !plugin.is_default {
+                        Button(locale.t("设为默认", "Set Default")) {
+                            vm.setDefaultPlugin(plugin)
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                    }
+                    Button(plugin.enabled ? locale.t("已启用", "Enabled") : locale.t("已停用", "Disabled")) {
+                        vm.togglePlugin(plugin)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
     }
 }

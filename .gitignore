@@ -13,6 +13,8 @@ src-tauri/gen/
 apps/windows/*/bin/
 apps/windows/*/obj/
 apps/macos/.build/
+apps/macos/Vendor/
+apps/macos/dist/
 
 # Logs
 *.log

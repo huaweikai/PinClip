@@ -1,13 +1,13 @@
 import Foundation
 import CPinClipFFI
 
-struct ClipboardSettings: Codable {
+struct ClipboardSettings: Codable, Equatable {
     var ignore_concealed: Bool
     var max_items: UInt32
     var retention_days: UInt32
 }
 
-struct AppSettingsSnapshot: Codable {
+struct AppSettingsSnapshot: Codable, Equatable {
     var language: String
     var theme: String
     var clipboard: ClipboardSettings
@@ -21,7 +21,7 @@ struct ShortcutConfig: Codable, Equatable {
     var screenshot_translate: String
 }
 
-struct ClipItem: Codable, Identifiable {
+struct ClipItem: Codable, Identifiable, Equatable {
     let id: Int64
     let kind: String
     let content: String
@@ -41,7 +41,12 @@ struct PasteResult: Codable {
     let needs_permission: Bool
 }
 
-struct PluginFieldSpec: Codable, Identifiable {
+struct PluginSelectOption: Codable, Equatable {
+    let label: String
+    let value: String
+}
+
+struct PluginFieldSpec: Codable, Identifiable, Equatable {
     var id: String { key }
     let key: String
     let label: String
@@ -50,9 +55,10 @@ struct PluginFieldSpec: Codable, Identifiable {
     let default_value: String?
     let placeholder: String?
     let description: String?
+    let options: [PluginSelectOption]?
 }
 
-struct TranslatorPluginView: Codable, Identifiable {
+struct TranslatorPluginView: Codable, Identifiable, Equatable {
     let id: String
     let name: String
     let version: String
@@ -65,6 +71,7 @@ struct TranslatorPluginView: Codable, Identifiable {
     let priority: Int
     let config_schema: [PluginFieldSpec]
     let config: [String: String]
+    let custom_spec_json: String?
 }
 
 struct TranslateResponse: Codable {
@@ -74,7 +81,18 @@ struct TranslateResponse: Codable {
     let resolved_target_lang: String
 }
 
-struct TranslatedBlock: Codable, Identifiable {
+struct OcrBlock: Codable, Identifiable, Equatable {
+    var id: String { "\(x)-\(y)-\(text)" }
+    let text: String
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+    let bg_color: String
+    let text_color: String
+}
+
+struct TranslatedBlock: Codable, Identifiable, Equatable {
     var id: String { "\(x)-\(y)-\(original)" }
     let original: String
     let translated: String
@@ -96,15 +114,32 @@ struct ImageTranslateFileResult: Codable {
     let blocks: [TranslatedBlock]
 }
 
-struct SystemPermissionsStatus: Codable {
+struct RetranslateBlocksResult: Codable {
+    let blocks: [TranslatedBlock]
+    let provider_id: String
+    let detected_source_lang: String?
+    let resolved_target_lang: String
+}
+
+struct SystemPermissionsStatus: Codable, Equatable {
     let platform: String
     let accessibility: Bool
     let screen_recording: Bool
 }
 
+struct LanguageChangeResponse: Codable {
+    let language: String
+    let resolved_locale: String
+}
+
 private struct FfiEnvelope<T: Decodable>: Decodable {
     let ok: Bool
     let data: T?
+    let error: String?
+}
+
+private struct FfiVoidEnvelope: Decodable {
+    let ok: Bool
     let error: String?
 }
 
@@ -118,86 +153,166 @@ enum PinClipCoreError: LocalizedError {
     }
 }
 
+enum PinClipCoreEvent: String {
+    case clipboardChanged = "clipboard:changed"
+    case pluginsChanged = "translate:plugins-changed"
+    case shortcutsChanged = "shortcuts:changed"
+    case languageChanged = "app:language-changed"
+    case themeChanged = "app:theme-changed"
+}
+
+/// Thread-safe Swift wrapper around the statically linked Rust `pinclip_ffi` core.
 final class PinClipClient: ObservableObject {
+    private let handleLock = NSLock()
     private var handle: OpaquePointer?
 
-    @Published var clipboardVersion: Int = 0
-    @Published var pluginsVersion: Int = 0
-    @Published var shortcutsVersion: Int = 0
+    @Published private(set) var clipboardVersion: Int = 0
+    @Published private(set) var pluginsVersion: Int = 0
+    @Published private(set) var shortcutsVersion: Int = 0
+    @Published private(set) var languageVersion: Int = 0
+    @Published private(set) var themeVersion: Int = 0
+
+    var onEvent: ((PinClipCoreEvent) -> Void)?
 
     init(dataDir: String? = nil) throws {
         var errPtr: UnsafeMutablePointer<CChar>? = nil
-        let h = pinclip_create(dataDir, &errPtr)
-        guard let h else {
+        let created = pinclip_create(dataDir, &errPtr)
+        guard let created else {
             let msg = errPtr.map { ptr -> String in
                 defer { pinclip_string_free(ptr) }
                 return String(cString: ptr)
             } ?? "Failed to initialize pinclip-core"
             throw PinClipCoreError.message(msg)
         }
-        self.handle = h
+        self.handle = created
 
         let unmanagedSelf = Unmanaged.passUnretained(self).toOpaque()
-        pinclip_set_event_callback(h, { eventNamePtr, userData in
+        pinclip_set_event_callback(created, { eventNamePtr, userData in
             guard let eventNamePtr, let userData else { return }
-            let eventName = String(cString: eventNamePtr)
+            let rawName = String(cString: eventNamePtr)
+            guard let event = PinClipCoreEvent(rawValue: rawName) else { return }
             let client = Unmanaged<PinClipClient>.fromOpaque(userData).takeUnretainedValue()
-            DispatchQueue.main.async {
-                switch eventName {
-                case "clipboard:changed":
-                    client.clipboardVersion += 1
-                case "translate:plugins-changed":
-                    client.pluginsVersion += 1
-                case "shortcuts:changed":
-                    client.shortcutsVersion += 1
-                default:
-                    break
-                }
+            DispatchQueue.main.async { [weak client] in
+                guard let client else { return }
+                client.handleMainThreadEvent(event)
             }
         }, unmanagedSelf)
     }
 
     deinit {
-        if let handle {
-            pinclip_set_event_callback(handle, nil, nil)
-            pinclip_destroy(handle)
+        shutdown()
+    }
+
+    func shutdown() {
+        handleLock.lock()
+        let current = handle
+        handle = nil
+        handleLock.unlock()
+
+        if let current {
+            pinclip_set_event_callback(current, nil, nil)
+            pinclip_destroy(current)
         }
+    }
+
+    private func handleMainThreadEvent(_ event: PinClipCoreEvent) {
+        switch event {
+        case .clipboardChanged:
+            clipboardVersion &+= 1
+        case .pluginsChanged:
+            pluginsVersion &+= 1
+        case .shortcutsChanged:
+            shortcutsVersion &+= 1
+        case .languageChanged:
+            languageVersion &+= 1
+        case .themeChanged:
+            themeVersion &+= 1
+        }
+        onEvent?(event)
     }
 
     func startClipboardWatcher() {
-        if let handle { pinclip_start_clipboard_watcher(handle) }
+        handleLock.lock()
+        let current = handle
+        handleLock.unlock()
+        if let current {
+            pinclip_start_clipboard_watcher(current)
+        }
+    }
+
+    func stopClipboardWatcher() {
+        handleLock.lock()
+        let current = handle
+        handleLock.unlock()
+        if let current {
+            pinclip_stop_clipboard_watcher(current)
+        }
+    }
+
+    private func rawInvoke(_ action: String, payload: [String: Any]) throws -> Data {
+        handleLock.lock()
+        let current = handle
+        handleLock.unlock()
+
+        guard let current else {
+            throw PinClipCoreError.message("Core handle destroyed")
+        }
+
+        let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
+        let jsonStr = String(data: jsonData, encoding: .utf8) ?? "{}"
+
+        guard let respPtr = pinclip_invoke(current, action, jsonStr) else {
+            throw PinClipCoreError.message("Null response from pinclip_invoke(\(action))")
+        }
+        defer { pinclip_string_free(respPtr) }
+
+        return Data(String(cString: respPtr).utf8)
     }
 
     func invoke<T: Decodable>(_ action: String, payload: [String: Any] = [:]) throws -> T {
-        guard let handle else { throw PinClipCoreError.message("Core handle destroyed") }
-        let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
-        let jsonStr = String(data: jsonData, encoding: .utf8) ?? "{}"
-
-        guard let respPtr = pinclip_invoke(handle, action, jsonStr) else {
-            throw PinClipCoreError.message("Null response from pinclip_invoke")
-        }
-        defer { pinclip_string_free(respPtr) }
-        let raw = String(cString: respPtr)
-        let decoded = try JSONDecoder().decode(FfiEnvelope<T>.self, from: Data(raw.utf8))
+        let data = try rawInvoke(action, payload: payload)
+        let decoded = try JSONDecoder().decode(FfiEnvelope<T>.self, from: data)
         if !decoded.ok {
             throw PinClipCoreError.message(decoded.error ?? "Unknown error in \(action)")
         }
-        guard let data = decoded.data else {
+        guard let value = decoded.data else {
             throw PinClipCoreError.message("Missing data in response for \(action)")
         }
-        return data
+        return value
     }
 
     func invokeVoid(_ action: String, payload: [String: Any] = [:]) throws {
-        guard let handle else { throw PinClipCoreError.message("Core handle destroyed") }
-        let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
-        let jsonStr = String(data: jsonData, encoding: .utf8) ?? "{}"
-        guard let respPtr = pinclip_invoke(handle, action, jsonStr) else { return }
-        defer { pinclip_string_free(respPtr) }
+        let data = try rawInvoke(action, payload: payload)
+        let decoded = try JSONDecoder().decode(FfiVoidEnvelope.self, from: data)
+        if !decoded.ok {
+            throw PinClipCoreError.message(decoded.error ?? "Unknown error in \(action)")
+        }
     }
 
+    // MARK: - App & System
+
+    func getDataDir() throws -> String { try invoke("get_data_dir") }
     func getAppSettings() throws -> AppSettingsSnapshot { try invoke("get_app_settings") }
-    func getShortcuts() throws -> ShortcutConfig { try invoke("get_shortcuts") }
+
+    @discardableResult
+    func setLanguage(_ language: String) throws -> LanguageChangeResponse {
+        try invoke("set_language", payload: ["language": language])
+    }
+
+    @discardableResult
+    func setTheme(_ theme: String) throws -> String {
+        try invoke("set_theme", payload: ["theme": theme])
+    }
+
+    @discardableResult
+    func saveClipboardSettings(_ settings: ClipboardSettings) throws -> ClipboardSettings {
+        try invoke("save_clipboard_settings", payload: [
+            "ignore_concealed": settings.ignore_concealed,
+            "max_items": settings.max_items,
+            "retention_days": settings.retention_days
+        ])
+    }
+
     func getPermissions(promptAccessibility: Bool = false, promptScreen: Bool = false) throws -> SystemPermissionsStatus {
         try invoke("get_system_permissions", payload: [
             "prompt_accessibility": promptAccessibility,
@@ -205,36 +320,127 @@ final class PinClipClient: ObservableObject {
         ])
     }
 
-    func listClipboard(query: String = "", filter: String = "all") throws -> [ClipItem] {
+    // MARK: - Shortcuts
+
+    func getShortcuts() throws -> ShortcutConfig { try invoke("get_shortcuts") }
+
+    @discardableResult
+    func saveShortcuts(_ config: ShortcutConfig) throws -> ShortcutConfig {
+        try invoke("save_shortcuts", payload: [
+            "clipboard": config.clipboard,
+            "screenshot": config.screenshot,
+            "translate": config.translate,
+            "screenshot_translate": config.screenshot_translate
+        ])
+    }
+
+    @discardableResult
+    func resetShortcuts() throws -> ShortcutConfig { try invoke("reset_shortcuts") }
+
+    // MARK: - Clipboard
+
+    func listClipboard(query: String = "", filter: String = "all", limit: Int = 80) throws -> [ClipItem] {
         try invoke("clipboard_list", payload: [
             "query": query,
             "filter": filter,
-            "limit": 80,
+            "limit": limit,
             "include_thumbnail_data_url": false
         ])
     }
 
     func captureFrontmostApp() { try? invokeVoid("clipboard_capture_frontmost") }
     func restorePreviousApp() { try? invokeVoid("clipboard_restore_previous") }
+
     func copyClipboardItem(id: Int64, autoPaste: Bool = true) throws -> PasteResult {
         try invoke("clipboard_copy_item", payload: ["id": id, "auto_paste": autoPaste])
     }
+
     func togglePin(id: Int64) throws -> Bool { try invoke("clipboard_toggle_pin", payload: ["id": id]) }
     func deleteItem(id: Int64) throws { try invokeVoid("clipboard_delete", payload: ["id": id]) }
     func clearUnpinned() throws { try invokeVoid("clipboard_clear_unpinned") }
 
+    func captureSelectedText() -> String? {
+        try? invoke("capture_selected_text")
+    }
+
+    // MARK: - Translation & OCR
+
     func listPlugins() throws -> [TranslatorPluginView] { try invoke("list_translator_plugins") }
+
+    func setPluginEnabled(id: String, enabled: Bool) throws -> [TranslatorPluginView] {
+        try invoke("translate_set_plugin_enabled", payload: ["id": id, "enabled": enabled])
+    }
+
+    func setPluginDefault(id: String) throws -> [TranslatorPluginView] {
+        try invoke("translate_set_plugin_default", payload: ["id": id])
+    }
+
+    func movePlugin(id: String, direction: String) throws -> [TranslatorPluginView] {
+        try invoke("translate_move_plugin", payload: ["id": id, "direction": direction])
+    }
+
+    func savePluginConfig(id: String, config: [String: String]) throws -> [TranslatorPluginView] {
+        try invoke("translate_save_plugin_config", payload: ["id": id, "config": config])
+    }
+
+    func installCustomPlugin(specJson: String) throws -> [TranslatorPluginView] {
+        try invoke("translate_install_custom_plugin", payload: ["spec_json": specJson])
+    }
+
+    func deleteCustomPlugin(id: String) throws -> [TranslatorPluginView] {
+        try invoke("translate_delete_custom_plugin", payload: ["id": id])
+    }
+
+    func reloadPlugins() throws -> [TranslatorPluginView] { try invoke("translate_reload_plugins") }
+    func getPluginsDir() throws -> String { try invoke("translate_get_plugins_dir") }
+
+    func testProvider(id: String) throws -> TranslateResponse {
+        try invoke("translate_test_provider", payload: ["provider_id": id])
+    }
+
     func translateText(_ text: String, providerId: String?, targetLang: String) throws -> TranslateResponse {
         var payload: [String: Any] = ["text": text, "source_lang": "auto", "target_lang": targetLang]
         if let providerId { payload["provider_id"] = providerId }
         return try invoke("translate_text", payload: payload)
     }
+
     func translateImageFile(_ pngPath: String, providerId: String?, targetLang: String) throws -> ImageTranslateFileResult {
         var payload: [String: Any] = ["png_path": pngPath, "target_lang": targetLang]
         if let providerId { payload["provider_id"] = providerId }
         return try invoke("translate_image_file", payload: payload)
     }
-    func captureSelectedText() -> String? {
-        try? invoke("capture_selected_text")
+
+    func retranslateBlocks(
+        _ blocks: [TranslatedBlock],
+        providerId: String?,
+        targetLang: String
+    ) throws -> RetranslateBlocksResult {
+        let rawBlocks = blocks.map { blk -> [String: Any] in
+            [
+                "original": blk.original,
+                "translated": blk.translated,
+                "x": blk.x,
+                "y": blk.y,
+                "width": blk.width,
+                "height": blk.height,
+                "bg_color": blk.bg_color,
+                "text_color": blk.text_color
+            ]
+        }
+        var payload: [String: Any] = ["blocks": rawBlocks, "target_lang": targetLang]
+        if let providerId { payload["provider_id"] = providerId }
+        return try invoke("translate_retranslate_blocks", payload: payload)
+    }
+
+    func ocrImageFile(_ pngPath: String) throws -> [OcrBlock] {
+        try invoke("ocr_image_file", payload: ["png_path": pngPath])
+    }
+
+    func copyImageFileToClipboard(_ pngPath: String) throws {
+        try invokeVoid("copy_image_file_to_clipboard", payload: ["png_path": pngPath])
+    }
+
+    func saveImageFileToDesktop(_ pngPath: String) throws -> String {
+        try invoke("save_image_file_to_desktop", payload: ["png_path": pngPath])
     }
 }

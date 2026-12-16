@@ -19,12 +19,20 @@ struct VisualEffectView: NSViewRepresentable {
     }
 }
 
-/// Floating vibrancy panel suitable for Raycast / Maccy style clipboard & translate overlays.
+/// Floating vibrancy panel suitable for Raycast / Maccy style clipboard, translate & pin overlays.
 final class FloatingPanel: NSPanel {
-    init(contentRect: NSRect, backing: NSWindow.BackingStoreType = .buffered, defer flag: Bool = false) {
+    var onEscape: (() -> Void)?
+    var onResignKeyCallback: (() -> Void)?
+
+    override init(
+        contentRect: NSRect,
+        styleMask: NSWindow.StyleMask = [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
+        backing: NSWindow.BackingStoreType = .buffered,
+        defer flag: Bool = false
+    ) {
         super.init(
             contentRect: contentRect,
-            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
+            styleMask: styleMask,
             backing: backing,
             defer: flag
         )
@@ -37,8 +45,35 @@ final class FloatingPanel: NSPanel {
         backgroundColor = .clear
         isOpaque = false
         hasShadow = true
+        isReleasedWhenClosed = false
     }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func cancelOperation(_ sender: Any?) {
+        if let onEscape {
+            onEscape()
+        } else {
+            close()
+        }
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        onResignKeyCallback?()
+    }
+
+    /// Centers the panel on the display currently containing the mouse cursor.
+    func centerOnCursorScreen() {
+        let mouseLoc = NSEvent.mouseLocation
+        let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) }) ?? NSScreen.main
+        guard let visible = targetScreen?.visibleFrame else {
+            center()
+            return
+        }
+        let x = visible.midX - frame.width / 2
+        let y = visible.midY - frame.height / 2
+        setFrameOrigin(NSPoint(x: round(x), y: round(y)))
+    }
 }

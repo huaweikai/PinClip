@@ -2,14 +2,9 @@ import AppKit
 import SwiftUI
 
 struct ClipboardPanelView: View {
-    @ObservedObject var client: PinClipClient
-    var onDismiss: () -> Void
-    var onTranslateText: (String) -> Void
-
-    @State private var query: String = ""
-    @State private var filter: String = "all"
-    @State private var items: [ClipItem] = []
-    @State private var selectedId: Int64?
+    @ObservedObject var vm: ClipboardViewModel
+    @ObservedObject var locale: ThemeLocaleService
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         ZStack {
@@ -21,13 +16,13 @@ struct ClipboardPanelView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
-                    TextField("搜索剪贴板历史...", text: $query)
+                    TextField(locale.t("搜索剪贴板历史...", "Search clipboard history..."), text: $vm.query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 14))
-                        .onChange(of: query) { _, _ in reload() }
-                        .onSubmit { pasteSelected() }
-                    if !query.isEmpty {
-                        Button { query = "" } label: {
+                        .focused($searchFocused)
+                        .onSubmit { vm.pasteSelected() }
+                    if !vm.query.isEmpty {
+                        Button { vm.query = "" } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)
                         }
@@ -42,63 +37,72 @@ struct ClipboardPanelView: View {
 
                 // Filter Pills
                 HStack(spacing: 6) {
-                    ForEach([("all", "全部"), ("text", "文本"), ("image", "图片"), ("pinned", "置顶")], id: \.0) { tag, title in
+                    ForEach(filterPills, id: \.0) { tag, title in
                         Button(title) {
-                            filter = tag
-                            reload()
+                            vm.filter = tag
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: filter == tag ? .semibold : .regular))
+                        .font(.system(size: 12, weight: vm.filter == tag ? .semibold : .regular))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(
-                            filter == tag ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06),
+                            vm.filter == tag ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06),
                             in: Capsule()
                         )
                     }
                     Spacer()
-                    Text("\(items.count)")
+                    Text("\(vm.items.count)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 12)
 
                 // List
-                ScrollView {
-                    LazyVStack(spacing: 6) {
-                        ForEach(items) { item in
-                            ClipboardRowView(
-                                item: item,
-                                isSelected: item.id == selectedId,
-                                onSelect: { selectedId = item.id },
-                                onPaste: { paste(item: item) },
-                                onPin: {
-                                    _ = try? client.togglePin(id: item.id)
-                                    reload()
-                                },
-                                onTranslate: {
-                                    onDismiss()
-                                    onTranslateText(item.content)
-                                },
-                                onDelete: {
-                                    try? client.deleteItem(id: item.id)
-                                    reload()
+                if vm.items.isEmpty {
+                    Spacer()
+                    Text(locale.t("暂无剪贴板记录", "No clipboard history yet"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(spacing: 6) {
+                                ForEach(vm.items) { item in
+                                    ClipboardRowView(
+                                        item: item,
+                                        isSelected: item.id == vm.selectedId,
+                                        imageTitle: locale.t("图片", "Image"),
+                                        onSelect: { vm.selectedId = item.id },
+                                        onPaste: { vm.paste(item: item) },
+                                        onPin: { vm.togglePin(item: item) },
+                                        onTranslate: { vm.translate(item: item) },
+                                        onDelete: { vm.delete(item: item) }
+                                    )
+                                    .id(item.id)
                                 }
-                            )
+                            }
+                            .padding(.horizontal, 10)
+                        }
+                        .onChange(of: vm.selectedId) { newId in
+                            if let newId {
+                                withAnimation(.easeOut(duration: 0.12)) {
+                                    proxy.scrollTo(newId, anchor: .center)
+                                }
+                            }
                         }
                     }
-                    .padding(.horizontal, 10)
                 }
 
                 Divider()
                 HStack {
-                    Text("↵ 粘贴 · ⌘P 置顶 · Esc 关闭")
+                    Text(locale.t("↵ 粘贴 · ↑↓ 选择 · Tab 分类 · ⌘P 置顶 · Esc 关闭", "↵ Paste · ↑↓ Select · Tab Filter · ⌘P Pin · Esc Hide"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                     Spacer()
-                    Button("清空未置顶") {
-                        try? client.clearUnpinned()
-                        reload()
+                    Button(locale.t("清空未置顶", "Clear")) {
+                        vm.clearUnpinned()
                     }
                     .buttonStyle(.borderless)
                     .font(.caption)
@@ -107,32 +111,31 @@ struct ClipboardPanelView: View {
                 .padding(.bottom, 10)
             }
         }
-        .frame(width: 440, height: 560)
-        .onAppear { reload() }
-        .onChange(of: client.clipboardVersion) { _, _ in reload() }
-    }
-
-    private func reload() {
-        items = (try? client.listClipboard(query: query, filter: filter)) ?? []
-        if selectedId == nil || !items.contains(where: { $0.id == selectedId }) {
-            selectedId = items.first?.id
+        .frame(width: 450, height: 560)
+        .onAppear {
+            searchFocused = true
+        }
+        .onChange(of: vm.focusSearchTrigger) { _ in
+            DispatchQueue.main.async {
+                searchFocused = true
+            }
         }
     }
 
-    private func pasteSelected() {
-        guard let item = items.first(where: { $0.id == selectedId }) ?? items.first else { return }
-        paste(item: item)
-    }
-
-    private func paste(item: ClipItem) {
-        onDismiss()
-        _ = try? client.copyClipboardItem(id: item.id, autoPaste: true)
+    private var filterPills: [(String, String)] {
+        [
+            ("all", locale.t("全部", "All")),
+            ("text", locale.t("文本", "Text")),
+            ("image", locale.t("图片", "Image")),
+            ("pinned", locale.t("置顶", "Pinned"))
+        ]
     }
 }
 
 private struct ClipboardRowView: View {
     let item: ClipItem
     let isSelected: Bool
+    let imageTitle: String
     let onSelect: () -> Void
     let onPaste: () -> Void
     let onPin: () -> Void
@@ -141,14 +144,12 @@ private struct ClipboardRowView: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if item.isImage, let path = item.thumbnail_path ?? item.image_path, let nsImg = NSImage(contentsOfFile: path) {
-                Image(nsImage: nsImg)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 110, maxHeight: 54)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            if item.isImage, let path = item.thumbnail_path ?? item.image_path {
+                AsyncThumbnailView(path: path)
+                    .frame(width: 96, height: 54)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("图片").font(.system(size: 13, weight: .medium))
+                    Text(imageTitle).font(.system(size: 13, weight: .medium))
                     Text("\(item.image_width ?? 0) × \(item.image_height ?? 0) px")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -162,13 +163,16 @@ private struct ClipboardRowView: View {
             Spacer(minLength: 4)
             HStack(spacing: 4) {
                 if !item.isImage {
-                    Button(action: onTranslate) { Image(systemName: "translate") }.buttonStyle(.borderless)
+                    Button(action: onTranslate) { Image(systemName: "character.book.closed") }
+                        .buttonStyle(.borderless)
                 }
                 Button(action: onPin) {
                     Image(systemName: item.pinned ? "pin.fill" : "pin")
                         .foregroundStyle(item.pinned ? Color.accentColor : Color.secondary)
-                }.buttonStyle(.borderless)
-                Button(action: onDelete) { Image(systemName: "trash") }.buttonStyle(.borderless)
+                }
+                .buttonStyle(.borderless)
+                Button(action: onDelete) { Image(systemName: "trash") }
+                    .buttonStyle(.borderless)
             }
         }
         .padding(.horizontal, 10)
@@ -184,5 +188,39 @@ private struct ClipboardRowView: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { onPaste() }
         .onTapGesture { onSelect() }
+    }
+}
+
+private struct AsyncThumbnailView: View {
+    let path: String
+    @State private var image: NSImage?
+
+    var body: some View {
+        ZStack {
+            Color.primary.opacity(0.06)
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Image(systemName: "photo")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { load() }
+        .onChange(of: path) { _ in load() }
+    }
+
+    private func load() {
+        if let cached = ThumbnailCache.shared.cachedImage(for: path) {
+            image = cached
+            return
+        }
+        let targetPath = path
+        ThumbnailCache.shared.loadThumbnail(path: targetPath) { loaded in
+            if targetPath == path {
+                image = loaded
+            }
+        }
     }
 }
