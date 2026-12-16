@@ -8,110 +8,34 @@ struct ClipboardPanelView: View {
 
     var body: some View {
         ZStack {
-            VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
-                .ignoresSafeArea()
+            VisualEffectView(material: .popover, blendingMode: .behindWindow)
 
-            VStack(spacing: 10) {
-                // Search Bar
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField(locale.t("搜索剪贴板历史...", "Search clipboard history..."), text: $vm.query)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 14))
-                        .focused($searchFocused)
-                        .onSubmit { vm.pasteSelected() }
-                    if !vm.query.isEmpty {
-                        Button { vm.query = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .padding(.horizontal, 12)
-                .padding(.top, 12)
+            VStack(spacing: 0) {
+                searchHeader
+                filterBar
+                Divider().opacity(0.6)
+                contentList
+                Divider().opacity(0.6)
+                footerBar
+            }
 
-                // Filter Pills
-                HStack(spacing: 6) {
-                    ForEach(filterPills, id: \.0) { tag, title in
-                        Button(title) {
-                            vm.filter = tag
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: vm.filter == tag ? .semibold : .regular))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(
-                            vm.filter == tag ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06),
-                            in: Capsule()
-                        )
-                    }
-                    Spacer()
-                    Text("\(vm.items.count)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 12)
-
-                // List
-                if vm.items.isEmpty {
-                    Spacer()
-                    Text(locale.t("暂无剪贴板记录", "No clipboard history yet"))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                } else {
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(spacing: 6) {
-                                ForEach(vm.items) { item in
-                                    ClipboardRowView(
-                                        item: item,
-                                        isSelected: item.id == vm.selectedId,
-                                        imageTitle: locale.t("图片", "Image"),
-                                        onSelect: { vm.selectedId = item.id },
-                                        onPaste: { vm.paste(item: item) },
-                                        onPin: { vm.togglePin(item: item) },
-                                        onTranslate: { vm.translate(item: item) },
-                                        onDelete: { vm.delete(item: item) }
-                                    )
-                                    .id(item.id)
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                        }
-                        .onChange(of: vm.selectedId) { newId in
-                            if let newId {
-                                withAnimation(.easeOut(duration: 0.12)) {
-                                    proxy.scrollTo(newId, anchor: .center)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Divider()
-                HStack {
-                    Text(locale.t("↵ 粘贴 · ↑↓ 选择 · Tab 分类 · ⌘P 置顶 · Esc 关闭", "↵ Paste · ↑↓ Select · Tab Filter · ⌘P Pin · Esc Hide"))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer()
-                    Button(locale.t("清空未置顶", "Clear")) {
-                        vm.clearUnpinned()
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 10)
+            if let preview = vm.previewRow {
+                quickPreviewOverlay(row: preview)
             }
         }
-        .frame(width: 450, height: 560)
+        .frame(width: 460, height: 580)
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.32), Color.primary.opacity(0.10)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+        )
         .onAppear {
             searchFocused = true
         }
@@ -122,105 +46,260 @@ struct ClipboardPanelView: View {
         }
     }
 
+    // MARK: - Top Search Bar
+
+    private var searchHeader: some View {
+        HStack(spacing: 9) {
+            Image(systemName: PinClipIcons.search)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.secondary)
+
+            TextField(locale.str(L10n.Clipboard.searchPlaceholder), text: $vm.query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .focused($searchFocused)
+                .onSubmit { vm.pasteSelected() }
+
+            if !vm.query.isEmpty {
+                Button { vm.query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            } else {
+                KeycapHint("Esc")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color.primary.opacity(0.025))
+    }
+
+    // MARK: - Filter Segmented Capsule Bar
+
+    private var filterBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 2) {
+                ForEach(filterPills, id: \.0) { tag, title in
+                    let active = vm.filter == tag
+                    Button {
+                        vm.filter = tag
+                    } label: {
+                        Text(title)
+                            .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                            .foregroundColor(active ? .primary : .secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                active ? Color(nsColor: .controlBackgroundColor) : Color.clear,
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2.5)
+            .background(Color.primary.opacity(0.06), in: Capsule())
+
+            Spacer()
+
+            Text("\(vm.rows.count)")
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(Color.primary.opacity(0.055), in: Capsule())
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    // MARK: - Pure AppKit NSTableView (Physical Cell Pool, 120fps)
+
+    @ViewBuilder
+    private var contentList: some View {
+        if vm.rows.isEmpty {
+            VStack(spacing: 10) {
+                Spacer()
+                Image(systemName: PinClipIcons.clipboard)
+                    .font(.system(size: 28, weight: .light))
+                    .foregroundStyle(.tertiary)
+                Text(locale.str(L10n.Clipboard.empty))
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ClipboardTableRepresentable(
+                rows: vm.rows,
+                selectedId: vm.selectedId,
+                isChinese: locale.isChinese,
+                actions: ClipboardTableActions(
+                    onSelect: { id in vm.selectedId = id },
+                    onPaste: { item in vm.paste(item: item) },
+                    onPreview: { row in vm.openPreview(for: row) },
+                    onOpenURL: { url in vm.openURL(url) },
+                    onPin: { item in vm.togglePin(item: item) },
+                    onTranslate: { item in vm.translate(item: item) },
+                    onDelete: { item in vm.delete(item: item) }
+                )
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    // MARK: - Minimal Keyboard Footer
+
+    private var footerBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                FooterShortcutItem(key: "↵", label: locale.str(L10n.Clipboard.footerPaste))
+                FooterShortcutItem(key: "⌘1-9", label: locale.str(L10n.Clipboard.footerQuick))
+                FooterShortcutItem(key: "⌘Y", label: locale.str(L10n.Clipboard.footerLook))
+                FooterShortcutItem(key: "Tab", label: locale.str(L10n.Clipboard.footerFilter))
+            }
+            Spacer()
+            Button {
+                vm.clearUnpinned()
+            } label: {
+                Text(locale.str(L10n.Clipboard.clearUnpinned))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(locale.str(L10n.Settings.clipClear))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(0.02))
+    }
+
+    // MARK: - Quick Look Preview Overlay
+
+    private func quickPreviewOverlay(row: ClipRowPresentation) -> some View {
+        ZStack {
+            Color.black.opacity(0.28)
+                .onTapGesture { vm.closePreview() }
+
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(locale.str(L10n.Clipboard.previewTitle))
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Spacer()
+                    Text(locale.isChinese ? row.relativeTimeZh : row.relativeTimeEn)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Button { vm.closePreview() } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+
+                Divider()
+
+                if row.item.isImage {
+                    Group {
+                        if let img = vm.previewFullImage {
+                            Image(nsImage: img)
+                                .resizable()
+                                .scaledToFit()
+                                .padding(12)
+                        } else {
+                            ProgressView()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        Text(row.item.content)
+                            .font(row.visualKind == .code ? .system(size: 12, design: .monospaced) : .system(size: 13))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14)
+                    }
+                }
+
+                Divider()
+
+                HStack(spacing: 8) {
+                    if !row.item.isImage {
+                        Text("\(row.charCount) \(locale.str(L10n.Clipboard.unitChars))")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    } else if let w = row.item.image_width, let h = row.item.image_height {
+                        Text("\(w) × \(h) px")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !row.item.isImage {
+                        Button(locale.str(L10n.Translate.action)) {
+                            vm.translate(item: row.item)
+                        }
+                        .controlSize(.small)
+                    }
+                    Button(locale.str(L10n.Clipboard.pasteEnter)) {
+                        vm.paste(item: row.item)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+            }
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.22), radius: 14, y: 5)
+            .padding(16)
+        }
+    }
+
     private var filterPills: [(String, String)] {
         [
-            ("all", locale.t("全部", "All")),
-            ("text", locale.t("文本", "Text")),
-            ("image", locale.t("图片", "Image")),
-            ("pinned", locale.t("置顶", "Pinned"))
+            ("all", locale.str(L10n.Clipboard.filterAll)),
+            ("text", locale.str(L10n.Clipboard.filterText)),
+            ("image", locale.str(L10n.Clipboard.filterImage)),
+            ("pinned", locale.str(L10n.Clipboard.filterPinned))
         ]
     }
 }
 
-private struct ClipboardRowView: View {
-    let item: ClipItem
-    let isSelected: Bool
-    let imageTitle: String
-    let onSelect: () -> Void
-    let onPaste: () -> Void
-    let onPin: () -> Void
-    let onTranslate: () -> Void
-    let onDelete: () -> Void
+// MARK: - Micro UI Primitives
+
+private struct KeycapHint: View {
+    let text: String
+    init(_ text: String) { self.text = text }
 
     var body: some View {
-        HStack(spacing: 10) {
-            if item.isImage, let path = item.thumbnail_path ?? item.image_path {
-                AsyncThumbnailView(path: path)
-                    .frame(width: 96, height: 54)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(imageTitle).font(.system(size: 13, weight: .medium))
-                    Text("\(item.image_width ?? 0) × \(item.image_height ?? 0) px")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Text(item.content)
-                    .font(.system(size: 13))
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            Spacer(minLength: 4)
-            HStack(spacing: 4) {
-                if !item.isImage {
-                    Button(action: onTranslate) { Image(systemName: "character.book.closed") }
-                        .buttonStyle(.borderless)
-                }
-                Button(action: onPin) {
-                    Image(systemName: item.pinned ? "pin.fill" : "pin")
-                        .foregroundStyle(item.pinned ? Color.accentColor : Color.secondary)
-                }
-                .buttonStyle(.borderless)
-                Button(action: onDelete) { Image(systemName: "trash") }
-                    .buttonStyle(.borderless)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            isSelected ? Color.accentColor.opacity(0.20) : Color.primary.opacity(0.05),
-            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 1)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2) { onPaste() }
-        .onTapGesture { onSelect() }
+        Text(text)
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 }
 
-private struct AsyncThumbnailView: View {
-    let path: String
-    @State private var image: NSImage?
+private struct FooterShortcutItem: View {
+    let key: String
+    let label: String
 
     var body: some View {
-        ZStack {
-            Color.primary.opacity(0.06)
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
-            } else {
-                Image(systemName: "photo")
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .onAppear { load() }
-        .onChange(of: path) { _ in load() }
-    }
-
-    private func load() {
-        if let cached = ThumbnailCache.shared.cachedImage(for: path) {
-            image = cached
-            return
-        }
-        let targetPath = path
-        ThumbnailCache.shared.loadThumbnail(path: targetPath) { loaded in
-            if targetPath == path {
-                image = loaded
-            }
+        HStack(spacing: 4) {
+            KeycapHint(key)
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
         }
     }
 }

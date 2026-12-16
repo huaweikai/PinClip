@@ -85,4 +85,27 @@ final class FloatingPanel: NSPanel {
         let y = visible.midY - frame.height / 2
         setFrameOrigin(NSPoint(x: round(x), y: round(y)))
     }
+
+    /// Positions the panel cleanly near the mouse cursor, clamped within the active display's visible frame.
+    func positionNearCursor(margin: CGFloat = 14) {
+        let mouseLoc = NSEvent.mouseLocation
+        let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) }) ?? NSScreen.main
+        guard let visible = targetScreen?.visibleFrame else {
+            center()
+            return
+        }
+        var x = mouseLoc.x - frame.width * 0.25
+        var y = mouseLoc.y - frame.height - 14
+
+        // If below cursor overflows bottom, pop above cursor instead
+        if y < visible.minY + margin {
+            y = mouseLoc.y + 16
+        }
+
+        let maxX = max(visible.minX + margin, visible.maxX - frame.width - margin)
+        let maxY = max(visible.minY + margin, visible.maxY - frame.height - margin)
+        x = min(max(x, visible.minX + margin), maxX)
+        y = min(max(y, visible.minY + margin), maxY)
+        setFrameOrigin(NSPoint(x: round(x), y: round(y)))
+    }
 }

@@ -361,10 +361,13 @@ private final class ClipboardPanelController {
         )
         self.viewModel = vm
 
-        let panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 450, height: 560))
+        let panel = FloatingPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 580),
+            styleMask: [.borderless, .nonactivatingPanel]
+        )
         panel.contentView = NSHostingView(rootView: ClipboardPanelView(vm: vm, locale: locale))
         panel.onEscape = { [weak self] in
-            self?.hide(restoreFocus: true)
+            self?.viewModel?.handleEscape()
         }
         panel.onResignKeyCallback = { [weak self] in
             guard let self, self.isVisible else { return }
@@ -382,7 +385,7 @@ private final class ClipboardPanelController {
         idleWorkItem?.cancel()
         idleWorkItem = nil
         viewModel?.prepareForOpen()
-        panel?.centerOnCursorScreen()
+        panel?.positionNearCursor()
         panel?.makeKeyAndOrderFront(nil)
         ThemeLocaleService.activateApp()
         installKeyMonitor()
@@ -390,6 +393,7 @@ private final class ClipboardPanelController {
 
     func hide(restoreFocus: Bool) {
         removeKeyMonitor()
+        viewModel?.handleWillHide()
         panel?.orderOut(nil)
         if restoreFocus {
             client.restorePreviousApp()
@@ -430,6 +434,19 @@ private final class ClipboardPanelController {
             guard let self, self.isVisible, let vm = self.viewModel else { return event }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
+            // ⌘1 - ⌘9 instant paste of top 9 visible items
+            if mods == .command {
+                let digitMap: [Int: Int] = [
+                    kVK_ANSI_1: 0, kVK_ANSI_2: 1, kVK_ANSI_3: 2,
+                    kVK_ANSI_4: 3, kVK_ANSI_5: 4, kVK_ANSI_6: 5,
+                    kVK_ANSI_7: 6, kVK_ANSI_8: 7, kVK_ANSI_9: 8
+                ]
+                if let idx = digitMap[Int(event.keyCode)] {
+                    vm.pasteAtIndex(idx)
+                    return nil
+                }
+            }
+
             switch Int(event.keyCode) {
             case kVK_DownArrow:
                 vm.moveSelection(delta: 1)
@@ -441,7 +458,16 @@ private final class ClipboardPanelController {
                 vm.cycleFilter(reverse: mods.contains(.shift))
                 return nil
             case kVK_Escape:
-                vm.dismissAndRestoreFocus()
+                vm.handleEscape()
+                return nil
+            case kVK_Return where vm.previewRow != nil:
+                vm.pasteSelected()
+                return nil
+            case kVK_ANSI_Y where mods.contains(.command):
+                vm.togglePreviewForSelected()
+                return nil
+            case kVK_Space where mods.isEmpty && vm.query.isEmpty:
+                vm.togglePreviewForSelected()
                 return nil
             case kVK_ANSI_P where mods.contains(.command):
                 vm.togglePinSelected()
