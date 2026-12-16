@@ -7,6 +7,7 @@ export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
 MODE="universal" # universal | host
 CREATE_DMG=0
 APP_VERSION="${APP_VERSION:-0.2.0}"
+APP_VERSION="${APP_VERSION#v}"
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 
 for arg in "$@"; do
@@ -152,7 +153,14 @@ echo ""
 echo "==> Verification:"
 lipo -info "$APP_BUNDLE/Contents/MacOS/PinClip"
 echo "==> Linked dynamic libraries (should only be /System or /usr/lib):"
-otool -L "$APP_BUNDLE/Contents/MacOS/PinClip"
+OTOOL_OUT="$(otool -L "$APP_BUNDLE/Contents/MacOS/PinClip")"
+echo "$OTOOL_OUT"
+NON_APPLE="$(echo "$OTOOL_OUT" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/System/Library/|/usr/lib/)' || true)"
+if [[ -n "$NON_APPLE" ]]; then
+    echo "Error: found unexpected non-Apple dynamic library dependencies:" >&2
+    echo "$NON_APPLE" >&2
+    exit 1
+fi
 du -sh "$APP_BUNDLE"
 
 if [[ "$CREATE_DMG" -eq 1 ]]; then
@@ -164,7 +172,17 @@ if [[ "$CREATE_DMG" -eq 1 ]]; then
     ln -s /Applications "$STAGE_DIR/Applications"
     rm -f "$DMG_PATH"
     echo "==> Creating DMG: $DMG_PATH"
-    hdiutil create -volname "PinClip" -srcfolder "$STAGE_DIR" -ov -format UDZO "$DMG_PATH"
+    for attempt in 1 2 3; do
+        if hdiutil create -volname "PinClip" -srcfolder "$STAGE_DIR" -ov -format UDZO "$DMG_PATH"; then
+            break
+        fi
+        if [[ "$attempt" -eq 3 ]]; then
+            echo "Error: hdiutil create failed after 3 attempts" >&2
+            exit 1
+        fi
+        echo "hdiutil busy (attempt $attempt/3), retrying in 3s..."
+        sleep 3
+    done
     ls -lh "$DMG_PATH"
 fi
 

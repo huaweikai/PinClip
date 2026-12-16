@@ -1,0 +1,145 @@
+param(
+    [string]$Version = $(if ($env:APP_VERSION) { $env:APP_VERSION } else { "0.2.0" }),
+    [switch]$FrameworkDependent,
+    [switch]$SkipRust,
+    [switch]$Zip,
+    [switch]$Installer
+)
+
+$ErrorActionPreference = "Stop"
+
+# Ensure Cargo is on PATH even when launched from GUI IDEs
+$CargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
+if ((Test-Path $CargoBin) -and -not ($env:PATH -split ';' | Where-Object { $_ -ieq $CargoBin })) {
+    $env:PATH = "$CargoBin;$env:PATH"
+}
+
+$CleanVersion = $Version.TrimStart('v', 'V')
+# Normalize semantic version for MSBuild AssemblyVersion/FileVersion (strip any -beta/+meta suffix)
+$NumericVersion = ($CleanVersion -split '[-+]')[0]
+if ($NumericVersion -match '^\d+\.\d+\.\d+$') {
+    $FourPartVersion = "$NumericVersion.0"
+} elseif ($NumericVersion -match '^\d+\.\d+\.\d+\.\d+$') {
+    $FourPartVersion = $NumericVersion
+} else {
+    $FourPartVersion = "0.2.0.0"
+}
+
+$RootDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+$Csproj = Join-Path $PSScriptRoot "PinClip.Windows\PinClip.Windows.csproj"
+$DistDir = Join-Path $PSScriptRoot "dist"
+$StageDir = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64"
+$FfiDll = Join-Path $RootDir "target\release\pinclip_ffi.dll"
+
+# 1. Sync generated shared resources
+$GenScript = Join-Path $RootDir "shared\gen-resources.py"
+if (Test-Path $GenScript) {
+    if (Get-Command python -ErrorAction SilentlyContinue) {
+        & python $GenScript
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } elseif (Get-Command py -ErrorAction SilentlyContinue) {
+        & py -3 $GenScript
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+}
+
+# 2. Build Rust pinclip-ffi in Release mode
+if (-not $SkipRust) {
+    Write-Host "==> [1/4] Building pinclip-ffi (Release, x86_64-pc-windows-msvc)..." -ForegroundColor Cyan
+    & cargo build --manifest-path (Join-Path $RootDir "Cargo.toml") -p pinclip-ffi --release
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+if (-not (Test-Path $FfiDll)) {
+    throw "Expected compiled Rust FFI DLL at: $FfiDll"
+}
+
+# Stop any running PinClip instance inside apps/windows/dist to avoid EXE/DLL file locks
+$RunningDist = @(Get-Process -Name "PinClip" -ErrorAction SilentlyContinue | Where-Object {
+    try {
+        $_.Path -and $_.Path.StartsWith($DistDir, [System.StringComparison]::OrdinalIgnoreCase)
+    } catch {
+        $false
+    }
+})
+if ($RunningDist.Count -gt 0) {
+    $RunningDist | Stop-Process -Force -ErrorAction SilentlyContinue
+    $RunningDist | Wait-Process -Timeout 3 -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
+}
+
+# 3. Publish PinClip.Windows (Release, win-x64)
+if (Test-Path $StageDir) {
+    Remove-Item -Path $StageDir -Recurse -Force
+}
+New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
+
+$SelfContained = if ($FrameworkDependent) { "false" } else { "true" }
+Write-Host "==> [2/4] Publishing PinClip.Windows v$CleanVersion (win-x64, SelfContained=$SelfContained)..." -ForegroundColor Cyan
+
+$publishArgs = @(
+    "publish", $Csproj,
+    "-c", "Release",
+    "-r", "win-x64",
+    "--self-contained", $SelfContained,
+    "-p:Platform=x64",
+    "-p:PublishSingleFile=true",
+    "-p:IncludeNativeLibrariesForSelfExtract=true",
+    "-p:EnableCompressionInSingleFile=false",
+    "-p:DebugType=none",
+    "-p:DebugSymbols=false",
+    "-p:Version=$CleanVersion",
+    "-p:AssemblyVersion=$FourPartVersion",
+    "-p:FileVersion=$FourPartVersion",
+    "-o", $StageDir,
+    "--nologo"
+)
+& dotnet @publishArgs
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+Copy-Item -Path $FfiDll -Destination (Join-Path $StageDir "pinclip_ffi.dll") -Force
+
+$PublishedExe = Join-Path $StageDir "PinClip.exe"
+if (-not (Test-Path $PublishedExe)) {
+    throw "Expected published executable at: $PublishedExe"
+}
+
+Write-Host "==> [3/4] Published files in ${StageDir}:" -ForegroundColor Green
+Get-ChildItem -Path $StageDir | Select-Object Name, @{Name="SizeMB"; Expression={[Math]::Round($_.Length / 1MB, 2)}} | Format-Table -AutoSize
+
+# 4a. Optional Portable ZIP
+if ($Zip) {
+    $ZipPath = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64.zip"
+    if (Test-Path $ZipPath) { Remove-Item -Path $ZipPath -Force }
+    Write-Host "==> [4a] Creating portable ZIP: $ZipPath" -ForegroundColor Cyan
+    Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $ZipPath -CompressionLevel Optimal
+    $ZipSize = [Math]::Round((Get-Item $ZipPath).Length / 1MB, 2)
+    Write-Host "    Created $ZipPath ($ZipSize MB)" -ForegroundColor Green
+}
+
+# 4b. Optional Inno Setup Installer (.exe)
+if ($Installer) {
+    $IssFile = Join-Path $PSScriptRoot "installer.iss"
+    $IsccCandidates = @(
+        (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+        "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+        "C:\Program Files\Inno Setup 6\ISCC.exe"
+    ) | Where-Object { $_ -and (Test-Path $_) }
+
+    $Iscc = $IsccCandidates | Select-Object -First 1
+    if (-not $Iscc) {
+        throw "Inno Setup 6 (ISCC.exe) not found. Install Inno Setup 6 or omit -Installer."
+    }
+
+    Write-Host "==> [4b] Building Windows installer via Inno Setup ($Iscc)..." -ForegroundColor Cyan
+    & $Iscc "/DAppVersion=$CleanVersion" "/DSourceDir=$StageDir" "/DOutputDir=$DistDir" "/DRepoRoot=$RootDir" $IssFile
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    $SetupExe = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64-setup.exe"
+    if (Test-Path $SetupExe) {
+        $SetupSize = [Math]::Round((Get-Item $SetupExe).Length / 1MB, 2)
+        Write-Host "    Created $SetupExe ($SetupSize MB)" -ForegroundColor Green
+    }
+}
+
+Write-Host "==> Windows Release build complete!" -ForegroundColor Green
