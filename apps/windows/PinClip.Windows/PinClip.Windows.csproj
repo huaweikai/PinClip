@@ -23,8 +23,10 @@
       <ReleaseFfiDll>$(RustTargetDir)\release\pinclip_ffi.dll</ReleaseFfiDll>
       <DebugFfiDll>$(RustTargetDir)\debug\pinclip_ffi.dll</DebugFfiDll>
     </PropertyGroup>
-    <Copy SourceFiles="$(ReleaseFfiDll)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="Exists('$(ReleaseFfiDll)')" />
-    <Copy SourceFiles="$(DebugFfiDll)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="!Exists('$(ReleaseFfiDll)') And Exists('$(DebugFfiDll)')" />
+    <Copy SourceFiles="$(DebugFfiDll)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="'$(Configuration)' == 'Debug' And Exists('$(DebugFfiDll)')" />
+    <Copy SourceFiles="$(ReleaseFfiDll)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="'$(Configuration)' == 'Debug' And !Exists('$(DebugFfiDll)') And Exists('$(ReleaseFfiDll)')" />
+    <Copy SourceFiles="$(ReleaseFfiDll)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="'$(Configuration)' != 'Debug' And Exists('$(ReleaseFfiDll)')" />
+    <Copy SourceFiles="$(DebugFfiDll)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" Condition="'$(Configuration)' != 'Debug' And !Exists('$(ReleaseFfiDll)') And Exists('$(DebugFfiDll)')" />
   </Target>
 
 </Project>

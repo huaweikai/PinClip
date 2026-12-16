@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Ensure Cargo / Homebrew are on PATH even when launched from GUI IDEs (e.g. IntelliJ IDEA)
+export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+CONFIGURATION="debug"
+SKIP_RUST=0
+BUILD_ONLY=0
+
+for arg in "$@"; do
+    case "$arg" in
+        --release) CONFIGURATION="release" ;;
+        --skip-rust) SKIP_RUST=1 ;;
+        --build-only) BUILD_ONLY=1 ;;
+        -h|--help)
+            echo "Usage: $0 [--release] [--skip-rust] [--build-only]"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            exit 1
+            ;;
+    esac
+done
+
+ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+MACOS_DIR="$ROOT_DIR/apps/macos"
+
+# Stop any previous dev instance launched from this workspace
+pkill -f "$MACOS_DIR/.build/.*/PinClipMac" 2>/dev/null || true
+
+if [[ "$SKIP_RUST" -eq 0 ]]; then
+    echo "==> [1/3] Building pinclip-ffi ($CONFIGURATION)..."
+    if [[ "$CONFIGURATION" == "release" ]]; then
+        cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi --release
+    else
+        cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi
+    fi
+fi
+
+echo "==> [2/3] Building PinClipMac ($CONFIGURATION)..."
+cd "$MACOS_DIR"
+swift build -c "$CONFIGURATION"
+
+BIN_PATH="$(swift build -c "$CONFIGURATION" --show-bin-path)/PinClipMac"
+
+if [[ "$BUILD_ONLY" -eq 1 ]]; then
+    echo "==> Build complete: $BIN_PATH"
+    exit 0
+fi
+
+echo "==> [3/3] Launching $BIN_PATH"
+export RUST_BACKTRACE=1
+exec "$BIN_PATH"
