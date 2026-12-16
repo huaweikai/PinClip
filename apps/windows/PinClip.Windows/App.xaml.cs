@@ -1,6 +1,7 @@
 using System.Threading;
 using System.Windows;
 using PinClip.Windows.Core;
+using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
 using PinClip.Windows.Windows;
 
@@ -265,19 +266,25 @@ public partial class App : System.Windows.Application
             try
             {
                 var info = Core.CaptureMonitor(cx, cy);
+                var snapWindows = Win32Interop.DiscoverVisibleWindows(info.X, info.Y, info.Width, info.Height);
                 Dispatcher.Invoke(() =>
                 {
-                    _screenshotOverlay = new ScreenshotOverlayWindow(Core, info, mode);
+                    _screenshotOverlay = new ScreenshotOverlayWindow(Core, info, snapWindows, mode);
                     _screenshotOverlay.Closed += (_, _) => _screenshotOverlay = null;
-                    _screenshotOverlay.RegionCaptured += (croppedPath, w, h, captureMode) =>
+                    _screenshotOverlay.PinRequested += OpenPinWindow;
+                    _screenshotOverlay.TranslateRequested += OpenTranslateWithImageFile;
+                    _screenshotOverlay.SaveCompleted += savedPath =>
+                        Tray.ShowBalloon("PinClip", $"{L10n.EditorSavedPrefix}{savedPath}");
+                    _screenshotOverlay.ColorCopied += hex =>
                     {
-                        if (captureMode == "translate")
+                        try
                         {
-                            OpenTranslateWithImageFile(croppedPath, w, h, ownsTempFile: true);
+                            System.Windows.Clipboard.SetText(hex);
+                            Tray.ShowBalloon("PinClip", $"{L10n.PinToastCopied}: {hex}");
                         }
-                        else
+                        catch
                         {
-                            OpenEditorWithImageFile(croppedPath, w, h, ownsTempFile: true);
+                            // Ignore transient clipboard lock.
                         }
                     };
                     _screenshotOverlay.ShowOnMonitor();

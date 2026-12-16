@@ -6,21 +6,104 @@
         ResizeMode="NoResize"
         Topmost="True"
         ShowInTaskbar="False"
-        Cursor="Cross"
         Background="Black"
         PreviewKeyDown="Window_PreviewKeyDown">
 
-    <Grid x:Name="RootGrid"
-          MouseLeftButtonDown="RootGrid_MouseLeftButtonDown"
-          MouseMove="RootGrid_MouseMove"
-          MouseLeftButtonUp="RootGrid_MouseLeftButtonUp"
-          MouseRightButtonDown="RootGrid_MouseRightButtonDown">
+    <Window.Resources>
+        <Style x:Key="HudToolButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Margin" Value="1,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#E8FFFFFF" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" CornerRadius="6" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2AFFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#3DFFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.35" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
-        <Image x:Name="BackdropImage" Stretch="Fill" />
+        <Style x:Key="HudPrimaryButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Padding" Value="11,0" />
+            <Setter Property="Margin" Value="2,0,0,0" />
+            <Setter Property="Background" Value="#3B82F6" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" CornerRadius="6" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2563EB" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.88" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
-        <!-- Dark scrim outside the selection cutout -->
+        <Style x:Key="ResizeHandleStyle" TargetType="Ellipse">
+            <Setter Property="Width" Value="9" />
+            <Setter Property="Height" Value="9" />
+            <Setter Property="Fill" Value="White" />
+            <Setter Property="Stroke" Value="#38BDF8" />
+            <Setter Property="StrokeThickness" Value="1.8" />
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+        </Style>
+    </Window.Resources>
+
+    <Grid x:Name="RootGrid">
+        <!-- 1. Frozen Monitor Backdrop -->
+        <Image x:Name="BackdropImage"
+               Stretch="Fill"
+               RenderOptions.BitmapScalingMode="NearestNeighbor"
+               IsHitTestVisible="False" />
+
+        <!-- 2. Inline Vector & Mosaic Annotations (Clipped to Selection) -->
+        <Canvas x:Name="AnnotationCanvas" IsHitTestVisible="False" />
+
+        <!-- 3. Dark Scrim Outside Active Selection / Snap Candidate -->
         <Path x:Name="ScrimPath" Fill="#7A000000" IsHitTestVisible="False" />
 
+        <!-- 4. Mouse Hit-Testing Layer (Sits BELOW Interactive Toolbars) -->
+        <Grid x:Name="CanvasHitLayer"
+              Background="Transparent"
+              Cursor="Cross"
+              MouseLeftButtonDown="CanvasHitLayer_MouseLeftButtonDown"
+              MouseMove="CanvasHitLayer_MouseMove"
+              MouseLeftButtonUp="CanvasHitLayer_MouseLeftButtonUp"
+              MouseRightButtonDown="CanvasHitLayer_MouseRightButtonDown" />
+
+        <!-- 5. Non-Interactive HUD Overlays (Selection Border, 8 Handles, Badges, Magnifier) -->
         <Canvas x:Name="HudCanvas" IsHitTestVisible="False">
             <Border x:Name="SelectionBorder"
                     Visibility="Collapsed"
@@ -28,27 +111,182 @@
                     BorderThickness="2"
                     Background="Transparent" />
 
+            <!-- 8 Resize Handles -->
+            <Ellipse x:Name="HandleTL" Style="{StaticResource ResizeHandleStyle}" />
+            <Ellipse x:Name="HandleT" Style="{StaticResource ResizeHandleStyle}" />
+            <Ellipse x:Name="HandleTR" Style="{StaticResource ResizeHandleStyle}" />
+            <Ellipse x:Name="HandleR" Style="{StaticResource ResizeHandleStyle}" />
+            <Ellipse x:Name="HandleBR" Style="{StaticResource ResizeHandleStyle}" />
+            <Ellipse x:Name="HandleB" Style="{StaticResource ResizeHandleStyle}" />
+            <Ellipse x:Name="HandleBL" Style="{StaticResource ResizeHandleStyle}" />
+            <Ellipse x:Name="HandleL" Style="{StaticResource ResizeHandleStyle}" />
+
+            <!-- Live Dimensions & Window Title Badge -->
             <Border x:Name="SizeBadge"
                     Visibility="Collapsed"
-                    Background="#CC0F172A"
+                    Background="#DA0F172A"
+                    BorderBrush="#33FFFFFF"
+                    BorderThickness="0.75"
                     CornerRadius="6"
                     Padding="8,3">
                 <TextBlock x:Name="SizeBadgeText"
                            Foreground="White"
-                           FontSize="12"
-                           FontFamily="Consolas" />
+                           FontSize="11.5"
+                           FontFamily="{StaticResource PinMonoFont}" />
             </Border>
 
+            <!-- Top-Left Hover Hint Pill -->
             <Border x:Name="HintPill"
-                    Background="#CC0F172A"
+                    Background="#DA0F172A"
+                    BorderBrush="#33FFFFFF"
+                    BorderThickness="0.75"
                     CornerRadius="8"
                     Padding="12,6"
                     Canvas.Left="20"
                     Canvas.Top="20">
                 <TextBlock x:Name="HintText"
                            Foreground="White"
-                           FontSize="12.5"
-                           Text="拖动框选区域 · 右键或 Esc 取消" />
+                           FontSize="12" />
+            </Border>
+
+            <!-- Live 11x9 Pixel Magnifier Loupe + Color Picker -->
+            <Border x:Name="MagnifierPanel"
+                    Visibility="Collapsed"
+                    Width="136"
+                    CornerRadius="8"
+                    Background="#E811151E"
+                    BorderBrush="#40FFFFFF"
+                    BorderThickness="1"
+                    ClipToBounds="True">
+                <StackPanel>
+                    <Grid Width="134" Height="108" ClipToBounds="True">
+                        <Image x:Name="MagnifierImage"
+                               Width="134"
+                               Height="108"
+                               Stretch="Fill"
+                               RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                        <!-- Horizontal & Vertical Crosshair Guides -->
+                        <Rectangle Height="1" Fill="#6638BDF8" VerticalAlignment="Center" />
+                        <Rectangle Width="1" Fill="#6638BDF8" HorizontalAlignment="Center" />
+                        <!-- Center Pixel Highlight Box -->
+                        <Border Width="13" Height="13"
+                                BorderBrush="#38BDF8"
+                                BorderThickness="1.5"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center" />
+                    </Grid>
+                    <Border Background="#F00B0F17" Padding="7,5">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border x:Name="MagnifierColorSwatch"
+                                        Width="12"
+                                        Height="12"
+                                        CornerRadius="3"
+                                        BorderBrush="#66FFFFFF"
+                                        BorderThickness="0.8"
+                                        Margin="0,0,6,0"
+                                        VerticalAlignment="Center" />
+                                <TextBlock x:Name="MagnifierHexText"
+                                           Text="#000000"
+                                           Foreground="White"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           FontFamily="{StaticResource PinMonoFont}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock x:Name="MagnifierCoordText"
+                                       Text="0, 0 · C"
+                                       Foreground="#9CA3AF"
+                                       FontSize="10"
+                                       FontFamily="{StaticResource PinMonoFont}"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </Canvas>
+
+        <!-- 6. Interactive Floating Toolbars & Inline Text Input -->
+        <Canvas x:Name="InteractiveCanvas">
+            <!-- Primary PixPin Action Bar -->
+            <Border x:Name="ActionBar"
+                    Visibility="Collapsed"
+                    CornerRadius="9"
+                    Background="#E8141821"
+                    BorderBrush="#33FFFFFF"
+                    BorderThickness="1"
+                    Padding="6,5">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.45" Color="#000000" />
+                </Border.Effect>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Inline Annotation Tools -->
+                    <Button x:Name="ToolRectBtn" Style="{StaticResource HudToolButtonStyle}" Tag="rect" Click="ToolBtn_Click">
+                        <TextBlock Text="&#xE739;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
+                    </Button>
+                    <Button x:Name="ToolArrowBtn" Style="{StaticResource HudToolButtonStyle}" Tag="arrow" Click="ToolBtn_Click">
+                        <TextBlock Text="&#xE72A;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
+                    </Button>
+                    <Button x:Name="ToolPenBtn" Style="{StaticResource HudToolButtonStyle}" Tag="pen" Click="ToolBtn_Click">
+                        <TextBlock Text="&#xEE56;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
+                    </Button>
+                    <Button x:Name="ToolMosaicBtn" Style="{StaticResource HudToolButtonStyle}" Tag="mosaic" Click="ToolBtn_Click">
+                        <TextBlock Text="&#xE80A;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
+                    </Button>
+                    <Button x:Name="ToolTextBtn" Style="{StaticResource HudToolButtonStyle}" Tag="text" Click="ToolBtn_Click">
+                        <TextBlock Text="&#xE8D2;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
+                    </Button>
+
+                    <Border Width="1" Height="16" Background="#2EFFFFFF" Margin="5,0" />
+
+                    <!-- Undo / Redo -->
+                    <Button x:Name="UndoBtn" Style="{StaticResource HudToolButtonStyle}" IsEnabled="False" Click="UndoBtn_Click">
+                        <TextBlock Text="&#xE7A7;" FontFamily="{StaticResource PinIconFont}" FontSize="12.5" />
+                    </Button>
+                    <Button x:Name="RedoBtn" Style="{StaticResource HudToolButtonStyle}" IsEnabled="False" Click="RedoBtn_Click">
+                        <TextBlock Text="&#xE7A6;" FontFamily="{StaticResource PinIconFont}" FontSize="12.5" />
+                    </Button>
+
+                    <Border Width="1" Height="16" Background="#2EFFFFFF" Margin="5,0" />
+
+                    <!-- Direct Output Actions -->
+                    <Button x:Name="PinBtn" Style="{StaticResource HudToolButtonStyle}" Click="PinBtn_Click">
+                        <TextBlock Text="&#xE718;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
+                    </Button>
+                    <Button x:Name="TranslateBtn" Style="{StaticResource HudToolButtonStyle}" Click="TranslateBtn_Click">
+                        <TextBlock Text="&#xE8C1;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
+                    </Button>
+                    <Button x:Name="SaveBtn" Style="{StaticResource HudToolButtonStyle}" Click="SaveBtn_Click">
+                        <TextBlock Text="&#xE74E;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
+                    </Button>
+                    <Button x:Name="CancelBtn" Style="{StaticResource HudToolButtonStyle}" Foreground="#FCA5A5" Click="CancelBtn_Click">
+                        <TextBlock Text="&#xE711;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                    </Button>
+                    <Button x:Name="CopyBtn" Style="{StaticResource HudPrimaryButtonStyle}" Click="CopyBtn_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE73E;" FontFamily="{StaticResource PinIconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,5,0" />
+                            <TextBlock x:Name="CopyBtnLabel" Text="复制" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+
+            <!-- Secondary Style Pill (Colors + Stroke Presets, visible when an annotation tool is active) -->
+            <Border x:Name="StyleBar"
+                    Visibility="Collapsed"
+                    CornerRadius="8"
+                    Background="#E8141821"
+                    BorderBrush="#33FFFFFF"
+                    BorderThickness="1"
+                    Padding="8,5">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.4" Color="#000000" />
+                </Border.Effect>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel x:Name="ColorSwatchesPanel" Orientation="Horizontal" VerticalAlignment="Center" />
+                    <Border Width="1" Height="14" Background="#2EFFFFFF" Margin="6,0,8,0" />
+                    <StackPanel x:Name="StrokePresetsPanel" Orientation="Horizontal" VerticalAlignment="Center" />
+                </StackPanel>
             </Border>
         </Canvas>
     </Grid>

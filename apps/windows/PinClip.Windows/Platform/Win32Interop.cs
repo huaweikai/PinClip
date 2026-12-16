@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -7,8 +8,14 @@ using Microsoft.Win32;
 
 namespace PinClip.Windows.Platform;
 
+public sealed record WindowSnapCandidate(
+    Rect PhysicalLocalRect,
+    string Title);
+
 public static class Win32Interop
 {
+    private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    private const int DWMWA_CLOAKED = 14;
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     private const int DWMWA_BORDER_COLOR = 34;
@@ -32,8 +39,21 @@ public static class Win32Interop
     private const uint SWP_FRAMECHANGED = 0x0020;
     private const uint SWP_SHOWWINDOW = 0x0040;
     private const int GWL_STYLE = -16;
+    private const int GWL_EXSTYLE = -20;
     private const int WS_SYSMENU = 0x00080000;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const int WS_EX_TRANSPARENT = 0x00000020;
+    private const int WS_EX_LAYERED = 0x00080000;
     private static readonly IntPtr HWND_TOPMOST = new(-1);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT
@@ -55,7 +75,44 @@ public static class Win32Interop
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int attrValue, int attrSize);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT attrValue, int attrSize);
+
+    [DllImport("dwmapi.dll")]
     private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS pMarInset);
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint crKey, out byte bAlpha, out uint dwFlags);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -320,5 +377,96 @@ public static class Win32Interop
         {
             return (SystemParameters.WorkArea, scaleX, scaleY);
         }
+    }
+
+    private static readonly HashSet<string> IgnoredSnapClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Progman",
+        "WorkerW",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "EdgeUiInputTopWndClass",
+        "EdgeUiInputWndClass",
+        "Windows.UI.Core.CoreWindow"
+    };
+
+    /// <summary>
+    /// Enumerates visible top-level windows in front-to-back Z-order on the specified monitor
+    /// using DWMWA_EXTENDED_FRAME_BOUNDS so snapping hugs the true visual window edges.
+    /// Coordinates are returned in physical pixels relative to (monitorX, monitorY).
+    /// </summary>
+    public static List<WindowSnapCandidate> DiscoverVisibleWindows(
+        int monitorX,
+        int monitorY,
+        uint monitorWidth,
+        uint monitorHeight)
+    {
+        var result = new List<WindowSnapCandidate>(32);
+        var monitorRect = new Rect(monitorX, monitorY, monitorWidth, monitorHeight);
+        uint selfPid = (uint)Environment.ProcessId;
+        var titleSb = new StringBuilder(128);
+        var classSb = new StringBuilder(128);
+
+        EnumWindows((hwnd, lParam) =>
+        {
+            if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return true;
+
+            _ = GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == selfPid) return true;
+
+            // Skip DWM-cloaked UWP / other-virtual-desktop windows
+            if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
+            {
+                return true;
+            }
+
+            int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+            if ((exStyle & WS_EX_TOOLWINDOW) != 0) return true;
+            if ((exStyle & WS_EX_LAYERED) != 0 && (exStyle & WS_EX_TRANSPARENT) != 0)
+            {
+                return true;
+            }
+            if ((exStyle & WS_EX_LAYERED) != 0
+                && GetLayeredWindowAttributes(hwnd, out uint _, out byte alpha, out uint flags)
+                && (flags & 0x2) != 0
+                && alpha < 10)
+            {
+                return true;
+            }
+
+            classSb.Clear();
+            _ = GetClassName(hwnd, classSb, classSb.Capacity);
+            string cls = classSb.ToString();
+            if (IgnoredSnapClasses.Contains(cls)) return true;
+
+            RECT rc;
+            if (DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out rc, Marshal.SizeOf<RECT>()) != 0)
+            {
+                if (!GetWindowRect(hwnd, out rc)) return true;
+            }
+
+            int w = rc.Right - rc.Left;
+            int h = rc.Bottom - rc.Top;
+            if (w < 24 || h < 24) return true;
+
+            var winRect = new Rect(rc.Left, rc.Top, w, h);
+            winRect.Intersect(monitorRect);
+            if (winRect.IsEmpty || winRect.Width < 24 || winRect.Height < 24) return true;
+
+            titleSb.Clear();
+            _ = GetWindowText(hwnd, titleSb, titleSb.Capacity);
+            string title = titleSb.ToString().Trim();
+
+            var localRect = new Rect(
+                winRect.X - monitorX,
+                winRect.Y - monitorY,
+                winRect.Width,
+                winRect.Height);
+
+            result.Add(new WindowSnapCandidate(localRect, title));
+            return true;
+        }, IntPtr.Zero);
+
+        return result;
     }
 }

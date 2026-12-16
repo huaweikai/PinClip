@@ -15,7 +15,7 @@ namespace PinClip.Windows.Windows;
 
 public partial class PinWindow : Window
 {
-    private const double HaloPadding = 16.0;
+    private const double HaloPadding = 24.0;
     private const double HaloPadTotal = HaloPadding * 2.0;
     private const double MaxZoom = 3.0;
 
@@ -123,10 +123,12 @@ public partial class PinWindow : Window
         Height = innerH + HaloPadTotal;
 
         // Compact hover toolbar for narrow pinned images so pills never clip
-        bool compact = innerW < 215;
+        bool compact = innerW < 210;
+        bool ultraCompact = innerW < 130;
         TranslateBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         SaveBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        HoverToolbar.Padding = compact ? new Thickness(4, 3, 4, 3) : new Thickness(6, 4, 6, 4);
+        OpacityBtn.Visibility = ultraCompact ? Visibility.Collapsed : Visibility.Visible;
+        HoverToolbar.Padding = compact ? new Thickness(3, 2, 3, 2) : new Thickness(4, 3, 4, 3);
 
         if (_ocrActive)
         {
@@ -177,15 +179,15 @@ public partial class PinWindow : Window
     private void Window_MouseEnter(object sender, MouseEventArgs e)
     {
         HoverToolbar.Visibility = Visibility.Visible;
-        HaloEffect.Opacity = 0.66;
-        HaloEffect.BlurRadius = 18;
+        HaloEffect.Opacity = 0.58;
+        HaloEffect.BlurRadius = 16;
     }
 
     private void Window_MouseLeave(object sender, MouseEventArgs e)
     {
         HoverToolbar.Visibility = Visibility.Collapsed;
-        HaloEffect.Opacity = 0.48;
-        HaloEffect.BlurRadius = 15;
+        HaloEffect.Opacity = 0.42;
+        HaloEffect.BlurRadius = 13;
     }
 
     private void OpacityBtn_Click(object sender, RoutedEventArgs e)

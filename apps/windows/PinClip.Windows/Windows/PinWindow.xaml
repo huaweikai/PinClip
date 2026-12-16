@@ -14,58 +14,101 @@
         MouseEnter="Window_MouseEnter"
         MouseLeave="Window_MouseLeave">
 
-    <Border x:Name="FrameBorder"
-            Margin="16"
-            CornerRadius="4"
-            Background="Transparent"
-            MouseLeftButtonDown="FrameBorder_MouseLeftButtonDown">
-        <Border.Effect>
-            <DropShadowEffect x:Name="HaloEffect"
-                              BlurRadius="15"
-                              ShadowDepth="0"
-                              Opacity="0.48"
-                              Color="#3B82F6" />
-        </Border.Effect>
+    <Window.Resources>
+        <Style x:Key="PinHudIconButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Margin" Value="1,0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#F0FFFFFF" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                CornerRadius="6"
+                                Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#30FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#48FFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
 
-        <Border x:Name="ImageClipBorder"
+    <Grid Background="Transparent">
+        <!-- Soft Diffused Luminous Halo (strictly smaller blur than 24px outer margin -> zero square clipping) -->
+        <Border x:Name="HaloBackdrop"
+                Margin="24"
                 CornerRadius="4"
+                Background="#FF0F172A"
+                IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect x:Name="HaloEffect"
+                                  BlurRadius="13"
+                                  ShadowDepth="0"
+                                  Opacity="0.42"
+                                  Color="#3B82F6" />
+            </Border.Effect>
+        </Border>
+
+        <!-- Sharp Pinned Image + Overlays (kept outside DropShadowEffect subtree) -->
+        <Border x:Name="FrameBorder"
+                Margin="24"
+                CornerRadius="4"
+                BorderBrush="#4860A5FA"
+                BorderThickness="1"
+                Background="Transparent"
                 ClipToBounds="True"
-                Background="Transparent">
+                MouseLeftButtonDown="FrameBorder_MouseLeftButtonDown">
             <Grid>
                 <Image x:Name="PinImage"
                        Stretch="Fill"
                        RenderOptions.BitmapScalingMode="HighQuality" />
                 <Canvas x:Name="OcrOverlayCanvas" Visibility="Collapsed" />
 
-                <!-- Sleek Frosted Hover Action Pill (Top-Right, matching macOS PinImageView) -->
+                <!-- Sleek Frosted Hover Action Pill (Top-Right) -->
                 <Border x:Name="HoverToolbar"
                         Visibility="Collapsed"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Top"
                         Margin="6"
-                        CornerRadius="14"
-                        Background="#C2000000"
+                        CornerRadius="13"
+                        Background="#D6121620"
                         BorderBrush="#33FFFFFF"
                         BorderThickness="0.75"
-                        Padding="6,4">
+                        Padding="4,3"
+                        Panel.ZIndex="10">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="OpacityBtn" Width="24" Height="22" Margin="1,0" Foreground="White" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="OpacityBtn_Click">
-                            <TextBlock Text="&#xE793;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                        <Button x:Name="OpacityBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="OpacityBtn_Click">
+                            <TextBlock Text="&#xE793;" FontFamily="{StaticResource PinIconFont}" FontSize="12" />
                         </Button>
-                        <Button x:Name="OcrBtn" Width="24" Height="22" Margin="1,0" Foreground="White" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="OcrBtn_Click">
-                            <TextBlock Text="&#xE8B4;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                        <Button x:Name="OcrBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="OcrBtn_Click">
+                            <TextBlock Text="&#xE8B4;" FontFamily="{StaticResource PinIconFont}" FontSize="12" />
                         </Button>
-                        <Button x:Name="TranslateBtn" Width="24" Height="22" Margin="1,0" Foreground="White" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="TranslateBtn_Click">
-                            <TextBlock Text="&#xE8C1;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                        <Button x:Name="TranslateBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="TranslateBtn_Click">
+                            <TextBlock Text="&#xE8C1;" FontFamily="{StaticResource PinIconFont}" FontSize="12" />
                         </Button>
-                        <Button x:Name="CopyBtn" Width="24" Height="22" Margin="1,0" Foreground="White" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="CopyBtn_Click">
-                            <TextBlock Text="&#xE8C8;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                        <Button x:Name="CopyBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="CopyBtn_Click">
+                            <TextBlock Text="&#xE8C8;" FontFamily="{StaticResource PinIconFont}" FontSize="12" />
                         </Button>
-                        <Button x:Name="SaveBtn" Width="24" Height="22" Margin="1,0" Foreground="White" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="SaveBtn_Click">
-                            <TextBlock Text="&#xE74E;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                        <Button x:Name="SaveBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="SaveBtn_Click">
+                            <TextBlock Text="&#xE74E;" FontFamily="{StaticResource PinIconFont}" FontSize="12" />
                         </Button>
-                        <Border Width="1" Height="11" Background="#40FFFFFF" Margin="4,0" />
-                        <Button x:Name="CloseBtn" Width="22" Height="22" Margin="1,0" Foreground="#F87171" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="CloseBtn_Click">
+                        <Border Width="1" Height="12" Background="#38FFFFFF" Margin="3,0" />
+                        <Button x:Name="CloseBtn" Style="{StaticResource PinHudIconButtonStyle}" Width="24" Foreground="#F87171" Click="CloseBtn_Click">
                             <TextBlock Text="&#xE8BB;" FontFamily="{StaticResource PinIconFont}" FontSize="10.5" />
                         </Button>
                     </StackPanel>
@@ -78,16 +121,19 @@
                         VerticalAlignment="Bottom"
                         Margin="0,0,0,8"
                         CornerRadius="12"
-                        Background="#C2000000"
+                        Background="#D6121620"
+                        BorderBrush="#2EFFFFFF"
+                        BorderThickness="0.75"
                         Padding="10,4"
+                        Panel.ZIndex="10"
                         IsHitTestVisible="False">
                     <TextBlock x:Name="ToastText"
                                Foreground="White"
                                FontSize="11"
                                FontWeight="SemiBold"
-                               FontFamily="{StaticResource PinMonoFont}" />
+                               FontFamily="{StaticResource PinUiFont}" />
                 </Border>
             </Grid>
         </Border>
-    </Border>
+    </Grid>
 </Window>
