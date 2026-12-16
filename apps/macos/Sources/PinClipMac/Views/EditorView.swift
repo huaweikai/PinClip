@@ -33,11 +33,11 @@ struct EditorView: View {
 
             // Centered Floating Tool Capsule
             HStack(spacing: 3) {
-                toolIconButton(.rect, icon: "rectangle", shortcut: "1", help: locale.t("矩形 (1)", "Rectangle (1)"))
-                toolIconButton(.arrow, icon: "arrow.up.right", shortcut: "2", help: locale.t("箭头 (2)", "Arrow (2)"))
-                toolIconButton(.pen, icon: "scribble.variable", shortcut: "3", help: locale.t("画笔 (3)", "Freehand Pen (3)"))
-                toolIconButton(.mosaic, icon: "checkerboard.rectangle", shortcut: "4", help: locale.t("马赛克 (4)", "Mosaic Blur (4)"))
-                toolIconButton(.text, icon: "t.square", shortcut: "5", help: locale.t("文字标注 (5)", "Text Annotation (5)"))
+                toolIconButton(.rect, icon: PinClipIcons.toolRect, shortcut: "1", help: locale.str(L10n.Editor.toolRect))
+                toolIconButton(.arrow, icon: PinClipIcons.toolArrow, shortcut: "2", help: locale.str(L10n.Editor.toolArrow))
+                toolIconButton(.pen, icon: PinClipIcons.toolPen, shortcut: "3", help: locale.str(L10n.Editor.toolPen))
+                toolIconButton(.mosaic, icon: PinClipIcons.toolMosaic, shortcut: "4", help: locale.str(L10n.Editor.toolMosaic))
+                toolIconButton(.text, icon: PinClipIcons.toolText, shortcut: "5", help: locale.str(L10n.Editor.toolText))
 
                 Divider()
                     .frame(height: 16)
@@ -83,22 +83,22 @@ struct EditorView: View {
             // Right-aligned Compact History Controls
             HStack(spacing: 2) {
                 ToolbarIconButton(
-                    icon: "arrow.uturn.backward",
-                    help: locale.t("撤销 (⌘Z)", "Undo (⌘Z)"),
+                    icon: PinClipIcons.undo,
+                    help: locale.str(L10n.Editor.undo),
                     disabled: !vm.canUndo
                 ) { vm.undo() }
                 .keyboardShortcut("z", modifiers: .command)
 
                 ToolbarIconButton(
-                    icon: "arrow.uturn.forward",
-                    help: locale.t("重做 (⇧⌘Z)", "Redo (⇧⌘Z)"),
+                    icon: PinClipIcons.redo,
+                    help: locale.str(L10n.Editor.redo),
                     disabled: !vm.canRedo
                 ) { vm.redo() }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
 
                 ToolbarIconButton(
-                    icon: "arrow.counterclockwise",
-                    help: locale.t("重置全部标注", "Reset All Annotations"),
+                    icon: PinClipIcons.reset,
+                    help: locale.str(L10n.Editor.reset),
                     disabled: !vm.canUndo
                 ) { vm.resetAnnotations() }
             }

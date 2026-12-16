@@ -16,6 +16,16 @@ $RootDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $Csproj = Join-Path $PSScriptRoot "PinClip.Windows\PinClip.Windows.csproj"
 $Config = if ($Release) { "Release" } else { "Debug" }
 
+# Sync generated resources if shared/ changed (0ms no-op when untouched)
+$GenScript = Join-Path $RootDir "shared\gen-resources.py"
+if (Test-Path $GenScript) {
+    if (Get-Command python -ErrorAction SilentlyContinue) {
+        & python $GenScript
+    } elseif (Get-Command py -ErrorAction SilentlyContinue) {
+        & py -3 $GenScript
+    }
+}
+
 # Stop any previous dev instance running from this workspace to avoid DLL/EXE file locks
 $RunningDev = @(Get-Process -Name "PinClip" -ErrorAction SilentlyContinue | Where-Object {
     try {

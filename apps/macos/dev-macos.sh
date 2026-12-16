@@ -29,6 +29,11 @@ ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 MACOS_DIR="$ROOT_DIR/apps/macos"
 VENDOR_LIB="$MACOS_DIR/Vendor/libpinclip_ffi.a"
 
+# Sync generated resources if shared/ changed (0ms no-op when untouched)
+if command -v python3 >/dev/null 2>&1 && [[ -f "$ROOT_DIR/shared/gen-resources.py" ]]; then
+    python3 "$ROOT_DIR/shared/gen-resources.py"
+fi
+
 # Stop any previous dev instance launched from this workspace
 pkill -f "$MACOS_DIR/.build/.*/PinClipMac" 2>/dev/null || true
 

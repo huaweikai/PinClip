@@ -1,0 +1,37 @@
+{
+  "nav_general": { "macos": "switch.2", "windows": "\uE713" },
+  "nav_clipboard": { "macos": "clipboard", "windows": "\uF0E3" },
+  "nav_shortcuts": { "macos": "command", "windows": "\uE765" },
+  "nav_plugins": { "macos": "square.grid.2x2", "windows": "\uEA86" },
+
+  "clipboard": { "macos": "clipboard", "windows": "\uF0E3" },
+  "translate": { "macos": "character.bubble", "windows": "\uE8C1" },
+  "ocr_translate": { "macos": "text.viewfinder", "windows": "\uE8B4" },
+  "screenshot": { "macos": "viewfinder", "windows": "\uF406" },
+  "pin": { "macos": "pin", "windows": "\uE718" },
+  "pin_filled": { "macos": "pin.fill", "windows": "\uE840" },
+
+  "theme": { "macos": "sun.max.fill", "windows": "\uE706" },
+  "language": { "macos": "globe", "windows": "\uE774" },
+  "autostart": { "macos": "power", "windows": "\uE7E8" },
+  "accessibility": { "macos": "hand.raised.fill", "windows": "\uE776" },
+  "screen_recording": { "macos": "rectangle.dashed.badge.record", "windows": "\uE714" },
+  "privacy_shield": { "macos": "lock.shield.fill", "windows": "\uE72E" },
+  "storage": { "macos": "cylinder.split.1x2.fill", "windows": "\uEDA2" },
+  "retention_clock": { "macos": "clock.fill", "windows": "\uE823" },
+  "folder": { "macos": "folder", "windows": "\uE8B7" },
+  "reload": { "macos": "arrow.clockwise", "windows": "\uE72C" },
+  "search": { "macos": "magnifyingglass", "windows": "\uE721" },
+  "trash": { "macos": "trash", "windows": "\uE74D" },
+  "copy": { "macos": "doc.on.doc", "windows": "\uE8C8" },
+  "save": { "macos": "square.and.arrow.down", "windows": "\uE74E" },
+
+  "tool_rect": { "macos": "rectangle", "windows": "\uE739" },
+  "tool_arrow": { "macos": "arrow.up.right", "windows": "\uE72A" },
+  "tool_pen": { "macos": "scribble.variable", "windows": "\uEE56" },
+  "tool_mosaic": { "macos": "checkerboard.rectangle", "windows": "\uF0E2" },
+  "tool_text": { "macos": "t.square", "windows": "\uE8D2" },
+  "undo": { "macos": "arrow.uturn.backward", "windows": "\uE7A7" },
+  "redo": { "macos": "arrow.uturn.forward", "windows": "\uE7A6" },
+  "reset": { "macos": "arrow.counterclockwise", "windows": "\uE777" }
+}

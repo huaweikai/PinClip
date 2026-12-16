@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using PinClip.Windows.Core;
+using PinClip.Windows.Generated;
 
 namespace PinClip.Windows.Platform;
 
@@ -46,13 +47,13 @@ public sealed class TrayIconService : IDisposable
     {
         var menu = new ContextMenuStrip();
 
-        menu.Items.Add(CreateItem($"{I18n.T("剪贴板历史", "Clipboard History")}   ({shortcuts.Clipboard})", _openClipboard));
-        menu.Items.Add(CreateItem($"{I18n.T("划词 / 文本翻译", "Translate")}   ({shortcuts.Translate})", _openTranslate));
-        menu.Items.Add(CreateItem($"{I18n.T("截图 & 贴图", "Screenshot & Pin")}   ({shortcuts.Screenshot})", _startScreenshotAnnotate));
-        menu.Items.Add(CreateItem(I18n.T("截图翻译", "Screenshot Translate"), _startScreenshotTranslate));
+        menu.Items.Add(CreateItem($"{L10n.MenuClipboard}   ({shortcuts.Clipboard})", _openClipboard));
+        menu.Items.Add(CreateItem($"{L10n.MenuTranslate}   ({shortcuts.Translate})", _openTranslate));
+        menu.Items.Add(CreateItem($"{L10n.MenuScreenshotPin}   ({shortcuts.Screenshot})", _startScreenshotAnnotate));
+        menu.Items.Add(CreateItem(L10n.MenuScreenshotTranslate, _startScreenshotTranslate));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(CreateItem(I18n.T("设置...", "Settings..."), _openSettings));
-        menu.Items.Add(CreateItem(I18n.T("退出 PinClip", "Quit PinClip"), _exitApp));
+        menu.Items.Add(CreateItem(L10n.MenuSettings, _openSettings));
+        menu.Items.Add(CreateItem(L10n.MenuQuit, _exitApp));
 
         var old = _notifyIcon.ContextMenuStrip;
         _notifyIcon.ContextMenuStrip = menu;

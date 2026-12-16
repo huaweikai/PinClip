@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using PinClip.Windows.Core;
+using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using MediaColor = System.Windows.Media.Color;
@@ -18,15 +19,7 @@ namespace PinClip.Windows.Windows;
 
 public partial class EditorWindow : Window
 {
-    private static readonly MediaColor[] PaletteColors =
-    [
-        MediaColor.FromRgb(0xEF, 0x44, 0x44), // Red
-        MediaColor.FromRgb(0xF5, 0x9E, 0x0B), // Amber
-        MediaColor.FromRgb(0x10, 0xB9, 0x81), // Emerald
-        MediaColor.FromRgb(0x3B, 0x82, 0xF6), // Blue
-        MediaColor.FromRgb(0xA8, 0x55, 0xF7), // Purple
-        MediaColor.FromRgb(0xFF, 0xFF, 0xFF), // White
-    ];
+    private static MediaColor[] PaletteColors => DesignTokens.AnnotationPalette;
 
     private readonly PinClipClient _core;
     private readonly string _sourcePngPath;

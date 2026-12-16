@@ -29,20 +29,8 @@ struct EditorCallbacks {
 }
 
 final class EditorViewModel: ObservableObject {
-    static let palette: [NSColor] = [
-        NSColor(srgbRed: 0.94, green: 0.27, blue: 0.27, alpha: 1), // Red
-        NSColor(srgbRed: 0.96, green: 0.62, blue: 0.04, alpha: 1), // Amber
-        NSColor(srgbRed: 0.06, green: 0.73, blue: 0.51, alpha: 1), // Emerald
-        NSColor(srgbRed: 0.23, green: 0.51, blue: 0.96, alpha: 1), // Blue
-        NSColor(srgbRed: 0.66, green: 0.33, blue: 0.97, alpha: 1), // Purple
-        NSColor.white
-    ]
-
-    static let strokePresets: [(label: String, width: CGFloat)] = [
-        ("S", 3.0),
-        ("M", 5.5),
-        ("L", 9.5)
-    ]
+    static var palette: [NSColor] { DesignTokens.annotationPalette }
+    static var strokePresets: [(label: String, width: CGFloat)] { DesignTokens.strokePresets }
 
     @Published var activeTool: AnnotationTool = .rect
     @Published var activeColorIndex: Int = 0

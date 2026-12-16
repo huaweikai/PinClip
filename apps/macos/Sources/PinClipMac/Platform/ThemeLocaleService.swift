@@ -30,6 +30,10 @@ final class ThemeLocaleService: ObservableObject {
         isChinese ? zh : en
     }
 
+    func str(_ entry: L10nText) -> String {
+        entry.resolve(isChinese: isChinese)
+    }
+
     static func activateApp() {
         if #available(macOS 14.0, *) {
             NSApp.activate()

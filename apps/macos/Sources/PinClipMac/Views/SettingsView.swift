@@ -33,22 +33,22 @@ struct SettingsView: View {
     private var sidebarContent: some View {
         List(selection: sidebarSelection) {
             Section {
-                sidebarRow(.general, title: locale.t("常规与外观", "General"), icon: "switch.2")
-                sidebarRow(.clipboard, title: locale.t("剪贴板策略", "Clipboard"), icon: "clipboard")
-                sidebarRow(.shortcuts, title: locale.t("全局快捷键", "Shortcuts"), icon: "command")
-                sidebarRow(.plugins, title: locale.t("翻译插件", "Plugins"), icon: "square.grid.2x2")
+                sidebarRow(.general, title: locale.str(L10n.Settings.tabGeneral), icon: PinClipIcons.navGeneral)
+                sidebarRow(.clipboard, title: locale.str(L10n.Settings.tabClipboard), icon: PinClipIcons.navClipboard)
+                sidebarRow(.shortcuts, title: locale.str(L10n.Settings.tabShortcuts), icon: PinClipIcons.navShortcuts)
+                sidebarRow(.plugins, title: locale.str(L10n.Settings.tabPlugins), icon: PinClipIcons.navPlugins)
             } header: {
                 HStack(spacing: 9) {
                     PinClipBrandMark(size: 26)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("PinClip")
+                        Text(locale.str(L10n.App.name))
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(.primary)
                         HStack(spacing: 5) {
                             Circle()
                                 .fill(Color.green)
                                 .frame(width: 6, height: 6)
-                            Text(locale.t("菜单栏运行中", "Menu Bar Active"))
+                            Text(locale.str(L10n.Status.menuBarActive))
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.secondary)
                         }
@@ -74,10 +74,10 @@ struct SettingsView: View {
                     vm.openDataFolder()
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "folder")
+                        Image(systemName: PinClipIcons.folder)
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
-                        Text(locale.t("打开数据目录", "Data Folder"))
+                        Text(locale.str(L10n.Common.dataFolder))
                             .font(.system(size: 12, weight: .medium))
                         Spacer()
                         Image(systemName: "arrow.up.forward")
@@ -113,10 +113,10 @@ struct SettingsView: View {
 
     private func sectionTitle(for section: SettingsSection) -> String {
         switch section {
-        case .general: return locale.t("常规与外观", "General & Appearance")
-        case .clipboard: return locale.t("剪贴板策略", "Clipboard Policy")
-        case .shortcuts: return locale.t("全局快捷键", "Global Shortcuts")
-        case .plugins: return locale.t("翻译插件", "Translator Plugins")
+        case .general: return locale.str(L10n.Settings.tabGeneral)
+        case .clipboard: return locale.str(L10n.Settings.tabClipboard)
+        case .shortcuts: return locale.str(L10n.Settings.tabShortcuts)
+        case .plugins: return locale.str(L10n.Settings.tabPlugins)
         }
     }
 
@@ -150,32 +150,32 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 18) {
             // Quick Launch Strip
             VStack(alignment: .leading, spacing: 8) {
-                SectionCaption(locale.t("快速体验", "QUICK LAUNCH"))
+                SectionCaption(locale.str(L10n.Settings.quickLaunch))
                 HStack(spacing: 10) {
                     QuickLaunchTile(
-                        icon: "clipboard",
-                        title: locale.t("剪贴板", "Clipboard"),
+                        icon: PinClipIcons.clipboard,
+                        title: locale.str(L10n.Settings.quickClipboard),
                         shortcut: HotKeyManager.formatDisplay(vm.shortcuts.clipboard),
                         tint: .blue,
                         action: vm.actions.openClipboard
                     )
                     QuickLaunchTile(
-                        icon: "character.bubble",
-                        title: locale.t("文本翻译", "Translate"),
+                        icon: PinClipIcons.translate,
+                        title: locale.str(L10n.Settings.quickTranslate),
                         shortcut: HotKeyManager.formatDisplay(vm.shortcuts.translate),
                         tint: .green,
                         action: vm.actions.openTranslate
                     )
                     QuickLaunchTile(
-                        icon: "text.viewfinder",
-                        title: locale.t("截图翻译", "OCR Trans"),
+                        icon: PinClipIcons.ocrTranslate,
+                        title: locale.str(L10n.Settings.quickOcrTranslate),
                         shortcut: "OCR",
                         tint: .orange,
                         action: vm.actions.startScreenshotTranslate
                     )
                     QuickLaunchTile(
-                        icon: "viewfinder",
-                        title: locale.t("截图贴图", "Screenshot"),
+                        icon: PinClipIcons.screenshot,
+                        title: locale.str(L10n.Settings.quickScreenshot),
                         shortcut: HotKeyManager.formatDisplay(vm.shortcuts.screenshot),
                         tint: .purple,
                         action: vm.actions.startScreenshotPin
@@ -183,20 +183,20 @@ struct SettingsView: View {
                 }
             }
 
-            // Preferences Card (with Tauri-inspired pastel 32x32 icon badges)
+            // Preferences Card
             VStack(alignment: .leading, spacing: 8) {
-                SectionCaption(locale.t("系统偏好", "PREFERENCES"))
+                SectionCaption(locale.str(L10n.Settings.sectionPreferences))
                 SettingsCard {
                     IconSettingsRow(
-                        icon: "sun.max.fill",
+                        icon: PinClipIcons.theme,
                         iconTint: .orange,
-                        title: locale.t("外观主题", "Appearance"),
-                        subtitle: locale.t("同步原生浅色 / 深色与毛玻璃材质", "Sync native macOS light / dark appearance")
+                        title: locale.str(L10n.Settings.themeTitle),
+                        subtitle: locale.str(L10n.Settings.themeDesc)
                     ) {
                         Picker("", selection: $vm.theme) {
-                            Text(locale.t("自动", "Auto")).tag("auto")
-                            Text(locale.t("浅色", "Light")).tag("light")
-                            Text(locale.t("深色", "Dark")).tag("dark")
+                            Text(locale.str(L10n.Settings.themeAuto)).tag("auto")
+                            Text(locale.str(L10n.Settings.themeLight)).tag("light")
+                            Text(locale.str(L10n.Settings.themeDark)).tag("dark")
                         }
                         .labelsHidden()
                         .pickerStyle(.segmented)
@@ -209,13 +209,13 @@ struct SettingsView: View {
                     Divider().padding(.leading, 56)
 
                     IconSettingsRow(
-                        icon: "globe",
+                        icon: PinClipIcons.language,
                         iconTint: .blue,
-                        title: locale.t("界面语言", "Interface Language"),
-                        subtitle: locale.t("实时切换原生窗口与菜单栏显示语言", "Switch UI and menu bar language immediately")
+                        title: locale.str(L10n.Settings.langTitle),
+                        subtitle: locale.str(L10n.Settings.langDesc)
                     ) {
                         Picker("", selection: $vm.language) {
-                            Text(locale.t("跟随系统", "System")).tag("auto")
+                            Text(locale.str(L10n.Settings.langAuto)).tag("auto")
                             Text("简体中文").tag("zh-CN")
                             Text("English").tag("en")
                         }
@@ -229,10 +229,10 @@ struct SettingsView: View {
                     Divider().padding(.leading, 56)
 
                     IconSettingsRow(
-                        icon: "power",
+                        icon: PinClipIcons.autostart,
                         iconTint: .green,
-                        title: locale.t("开机自动启动", "Launch at Login"),
-                        subtitle: locale.t("登录 macOS 时静默常驻菜单栏（SMAppService）", "Start PinClip automatically in the menu bar")
+                        title: locale.str(L10n.Settings.autostartTitle),
+                        subtitle: locale.str(L10n.Settings.autostartDesc)
                     ) {
                         Toggle("", isOn: $vm.launchAtLogin)
                             .labelsHidden()
@@ -722,8 +722,8 @@ private struct PinClipBrandMark: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.16, green: 0.45, blue: 0.99),
-                            Color(red: 0.31, green: 0.40, blue: 0.95)
+                            DesignTokens.brandGradientStart,
+                            DesignTokens.brandGradientEnd
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -807,9 +807,9 @@ private struct SettingsCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             content
         }
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: DesignTokens.cardRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: DesignTokens.cardRadius, style: .continuous)
                 .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
         )
         .shadow(color: Color.black.opacity(0.03), radius: 2, y: 1)

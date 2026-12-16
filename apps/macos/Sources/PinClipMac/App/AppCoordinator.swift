@@ -131,13 +131,13 @@ final class AppCoordinator: NSObject {
         let shotPinKey = HotKeyManager.formatDisplay(sc.screenshot)
 
         let menu = NSMenu()
-        menu.addItem(withTitle: "\(themeLocale.t("剪贴板历史", "Clipboard History")) (\(clipKey))", action: #selector(menuClipboard), keyEquivalent: "")
-        menu.addItem(withTitle: "\(themeLocale.t("划词 / 文本翻译", "Selection Translate")) (\(transKey))", action: #selector(menuTranslate), keyEquivalent: "")
-        menu.addItem(withTitle: "\(themeLocale.t("截图 & 贴图", "Screenshot & Pin")) (\(shotPinKey))", action: #selector(menuScreenshotPin), keyEquivalent: "")
-        menu.addItem(withTitle: themeLocale.t("截图翻译", "Screenshot Translate"), action: #selector(menuScreenshotTranslate), keyEquivalent: "")
+        menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.clipboard)) (\(clipKey))", action: #selector(menuClipboard), keyEquivalent: "")
+        menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.translate)) (\(transKey))", action: #selector(menuTranslate), keyEquivalent: "")
+        menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.screenshotPin)) (\(shotPinKey))", action: #selector(menuScreenshotPin), keyEquivalent: "")
+        menu.addItem(withTitle: themeLocale.str(L10n.Menu.screenshotTranslate), action: #selector(menuScreenshotTranslate), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: themeLocale.t("设置...", "Settings..."), action: #selector(menuSettings), keyEquivalent: ",")
-        menu.addItem(withTitle: themeLocale.t("退出 PinClip", "Quit PinClip"), action: #selector(menuQuit), keyEquivalent: "q")
+        menu.addItem(withTitle: themeLocale.str(L10n.Menu.settings), action: #selector(menuSettings), keyEquivalent: ",")
+        menu.addItem(withTitle: themeLocale.str(L10n.Menu.quit), action: #selector(menuQuit), keyEquivalent: "q")
         menu.items.forEach { $0.target = self }
         statusItem.menu = menu
     }
@@ -530,7 +530,7 @@ private final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.onClose = onClose
         super.init()
 
-        window.title = locale.t("PinClip 设置", "PinClip Settings")
+        window.title = locale.str(L10n.Settings.windowTitle)
         window.toolbarStyle = .unified
         window.minSize = NSSize(width: 780, height: 540)
         window.isReleasedWhenClosed = false
@@ -610,7 +610,7 @@ private final class EditorWindowController: NSObject, NSWindowDelegate {
 
         window.setContentSize(NSSize(width: targetW, height: targetH))
         window.minSize = NSSize(width: 660, height: 440)
-        window.title = locale.t("PinClip 截图标注", "PinClip Editor")
+        window.title = locale.str(L10n.Editor.windowTitle)
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.delegate = self

@@ -37,6 +37,10 @@ APP_BUNDLE="$DIST_DIR/PinClip.app"
 
 mkdir -p "$VENDOR_DIR" "$DIST_DIR"
 
+if command -v python3 >/dev/null 2>&1 && [[ -f "$ROOT_DIR/shared/gen-resources.py" ]]; then
+    python3 "$ROOT_DIR/shared/gen-resources.py"
+fi
+
 if [[ "$MODE" == "universal" ]]; then
     INSTALLED_TARGETS="$(rustup target list --installed)"
     MISSING=()
@@ -93,7 +97,10 @@ cp "$BUILT_BIN" "$APP_BUNDLE/Contents/MacOS/PinClip"
 chmod +x "$APP_BUNDLE/Contents/MacOS/PinClip"
 strip -x "$APP_BUNDLE/Contents/MacOS/PinClip" 2>/dev/null || true
 
-ICON_SRC="$ROOT_DIR/src-tauri/icons/icon.icns"
+ICON_SRC="$ROOT_DIR/shared/icons/app/icon.icns"
+if [[ ! -f "$ICON_SRC" ]]; then
+    ICON_SRC="$ROOT_DIR/src-tauri/icons/icon.icns"
+fi
 if [[ -f "$ICON_SRC" ]]; then
     cp "$ICON_SRC" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 fi
