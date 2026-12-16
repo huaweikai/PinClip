@@ -1157,7 +1157,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     // MARK: - Full-Resolution PNG Export & Direct Actions
 
-    private (string Path, uint PixelW, uint PixelH)? ExportSelectionPng()
+    private (BitmapSource Bitmap, uint PixelW, uint PixelH)? RenderSelectionBitmap()
     {
         CommitInlineTextIfActive();
         if (_sourceBitmap is null || _selectionRect.IsEmpty || _selectionRect.Width < 4 || _selectionRect.Height < 4)
@@ -1202,34 +1202,37 @@ public partial class ScreenshotOverlayWindow : Window
             finalBitmap = rtb;
         }
 
+        return (finalBitmap, (uint)pw, (uint)ph);
+    }
+
+    private (string Path, uint PixelW, uint PixelH)? ExportSelectionPng()
+    {
+        var rendered = RenderSelectionBitmap();
+        if (rendered is not { } res) return null;
+
         var outPath = System.IO.Path.Combine(
             System.IO.Path.GetTempPath(),
             $"pinclip_capture_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..6]}.png");
 
         var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(finalBitmap));
+        encoder.Frames.Add(BitmapFrame.Create(res.Bitmap));
         using (var fs = File.Create(outPath))
         {
             encoder.Save(fs);
         }
 
-        return (outPath, (uint)pw, (uint)ph);
+        return (outPath, res.PixelW, res.PixelH);
     }
 
     private void PerformCopy()
     {
-        var exported = ExportSelectionPng();
+        var rendered = RenderSelectionBitmap();
         Close();
-        if (exported is { } res)
+        if (rendered is { } res)
         {
-            try
+            if (Win32Interop.TrySetClipboardImage(res.Bitmap))
             {
-                _core.CopyImageFileToClipboard(res.Path);
-                CopyCompleted?.Invoke(res.Path);
-            }
-            finally
-            {
-                Win32Interop.TryDeleteFile(res.Path);
+                CopyCompleted?.Invoke(string.Empty);
             }
         }
     }
@@ -1244,6 +1247,10 @@ public partial class ScreenshotOverlayWindow : Window
             {
                 var savedPath = _core.SaveImageFileToDesktop(res.Path);
                 SaveCompleted?.Invoke(savedPath);
+            }
+            catch
+            {
+                // Avoid unhandled UI crash on disk write failure.
             }
             finally
             {

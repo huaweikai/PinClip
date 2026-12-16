@@ -526,7 +526,18 @@ public partial class EditorWindow : Window
         {
             var (path, isNew) = ExportAnnotatedPngToTemp();
             if (isNew) tempExport = path;
-            _core.CopyImageFileToClipboard(path);
+
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.UriSource = new Uri(path);
+            bmp.EndInit();
+            bmp.Freeze();
+
+            if (!Win32Interop.TrySetClipboardImage(bmp))
+            {
+                _core.CopyImageFileToClipboard(path);
+            }
             Close();
         }
         catch (Exception ex)

@@ -347,6 +347,52 @@ public static class Win32Interop
     }
 
     /// <summary>
+    /// Writes a BitmapSource to the Windows clipboard via STA-native WPF Clipboard API
+    /// (DIB/Bitmap + lossless PNG stream) with retry backoff for transient clipboard locks.
+    /// Avoids Win32 arboard OpenClipboard(NULL) / ERROR_CLIPBOARD_NOT_OPEN (1418) races on STA threads.
+    /// </summary>
+    public static bool TrySetClipboardImage(System.Windows.Media.Imaging.BitmapSource bitmap)
+    {
+        byte[]? pngBytes = null;
+        try
+        {
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+            using var ms = new System.IO.MemoryStream();
+            enc.Save(ms);
+            pngBytes = ms.ToArray();
+        }
+        catch
+        {
+            // Fallback to DIB-only if PNG encoding fails.
+        }
+
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                var data = new System.Windows.DataObject();
+                data.SetImage(bitmap);
+                if (pngBytes is not null)
+                {
+                    data.SetData("PNG", new System.IO.MemoryStream(pngBytes), autoConvert: false);
+                }
+                System.Windows.Clipboard.SetDataObject(data, copy: true);
+                return true;
+            }
+            catch
+            {
+                if (attempt < 4)
+                {
+                    Thread.Sleep(25 * (attempt + 1));
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Returns the working area (in WPF DIPs) and exact Per-Monitor DPI scale of the monitor
     /// containing the cursor (safe to call before Window.Show()).
     /// </summary>

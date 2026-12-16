@@ -151,11 +151,25 @@ impl ClipboardManager {
 
         self.set_last_hash(hash);
 
-        let mut cb = Clipboard::new().map_err(|e| format!("Failed to access clipboard: {e}"))?;
         match item.kind {
             ClipKind::Text => {
-                cb.set_text(item.content)
-                    .map_err(|e| format!("Failed to write text to clipboard: {e}"))?;
+                let mut last_err = String::new();
+                let mut ok = false;
+                for attempt in 0..5 {
+                    match Clipboard::new().and_then(|mut cb| cb.set_text(item.content.clone())) {
+                        Ok(()) => {
+                            ok = true;
+                            break;
+                        }
+                        Err(e) => last_err = format!("Failed to write text to clipboard: {e}"),
+                    }
+                    if attempt < 4 {
+                        std::thread::sleep(Duration::from_millis(25 * (attempt as u64 + 1)));
+                    }
+                }
+                if !ok {
+                    return Err(last_err);
+                }
             }
             ClipKind::Image => {
                 let path = item
@@ -165,12 +179,30 @@ impl ClipboardManager {
                     .map_err(|e| format!("Failed to load image from disk: {e}"))?;
                 let rgba = dyn_img.to_rgba8();
                 let (w, h) = rgba.dimensions();
-                cb.set_image(ImageData {
-                    width: w as usize,
-                    height: h as usize,
-                    bytes: Cow::Owned(rgba.into_raw()),
-                })
-                .map_err(|e| format!("Failed to write image to clipboard: {e}"))?;
+                let raw_bytes = rgba.into_raw();
+                let mut last_err = String::new();
+                let mut ok = false;
+                for attempt in 0..5 {
+                    match Clipboard::new().and_then(|mut cb| {
+                        cb.set_image(ImageData {
+                            width: w as usize,
+                            height: h as usize,
+                            bytes: Cow::Borrowed(&raw_bytes),
+                        })
+                    }) {
+                        Ok(()) => {
+                            ok = true;
+                            break;
+                        }
+                        Err(e) => last_err = format!("Failed to write image to clipboard: {e}"),
+                    }
+                    if attempt < 4 {
+                        std::thread::sleep(Duration::from_millis(25 * (attempt as u64 + 1)));
+                    }
+                }
+                if !ok {
+                    return Err(last_err);
+                }
             }
         }
 

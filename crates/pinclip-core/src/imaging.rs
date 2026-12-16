@@ -62,14 +62,26 @@ pub fn write_png_bytes_to_clipboard(png_bytes: &[u8]) -> Result<(), String> {
         .map_err(|e| format!("解码 PNG 失败: {e}"))?
         .to_rgba8();
     let (w, h) = rgba.dimensions();
-    let mut cb = Clipboard::new().map_err(|e| format!("访问系统剪贴板失败: {e}"))?;
-    cb.set_image(ImageData {
-        width: w as usize,
-        height: h as usize,
-        bytes: Cow::Owned(rgba.into_raw()),
-    })
-    .map_err(|e| format!("写入图片到剪贴板失败: {e}"))?;
-    Ok(())
+    let raw_bytes = rgba.into_raw();
+
+    let mut last_err = String::new();
+    for attempt in 0..5 {
+        match Clipboard::new() {
+            Ok(mut cb) => match cb.set_image(ImageData {
+                width: w as usize,
+                height: h as usize,
+                bytes: Cow::Borrowed(&raw_bytes),
+            }) {
+                Ok(()) => return Ok(()),
+                Err(e) => last_err = format!("写入图片到剪贴板失败: {e}"),
+            },
+            Err(e) => last_err = format!("访问系统剪贴板失败: {e}"),
+        }
+        if attempt < 4 {
+            std::thread::sleep(std::time::Duration::from_millis(25 * (attempt as u64 + 1)));
+        }
+    }
+    Err(last_err)
 }
 
 pub fn save_png_bytes_to_desktop(png_bytes: &[u8]) -> Result<String, String> {

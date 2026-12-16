@@ -269,6 +269,11 @@ public partial class PinWindow : Window
     {
         try
         {
+            if (PinImage.Source is BitmapSource bmp && Win32Interop.TrySetClipboardImage(bmp))
+            {
+                ShowToast(L10n.PinToastCopied);
+                return;
+            }
             _core.CopyImageFileToClipboard(_pngPath);
             ShowToast(L10n.PinToastCopied);
         }
