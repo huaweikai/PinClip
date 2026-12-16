@@ -8,7 +8,10 @@ final class TranslateViewModel: ObservableObject {
     @Published var selectedProviderId: String?
     @Published private(set) var plugins: [TranslatorPluginView] = []
     @Published private(set) var isLoading: Bool = false
-    @Published private(set) var statusLine: String = ""
+    @Published private(set) var detectedSourceLang: String?
+    @Published private(set) var resolvedTargetLang: String?
+    @Published private(set) var lastProviderId: String?
+    @Published private(set) var noticeL10n: L10nText?
     @Published private(set) var errorMessage: String?
 
     @Published private(set) var imagePath: String?
@@ -46,7 +49,10 @@ final class TranslateViewModel: ObservableObject {
         errorMessage = nil
         sourceText = text
         translatedText = ""
-        statusLine = ""
+        detectedSourceLang = nil
+        resolvedTargetLang = nil
+        lastProviderId = nil
+        noticeL10n = nil
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             translateCurrentText()
         }
@@ -62,7 +68,10 @@ final class TranslateViewModel: ObservableObject {
         imagePath = path
         imageResult = nil
         errorMessage = nil
-        statusLine = ""
+        detectedSourceLang = nil
+        resolvedTargetLang = nil
+        lastProviderId = nil
+        noticeL10n = nil
         loadedImage = NSImage(contentsOfFile: path)
         translateImage(at: path)
     }
@@ -85,6 +94,7 @@ final class TranslateViewModel: ObservableObject {
         let gen = requestGeneration
         isLoading = true
         errorMessage = nil
+        noticeL10n = nil
         let provider = selectedProviderId
         let target = targetLang
         let clientRef = client
@@ -96,7 +106,9 @@ final class TranslateViewModel: ObservableObject {
                     guard let self, self.requestGeneration == gen else { return }
                     self.isLoading = false
                     self.translatedText = res.translated_text
-                    self.statusLine = "\(res.provider_id) · \(res.detected_source_lang ?? "auto") → \(res.resolved_target_lang)"
+                    self.lastProviderId = res.provider_id
+                    self.detectedSourceLang = res.detected_source_lang
+                    self.resolvedTargetLang = res.resolved_target_lang
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -113,6 +125,7 @@ final class TranslateViewModel: ObservableObject {
         let gen = requestGeneration
         isLoading = true
         errorMessage = nil
+        noticeL10n = nil
         let provider = selectedProviderId
         let target = targetLang
         let clientRef = client
@@ -124,7 +137,9 @@ final class TranslateViewModel: ObservableObject {
                     guard let self, self.requestGeneration == gen else { return }
                     self.isLoading = false
                     self.imageResult = res
-                    self.statusLine = "\(res.provider_id) · \(res.blocks.count) blocks → \(res.resolved_target_lang)"
+                    self.lastProviderId = res.provider_id
+                    self.detectedSourceLang = res.detected_source_lang
+                    self.resolvedTargetLang = res.resolved_target_lang
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -148,6 +163,7 @@ final class TranslateViewModel: ObservableObject {
         let gen = requestGeneration
         isLoading = true
         errorMessage = nil
+        noticeL10n = nil
         let provider = selectedProviderId
         let target = targetLang
         let clientRef = client
@@ -167,7 +183,9 @@ final class TranslateViewModel: ObservableObject {
                         resolved_target_lang: res.resolved_target_lang,
                         blocks: res.blocks
                     )
-                    self.statusLine = "\(res.provider_id) · \(res.blocks.count) blocks → \(res.resolved_target_lang)"
+                    self.lastProviderId = res.provider_id
+                    self.detectedSourceLang = res.detected_source_lang
+                    self.resolvedTargetLang = res.resolved_target_lang
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -190,7 +208,27 @@ final class TranslateViewModel: ObservableObject {
         let joined = blocks.map { translated ? $0.translated : $0.original }.joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(joined, forType: .string)
-        statusLine = translated ? "已复制全部译文" : "已复制全部原文"
+        noticeL10n = translated ? L10n.Translate.copiedTrans : L10n.Translate.copiedOrig
+    }
+
+    static func localizedLangName(_ rawCode: String, locale: ThemeLocaleService) -> String {
+        let lower = rawCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch lower {
+        case "zh", "zh-cn", "zh-hans":
+            return locale.str(L10n.Translate.langZhCn)
+        case "zh-tw", "zh-hk", "zh-hant":
+            return locale.str(L10n.Translate.langZhTw)
+        case "ja", "jp":
+            return locale.str(L10n.Translate.langJa)
+        case "ko", "kr":
+            return locale.str(L10n.Translate.langKo)
+        default:
+            if lower == "en" || lower.hasPrefix("en-") {
+                return locale.str(L10n.Translate.langEn)
+            }
+            let appLocale = Locale(identifier: locale.isChinese ? "zh-Hans" : "en")
+            return appLocale.localizedString(forLanguageCode: rawCode) ?? rawCode
+        }
     }
 
     var ocrBlocksForLiveText: [OcrBlock] {

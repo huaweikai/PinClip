@@ -124,6 +124,7 @@
   "clipboard_tooltip_delete": "Delete (⌘⌫)",
 
   "translate_engine": "Engine",
+  "translate_source_auto": "Auto Detect",
   "translate_target_lang": "Target",
   "translate_target_auto": "Auto (ZH⇄EN)",
   "translate_action": "Translate",
@@ -133,6 +134,14 @@
   "translate_mode_livetext": "Live-Text",
   "translate_mode_bilingual": "Bilingual",
   "translate_copy_all": "Copy Trans",
+  "translate_blocks_unit": "blocks",
+  "translate_copied_trans": "Copied all translations",
+  "translate_copied_orig": "Copied all originals",
+  "translate_lang_zh_cn": "Chinese",
+  "translate_lang_zh_tw": "Traditional Chinese",
+  "translate_lang_en": "English",
+  "translate_lang_ja": "Japanese",
+  "translate_lang_ko": "Korean",
 
   "editor_window_title": "PinClip Editor",
   "editor_tool_rect": "Rectangle (1)",

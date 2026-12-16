@@ -587,23 +587,25 @@ impl TranslateManager {
             .target_lang
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| self.get_default_target_lang());
-        let resolved_target = resolve_target_lang(&raw_target, text);
-
         let texts = vec![text.to_string()];
-        let batch = self
-            .dispatch_batch(
+        let (batch, resolved_target) = self
+            .dispatch_with_auto_flip(
                 &provider_id,
                 &texts,
                 req.source_lang.as_deref(),
-                &resolved_target,
+                &raw_target,
+                text,
             )
             .await?;
 
+        let detected_source_lang = batch
+            .detected_source_lang
+            .or_else(|| detect_local_lang(text).map(str::to_string));
         let translated_text = batch.translations.into_iter().next().unwrap_or_default();
         Ok(TranslateResponse {
             provider_id,
             translated_text,
-            detected_source_lang: batch.detected_source_lang,
+            detected_source_lang,
             resolved_target_lang: resolved_target,
         })
     }
@@ -645,12 +647,14 @@ impl TranslateManager {
             .map(|b| b.text.as_str())
             .collect::<Vec<_>>()
             .join(" ");
-        let resolved_target = resolve_target_lang(&raw_target, &joined_sample);
-
         let texts: Vec<String> = ocr_blocks.iter().map(|b| b.text.clone()).collect();
-        let batch = self
-            .dispatch_batch(&resolved_provider, &texts, None, &resolved_target)
+        let (batch, resolved_target) = self
+            .dispatch_with_auto_flip(&resolved_provider, &texts, None, &raw_target, &joined_sample)
             .await?;
+
+        let detected_source_lang = batch
+            .detected_source_lang
+            .or_else(|| detect_local_lang(&joined_sample).map(str::to_string));
 
         let blocks = ocr_blocks
             .into_iter()
@@ -672,7 +676,7 @@ impl TranslateManager {
             image_width: img_width,
             image_height: img_height,
             provider_id: resolved_provider,
-            detected_source_lang: batch.detected_source_lang,
+            detected_source_lang,
             resolved_target_lang: resolved_target,
             blocks,
         })
@@ -698,12 +702,15 @@ impl TranslateManager {
             .map(|b| b.original.as_str())
             .collect::<Vec<_>>()
             .join(" ");
-        let resolved_target = resolve_target_lang(&raw_target, &joined_sample);
         let texts: Vec<String> = blocks.iter().map(|b| b.original.clone()).collect();
 
-        let batch = self
-            .dispatch_batch(&resolved_provider, &texts, None, &resolved_target)
+        let (batch, resolved_target) = self
+            .dispatch_with_auto_flip(&resolved_provider, &texts, None, &raw_target, &joined_sample)
             .await?;
+
+        let detected_source_lang = batch
+            .detected_source_lang
+            .or_else(|| detect_local_lang(&joined_sample).map(str::to_string));
 
         let updated = blocks
             .into_iter()
@@ -717,7 +724,7 @@ impl TranslateManager {
         Ok((
             updated,
             resolved_provider,
-            batch.detected_source_lang,
+            detected_source_lang,
             resolved_target,
         ))
     }
@@ -730,6 +737,54 @@ impl TranslateManager {
             provider_id: Some(provider_id.to_string()),
         })
         .await
+    }
+
+    async fn dispatch_with_auto_flip(
+        &self,
+        provider_id: &str,
+        texts: &[String],
+        source_lang: Option<&str>,
+        raw_target: &str,
+        sample_text: &str,
+    ) -> Result<(BatchTranslateOutput, String), String> {
+        let mut resolved_target = resolve_target_lang(raw_target, sample_text);
+        let effective_source = match source_lang {
+            Some(s) if !s.trim().is_empty() => Some(s),
+            _ => Some("auto"),
+        };
+
+        let mut batch = self
+            .dispatch_batch(provider_id, texts, effective_source, &resolved_target)
+            .await?;
+
+        // If the engine's detected source language (or unchanged output fallback) matches the
+        // resolved target (e.g. user selected English while translating English text), auto-flip
+        // the target language and re-translate once so we never return the input as-is.
+        let same_by_detector = batch
+            .detected_source_lang
+            .as_deref()
+            .map(|det| same_language(det, &resolved_target))
+            .unwrap_or(false);
+        let same_by_echo = batch.detected_source_lang.is_none()
+            && !texts.is_empty()
+            && texts_effectively_unchanged(texts, &batch.translations);
+
+        if same_by_detector || same_by_echo {
+            let flipped = flip_same_language_target(&resolved_target);
+            if !same_language(&flipped, &resolved_target) {
+                let first_detected = batch.detected_source_lang.clone();
+                let mut retried = self
+                    .dispatch_batch(provider_id, texts, effective_source, &flipped)
+                    .await?;
+                if retried.detected_source_lang.is_none() {
+                    retried.detected_source_lang = first_detected;
+                }
+                batch = retried;
+                resolved_target = flipped;
+            }
+        }
+
+        Ok((batch, resolved_target))
     }
 
     async fn dispatch_batch(
@@ -995,23 +1050,164 @@ fn migrate_legacy_settings(path: &Path) -> PluginStateFile {
     state
 }
 
-/// Resolves `"auto"` target language: Chinese text -> English, otherwise -> Simplified Chinese.
-pub fn resolve_target_lang(requested: &str, sample_text: &str) -> String {
-    if requested != "auto" && !requested.trim().is_empty() {
-        return requested.to_string();
+/// Picks the most representative `detected_source_lang` across batch items weighted by text length.
+pub(crate) fn pick_weighted_detected_lang(
+    items: impl IntoIterator<Item = (usize, Option<String>)>,
+) -> Option<String> {
+    let mut scores: HashMap<String, usize> = HashMap::new();
+    for (weight, lang_opt) in items {
+        let Some(raw) = lang_opt else { continue };
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
+            continue;
+        }
+        let normalized = normalize_lang_code(trimmed);
+        *scores.entry(normalized).or_insert(0) += weight.max(1);
     }
-    let mut cjk = 0usize;
-    let mut total = 0usize;
+    scores
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
+        .map(|(lang, _)| lang)
+}
+
+/// Normalizes language codes from different engines (Google `zh-CN`, Volcengine `zh`, etc.).
+pub fn normalize_lang_code(code: &str) -> String {
+    let lower = code.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "zh" | "zh-cn" | "zh-hans" | "zh_cn" | "chs" => "zh-CN".to_string(),
+        "zh-tw" | "zh-hk" | "zh-hant" | "zh_tw" | "cht" => "zh-TW".to_string(),
+        "jp" | "ja" | "ja-jp" => "ja".to_string(),
+        "kr" | "ko" | "ko-kr" => "ko".to_string(),
+        _ if lower.starts_with("en-") || lower == "en" => "en".to_string(),
+        _ => code.trim().to_string(),
+    }
+}
+
+/// Returns true if two language codes refer to the same language family (e.g. `zh` and `zh-CN`).
+pub fn same_language(a: &str, b: &str) -> bool {
+    let na = normalize_lang_code(a).to_ascii_lowercase();
+    let nb = normalize_lang_code(b).to_ascii_lowercase();
+    if na == nb {
+        return true;
+    }
+    matches!(
+        (na.as_str(), nb.as_str()),
+        ("zh-cn", "zh-tw") | ("zh-tw", "zh-cn")
+    )
+}
+
+fn flip_same_language_target(target: &str) -> String {
+    match normalize_lang_code(target).as_str() {
+        "en" => "zh-CN".to_string(),
+        "zh-CN" | "zh-TW" => "en".to_string(),
+        _ => "zh-CN".to_string(),
+    }
+}
+
+fn texts_effectively_unchanged(originals: &[String], translations: &[String]) -> bool {
+    if originals.len() != translations.len() || originals.is_empty() {
+        return false;
+    }
+    let mut comparable = 0usize;
+    let mut identical = 0usize;
+    for (orig, trans) in originals.iter().zip(translations.iter()) {
+        let o = orig.trim();
+        let t = trans.trim();
+        // Skip very short codes/numbers that naturally remain identical across languages
+        if o.chars().filter(|c| c.is_alphabetic()).count() < 2 {
+            continue;
+        }
+        comparable += 1;
+        if o.eq_ignore_ascii_case(t) {
+            identical += 1;
+        }
+    }
+    comparable > 0 && identical == comparable
+}
+
+/// Fast local script-based language detection (`zh-CN`, `ja`, `ko`, `ru`, etc.).
+/// Uses token-weighted Han vs Latin comparison so Chinese sentences containing long English
+/// identifiers are still detected as Chinese, while English pages with minor CJK tags are not.
+pub fn detect_local_lang(sample_text: &str) -> Option<&'static str> {
+    let mut han = 0usize;
+    let mut kana = 0usize;
+    let mut hangul = 0usize;
+    let mut cyrillic = 0usize;
+    let mut latin_letters = 0usize;
+    let mut total_letters = 0usize;
+
     for ch in sample_text.chars() {
         if ch.is_whitespace() || ch.is_ascii_punctuation() {
             continue;
         }
-        total += 1;
-        if ('\u{4E00}'..='\u{9FFF}').contains(&ch) || ('\u{3400}'..='\u{4DBF}').contains(&ch) {
-            cjk += 1;
+        if ('\u{3040}'..='\u{309F}').contains(&ch)
+            || ('\u{30A0}'..='\u{30FF}').contains(&ch)
+            || ('\u{31F0}'..='\u{31FF}').contains(&ch)
+        {
+            kana += 1;
+            total_letters += 1;
+        } else if ('\u{AC00}'..='\u{D7AF}').contains(&ch)
+            || ('\u{1100}'..='\u{11FF}').contains(&ch)
+            || ('\u{3130}'..='\u{318F}').contains(&ch)
+        {
+            hangul += 1;
+            total_letters += 1;
+        } else if ('\u{4E00}'..='\u{9FFF}').contains(&ch)
+            || ('\u{3400}'..='\u{4DBF}').contains(&ch)
+        {
+            han += 1;
+            total_letters += 1;
+        } else if ('\u{0400}'..='\u{04FF}').contains(&ch) {
+            cyrillic += 1;
+            total_letters += 1;
+        } else if ch.is_alphabetic() {
+            latin_letters += 1;
+            total_letters += 1;
         }
     }
-    if total > 0 && cjk * 5 >= total {
+
+    if total_letters == 0 {
+        return None;
+    }
+    if kana >= 2 || (kana > 0 && kana >= hangul) {
+        return Some("ja");
+    }
+    if hangul >= 2 || (hangul > 0 && hangul >= han) {
+        return Some("ko");
+    }
+    if cyrillic >= 2 && cyrillic > latin_letters && cyrillic > han {
+        return Some("ru");
+    }
+    if han > 0 {
+        let latin_tokens = sample_text
+            .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+            .filter(|tok| tok.chars().any(|c| c.is_ascii_alphabetic()))
+            .count();
+        if latin_tokens == 0 || han >= latin_tokens || han * 5 >= total_letters {
+            return Some("zh-CN");
+        }
+    }
+    None
+}
+
+/// Resolves target language:
+/// - `"auto"`: Chinese -> `"en"`, everything else (English/Japanese/Korean/etc.) -> `"zh-CN"`
+/// - Explicit target (e.g. `"en"`, `"zh-CN"`, `"ja"`, `"ko"`): immediately flips if it clearly
+///   matches the detected local script of `sample_text` so X -> X is prevented before dispatch.
+pub fn resolve_target_lang(requested: &str, sample_text: &str) -> String {
+    let trimmed = requested.trim();
+    let local = detect_local_lang(sample_text);
+
+    if trimmed != "auto" && !trimmed.is_empty() {
+        if let Some(detected) = local {
+            if same_language(detected, trimmed) {
+                return flip_same_language_target(trimmed);
+            }
+        }
+        return trimmed.to_string();
+    }
+
+    if local == Some("zh-CN") {
         "en".to_string()
     } else {
         "zh-CN".to_string()
@@ -1023,10 +1219,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn auto_resolves_zh_and_en() {
+    fn auto_resolves_zh_en_and_mixed_text() {
         assert_eq!(resolve_target_lang("auto", "Hello world"), "zh-CN");
         assert_eq!(resolve_target_lang("auto", "你好世界 PinClip"), "en");
+        assert_eq!(
+            resolve_target_lang("auto", "在 ScreenshotOverlayController 中处理拖拽"),
+            "en"
+        );
+        assert_eq!(
+            resolve_target_lang("auto", "Click OK to confirm and continue reading the documentation 点击"),
+            "zh-CN"
+        );
+        assert_eq!(resolve_target_lang("auto", "こんにちは世界"), "zh-CN");
+        assert_eq!(resolve_target_lang("auto", "안녕하세요"), "zh-CN");
         assert_eq!(resolve_target_lang("ja", "Hello"), "ja");
+    }
+
+    #[test]
+    fn flips_when_explicit_target_matches_script() {
+        assert_eq!(resolve_target_lang("zh-CN", "你好世界"), "en");
+        assert_eq!(resolve_target_lang("ja", "こんにちは"), "zh-CN");
+        assert_eq!(resolve_target_lang("ko", "안녕하세요"), "zh-CN");
+        assert!(same_language("zh", "zh-CN"));
+        assert!(same_language("en-US", "en"));
+        assert_eq!(flip_same_language_target("en"), "zh-CN");
+    }
+
+    #[test]
+    fn picks_majority_detected_language_by_weight() {
+        let items = vec![
+            (2, Some("zh-CN".to_string())),
+            (40, Some("en".to_string())),
+            (25, Some("en".to_string())),
+        ];
+        assert_eq!(pick_weighted_detected_lang(items).as_deref(), Some("en"));
     }
 
     #[test]

@@ -11,38 +11,58 @@ struct TranslateView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 10) {
-                HStack {
-                    Picker(locale.t("引擎", "Engine"), selection: $vm.selectedProviderId) {
+                HStack(spacing: 8) {
+                    Picker(locale.str(L10n.Translate.engine), selection: $vm.selectedProviderId) {
                         ForEach(vm.plugins) { plugin in
                             Text(plugin.name).tag(Optional(plugin.id))
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 165)
+                    .frame(width: 145)
                     .onChange(of: vm.selectedProviderId) { _ in
                         if vm.imageResult != nil || !vm.translatedText.isEmpty {
                             vm.runPrimaryAction()
                         }
                     }
 
-                    Picker(locale.t("目标语言", "Target"), selection: $vm.targetLang) {
-                        Text(locale.t("自动 (中⇄英)", "Auto (ZH⇄EN)")).tag("auto")
-                        Text("简体中文").tag("zh-CN")
-                        Text("English").tag("en")
-                        Text("日本語").tag("ja")
-                        Text("한국어").tag("ko")
-                    }
-                    .labelsHidden()
-                    .frame(width: 135)
-                    .onChange(of: vm.targetLang) { _ in
-                        if vm.imageResult != nil || !vm.translatedText.isEmpty {
-                            vm.runPrimaryAction()
+                    // Explicit Auto-Detect source badge -> Target Language picker
+                    HStack(spacing: 5) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                            Text(sourceDetectLabel)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+
+                        Picker(locale.str(L10n.Translate.targetLang), selection: $vm.targetLang) {
+                            Text(locale.str(L10n.Translate.targetAuto)).tag("auto")
+                            Text("简体中文").tag("zh-CN")
+                            Text("English").tag("en")
+                            Text("日本語").tag("ja")
+                            Text("한국어").tag("ko")
+                        }
+                        .labelsHidden()
+                        .frame(width: 118)
+                        .onChange(of: vm.targetLang) { _ in
+                            if vm.imageResult != nil || !vm.translatedText.isEmpty {
+                                vm.runPrimaryAction()
+                            }
                         }
                     }
 
                     Spacer()
                     if vm.isLoading { ProgressView().controlSize(.small) }
-                    Button(locale.t("翻译", "Translate")) {
+                    Button(locale.str(L10n.Translate.action)) {
                         vm.runPrimaryAction()
                     }
                     .keyboardShortcut(.return, modifiers: .command)
@@ -58,14 +78,39 @@ struct TranslateView: View {
                     if let err = vm.errorMessage {
                         Text(err).font(.caption).foregroundStyle(.red)
                     } else {
-                        Text(vm.statusLine).font(.caption).foregroundStyle(.secondary)
+                        Text(footerStatusText).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                 }
             }
             .padding(14)
         }
-        .frame(minWidth: 520, minHeight: 460)
+        .frame(minWidth: 580, minHeight: 460)
+    }
+
+    private var sourceDetectLabel: String {
+        let base = locale.str(L10n.Translate.sourceAuto)
+        if let det = vm.detectedSourceLang, !det.isEmpty {
+            return "\(base) · \(TranslateViewModel.localizedLangName(det, locale: locale))"
+        }
+        return base
+    }
+
+    private var footerStatusText: String {
+        if let notice = vm.noticeL10n {
+            return locale.str(notice)
+        }
+        guard let provider = vm.lastProviderId else {
+            return ""
+        }
+        let src = vm.detectedSourceLang.map { TranslateViewModel.localizedLangName($0, locale: locale) }
+            ?? locale.str(L10n.Translate.sourceAuto)
+        let tgt = vm.resolvedTargetLang.map { TranslateViewModel.localizedLangName($0, locale: locale) }
+            ?? vm.targetLang
+        if let blocks = vm.imageResult?.blocks {
+            return "\(provider) · \(blocks.count) \(locale.str(L10n.Translate.blocksUnit)) · \(src) → \(tgt)"
+        }
+        return "\(provider) · \(src) → \(tgt)"
     }
 
     private var textModeView: some View {
@@ -79,9 +124,9 @@ struct TranslateView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(locale.t("译文", "Translation")).font(.caption).foregroundStyle(.secondary)
+                    Text(locale.str(L10n.Translate.resultLabel)).font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button(locale.t("复制", "Copy")) {
+                    Button(locale.str(L10n.Common.copy)) {
                         vm.copyTranslatedText()
                     }
                     .buttonStyle(.borderless)
@@ -103,15 +148,15 @@ struct TranslateView: View {
     private var imageModeView: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                Picker(locale.t("视图", "View"), selection: $vm.imageViewMode) {
-                    Text(locale.t("原位覆盖", "Overlay")).tag(0)
-                    Text(locale.t("原图选字", "Live-Text")).tag(1)
-                    Text(locale.t("双语对照", "Bilingual")).tag(2)
+                Picker(locale.str(L10n.Translate.viewMode), selection: $vm.imageViewMode) {
+                    Text(locale.str(L10n.Translate.modeOverlay)).tag(0)
+                    Text(locale.str(L10n.Translate.modeLivetext)).tag(1)
+                    Text(locale.str(L10n.Translate.modeBilingual)).tag(2)
                 }
                 .pickerStyle(.segmented)
 
                 if vm.imageResult != nil {
-                    Button(locale.t("复制译文", "Copy Trans")) {
+                    Button(locale.str(L10n.Translate.copyAll)) {
                         vm.copyAllImageText(translated: true)
                     }
                     .controlSize(.small)

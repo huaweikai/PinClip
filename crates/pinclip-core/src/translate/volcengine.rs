@@ -146,9 +146,12 @@ pub async fn translate_batch(
         .translation_list
         .ok_or_else(|| "火山引擎响应缺少 TranslationList".to_string())?;
 
-    let detected = list
-        .first()
-        .and_then(|item| item.detected_source_language.clone());
+    let detected = super::pick_weighted_detected_lang(
+        texts
+            .iter()
+            .zip(list.iter())
+            .map(|(t, item)| (t.chars().count(), item.detected_source_language.clone())),
+    );
     let translations = list.into_iter().map(|item| item.translation).collect();
 
     Ok(BatchTranslateOutput {

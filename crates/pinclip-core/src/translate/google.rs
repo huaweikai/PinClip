@@ -95,15 +95,16 @@ pub async fn translate_batch(
     }
 
     let mut results = vec![String::new(); texts.len()];
-    let mut detected_lang: Option<String> = None;
+    let mut detected_samples: Vec<(usize, Option<String>)> = Vec::with_capacity(texts.len());
 
     while let Some(joined) = join_set.join_next().await {
         let (idx, out) = joined.map_err(|e| format!("翻译任务异常: {e}"))??;
-        if detected_lang.is_none() {
-            detected_lang = out.detected_source_lang;
-        }
+        let weight = texts.get(idx).map(|s| s.chars().count()).unwrap_or(1);
+        detected_samples.push((weight, out.detected_source_lang));
         results[idx] = out.translated_text;
     }
+
+    let detected_lang = super::pick_weighted_detected_lang(detected_samples);
 
     Ok(BatchTranslateOutput {
         translations: results,

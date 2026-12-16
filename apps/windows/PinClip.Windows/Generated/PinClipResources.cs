@@ -124,6 +124,7 @@ public static class L10n
     public static string ClipboardTooltipPin => I18n.T("置顶 (⌘P)", "Pin (⌘P)");
     public static string ClipboardTooltipDelete => I18n.T("删除 (⌘⌫)", "Delete (⌘⌫)");
     public static string TranslateEngine => I18n.T("引擎", "Engine");
+    public static string TranslateSourceAuto => I18n.T("自动检测", "Auto Detect");
     public static string TranslateTargetLang => I18n.T("目标语言", "Target");
     public static string TranslateTargetAuto => I18n.T("自动 (中⇄英)", "Auto (ZH⇄EN)");
     public static string TranslateAction => I18n.T("翻译", "Translate");
@@ -133,6 +134,14 @@ public static class L10n
     public static string TranslateModeLivetext => I18n.T("原图选字", "Live-Text");
     public static string TranslateModeBilingual => I18n.T("双语对照", "Bilingual");
     public static string TranslateCopyAll => I18n.T("复制译文", "Copy Trans");
+    public static string TranslateBlocksUnit => I18n.T("段文本", "blocks");
+    public static string TranslateCopiedTrans => I18n.T("已复制全部译文", "Copied all translations");
+    public static string TranslateCopiedOrig => I18n.T("已复制全部原文", "Copied all originals");
+    public static string TranslateLangZhCn => I18n.T("简体中文", "Chinese");
+    public static string TranslateLangZhTw => I18n.T("繁体中文", "Traditional Chinese");
+    public static string TranslateLangEn => I18n.T("英语", "English");
+    public static string TranslateLangJa => I18n.T("日语", "Japanese");
+    public static string TranslateLangKo => I18n.T("韩语", "Korean");
     public static string EditorWindowTitle => I18n.T("PinClip 截图标注", "PinClip Editor");
     public static string EditorToolRect => I18n.T("矩形 (1)", "Rectangle (1)");
     public static string EditorToolArrow => I18n.T("箭头 (2)", "Arrow (2)");

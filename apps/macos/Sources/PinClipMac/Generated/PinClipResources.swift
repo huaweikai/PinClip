@@ -149,6 +149,7 @@ enum L10n {
 
     enum Translate {
         static let engine = L10nText(zh: "引擎", en: "Engine")
+        static let sourceAuto = L10nText(zh: "自动检测", en: "Auto Detect")
         static let targetLang = L10nText(zh: "目标语言", en: "Target")
         static let targetAuto = L10nText(zh: "自动 (中⇄英)", en: "Auto (ZH⇄EN)")
         static let action = L10nText(zh: "翻译", en: "Translate")
@@ -158,6 +159,14 @@ enum L10n {
         static let modeLivetext = L10nText(zh: "原图选字", en: "Live-Text")
         static let modeBilingual = L10nText(zh: "双语对照", en: "Bilingual")
         static let copyAll = L10nText(zh: "复制译文", en: "Copy Trans")
+        static let blocksUnit = L10nText(zh: "段文本", en: "blocks")
+        static let copiedTrans = L10nText(zh: "已复制全部译文", en: "Copied all translations")
+        static let copiedOrig = L10nText(zh: "已复制全部原文", en: "Copied all originals")
+        static let langZhCn = L10nText(zh: "简体中文", en: "Chinese")
+        static let langZhTw = L10nText(zh: "繁体中文", en: "Traditional Chinese")
+        static let langEn = L10nText(zh: "英语", en: "English")
+        static let langJa = L10nText(zh: "日语", en: "Japanese")
+        static let langKo = L10nText(zh: "韩语", en: "Korean")
     }
 
     enum Editor {

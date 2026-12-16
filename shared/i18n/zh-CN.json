@@ -124,6 +124,7 @@
   "clipboard_tooltip_delete": "删除 (⌘⌫)",
 
   "translate_engine": "引擎",
+  "translate_source_auto": "自动检测",
   "translate_target_lang": "目标语言",
   "translate_target_auto": "自动 (中⇄英)",
   "translate_action": "翻译",
@@ -133,6 +134,14 @@
   "translate_mode_livetext": "原图选字",
   "translate_mode_bilingual": "双语对照",
   "translate_copy_all": "复制译文",
+  "translate_blocks_unit": "段文本",
+  "translate_copied_trans": "已复制全部译文",
+  "translate_copied_orig": "已复制全部原文",
+  "translate_lang_zh_cn": "简体中文",
+  "translate_lang_zh_tw": "繁体中文",
+  "translate_lang_en": "英语",
+  "translate_lang_ja": "日语",
+  "translate_lang_ko": "韩语",
 
   "editor_window_title": "PinClip 截图标注",
   "editor_tool_rect": "矩形 (1)",

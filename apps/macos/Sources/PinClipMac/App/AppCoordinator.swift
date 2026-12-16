@@ -612,7 +612,7 @@ private final class TranslatePanelController: NSObject, NSWindowDelegate {
 
     init(client: PinClipClient, locale: ThemeLocaleService, onClose: @escaping () -> Void) {
         self.viewModel = TranslateViewModel(client: client)
-        self.panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 540, height: 480))
+        self.panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 480))
         self.onClose = onClose
         super.init()
 
