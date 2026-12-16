@@ -60,6 +60,21 @@ final class FloatingPanel: NSPanel {
         }
     }
 
+    override func performClose(_ sender: Any?) {
+        if let onEscape {
+            onEscape()
+        } else {
+            close()
+        }
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(NSWindow.performClose(_:)) {
+            return true
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
     override func resignKey() {
         super.resignKey()
         onResignKeyCallback?()
