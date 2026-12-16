@@ -531,13 +531,12 @@ private final class SettingsWindowController: NSObject, NSWindowDelegate {
         super.init()
 
         window.title = locale.t("PinClip 设置", "PinClip Settings")
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = true
-        window.minSize = NSSize(width: 760, height: 520)
+        window.toolbarStyle = .unified
+        window.minSize = NSSize(width: 780, height: 540)
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentView = NSHostingView(rootView: SettingsView(vm: viewModel, locale: locale))
+        window.contentViewController = NSHostingController(rootView: SettingsView(vm: viewModel, locale: locale))
+        window.setContentSize(NSSize(width: 860, height: 600))
         window.center()
     }
 
@@ -556,7 +555,7 @@ private final class SettingsWindowController: NSObject, NSWindowDelegate {
         didClose = true
         viewModel.stopRecordingShortcut()
         window.delegate = nil
-        window.contentView = nil
+        window.contentViewController = nil
         onClose()
     }
 }

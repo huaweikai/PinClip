@@ -5,131 +5,124 @@ struct SettingsView: View {
     @ObservedObject var vm: SettingsViewModel
     @ObservedObject var locale: ThemeLocaleService
 
-    var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-                .frame(width: 224)
-
-            Divider()
-
-            detailArea
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .windowBackgroundColor))
-        }
-        .frame(minWidth: 760, minHeight: 520)
-        .ignoresSafeArea(.all, edges: .top)
+    private var sidebarSelection: Binding<SettingsSection?> {
+        Binding(
+            get: { vm.selectedSection },
+            set: { next in
+                if let next {
+                    vm.selectedSection = next
+                }
+            }
+        )
     }
 
-    // MARK: - Left Translucent macOS Sidebar
+    var body: some View {
+        NavigationSplitView {
+            sidebarContent
+                .navigationSplitViewColumnWidth(min: 192, ideal: 212, max: 244)
+        } detail: {
+            detailContent
+                .navigationTitle(sectionTitle(for: vm.selectedSection))
+        }
+        .navigationSplitViewStyle(.balanced)
+        .frame(minWidth: 780, minHeight: 540)
+    }
 
-    private var sidebar: some View {
-        ZStack {
-            VisualEffectView(material: .sidebar, blendingMode: .behindWindow)
-                .ignoresSafeArea()
+    // MARK: - Genuine Native macOS Sidebar (Liquid Glass / Vibrancy)
 
-            VStack(alignment: .leading, spacing: 0) {
-                // Clearance for macOS traffic lights
-                Spacer().frame(height: 36)
-
-                // Brand Header
-                HStack(spacing: 11) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color(red: 0.23, green: 0.51, blue: 0.96), Color(red: 0.11, green: 0.31, blue: 0.85)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 34, height: 34)
-                            .shadow(color: Color.blue.opacity(0.25), radius: 4, y: 2)
-                        Image(systemName: "paperclip")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(.white)
-                    }
-
-                    VStack(alignment: .leading, spacing: 1) {
+    private var sidebarContent: some View {
+        List(selection: sidebarSelection) {
+            Section {
+                sidebarRow(.general, title: locale.t("常规与外观", "General"), icon: "switch.2")
+                sidebarRow(.clipboard, title: locale.t("剪贴板策略", "Clipboard"), icon: "clipboard")
+                sidebarRow(.shortcuts, title: locale.t("全局快捷键", "Shortcuts"), icon: "command")
+                sidebarRow(.plugins, title: locale.t("翻译插件", "Plugins"), icon: "square.grid.2x2")
+            } header: {
+                HStack(spacing: 9) {
+                    PinClipBrandMark(size: 26)
+                    VStack(alignment: .leading, spacing: 2) {
                         Text("PinClip")
-                            .font(.system(size: 15, weight: .semibold))
-                        Text(locale.t("macOS 原生版 · v0.2", "macOS Native · v0.2"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 20)
-
-                // Navigation List
-                VStack(spacing: 4) {
-                    SidebarNavItem(
-                        title: locale.t("常规与外观", "General"),
-                        icon: "gearshape.fill",
-                        tint: .blue,
-                        isSelected: vm.selectedSection == .general
-                    ) { vm.selectedSection = .general }
-
-                    SidebarNavItem(
-                        title: locale.t("剪贴板策略", "Clipboard"),
-                        icon: "doc.on.clipboard.fill",
-                        tint: .indigo,
-                        isSelected: vm.selectedSection == .clipboard
-                    ) { vm.selectedSection = .clipboard }
-
-                    SidebarNavItem(
-                        title: locale.t("全局快捷键", "Shortcuts"),
-                        icon: "command",
-                        tint: .purple,
-                        isSelected: vm.selectedSection == .shortcuts
-                    ) { vm.selectedSection = .shortcuts }
-
-                    SidebarNavItem(
-                        title: locale.t("翻译插件", "Plugins"),
-                        icon: "puzzlepiece.extension.fill",
-                        tint: .orange,
-                        isSelected: vm.selectedSection == .plugins
-                    ) { vm.selectedSection = .plugins }
-                }
-                .padding(.horizontal, 10)
-
-                Spacer()
-
-                // Sidebar Footer: Feedback + Data Folder
-                VStack(alignment: .leading, spacing: 8) {
-                    if let err = vm.errorBanner {
-                        SidebarBanner(text: err, isError: true)
-                    } else if let status = vm.statusBanner {
-                        SidebarBanner(text: status, isError: false)
-                    }
-
-                    Button {
-                        vm.openDataFolder()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "folder")
-                                .font(.system(size: 12))
-                            Text(locale.t("打开数据目录", "Data Folder"))
-                                .font(.system(size: 12.5, weight: .medium))
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 6, height: 6)
+                            Text(locale.t("菜单栏运行中", "Menu Bar Active"))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-                        )
                     }
-                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 14)
+                .textCase(nil)
+                .padding(.top, 2)
+                .padding(.bottom, 8)
             }
         }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let err = vm.errorBanner {
+                    SidebarToast(text: err, isError: true)
+                } else if let status = vm.statusBanner {
+                    SidebarToast(text: status, isError: false)
+                }
+
+                Divider()
+
+                Button {
+                    vm.openDataFolder()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        Text(locale.t("打开数据目录", "Data Folder"))
+                            .font(.system(size: 12, weight: .medium))
+                        Spacer()
+                        Image(systemName: "arrow.up.forward")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
+        }
     }
 
-    // MARK: - Right Detail Area
+    private func sidebarRow(_ section: SettingsSection, title: String, icon: String) -> some View {
+        let selected = vm.selectedSection == section
+        return HStack(spacing: 9) {
+            Image(systemName: icon)
+                .symbolRenderingMode(.hierarchical)
+                .font(.system(size: 13.5, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? .primary : .secondary)
+                .frame(width: 18, alignment: .center)
+            Text(title)
+                .font(.system(size: 13, weight: selected ? .medium : .regular))
+                .foregroundStyle(.primary)
+        }
+        .padding(.vertical, 4)
+        .tag(section)
+    }
 
-    private var detailArea: some View {
+    private func sectionTitle(for section: SettingsSection) -> String {
+        switch section {
+        case .general: return locale.t("常规与外观", "General & Appearance")
+        case .clipboard: return locale.t("剪贴板策略", "Clipboard Policy")
+        case .shortcuts: return locale.t("全局快捷键", "Global Shortcuts")
+        case .plugins: return locale.t("翻译插件", "Translator Plugins")
+        }
+    }
+
+    // MARK: - Detail Pane
+
+    private var detailContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 switch vm.selectedSection {
@@ -144,62 +137,100 @@ struct SettingsView: View {
                 }
             }
             .frame(maxWidth: 640, alignment: .leading)
-            .padding(.horizontal, 28)
-            .padding(.top, 30)
-            .padding(.bottom, 28)
+            .padding(.horizontal, 26)
+            .padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .center)
         }
+        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.55))
     }
 
     // MARK: - Section 1: General
 
     private var generalSection: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SectionTitleHeader(
-                title: locale.t("常规与外观", "General & Appearance"),
-                subtitle: locale.t("快捷启动、系统外观与 macOS 隐私权限", "Quick launch, appearance, and macOS privacy permissions")
-            )
-
             // Quick Launch Strip
             VStack(alignment: .leading, spacing: 8) {
-                SectionSubLabel(locale.t("快速体验", "Quick Launch"))
+                SectionCaption(locale.t("快速体验", "QUICK LAUNCH"))
                 HStack(spacing: 10) {
                     QuickLaunchTile(
-                        icon: "doc.on.clipboard",
+                        icon: "clipboard",
                         title: locale.t("剪贴板", "Clipboard"),
                         shortcut: HotKeyManager.formatDisplay(vm.shortcuts.clipboard),
                         tint: .blue,
                         action: vm.actions.openClipboard
                     )
                     QuickLaunchTile(
-                        icon: "character.book.closed",
+                        icon: "character.bubble",
                         title: locale.t("文本翻译", "Translate"),
                         shortcut: HotKeyManager.formatDisplay(vm.shortcuts.translate),
-                        tint: .indigo,
+                        tint: .green,
                         action: vm.actions.openTranslate
                     )
                     QuickLaunchTile(
                         icon: "text.viewfinder",
                         title: locale.t("截图翻译", "OCR Trans"),
                         shortcut: "OCR",
-                        tint: .purple,
+                        tint: .orange,
                         action: vm.actions.startScreenshotTranslate
                     )
                     QuickLaunchTile(
-                        icon: "camera.viewfinder",
+                        icon: "viewfinder",
                         title: locale.t("截图贴图", "Screenshot"),
                         shortcut: HotKeyManager.formatDisplay(vm.shortcuts.screenshot),
-                        tint: .orange,
+                        tint: .purple,
                         action: vm.actions.startScreenshotPin
                     )
                 }
             }
 
-            // Preferences Card
+            // Preferences Card (with Tauri-inspired pastel 32x32 icon badges)
             VStack(alignment: .leading, spacing: 8) {
-                SectionSubLabel(locale.t("系统偏好", "Preferences"))
+                SectionCaption(locale.t("系统偏好", "PREFERENCES"))
                 SettingsCard {
-                    SettingsRow(
+                    IconSettingsRow(
+                        icon: "sun.max.fill",
+                        iconTint: .orange,
+                        title: locale.t("外观主题", "Appearance"),
+                        subtitle: locale.t("同步原生浅色 / 深色与毛玻璃材质", "Sync native macOS light / dark appearance")
+                    ) {
+                        Picker("", selection: $vm.theme) {
+                            Text(locale.t("自动", "Auto")).tag("auto")
+                            Text(locale.t("浅色", "Light")).tag("light")
+                            Text(locale.t("深色", "Dark")).tag("dark")
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 174)
+                        .onChange(of: vm.theme) { val in
+                            vm.updateTheme(val)
+                        }
+                    }
+
+                    Divider().padding(.leading, 56)
+
+                    IconSettingsRow(
+                        icon: "globe",
+                        iconTint: .blue,
+                        title: locale.t("界面语言", "Interface Language"),
+                        subtitle: locale.t("实时切换原生窗口与菜单栏显示语言", "Switch UI and menu bar language immediately")
+                    ) {
+                        Picker("", selection: $vm.language) {
+                            Text(locale.t("跟随系统", "System")).tag("auto")
+                            Text("简体中文").tag("zh-CN")
+                            Text("English").tag("en")
+                        }
+                        .labelsHidden()
+                        .frame(width: 132)
+                        .onChange(of: vm.language) { val in
+                            vm.updateLanguage(val)
+                        }
+                    }
+
+                    Divider().padding(.leading, 56)
+
+                    IconSettingsRow(
+                        icon: "power",
+                        iconTint: .green,
                         title: locale.t("开机自动启动", "Launch at Login"),
                         subtitle: locale.t("登录 macOS 时静默常驻菜单栏（SMAppService）", "Start PinClip automatically in the menu bar")
                     ) {
@@ -210,51 +241,16 @@ struct SettingsView: View {
                                 vm.updateLaunchAtLogin(val)
                             }
                     }
-
-                    Divider().padding(.leading, 14)
-
-                    SettingsRow(
-                        title: locale.t("界面语言", "Interface Language"),
-                        subtitle: locale.t("实时切换原生窗口与菜单栏显示语言", "Switch UI and menu bar language immediately")
-                    ) {
-                        Picker("", selection: $vm.language) {
-                            Text(locale.t("跟随系统", "System")).tag("auto")
-                            Text("简体中文").tag("zh-CN")
-                            Text("English").tag("en")
-                        }
-                        .labelsHidden()
-                        .frame(width: 136)
-                        .onChange(of: vm.language) { val in
-                            vm.updateLanguage(val)
-                        }
-                    }
-
-                    Divider().padding(.leading, 14)
-
-                    SettingsRow(
-                        title: locale.t("外观主题", "Appearance"),
-                        subtitle: locale.t("同步原生浅色 / 深色与毛玻璃材质", "Sync native macOS light / dark appearance")
-                    ) {
-                        Picker("", selection: $vm.theme) {
-                            Text(locale.t("跟随系统", "Auto")).tag("auto")
-                            Text(locale.t("浅色", "Light")).tag("light")
-                            Text(locale.t("深色", "Dark")).tag("dark")
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 196)
-                        .onChange(of: vm.theme) { val in
-                            vm.updateTheme(val)
-                        }
-                    }
                 }
             }
 
             // Permissions Card
             VStack(alignment: .leading, spacing: 8) {
-                SectionSubLabel(locale.t("macOS 系统权限", "macOS Permissions"))
+                SectionCaption(locale.t("macOS 系统权限", "SYSTEM PERMISSIONS"))
                 SettingsCard {
-                    SettingsRow(
+                    IconSettingsRow(
+                        icon: "hand.raised.fill",
+                        iconTint: .indigo,
                         title: locale.t("辅助功能", "Accessibility"),
                         subtitle: locale.t("用于划词取词（模拟 ⌘C）与剪贴板自动粘贴（模拟 ⌘V）", "Required for selection capture and auto-paste")
                     ) {
@@ -267,9 +263,11 @@ struct SettingsView: View {
                         }
                     }
 
-                    Divider().padding(.leading, 14)
+                    Divider().padding(.leading, 56)
 
-                    SettingsRow(
+                    IconSettingsRow(
+                        icon: "rectangle.dashed.badge.record",
+                        iconTint: .pink,
                         title: locale.t("录屏与系统录音", "Screen Recording"),
                         subtitle: locale.t("用于区域截图、贴图与本地 Apple Vision OCR", "Required for screenshot capture and local OCR")
                     ) {
@@ -289,7 +287,7 @@ struct SettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button(locale.t("重新检查权限", "Recheck Permissions")) {
+                        Button(locale.t("重新检查权限", "Recheck")) {
                             vm.checkPermissions(prompt: true)
                         }
                         .controlSize(.small)
@@ -305,48 +303,52 @@ struct SettingsView: View {
 
     private var clipboardSection: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SectionTitleHeader(
-                title: locale.t("剪贴板隐私与保留策略", "Clipboard Privacy & Retention"),
-                subtitle: locale.t("后台零分配监听，自动跳过敏感密码并按上限清理历史记录", "Low-overhead background watcher with password filtering and automatic pruning")
-            )
-
-            SettingsCard {
-                SettingsRow(
-                    title: locale.t("自动忽略密码管理器内容", "Ignore Password Managers"),
-                    subtitle: locale.t("自动跳过 1Password、Bitwarden、iCloud 钥匙串等 Concealed / Transient 剪贴板标记", "Skip concealed clipboard items written by password managers")
-                ) {
-                    Toggle("", isOn: $vm.ignoreConcealed)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                }
-
-                Divider().padding(.leading, 14)
-
-                SettingsRow(
-                    title: locale.t("最大未置顶条数（0 = 不限）", "Max Unpinned Items (0 = Unlimited)"),
-                    subtitle: locale.t("超出上限自动清理最旧未置顶记录，置顶记录始终保留", "Oldest unpinned items are pruned automatically; pinned items stay")
-                ) {
-                    HStack(spacing: 8) {
-                        Text("\(vm.maxItems)")
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                            .frame(minWidth: 42, alignment: .trailing)
-                        Stepper("", value: $vm.maxItems, in: 0...5000, step: 50)
+            VStack(alignment: .leading, spacing: 8) {
+                SectionCaption(locale.t("隐私与存储上限", "PRIVACY & RETENTION"))
+                SettingsCard {
+                    IconSettingsRow(
+                        icon: "lock.shield.fill",
+                        iconTint: .green,
+                        title: locale.t("自动忽略密码管理器内容", "Ignore Password Managers"),
+                        subtitle: locale.t("跳过 1Password、Bitwarden、钥匙串等 Concealed / Transient 剪贴板标记", "Skip concealed clipboard items written by password managers")
+                    ) {
+                        Toggle("", isOn: $vm.ignoreConcealed)
                             .labelsHidden()
+                            .toggleStyle(.switch)
                     }
-                }
 
-                Divider().padding(.leading, 14)
+                    Divider().padding(.leading, 56)
 
-                SettingsRow(
-                    title: locale.t("保留天数（0 = 永久）", "Retention Days (0 = Forever)"),
-                    subtitle: locale.t("超过指定天数的未置顶文本与图片将自动清理", "Expire unpinned items older than N days")
-                ) {
-                    HStack(spacing: 8) {
-                        Text(vm.retentionDays == 0 ? locale.t("永久", "∞") : "\(vm.retentionDays)d")
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                            .frame(minWidth: 42, alignment: .trailing)
-                        Stepper("", value: $vm.retentionDays, in: 0...365, step: 5)
-                            .labelsHidden()
+                    IconSettingsRow(
+                        icon: "cylinder.split.1x2.fill",
+                        iconTint: .blue,
+                        title: locale.t("最大未置顶条数（0 = 不限）", "Max Unpinned Items (0 = Unlimited)"),
+                        subtitle: locale.t("超出上限自动清理最旧未置顶记录，置顶记录始终豁免", "Oldest unpinned items are pruned automatically; pinned items stay")
+                    ) {
+                        HStack(spacing: 8) {
+                            Text("\(vm.maxItems)")
+                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                .frame(minWidth: 42, alignment: .trailing)
+                            Stepper("", value: $vm.maxItems, in: 0...5000, step: 50)
+                                .labelsHidden()
+                        }
+                    }
+
+                    Divider().padding(.leading, 56)
+
+                    IconSettingsRow(
+                        icon: "clock.fill",
+                        iconTint: .orange,
+                        title: locale.t("保留天数（0 = 永久）", "Retention Days (0 = Forever)"),
+                        subtitle: locale.t("超过指定天数的未置顶文本与图片将自动清理", "Expire unpinned items older than N days")
+                    ) {
+                        HStack(spacing: 8) {
+                            Text(vm.retentionDays == 0 ? locale.t("永久", "∞") : "\(vm.retentionDays)d")
+                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                .frame(minWidth: 42, alignment: .trailing)
+                            Stepper("", value: $vm.retentionDays, in: 0...365, step: 5)
+                                .labelsHidden()
+                        }
                     }
                 }
             }
@@ -369,31 +371,35 @@ struct SettingsView: View {
 
     private var shortcutsSection: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SectionTitleHeader(
-                title: locale.t("全局快捷键", "Global Shortcuts"),
-                subtitle: locale.t("点击任意键帽框直接按下组合键录制（按 Esc 取消），保存后立即全局生效", "Click any keycap to record a new shortcut (Esc to cancel), then save to apply")
-            )
+            VStack(alignment: .leading, spacing: 8) {
+                SectionCaption(locale.t("点击键帽框录制组合键（Esc 取消）", "CLICK ANY KEYCAP TO RECORD (ESC TO CANCEL)"))
+                SettingsCard {
+                    shortcutRecorderRow(
+                        field: .clipboard,
+                        icon: "clipboard",
+                        tint: .blue,
+                        title: locale.t("剪贴板历史", "Clipboard History"),
+                        subtitle: locale.t("唤起或隐藏悬浮剪贴板面板", "Toggle floating clipboard history panel")
+                    )
+                    Divider().padding(.leading, 56)
 
-            SettingsCard {
-                shortcutRecorderRow(
-                    field: .clipboard,
-                    title: locale.t("剪贴板历史", "Clipboard History"),
-                    subtitle: locale.t("唤起或隐藏悬浮剪贴板面板", "Toggle floating clipboard history panel")
-                )
-                Divider().padding(.leading, 14)
+                    shortcutRecorderRow(
+                        field: .translate,
+                        icon: "character.bubble",
+                        tint: .green,
+                        title: locale.t("划词 / 文本翻译", "Selection Translate"),
+                        subtitle: locale.t("无污染抓取选中文本并立即翻译", "Capture selected text cleanly and translate")
+                    )
+                    Divider().padding(.leading, 56)
 
-                shortcutRecorderRow(
-                    field: .translate,
-                    title: locale.t("划词 / 文本翻译", "Selection Translate"),
-                    subtitle: locale.t("无污染抓取选中文本并立即翻译", "Capture selected text cleanly and translate")
-                )
-                Divider().padding(.leading, 14)
-
-                shortcutRecorderRow(
-                    field: .screenshot,
-                    title: locale.t("截图 & 贴图", "Screenshot & Pin"),
-                    subtitle: locale.t("框选区域进行标注、贴图、OCR 或翻译", "Select region to annotate, pin, OCR, or translate")
-                )
+                    shortcutRecorderRow(
+                        field: .screenshot,
+                        icon: "viewfinder",
+                        tint: .purple,
+                        title: locale.t("截图 & 贴图", "Screenshot & Pin"),
+                        subtitle: locale.t("框选区域进行标注、贴图、OCR 或翻译", "Select region to annotate, pin, OCR, or translate")
+                    )
+                }
             }
 
             HStack(spacing: 10) {
@@ -410,12 +416,18 @@ struct SettingsView: View {
         }
     }
 
-    private func shortcutRecorderRow(field: ShortcutField, title: String, subtitle: String) -> some View {
+    private func shortcutRecorderRow(
+        field: ShortcutField,
+        icon: String,
+        tint: Color,
+        title: String,
+        subtitle: String
+    ) -> some View {
         let isRecording = vm.recordingField == field
         let raw = vm.shortcutValue(for: field)
         let display = HotKeyManager.formatDisplay(raw)
 
-        return SettingsRow(title: title, subtitle: subtitle) {
+        return IconSettingsRow(icon: icon, iconTint: tint, title: title, subtitle: subtitle) {
             Button {
                 vm.toggleRecording(for: field)
             } label: {
@@ -424,7 +436,7 @@ struct SettingsView: View {
                         Circle()
                             .fill(Color.accentColor)
                             .frame(width: 6, height: 6)
-                        Text(locale.t("请按下组合键...", "Press shortcut..."))
+                        Text(locale.t("按下组合键...", "Press keys..."))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundColor(.accentColor)
                     } else {
@@ -432,16 +444,16 @@ struct SettingsView: View {
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
                     }
                 }
-                .frame(minWidth: 118)
+                .frame(minWidth: 112)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(
-                    isRecording ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06),
+                    isRecording ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.055),
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(isRecording ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: isRecording ? 1.5 : 1)
+                        .stroke(isRecording ? Color.accentColor : Color.primary.opacity(0.11), lineWidth: isRecording ? 1.5 : 1)
                 )
             }
             .buttonStyle(.plain)
@@ -452,11 +464,8 @@ struct SettingsView: View {
 
     private var pluginsSection: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .bottom) {
-                SectionTitleHeader(
-                    title: locale.t("翻译插件管理", "Translator Plugins"),
-                    subtitle: locale.t("支持内置引擎与声明式 JSON HTTP / 大模型自定义插件", "Built-in engines and declarative JSON HTTP / LLM plugins")
-                )
+            HStack {
+                SectionCaption(locale.t("已安装翻译引擎", "INSTALLED ENGINES"))
                 Spacer()
                 HStack(spacing: 8) {
                     Button {
@@ -469,7 +478,7 @@ struct SettingsView: View {
                     Button {
                         vm.openPluginsFolder()
                     } label: {
-                        Label(locale.t("目录", "Folder"), systemImage: "folder")
+                        Label(locale.t("插件目录", "Folder"), systemImage: "folder")
                     }
                     .controlSize(.small)
                 }
@@ -483,7 +492,7 @@ struct SettingsView: View {
 
             // Custom Plugin Installer Card
             VStack(alignment: .leading, spacing: 8) {
-                SectionSubLabel(locale.t("安装自定义 HTTP / LLM 翻译插件", "Install Custom HTTP / LLM Plugin"))
+                SectionCaption(locale.t("安装自定义 HTTP / LLM 翻译插件", "INSTALL CUSTOM HTTP / LLM PLUGIN"))
                 SettingsCard {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 6) {
@@ -701,51 +710,66 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - Native macOS Reusable Chrome Primitives
+// MARK: - Refined macOS Native UI Components
 
-private struct SidebarNavItem: View {
-    let title: String
-    let icon: String
-    let tint: Color
-    let isSelected: Bool
-    let action: () -> Void
-
-    @State private var hovered = false
+/// Crisp vector recreation of PinClip's official squircle clipboard + pin app icon.
+private struct PinClipBrandMark: View {
+    let size: CGFloat
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(tint.gradient)
-                        .frame(width: 24, height: 24)
-                    Image(systemName: icon)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.white)
-                }
-                Text(title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                    .foregroundColor(isSelected ? .primary : .primary.opacity(0.85))
-                Spacer()
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? Color.accentColor.opacity(0.18)
-                            : (hovered ? Color.primary.opacity(0.06) : Color.clear)
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.16, green: 0.45, blue: 0.99),
+                            Color(red: 0.31, green: 0.40, blue: 0.95)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     )
-            )
-            .contentShape(Rectangle())
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                        .stroke(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.45), Color.white.opacity(0.05)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                )
+                .shadow(color: Color.blue.opacity(0.26), radius: 3, y: 1)
+
+            // Minimal clipboard frame + centered pin dot/stem matching app-icon.png
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.11, style: .continuous)
+                    .stroke(Color.white, lineWidth: size * 0.085)
+                    .frame(width: size * 0.46, height: size * 0.54)
+                    .offset(y: size * 0.04)
+
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: size * 0.24, height: size * 0.10)
+                    .offset(y: -size * 0.23)
+
+                VStack(spacing: -size * 0.02) {
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: size * 0.16, height: size * 0.16)
+                    Capsule()
+                        .fill(Color.white)
+                        .frame(width: size * 0.065, height: size * 0.15)
+                }
+                .offset(y: size * 0.04)
+            }
         }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
+        .frame(width: size, height: size)
     }
 }
 
-private struct SidebarBanner: View {
+private struct SidebarToast: View {
     let text: String
     let isError: Bool
 
@@ -755,37 +779,22 @@ private struct SidebarBanner: View {
             .foregroundColor(isError ? .red : .green)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                (isError ? Color.red : Color.green).opacity(0.12),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                (isError ? Color.red : Color.green).opacity(0.11),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
             )
     }
 }
 
-private struct SectionTitleHeader: View {
-    let title: String
-    let subtitle: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.system(size: 21, weight: .semibold))
-            Text(subtitle)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-        }
-    }
-}
-
-private struct SectionSubLabel: View {
+private struct SectionCaption: View {
     let text: String
     init(_ text: String) { self.text = text }
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11.5, weight: .semibold))
+            .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.secondary)
             .padding(.leading, 4)
     }
@@ -801,18 +810,30 @@ private struct SettingsCard<Content: View>: View {
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
         )
+        .shadow(color: Color.black.opacity(0.03), radius: 2, y: 1)
     }
 }
 
-private struct SettingsRow<Control: View>: View {
+private struct IconSettingsRow<Control: View>: View {
+    let icon: String
+    let iconTint: Color
     let title: String
     let subtitle: String
     @ViewBuilder let control: Control
 
     var body: some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(iconTint.opacity(0.13))
+                    .frame(width: 30, height: 30)
+                Image(systemName: icon)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(iconTint)
+            }
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 13, weight: .medium))
@@ -840,10 +861,15 @@ private struct QuickLaunchTile: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(tint)
+            VStack(spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(tint.opacity(0.12))
+                        .frame(width: 32, height: 32)
+                    Image(systemName: icon)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(tint)
+                }
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
                 Text(shortcut)
@@ -853,13 +879,14 @@ private struct QuickLaunchTile: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
             .background(
-                hovered ? Color.primary.opacity(0.06) : Color(nsColor: .controlBackgroundColor),
+                Color(nsColor: .controlBackgroundColor),
                 in: RoundedRectangle(cornerRadius: 11, style: .continuous)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .stroke(hovered ? tint.opacity(0.35) : Color.primary.opacity(0.08), lineWidth: 1)
+                    .stroke(hovered ? tint.opacity(0.45) : Color.primary.opacity(0.08), lineWidth: hovered ? 1 : 0.75)
             )
+            .shadow(color: Color.black.opacity(hovered ? 0.06 : 0.025), radius: hovered ? 4 : 2, y: 1)
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
