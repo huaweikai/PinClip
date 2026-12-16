@@ -19,6 +19,11 @@ struct TranslateView: View {
                     }
                     .labelsHidden()
                     .frame(width: 165)
+                    .onChange(of: vm.selectedProviderId) { _ in
+                        if vm.imageResult != nil || !vm.translatedText.isEmpty {
+                            vm.runPrimaryAction()
+                        }
+                    }
 
                     Picker(locale.t("目标语言", "Target"), selection: $vm.targetLang) {
                         Text(locale.t("自动 (中⇄英)", "Auto (ZH⇄EN)")).tag("auto")
@@ -29,6 +34,11 @@ struct TranslateView: View {
                     }
                     .labelsHidden()
                     .frame(width: 135)
+                    .onChange(of: vm.targetLang) { _ in
+                        if vm.imageResult != nil || !vm.translatedText.isEmpty {
+                            vm.runPrimaryAction()
+                        }
+                    }
 
                     Spacer()
                     if vm.isLoading { ProgressView().controlSize(.small) }
@@ -92,13 +102,23 @@ struct TranslateView: View {
     @ViewBuilder
     private var imageModeView: some View {
         VStack(spacing: 8) {
-            Picker(locale.t("视图", "View"), selection: $vm.imageViewMode) {
-                Text(locale.t("原位覆盖", "Overlay")).tag(0)
-                Text(locale.t("双语对照", "Bilingual")).tag(1)
-            }
-            .pickerStyle(.segmented)
+            HStack(spacing: 8) {
+                Picker(locale.t("视图", "View"), selection: $vm.imageViewMode) {
+                    Text(locale.t("原位覆盖", "Overlay")).tag(0)
+                    Text(locale.t("原图选字", "Live-Text")).tag(1)
+                    Text(locale.t("双语对照", "Bilingual")).tag(2)
+                }
+                .pickerStyle(.segmented)
 
-            if vm.imageViewMode == 1, let res = vm.imageResult {
+                if vm.imageResult != nil {
+                    Button(locale.t("复制译文", "Copy Trans")) {
+                        vm.copyAllImageText(translated: true)
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            if vm.imageViewMode == 2, let res = vm.imageResult {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(res.blocks) { blk in
@@ -119,7 +139,7 @@ struct TranslateView: View {
                 }
             } else if let nsImg = vm.loadedImage {
                 GeometryReader { geo in
-                    let fitRect = Self.aspectFitRect(imageSize: nsImg.size, in: geo.size)
+                    let fitRect = ImageGeometry.aspectFitRect(imageSize: nsImg.size, in: geo.size)
                     ZStack(alignment: .topLeading) {
                         Image(nsImage: nsImg)
                             .resizable()
@@ -127,7 +147,13 @@ struct TranslateView: View {
                             .frame(width: fitRect.width, height: fitRect.height)
                             .position(x: fitRect.midX, y: fitRect.midY)
 
-                        if let res = vm.imageResult {
+                        if vm.imageViewMode == 1 {
+                            OcrTextOverlayView(
+                                blocks: vm.ocrBlocksForLiveText,
+                                imageRect: fitRect,
+                                showSelectionHighlight: true
+                            )
+                        } else if let res = vm.imageResult {
                             ForEach(res.blocks) { blk in
                                 let boxW = max(24, blk.width * fitRect.width)
                                 let boxH = max(14, blk.height * fitRect.height)
@@ -153,21 +179,6 @@ struct TranslateView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
         }
-    }
-
-    private static func aspectFitRect(imageSize: NSSize, in container: CGSize) -> CGRect {
-        guard imageSize.width > 0, imageSize.height > 0, container.width > 0, container.height > 0 else {
-            return CGRect(origin: .zero, size: container)
-        }
-        let scale = min(container.width / imageSize.width, container.height / imageSize.height)
-        let w = imageSize.width * scale
-        let h = imageSize.height * scale
-        return CGRect(
-            x: (container.width - w) / 2,
-            y: (container.height - h) / 2,
-            width: w,
-            height: h
-        )
     }
 
     private static func parseColor(_ raw: String, fallback: Color) -> Color {

@@ -1,0 +1,150 @@
+import AppKit
+import Foundation
+
+struct PinCallbacks {
+    let onZoomChanged: (_ zoom: CGFloat) -> Void
+    let onOpacityChanged: (_ alpha: CGFloat) -> Void
+    let onTranslate: (_ pngPath: String, _ isOwnedTempFile: Bool) -> Void
+    let onClose: () -> Void
+}
+
+final class PinViewModel: ObservableObject {
+    @Published private(set) var zoom: CGFloat = 1.0
+    @Published private(set) var isSemiTransparent: Bool = false
+    @Published private(set) var isOcrActive: Bool = false
+    @Published private(set) var isOcrLoading: Bool = false
+    @Published private(set) var ocrBlocks: [OcrBlock] = []
+    @Published private(set) var toastText: String?
+
+    let image: NSImage
+    let imagePath: String
+    private let ownsTempFile: Bool
+    private let client: PinClipClient
+    private let callbacks: PinCallbacks
+    private var cachedOcrBlocks: [OcrBlock]?
+    private var toastClearWorkItem: DispatchWorkItem?
+
+    init(
+        client: PinClipClient,
+        image: NSImage,
+        imagePath: String,
+        isOwnedTempFile: Bool,
+        callbacks: PinCallbacks
+    ) {
+        self.client = client
+        self.image = image
+        self.imagePath = imagePath
+        self.ownsTempFile = isOwnedTempFile
+        self.callbacks = callbacks
+    }
+
+    deinit {
+        toastClearWorkItem?.cancel()
+        if ownsTempFile {
+            try? FileManager.default.removeItem(atPath: imagePath)
+        }
+    }
+
+    func adjustZoom(deltaY: CGFloat) {
+        let step: CGFloat = deltaY > 0 ? 0.08 : -0.08
+        let next = min(max(zoom + step, 0.25), 3.0)
+        guard abs(next - zoom) >= 0.001 else { return }
+        zoom = next
+        callbacks.onZoomChanged(next)
+        showToast("\(Int(round(next * 100)))%")
+    }
+
+    func resetZoom() {
+        zoom = 1.0
+        callbacks.onZoomChanged(1.0)
+        showToast("100%")
+    }
+
+    func toggleOpacity() {
+        isSemiTransparent.toggle()
+        let alpha: CGFloat = isSemiTransparent ? 0.62 : 1.0
+        callbacks.onOpacityChanged(alpha)
+        showToast(isSemiTransparent ? "62%" : "100%")
+    }
+
+    func toggleOcr() {
+        if isOcrActive {
+            isOcrActive = false
+            return
+        }
+        if let cached = cachedOcrBlocks {
+            ocrBlocks = cached
+            isOcrActive = true
+            showToast("OCR: \(cached.count)")
+            return
+        }
+        guard !isOcrLoading else { return }
+        isOcrLoading = true
+        showToast("OCR...")
+        let clientRef = client
+        let path = imagePath
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let blocks = try clientRef.ocrImageFile(path)
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isOcrLoading = false
+                    self.cachedOcrBlocks = blocks
+                    self.ocrBlocks = blocks
+                    self.isOcrActive = true
+                    self.showToast("OCR: \(blocks.count)")
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isOcrLoading = false
+                    self.showToast("OCR 失败")
+                }
+            }
+        }
+    }
+
+    func copyImage() {
+        do {
+            try client.copyImageFileToClipboard(imagePath)
+            showToast("已复制")
+        } catch {
+            showToast("复制失败")
+        }
+    }
+
+    func saveToDesktop() {
+        do {
+            _ = try client.saveImageFileToDesktop(imagePath)
+            showToast("已保存桌面")
+        } catch {
+            showToast("保存失败")
+        }
+    }
+
+    func sendToTranslate() {
+        let copyURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("pinclip_pin_tr_\(Int(Date().timeIntervalSince1970 * 1000))_\(UUID().uuidString.prefix(6)).png")
+        do {
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: imagePath), to: copyURL)
+            callbacks.onTranslate(copyURL.path, true)
+        } catch {
+            showToast("启动翻译失败")
+        }
+    }
+
+    func close() {
+        callbacks.onClose()
+    }
+
+    private func showToast(_ text: String) {
+        toastClearWorkItem?.cancel()
+        toastText = text
+        let work = DispatchWorkItem { [weak self] in
+            self?.toastText = nil
+        }
+        toastClearWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3, execute: work)
+    }
+}

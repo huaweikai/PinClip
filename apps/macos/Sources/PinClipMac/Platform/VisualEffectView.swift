@@ -23,6 +23,7 @@ struct VisualEffectView: NSViewRepresentable {
 final class FloatingPanel: NSPanel {
     var onEscape: (() -> Void)?
     var onResignKeyCallback: (() -> Void)?
+    var onScrollWheel: ((CGFloat) -> Void)?
 
     override init(
         contentRect: NSRect,
@@ -62,6 +63,14 @@ final class FloatingPanel: NSPanel {
     override func resignKey() {
         super.resignKey()
         onResignKeyCallback?()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if let onScrollWheel, abs(event.scrollingDeltaY) > 0.1 {
+            onScrollWheel(event.scrollingDeltaY)
+            return
+        }
+        super.scrollWheel(with: event)
     }
 
     /// Centers the panel on the display currently containing the mouse cursor.

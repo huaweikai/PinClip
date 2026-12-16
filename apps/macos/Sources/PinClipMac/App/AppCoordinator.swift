@@ -17,6 +17,7 @@ final class AppCoordinator: NSObject {
     // Window controllers managed with deterministic ownership
     private var clipboardController: ClipboardPanelController?
     private var translateController: TranslatePanelController?
+    private var editorController: EditorWindowController?
     private var settingsController: SettingsWindowController?
     private var pinControllers: [UUID: PinPanelController] = [:]
 
@@ -72,6 +73,8 @@ final class AppCoordinator: NSObject {
         clipboardController = nil
         translateController?.closeAndCleanup()
         translateController = nil
+        editorController?.close()
+        editorController = nil
         settingsController?.close()
         settingsController = nil
         for (_, pin) in pinControllers {
@@ -242,18 +245,51 @@ final class AppCoordinator: NSObject {
                 if forTranslate {
                     self.openTranslate(imagePath: tmpPath, isOwnedTempFile: true)
                 } else {
-                    self.openPinPanel(imagePath: tmpPath, isOwnedTempFile: true)
+                    self.openEditor(imagePath: tmpPath, isOwnedTempFile: true)
                 }
             }
         }
+    }
+
+    private func openEditor(imagePath: String, isOwnedTempFile: Bool) {
+        editorController?.close()
+        editorController = nil
+
+        guard let created = EditorWindowController(
+            client: client,
+            locale: themeLocale,
+            imagePath: imagePath,
+            isOwnedTempFile: isOwnedTempFile,
+            onPin: { [weak self] pinPath, owned in
+                self?.openPinPanel(imagePath: pinPath, isOwnedTempFile: owned)
+            },
+            onTranslate: { [weak self] transPath, owned in
+                self?.openTranslate(imagePath: transPath, isOwnedTempFile: owned)
+            },
+            onClose: { [weak self] in
+                self?.editorController = nil
+            }
+        ) else {
+            if isOwnedTempFile {
+                try? FileManager.default.removeItem(atPath: imagePath)
+            }
+            return
+        }
+        editorController = created
+        created.show()
     }
 
     private func openPinPanel(imagePath: String, isOwnedTempFile: Bool) {
         let id = UUID()
         guard let pin = PinPanelController(
             id: id,
+            client: client,
+            locale: themeLocale,
             imagePath: imagePath,
             isOwnedTempFile: isOwnedTempFile,
+            onTranslate: { [weak self] transPath, owned in
+                self?.openTranslate(imagePath: transPath, isOwnedTempFile: owned)
+            },
             onClose: { [weak self] closedId in
                 self?.pinControllers[closedId] = nil
             }
@@ -529,61 +565,215 @@ private final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-private final class PinPanelController: NSObject, NSWindowDelegate {
-    private let id: UUID
-    private let ownedTempPath: String?
-    private let panel: FloatingPanel
-    private let onClose: (UUID) -> Void
+private final class EditorWindowController: NSObject, NSWindowDelegate {
+    let viewModel: EditorViewModel
+    private let window: NSWindow
+    private let onClose: () -> Void
     private var didClose = false
 
-    init?(id: UUID, imagePath: String, isOwnedTempFile: Bool, onClose: @escaping (UUID) -> Void) {
-        guard let nsImg = NSImage(contentsOfFile: imagePath) else { return nil }
+    init?(
+        client: PinClipClient,
+        locale: ThemeLocaleService,
+        imagePath: String,
+        isOwnedTempFile: Bool,
+        onPin: @escaping (_ pngPath: String, _ isOwnedTempFile: Bool) -> Void,
+        onTranslate: @escaping (_ pngPath: String, _ isOwnedTempFile: Bool) -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        self.onClose = onClose
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 920, height: 640),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let callbacks = EditorCallbacks(
+            onPin: onPin,
+            onTranslate: onTranslate,
+            onClose: { [weak win] in
+                win?.close()
+            }
+        )
+        guard let vm = EditorViewModel(
+            client: client,
+            pngPath: imagePath,
+            isOwnedTempFile: isOwnedTempFile,
+            callbacks: callbacks
+        ) else {
+            return nil
+        }
+
+        self.viewModel = vm
+        self.window = win
+        super.init()
+
+        let scale = NSScreen.main?.backingScaleFactor ?? 2.0
+        let logicalW = CGFloat(vm.imageWidth) / max(scale, 1.0)
+        let logicalH = CGFloat(vm.imageHeight) / max(scale, 1.0)
+        let targetW = min(max(logicalW + 80, 740), 1240)
+        let targetH = min(max(logicalH + 150, 480), 860)
+
+        window.setContentSize(NSSize(width: targetW, height: targetH))
+        window.minSize = NSSize(width: 660, height: 440)
+        window.title = locale.t("PinClip 截图标注", "PinClip Editor")
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.contentView = NSHostingView(rootView: EditorView(vm: vm, locale: locale))
+        window.center()
+    }
+
+    func show() {
+        window.makeKeyAndOrderFront(nil)
+        ThemeLocaleService.activateApp()
+    }
+
+    func close() {
+        window.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard !didClose else { return }
+        didClose = true
+        window.delegate = nil
+        window.contentView = nil
+        onClose()
+    }
+}
+
+private final class PinPanelController: NSObject, NSWindowDelegate {
+    private let id: UUID
+    private let viewModel: PinViewModel
+    private let panel: FloatingPanel
+    private let baseSize: NSSize
+    private let onClose: (UUID) -> Void
+    private var keyMonitor: Any?
+    private var didClose = false
+
+    init?(
+        id: UUID,
+        client: PinClipClient,
+        locale: ThemeLocaleService,
+        imagePath: String,
+        isOwnedTempFile: Bool,
+        onTranslate: @escaping (_ pngPath: String, _ isOwnedTempFile: Bool) -> Void,
+        onClose: @escaping (UUID) -> Void
+    ) {
         self.id = id
-        self.ownedTempPath = isOwnedTempFile ? imagePath : nil
         self.onClose = onClose
 
+        // Decode image once and compute logical size
+        guard let nsImg = NSImage(contentsOfFile: imagePath) else { return nil }
         let scale = NSScreen.main?.backingScaleFactor ?? 2.0
         let logicalW = nsImg.size.width / max(scale, 1.0)
         let logicalH = nsImg.size.height / max(scale, 1.0)
-        let size = NSSize(
-            width: min(max(logicalW, 140), 840),
-            height: min(max(logicalH, 100), 640)
+        let clampedBase = NSSize(
+            width: min(max(logicalW, 140), 860),
+            height: min(max(logicalH, 100), 660)
         )
-        self.panel = FloatingPanel(
-            contentRect: NSRect(origin: .zero, size: size),
+        self.baseSize = clampedBase
+
+        let floatingPanel = FloatingPanel(
+            contentRect: NSRect(origin: .zero, size: clampedBase),
             styleMask: [.borderless, .nonactivatingPanel]
         )
+
+        let callbacks = PinCallbacks(
+            onZoomChanged: { [weak floatingPanel] zoom in
+                guard let panel = floatingPanel else { return }
+                let oldFrame = panel.frame
+                let newW = max(96, round(clampedBase.width * zoom))
+                let newH = max(72, round(clampedBase.height * zoom))
+                let newOrigin = NSPoint(
+                    x: round(oldFrame.midX - newW / 2),
+                    y: round(oldFrame.midY - newH / 2)
+                )
+                panel.setFrame(NSRect(origin: newOrigin, size: NSSize(width: newW, height: newH)), display: true)
+            },
+            onOpacityChanged: { [weak floatingPanel] alpha in
+                floatingPanel?.alphaValue = alpha
+            },
+            onTranslate: onTranslate,
+            onClose: { [weak floatingPanel] in
+                floatingPanel?.close()
+            }
+        )
+
+        let vm = PinViewModel(
+            client: client,
+            image: nsImg,
+            imagePath: imagePath,
+            isOwnedTempFile: isOwnedTempFile,
+            callbacks: callbacks
+        )
+
+        self.viewModel = vm
+        self.panel = floatingPanel
         super.init()
 
         panel.delegate = self
-        panel.contentView = NSHostingView(
-            rootView: PinImageView(image: nsImg) { [weak self] in
-                self?.panel.close()
-            }
-        )
+        panel.contentView = NSHostingView(rootView: PinImageView(vm: vm, locale: locale))
         panel.onEscape = { [weak self] in
             self?.panel.close()
+        }
+        panel.onScrollWheel = { [weak self] deltaY in
+            self?.viewModel.adjustZoom(deltaY: deltaY)
         }
         panel.centerOnCursorScreen()
     }
 
     deinit {
-        if let path = ownedTempPath {
-            try? FileManager.default.removeItem(atPath: path)
-        }
+        removeKeyMonitor()
     }
 
     func show() {
         panel.makeKeyAndOrderFront(nil)
+        installKeyMonitor()
     }
 
     func closeAndCleanup() {
         panel.close()
     }
 
+    private func installKeyMonitor() {
+        removeKeyMonitor()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.panel.isKeyWindow else { return event }
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+            switch Int(event.keyCode) {
+            case kVK_Escape:
+                self.panel.close()
+                return nil
+            case kVK_ANSI_O where mods.isEmpty:
+                self.viewModel.toggleOcr()
+                return nil
+            case kVK_ANSI_0 where mods.contains(.command):
+                self.viewModel.resetZoom()
+                return nil
+            case kVK_ANSI_C where mods.contains(.command) && !self.viewModel.isOcrActive:
+                self.viewModel.copyImage()
+                return nil
+            case kVK_ANSI_S where mods.contains(.command):
+                self.viewModel.saveToDesktop()
+                return nil
+            default:
+                return event
+            }
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard !didClose else { return }
         didClose = true
+        removeKeyMonitor()
         panel.delegate = nil
         panel.contentView = nil
         onClose(id)

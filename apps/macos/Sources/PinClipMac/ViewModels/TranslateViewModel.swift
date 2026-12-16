@@ -14,7 +14,7 @@ final class TranslateViewModel: ObservableObject {
     @Published private(set) var imagePath: String?
     @Published private(set) var loadedImage: NSImage?
     @Published private(set) var imageResult: ImageTranslateFileResult?
-    @Published var imageViewMode: Int = 0 // 0=overlay, 1=bilingual
+    @Published var imageViewMode: Int = 0 // 0=overlay, 1=original live-text, 2=bilingual
 
     private let client: PinClipClient
     private var ownedTempImagePath: String?
@@ -183,6 +183,28 @@ final class TranslateViewModel: ObservableObject {
         guard !translatedText.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(translatedText, forType: .string)
+    }
+
+    func copyAllImageText(translated: Bool) {
+        guard let blocks = imageResult?.blocks, !blocks.isEmpty else { return }
+        let joined = blocks.map { translated ? $0.translated : $0.original }.joined(separator: "\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(joined, forType: .string)
+        statusLine = translated ? "已复制全部译文" : "已复制全部原文"
+    }
+
+    var ocrBlocksForLiveText: [OcrBlock] {
+        (imageResult?.blocks ?? []).map { blk in
+            OcrBlock(
+                text: blk.original,
+                x: blk.x,
+                y: blk.y,
+                width: blk.width,
+                height: blk.height,
+                bg_color: blk.bg_color,
+                text_color: blk.text_color
+            )
+        }
     }
 
     private func cleanupOwnedTempImage() {
