@@ -683,28 +683,60 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         self.id = id
         self.onClose = onClose
 
-        // Decode image once and compute logical size
+        // Decode image once and compute true 1:1 logical display size (using real pixel dims / screen scale)
         guard let nsImg = NSImage(contentsOfFile: imagePath) else { return nil }
-        let scale = NSScreen.main?.backingScaleFactor ?? 2.0
-        let logicalW = nsImg.size.width / max(scale, 1.0)
-        let logicalH = nsImg.size.height / max(scale, 1.0)
-        let clampedBase = NSSize(
-            width: min(max(logicalW, 140), 860),
-            height: min(max(logicalH, 100), 660)
+        let mouseLoc = NSEvent.mouseLocation
+        let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) }) ?? NSScreen.main
+        let screenScale = max(targetScreen?.backingScaleFactor ?? 2.0, 1.0)
+
+        let pixelW: CGFloat
+        let pixelH: CGFloat
+        if let rep = nsImg.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 {
+            pixelW = CGFloat(rep.pixelsWide)
+            pixelH = CGFloat(rep.pixelsHigh)
+        } else {
+            pixelW = nsImg.size.width * screenScale
+            pixelH = nsImg.size.height * screenScale
+        }
+
+        // Exact 1:1 logical size on screen; only scale down proportionally if larger than 88% of screen
+        var logicalW = pixelW / screenScale
+        var logicalH = pixelH / screenScale
+        let visibleFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let maxInitialW = visibleFrame.width * 0.88
+        let maxInitialH = visibleFrame.height * 0.88
+        let fitScale = min(1.0, min(maxInitialW / max(logicalW, 1), maxInitialH / max(logicalH, 1)))
+        logicalW = round(logicalW * fitScale)
+        logicalH = round(logicalH * fitScale)
+
+        // Include transparent outer padding for PixPin-style diffused luminous halo (no clipping)
+        let glowPadTotal = PinImageView.glowPadding * 2
+        let baseImgW = max(60, logicalW)
+        let baseImgH = max(40, logicalH)
+        let initialSize = NSSize(
+            width: baseImgW + glowPadTotal,
+            height: baseImgH + glowPadTotal
         )
-        self.baseSize = clampedBase
+        self.baseSize = initialSize
+
+        // Prevent shrinking into an unusable speck while preserving exact image aspect ratio
+        let minZoomByW = min(1.0, 200.0 / max(baseImgW, 1))
+        let minZoomByH = min(1.0, 120.0 / max(baseImgH, 1))
+        let computedMinZoom = min(1.0, max(0.35, max(minZoomByW, minZoomByH)))
 
         let floatingPanel = FloatingPanel(
-            contentRect: NSRect(origin: .zero, size: clampedBase),
+            contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.borderless, .nonactivatingPanel]
         )
+        // Use our custom PixPin diffused luminous halo instead of AppKit's generic grey shadow
+        floatingPanel.hasShadow = false
 
         let callbacks = PinCallbacks(
             onZoomChanged: { [weak floatingPanel] zoom in
                 guard let panel = floatingPanel else { return }
                 let oldFrame = panel.frame
-                let newW = max(96, round(clampedBase.width * zoom))
-                let newH = max(72, round(clampedBase.height * zoom))
+                let newW = round(baseImgW * zoom) + glowPadTotal
+                let newH = round(baseImgH * zoom) + glowPadTotal
                 let newOrigin = NSPoint(
                     x: round(oldFrame.midX - newW / 2),
                     y: round(oldFrame.midY - newH / 2)
@@ -722,8 +754,10 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
 
         let vm = PinViewModel(
             client: client,
+            locale: locale,
             image: nsImg,
             imagePath: imagePath,
+            minZoom: computedMinZoom,
             isOwnedTempFile: isOwnedTempFile,
             callbacks: callbacks
         )

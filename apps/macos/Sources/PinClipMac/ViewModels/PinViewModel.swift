@@ -18,22 +18,30 @@ final class PinViewModel: ObservableObject {
 
     let image: NSImage
     let imagePath: String
+    let minZoom: CGFloat
+    let maxZoom: CGFloat = 3.0
+
     private let ownsTempFile: Bool
     private let client: PinClipClient
+    private let locale: ThemeLocaleService
     private let callbacks: PinCallbacks
     private var cachedOcrBlocks: [OcrBlock]?
     private var toastClearWorkItem: DispatchWorkItem?
 
     init(
         client: PinClipClient,
+        locale: ThemeLocaleService,
         image: NSImage,
         imagePath: String,
+        minZoom: CGFloat,
         isOwnedTempFile: Bool,
         callbacks: PinCallbacks
     ) {
         self.client = client
+        self.locale = locale
         self.image = image
         self.imagePath = imagePath
+        self.minZoom = minZoom
         self.ownsTempFile = isOwnedTempFile
         self.callbacks = callbacks
     }
@@ -47,7 +55,7 @@ final class PinViewModel: ObservableObject {
 
     func adjustZoom(deltaY: CGFloat) {
         let step: CGFloat = deltaY > 0 ? 0.08 : -0.08
-        let next = min(max(zoom + step, 0.25), 3.0)
+        let next = min(max(zoom + step, minZoom), maxZoom)
         guard abs(next - zoom) >= 0.001 else { return }
         zoom = next
         callbacks.onZoomChanged(next)
@@ -99,7 +107,7 @@ final class PinViewModel: ObservableObject {
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.isOcrLoading = false
-                    self.showToast("OCR 失败")
+                    self.showToast(self.locale.str(L10n.Pin.toastOcrFailed))
                 }
             }
         }
@@ -108,18 +116,18 @@ final class PinViewModel: ObservableObject {
     func copyImage() {
         do {
             try client.copyImageFileToClipboard(imagePath)
-            showToast("已复制")
+            showToast(locale.str(L10n.Pin.toastCopied))
         } catch {
-            showToast("复制失败")
+            showToast(locale.str(L10n.Pin.toastCopyFailed))
         }
     }
 
     func saveToDesktop() {
         do {
             _ = try client.saveImageFileToDesktop(imagePath)
-            showToast("已保存桌面")
+            showToast(locale.str(L10n.Pin.toastSaved))
         } catch {
-            showToast("保存失败")
+            showToast(locale.str(L10n.Pin.toastSaveFailed))
         }
     }
 
@@ -130,7 +138,7 @@ final class PinViewModel: ObservableObject {
             try FileManager.default.copyItem(at: URL(fileURLWithPath: imagePath), to: copyURL)
             callbacks.onTranslate(copyURL.path, true)
         } catch {
-            showToast("启动翻译失败")
+            showToast(locale.str(L10n.Pin.toastTranslateFailed))
         }
     }
 

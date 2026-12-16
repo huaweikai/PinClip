@@ -154,5 +154,11 @@
   "pin_translate": "翻译此图",
   "pin_copy": "复制图片 (⌘C)",
   "pin_save": "保存桌面 (⌘S)",
-  "pin_close": "关闭 (双击 / Esc)"
+  "pin_close": "关闭 (双击 / Esc)",
+  "pin_toast_copied": "已复制",
+  "pin_toast_copy_failed": "复制失败",
+  "pin_toast_saved": "已保存桌面",
+  "pin_toast_save_failed": "保存失败",
+  "pin_toast_ocr_failed": "OCR 失败",
+  "pin_toast_translate_failed": "启动翻译失败"
 }

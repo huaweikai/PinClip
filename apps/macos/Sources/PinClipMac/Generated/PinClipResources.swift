@@ -184,6 +184,12 @@ enum L10n {
         static let copy = L10nText(zh: "复制图片 (⌘C)", en: "Copy Image (⌘C)")
         static let save = L10nText(zh: "保存桌面 (⌘S)", en: "Save to Desktop (⌘S)")
         static let close = L10nText(zh: "关闭 (双击 / Esc)", en: "Close (Double-click / Esc)")
+        static let toastCopied = L10nText(zh: "已复制", en: "Copied")
+        static let toastCopyFailed = L10nText(zh: "复制失败", en: "Copy failed")
+        static let toastSaved = L10nText(zh: "已保存桌面", en: "Saved to Desktop")
+        static let toastSaveFailed = L10nText(zh: "保存失败", en: "Save failed")
+        static let toastOcrFailed = L10nText(zh: "OCR 失败", en: "OCR failed")
+        static let toastTranslateFailed = L10nText(zh: "启动翻译失败", en: "Translate failed")
     }
 
 }

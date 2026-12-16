@@ -153,6 +153,12 @@ public static class L10n
     public static string PinCopy => I18n.T("复制图片 (⌘C)", "Copy Image (⌘C)");
     public static string PinSave => I18n.T("保存桌面 (⌘S)", "Save to Desktop (⌘S)");
     public static string PinClose => I18n.T("关闭 (双击 / Esc)", "Close (Double-click / Esc)");
+    public static string PinToastCopied => I18n.T("已复制", "Copied");
+    public static string PinToastCopyFailed => I18n.T("复制失败", "Copy failed");
+    public static string PinToastSaved => I18n.T("已保存桌面", "Saved to Desktop");
+    public static string PinToastSaveFailed => I18n.T("保存失败", "Save failed");
+    public static string PinToastOcrFailed => I18n.T("OCR 失败", "OCR failed");
+    public static string PinToastTranslateFailed => I18n.T("启动翻译失败", "Translate failed");
 }
 
 public static class DesignTokens

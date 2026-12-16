@@ -154,5 +154,11 @@
   "pin_translate": "Translate Image",
   "pin_copy": "Copy Image (⌘C)",
   "pin_save": "Save to Desktop (⌘S)",
-  "pin_close": "Close (Double-click / Esc)"
+  "pin_close": "Close (Double-click / Esc)",
+  "pin_toast_copied": "Copied",
+  "pin_toast_copy_failed": "Copy failed",
+  "pin_toast_saved": "Saved to Desktop",
+  "pin_toast_save_failed": "Save failed",
+  "pin_toast_ocr_failed": "OCR failed",
+  "pin_toast_translate_failed": "Translate failed"
 }
