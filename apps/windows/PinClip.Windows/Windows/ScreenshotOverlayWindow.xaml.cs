@@ -63,13 +63,13 @@ public partial class ScreenshotOverlayWindow : Window
     }
 
     private readonly PinClipClient _core;
-    private readonly CapturedMonitorInfo _monitor;
+    private readonly FrozenMonitorCapture _capture;
     private readonly List<WindowSnapCandidate> _snapWindows;
     private readonly bool _autoTranslateMode;
 
-    // Frozen pixel buffer (BGRA32) for O(1) magnifier color sampling & mosaic brush
-    private readonly BitmapSource? _sourceBitmap;
-    private readonly byte[]? _sourcePixels;
+    // Frozen pixel buffer (top-down BGRX/BGRA) for O(1) magnifier color sampling & mosaic brush
+    private readonly BitmapSource _sourceBitmap;
+    private readonly byte[] _sourcePixels;
     private readonly int _sourceStride;
     private readonly int _imgWidth;
     private readonly int _imgHeight;
@@ -109,13 +109,13 @@ public partial class ScreenshotOverlayWindow : Window
 
     public ScreenshotOverlayWindow(
         PinClipClient core,
-        CapturedMonitorInfo monitor,
+        FrozenMonitorCapture capture,
         List<WindowSnapCandidate> snapWindows,
         string mode)
     {
         InitializeComponent();
         _core = core;
-        _monitor = monitor;
+        _capture = capture;
         _snapWindows = snapWindows;
         _autoTranslateMode = string.Equals(mode, "translate", StringComparison.OrdinalIgnoreCase);
 
@@ -123,25 +123,12 @@ public partial class ScreenshotOverlayWindow : Window
         MagnifierImage.Source = _loupeBitmap;
         MagnifierColorSwatch.Background = _magnifierSwatchBrush;
 
-        if (File.Exists(monitor.PngPath))
-        {
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.UriSource = new Uri(monitor.PngPath);
-            bmp.EndInit();
-            bmp.Freeze();
-            BackdropImage.Source = bmp;
-
-            var bgra = new FormatConvertedBitmap(bmp, PixelFormats.Bgra32, null, 0);
-            bgra.Freeze();
-            _sourceBitmap = bgra;
-            _imgWidth = bgra.PixelWidth;
-            _imgHeight = bgra.PixelHeight;
-            _sourceStride = _imgWidth * 4;
-            _sourcePixels = new byte[_sourceStride * _imgHeight];
-            bgra.CopyPixels(_sourcePixels, _sourceStride, 0);
-        }
+        _sourceBitmap = capture.Bitmap;
+        _sourcePixels = capture.BgraPixels;
+        _sourceStride = capture.Stride;
+        _imgWidth = capture.Width;
+        _imgHeight = capture.Height;
+        BackdropImage.Source = _sourceBitmap;
 
         ApplyLocalizedLabels();
         BuildStyleBar();
@@ -150,10 +137,10 @@ public partial class ScreenshotOverlayWindow : Window
         {
             Win32Interop.SetPhysicalBoundsTopmost(
                 this,
-                _monitor.X,
-                _monitor.Y,
-                (int)_monitor.Width,
-                (int)_monitor.Height);
+                _capture.X,
+                _capture.Y,
+                _capture.Width,
+                _capture.Height);
 
             SeedInitialHoverState();
             Activate();
@@ -162,7 +149,6 @@ public partial class ScreenshotOverlayWindow : Window
         Closed += (_, _) =>
         {
             BackdropImage.Source = null;
-            Win32Interop.TryDeleteFile(_monitor.PngPath);
         };
     }
 
@@ -171,10 +157,10 @@ public partial class ScreenshotOverlayWindow : Window
         Show();
         Win32Interop.SetPhysicalBoundsTopmost(
             this,
-            _monitor.X,
-            _monitor.Y,
-            (int)_monitor.Width,
-            (int)_monitor.Height);
+            _capture.X,
+            _capture.Y,
+            _capture.Width,
+            _capture.Height);
         Activate();
     }
 
@@ -204,8 +190,8 @@ public partial class ScreenshotOverlayWindow : Window
         var (cx, cy) = Win32Interop.GetPhysicalCursorPos();
         double dipW = Math.Max(1, ActualWidth);
         double dipH = Math.Max(1, ActualHeight);
-        double localX = (cx - _monitor.X) / Math.Max(1.0, _monitor.Width) * dipW;
-        double localY = (cy - _monitor.Y) / Math.Max(1.0, _monitor.Height) * dipH;
+        double localX = (cx - _capture.X) / Math.Max(1.0, _capture.Width) * dipW;
+        double localY = (cy - _capture.Y) / Math.Max(1.0, _capture.Height) * dipH;
         _cursorPt = new Point(Math.Clamp(localX, 0, dipW), Math.Clamp(localY, 0, dipH));
 
         _hoveredSnap = FindSnapCandidateAt(_cursorPt);
@@ -294,16 +280,16 @@ public partial class ScreenshotOverlayWindow : Window
 
     private Rect SnapRectToDips(WindowSnapCandidate candidate)
     {
-        double sx = Math.Max(1, ActualWidth) / Math.Max(1.0, _monitor.Width);
-        double sy = Math.Max(1, ActualHeight) / Math.Max(1.0, _monitor.Height);
+        double sx = Math.Max(1, ActualWidth) / Math.Max(1.0, _capture.Width);
+        double sy = Math.Max(1, ActualHeight) / Math.Max(1.0, _capture.Height);
         var r = candidate.PhysicalLocalRect;
         return new Rect(r.X * sx, r.Y * sy, r.Width * sx, r.Height * sy);
     }
 
     private WindowSnapCandidate? FindSnapCandidateAt(Point dipPt)
     {
-        double sx = Math.Max(1.0, _monitor.Width) / Math.Max(1, ActualWidth);
-        double sy = Math.Max(1.0, _monitor.Height) / Math.Max(1, ActualHeight);
+        double sx = Math.Max(1.0, _capture.Width) / Math.Max(1, ActualWidth);
+        double sy = Math.Max(1.0, _capture.Height) / Math.Max(1, ActualHeight);
         var physPt = new Point(dipPt.X * sx, dipPt.Y * sy);
 
         foreach (var cand in _snapWindows)

@@ -63,6 +63,9 @@ public sealed class ClipQuery
 
     [JsonPropertyName("include_thumbnail_data_url")]
     public bool IncludeThumbnailDataUrl { get; set; } = false;
+
+    [JsonPropertyName("summary_only")]
+    public bool SummaryOnly { get; set; } = false;
 }
 
 public sealed class ClipItem
@@ -96,6 +99,24 @@ public sealed class ClipItem
 
     [JsonPropertyName("updated_at")]
     public long UpdatedAt { get; set; }
+
+    [JsonPropertyName("visual_kind")]
+    public string? VisualKind { get; set; }
+
+    [JsonPropertyName("preview_text")]
+    public string? PreviewText { get; set; }
+
+    [JsonPropertyName("char_count")]
+    public uint CharCount { get; set; }
+
+    [JsonPropertyName("color_rgba")]
+    public byte[]? ColorRgba { get; set; }
+
+    [JsonPropertyName("url_host")]
+    public string? UrlHost { get; set; }
+
+    [JsonPropertyName("content_truncated")]
+    public bool ContentTruncated { get; set; }
 
     [JsonIgnore]
     public bool IsImage => string.Equals(Kind, "image", StringComparison.OrdinalIgnoreCase);

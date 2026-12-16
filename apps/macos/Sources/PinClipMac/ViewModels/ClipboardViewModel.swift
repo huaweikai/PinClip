@@ -54,11 +54,13 @@ final class ClipboardViewModel: ObservableObject {
     // Quick Look preview state (released immediately when closed/hidden)
     @Published private(set) var previewRow: ClipRowPresentation?
     @Published private(set) var previewFullImage: NSImage?
+    @Published private(set) var previewFullText: String?
 
     private let client: PinClipClient
     private let onDismiss: (_ restoreFocus: Bool) -> Void
     private let onTranslateText: (String) -> Void
     private var debounceWorkItem: DispatchWorkItem?
+    private var reloadGeneration: UInt64 = 0
 
     init(
         client: PinClipClient,
@@ -106,20 +108,31 @@ final class ClipboardViewModel: ObservableObject {
 
     func reloadNow() {
         debounceWorkItem?.cancel()
-        let nextItems = (try? client.listClipboard(query: query, filter: filter, limit: 200)) ?? []
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        let built = nextItems.enumerated().map { idx, item in
-            Self.makePresentation(for: item, index: idx, nowMs: nowMs)
-        }
-        rows = built
-        if selectedId == nil || !built.contains(where: { $0.id == selectedId }) {
-            selectedId = built.first?.id
-        }
-        if let activePreview = previewRow {
-            if let updated = built.first(where: { $0.id == activePreview.id }) {
-                previewRow = updated
-            } else {
-                closePreview()
+        reloadGeneration &+= 1
+        let gen = reloadGeneration
+        let q = query
+        let f = filter
+        let clientRef = client
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let nextItems = (try? clientRef.listClipboard(query: q, filter: f, limit: 200, summaryOnly: true)) ?? []
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            let built = nextItems.enumerated().map { idx, item in
+                Self.makePresentation(for: item, index: idx, nowMs: nowMs)
+            }
+            DispatchQueue.main.async {
+                guard let self, self.reloadGeneration == gen else { return }
+                self.rows = built
+                if self.selectedId == nil || !built.contains(where: { $0.id == self.selectedId }) {
+                    self.selectedId = built.first?.id
+                }
+                if let activePreview = self.previewRow {
+                    if let updated = built.first(where: { $0.id == activePreview.id }) {
+                        self.previewRow = updated
+                    } else {
+                        self.closePreview()
+                    }
+                }
             }
         }
     }
@@ -178,13 +191,24 @@ final class ClipboardViewModel: ObservableObject {
     func openPreview(for row: ClipRowPresentation) {
         previewRow = row
         previewFullImage = nil
+        previewFullText = row.item.isImage ? nil : row.item.content
+        let targetId = row.id
         if row.item.isImage, let path = row.item.image_path ?? row.item.thumbnail_path {
-            let targetId = row.id
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let img = NSImage(contentsOfFile: path)
                 DispatchQueue.main.async {
                     guard let self, self.previewRow?.id == targetId else { return }
                     self.previewFullImage = img
+                }
+            }
+        } else if !row.item.isImage && row.item.isContentTruncated {
+            let clientRef = client
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                if let full = try? clientRef.getClipboardContent(id: targetId) {
+                    DispatchQueue.main.async {
+                        guard let self, self.previewRow?.id == targetId else { return }
+                        self.previewFullText = full
+                    }
                 }
             }
         }
@@ -193,6 +217,7 @@ final class ClipboardViewModel: ObservableObject {
     func closePreview() {
         previewRow = nil
         previewFullImage = nil
+        previewFullText = nil
     }
 
     func openURL(_ url: URL) {
@@ -224,7 +249,19 @@ final class ClipboardViewModel: ObservableObject {
         guard !item.isImage else { return }
         closePreview()
         onDismiss(false)
-        onTranslateText(item.content)
+        if item.isContentTruncated {
+            let clientRef = client
+            let fallback = item.content
+            let callback = onTranslateText
+            DispatchQueue.global(qos: .userInitiated).async {
+                let full = (try? clientRef.getClipboardContent(id: item.id)) ?? fallback
+                DispatchQueue.main.async {
+                    callback(full)
+                }
+            }
+        } else {
+            onTranslateText(item.content)
+        }
     }
 
     func clearUnpinned() {
@@ -262,6 +299,41 @@ final class ClipboardViewModel: ObservableObject {
                 charCount: 0,
                 metricZh: dim,
                 metricEn: dim,
+                relativeTimeZh: zhTime,
+                relativeTimeEn: enTime
+            )
+        }
+
+        // Fast path: consume pre-computed Rust core classification & summary
+        if let rustKind = item.visual_kind {
+            let count = Int(item.char_count ?? UInt32(item.content.count))
+            let preview = item.preview_text ?? item.content
+            let visualKind: ClipVisualKind
+            if rustKind == "color", let rgba = item.color_rgba, rgba.count == 4 {
+                visualKind = .color(
+                    hexDisplay: preview,
+                    red: Double(rgba[0]) / 255.0,
+                    green: Double(rgba[1]) / 255.0,
+                    blue: Double(rgba[2]) / 255.0,
+                    alpha: Double(rgba[3]) / 255.0
+                )
+            } else if rustKind == "url",
+                      let host = item.url_host, !host.isEmpty,
+                      let url = URL(string: item.content.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                visualKind = .url(host: host, fullURL: url)
+            } else if rustKind == "code" {
+                visualKind = .code
+            } else {
+                visualKind = .text
+            }
+            return ClipRowPresentation(
+                item: item,
+                quickIndex: quickIdx,
+                visualKind: visualKind,
+                previewText: preview,
+                charCount: count,
+                metricZh: count > 0 ? "· \(count) \(L10n.Clipboard.unitCharShort.zh)" : "",
+                metricEn: count > 0 ? "· \(count) \(L10n.Clipboard.unitCharShort.en)" : "",
                 relativeTimeZh: zhTime,
                 relativeTimeEn: enTime
             )

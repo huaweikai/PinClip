@@ -135,6 +135,16 @@ impl ClipboardManager {
         store.list(query)
     }
 
+    pub fn get_item_content(&self, id: i64) -> Result<String, String> {
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| "Clipboard store lock poisoned")?;
+        store
+            .get_content_by_id(id)?
+            .ok_or_else(|| format!("Clipboard item {id} not found"))
+    }
+
     /// Writes the selected clipboard item to the OS clipboard and optionally triggers
     /// synthetic paste into the previously focused application.
     /// Native callers should hide their clipboard window immediately before (or right after) calling.

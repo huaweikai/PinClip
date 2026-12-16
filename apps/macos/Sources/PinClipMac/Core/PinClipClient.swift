@@ -31,8 +31,15 @@ struct ClipItem: Codable, Identifiable, Equatable {
     let pinned: Bool
     let created_at: Int64
     let updated_at: Int64
+    let visual_kind: String?
+    let preview_text: String?
+    let char_count: UInt32?
+    let color_rgba: [UInt8]?
+    let url_host: String?
+    let content_truncated: Bool?
 
     var isImage: Bool { kind == "image" }
+    var isContentTruncated: Bool { content_truncated == true }
 }
 
 struct PasteResult: Codable {
@@ -337,13 +344,18 @@ final class PinClipClient: ObservableObject {
 
     // MARK: - Clipboard
 
-    func listClipboard(query: String = "", filter: String = "all", limit: Int = 80) throws -> [ClipItem] {
+    func listClipboard(query: String = "", filter: String = "all", limit: Int = 80, summaryOnly: Bool = true) throws -> [ClipItem] {
         try invoke("clipboard_list", payload: [
             "query": query,
             "filter": filter,
             "limit": limit,
-            "include_thumbnail_data_url": false
+            "include_thumbnail_data_url": false,
+            "summary_only": summaryOnly
         ])
+    }
+
+    func getClipboardContent(id: Int64) throws -> String {
+        try invoke("clipboard_get_content", payload: ["id": id])
     }
 
     func captureFrontmostApp() { try? invokeVoid("clipboard_capture_frontmost") }

@@ -24,6 +24,7 @@ public partial class ClipboardWindow : Window
     private bool _suppressDeactivate;
     private ClipCardItem? _previewCard;
     private long _previewGeneration;
+    private long _reloadGeneration;
 
     public event Action<string>? TranslateTextRequested;
     public event Action<string, uint, uint, bool>? TranslateImageRequested;
@@ -148,15 +149,25 @@ public partial class ClipboardWindow : Window
 
     private void ReloadItems()
     {
+        _ = ReloadItemsAsync();
+    }
+
+    private async Task ReloadItemsAsync()
+    {
+        long gen = ++_reloadGeneration;
+        string? queryText = string.IsNullOrWhiteSpace(SearchBox.Text) ? null : SearchBox.Text.Trim();
+        string filter = _activeFilter;
+
         List<ClipItem> rawItems;
         try
         {
-            rawItems = _core.ListClipboard(new ClipQuery
+            rawItems = await _core.ListClipboardAsync(new ClipQuery
             {
-                Query = string.IsNullOrWhiteSpace(SearchBox.Text) ? null : SearchBox.Text.Trim(),
-                Filter = _activeFilter,
+                Query = queryText,
+                Filter = filter,
                 Limit = 200,
-                IncludeThumbnailDataUrl = false
+                IncludeThumbnailDataUrl = false,
+                SummaryOnly = true
             });
         }
         catch
@@ -164,13 +175,16 @@ public partial class ClipboardWindow : Window
             rawItems = [];
         }
 
+        if (gen != _reloadGeneration) return;
+
         long prevId = SelectedCard?.Id ?? -1;
         var now = DateTimeOffset.Now;
-        _rows = new List<ClipCardItem>(rawItems.Count);
+        var built = new List<ClipCardItem>(rawItems.Count);
         for (int i = 0; i < rawItems.Count; i++)
         {
-            _rows.Add(ClipCardItem.Create(rawItems[i], i, now, _thumbCache));
+            built.Add(ClipCardItem.Create(rawItems[i], i, now, _thumbCache));
         }
+        _rows = built;
 
         ClipListBox.ItemsSource = _rows;
         CountBadge.Text = _rows.Count.ToString();
@@ -237,9 +251,23 @@ public partial class ClipboardWindow : Window
 
     private void OpenCardUrl(ClipCardItem? card)
     {
-        if (card?.FullUri is null) return;
+        if (card is null || !card.IsUrl) return;
         HidePanel();
-        Win32Interop.OpenUrlInBrowser(card.FullUri);
+        if (!card.Item.ContentTruncated && card.FullUri is { } uri)
+        {
+            Win32Interop.OpenUrlInBrowser(uri);
+            return;
+        }
+
+        long id = card.Id;
+        _ = _core.GetClipboardContentAsync(id).ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully
+                && Uri.TryCreate(t.Result.Trim(), UriKind.Absolute, out var fullUri))
+            {
+                Win32Interop.OpenUrlInBrowser(fullUri);
+            }
+        }, TaskScheduler.Default);
     }
 
     private void PinCardToScreen(ClipCardItem? card)
@@ -264,6 +292,18 @@ public partial class ClipboardWindow : Window
                 // ownsTempFile: false — image belongs to persistent clipboard storage
                 TranslateImageRequested?.Invoke(path, card.Item.ImageWidth ?? 0, card.Item.ImageHeight ?? 0, false);
             }
+        }
+        else if (card.Item.ContentTruncated)
+        {
+            long id = card.Id;
+            string fallback = card.Item.Content;
+            _ = _core.GetClipboardContentAsync(id).ContinueWith(t =>
+            {
+                string full = t.IsCompletedSuccessfully && !string.IsNullOrWhiteSpace(t.Result)
+                    ? t.Result
+                    : fallback;
+                Dispatcher.BeginInvoke(() => TranslateTextRequested?.Invoke(full));
+            }, TaskScheduler.Default);
         }
         else if (!string.IsNullOrWhiteSpace(card.Item.Content))
         {
@@ -364,6 +404,25 @@ public partial class ClipboardWindow : Window
                 card.IsMonoText ? "PinMonoFont" : "PinUiFont");
             PreviewContentTextBox.FontSize = card.IsMonoText ? 12.5 : 13.5;
             PreviewContentTextBox.Text = card.Item.Content;
+
+            if (card.Item.ContentTruncated)
+            {
+                long id = card.Id;
+                _ = _core.GetClipboardContentAsync(id).ContinueWith(t =>
+                {
+                    if (t.IsCompletedSuccessfully)
+                    {
+                        var fullText = t.Result;
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            if (_previewGeneration == gen && _previewCard?.Id == id)
+                            {
+                                PreviewContentTextBox.Text = fullText;
+                            }
+                        });
+                    }
+                }, TaskScheduler.Default);
+            }
         }
 
         QuickLookOverlay.Visibility = Visibility.Visible;

@@ -305,6 +305,16 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             serde_json::to_value(items).map_err(|e| e.to_string())
         }
 
+        "clipboard_get_content" => {
+            #[derive(Deserialize)]
+            struct Req {
+                id: i64,
+            }
+            let req: Req = parse_payload(payload)?;
+            let content = core.clipboard.get_item_content(req.id)?;
+            Ok(json!(content))
+        }
+
         "clipboard_capture_frontmost" => {
             paste::capture_frontmost_app();
             Ok(Value::Null)

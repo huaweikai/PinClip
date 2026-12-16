@@ -185,6 +185,86 @@ public sealed class ClipCardItem : INotifyPropertyChanged
                 cachedThumb: cachedThumb);
         }
 
+        // Fast path: consume pre-computed Rust core classification & summary (zero string scanning on UI thread)
+        if (!string.IsNullOrEmpty(item.VisualKind))
+        {
+            int rustCharCount = item.CharCount > 0 ? (int)item.CharCount : (item.Content?.Length ?? 0);
+            string preview = item.PreviewText ?? CollapseWhitespace(item.Content ?? string.Empty);
+
+            if (item.VisualKind == "color" && item.ColorRgba is { Length: 4 } rgba)
+            {
+                var c = MediaColor.FromArgb(rgba[3], rgba[0], rgba[1], rgba[2]);
+                var swatch = new SolidColorBrush(c);
+                swatch.Freeze();
+                return new ClipCardItem(
+                    item: item,
+                    quickIndex: quickIndex,
+                    visualKind: ClipVisualKind.Color,
+                    previewText: preview,
+                    charCount: rustCharCount,
+                    kindLabel: L10n.ClipboardKindColor,
+                    metricText: $"#{c.R:X2}{c.G:X2}{c.B:X2}",
+                    relativeTime: relTime,
+                    urlHost: null,
+                    fullUri: null,
+                    colorSwatchBrush: swatch,
+                    thumbnailPath: null,
+                    cachedThumb: null);
+            }
+
+            if (item.VisualKind == "url" && !string.IsNullOrWhiteSpace(item.UrlHost))
+            {
+                Uri.TryCreate((item.Content ?? string.Empty).Trim(), UriKind.Absolute, out var parsedUri);
+                return new ClipCardItem(
+                    item: item,
+                    quickIndex: quickIndex,
+                    visualKind: ClipVisualKind.Url,
+                    previewText: preview,
+                    charCount: rustCharCount,
+                    kindLabel: L10n.ClipboardKindLink,
+                    metricText: item.UrlHost,
+                    relativeTime: relTime,
+                    urlHost: item.UrlHost,
+                    fullUri: parsedUri,
+                    colorSwatchBrush: null,
+                    thumbnailPath: null,
+                    cachedThumb: null);
+            }
+
+            if (item.VisualKind == "code")
+            {
+                return new ClipCardItem(
+                    item: item,
+                    quickIndex: quickIndex,
+                    visualKind: ClipVisualKind.Code,
+                    previewText: preview,
+                    charCount: rustCharCount,
+                    kindLabel: L10n.ClipboardKindCode,
+                    metricText: $"{rustCharCount} {L10n.ClipboardUnitCharShort}",
+                    relativeTime: relTime,
+                    urlHost: null,
+                    fullUri: null,
+                    colorSwatchBrush: null,
+                    thumbnailPath: null,
+                    cachedThumb: null);
+            }
+
+            return new ClipCardItem(
+                item: item,
+                quickIndex: quickIndex,
+                visualKind: ClipVisualKind.Text,
+                previewText: preview,
+                charCount: rustCharCount,
+                kindLabel: L10n.ClipboardKindText,
+                metricText: $"{rustCharCount} {L10n.ClipboardUnitCharShort}",
+                relativeTime: relTime,
+                urlHost: null,
+                fullUri: null,
+                colorSwatchBrush: null,
+                thumbnailPath: null,
+                cachedThumb: null);
+        }
+
         string raw = item.Content ?? string.Empty;
         string trimmed = raw.Trim();
         int charCount = raw.Length;

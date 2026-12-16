@@ -265,11 +265,15 @@ public partial class App : System.Windows.Application
         {
             try
             {
-                var info = Core.CaptureMonitor(cx, cy);
-                var snapWindows = Win32Interop.DiscoverVisibleWindows(info.X, info.Y, info.Width, info.Height);
+                var capture = Win32Interop.CaptureMonitorToMemory(cx, cy);
+                var snapWindows = Win32Interop.DiscoverVisibleWindows(
+                    capture.X,
+                    capture.Y,
+                    (uint)capture.Width,
+                    (uint)capture.Height);
                 Dispatcher.Invoke(() =>
                 {
-                    _screenshotOverlay = new ScreenshotOverlayWindow(Core, info, snapWindows, mode);
+                    _screenshotOverlay = new ScreenshotOverlayWindow(Core, capture, snapWindows, mode);
                     _screenshotOverlay.Closed += (_, _) => _screenshotOverlay = null;
                     _screenshotOverlay.PinRequested += OpenPinWindow;
                     _screenshotOverlay.TranslateRequested += OpenTranslateWithImageFile;

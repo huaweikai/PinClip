@@ -41,6 +41,24 @@ pub struct ClipItem {
     pub pinned: bool,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Pre-computed smart classification: "image" | "color" | "url" | "code" | "text"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual_kind: Option<String>,
+    /// Collapsed single-line preview (max 200 chars), computed in Rust.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_text: Option<String>,
+    /// Exact Unicode scalar character count of the full stored content.
+    #[serde(default)]
+    pub char_count: u32,
+    /// Parsed RGBA [0..255] when `visual_kind == "color"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_rgba: Option<[u8; 4]>,
+    /// Extracted host when `visual_kind == "url"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url_host: Option<String>,
+    /// True when `summary_only` omitted the full text (>300 chars); UI fetches full content via `clipboard_get_content`.
+    #[serde(default)]
+    pub content_truncated: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -52,6 +70,10 @@ pub struct ClipQuery {
     /// Native UIs read `thumbnail_path` directly from disk; set true only if base64 is needed.
     #[serde(default)]
     pub include_thumbnail_data_url: bool,
+    /// When true, long text items (>300 chars) omit full `content` in list results and include
+    /// pre-computed smart metadata (`visual_kind`, `preview_text`, `char_count`, `color_rgba`, `url_host`).
+    #[serde(default)]
+    pub summary_only: bool,
 }
 
 pub struct ClipboardStore {
@@ -272,8 +294,11 @@ impl ClipboardStore {
 
         let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
 
+        let summary_only = req.summary_only;
         let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<ClipItem> {
             let kind_str: String = row.get(1)?;
+            let kind = ClipKind::from_str(&kind_str);
+            let raw_content: String = row.get(2)?;
             let image_path: Option<String> = row.get(3)?;
             let thumb_path: Option<String> = row.get(4)?;
             let width: Option<i64> = row.get(5)?;
@@ -295,10 +320,17 @@ impl ClipboardStore {
                 None
             };
 
+            let meta = classify_clip_content(&kind, &raw_content);
+            let (content, content_truncated) = if summary_only && kind == ClipKind::Text && meta.char_count > 300 {
+                (meta.preview_text.clone().unwrap_or_default(), true)
+            } else {
+                (raw_content, false)
+            };
+
             Ok(ClipItem {
                 id: row.get(0)?,
-                kind: ClipKind::from_str(&kind_str),
-                content: row.get(2)?,
+                kind,
+                content,
                 image_path,
                 thumbnail_path: thumb_path,
                 thumbnail_data_url,
@@ -307,6 +339,12 @@ impl ClipboardStore {
                 pinned: pinned_int != 0,
                 created_at: row.get(8)?,
                 updated_at: row.get(9)?,
+                visual_kind: Some(meta.visual_kind.to_string()),
+                preview_text: meta.preview_text,
+                char_count: meta.char_count,
+                color_rgba: meta.color_rgba,
+                url_host: meta.url_host,
+                content_truncated,
             })
         };
 
@@ -344,11 +382,15 @@ impl ClipboardStore {
             let height: Option<i64> = row.get(7).map_err(|e| e.to_string())?;
             let pinned_int: i64 = row.get(8).map_err(|e| e.to_string())?;
 
+            let kind = ClipKind::from_str(&kind_str);
+            let raw_content: String = row.get(2).map_err(|e| e.to_string())?;
+            let meta = classify_clip_content(&kind, &raw_content);
+
             Ok(Some((
                 ClipItem {
                     id: row.get(0).map_err(|e| e.to_string())?,
-                    kind: ClipKind::from_str(&kind_str),
-                    content: row.get(2).map_err(|e| e.to_string())?,
+                    kind,
+                    content: raw_content,
                     image_path,
                     thumbnail_path,
                     thumbnail_data_url: None,
@@ -357,9 +399,29 @@ impl ClipboardStore {
                     pinned: pinned_int != 0,
                     created_at: row.get(9).map_err(|e| e.to_string())?,
                     updated_at: row.get(10).map_err(|e| e.to_string())?,
+                    visual_kind: Some(meta.visual_kind.to_string()),
+                    preview_text: meta.preview_text,
+                    char_count: meta.char_count,
+                    color_rgba: meta.color_rgba,
+                    url_host: meta.url_host,
+                    content_truncated: false,
                 },
                 hash,
             )))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn get_content_by_id(&self, id: i64) -> Result<Option<String>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT content FROM clipboard_items WHERE id = ?1")
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt.query(params![id]).map_err(|e| e.to_string())?;
+        if let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let content: String = row.get(0).map_err(|e| e.to_string())?;
+            Ok(Some(content))
         } else {
             Ok(None)
         }
@@ -569,6 +631,217 @@ fn now_millis() -> i64 {
         .unwrap_or(0)
 }
 
+struct ClipClassification {
+    visual_kind: &'static str,
+    preview_text: Option<String>,
+    char_count: u32,
+    color_rgba: Option<[u8; 4]>,
+    url_host: Option<String>,
+}
+
+fn classify_clip_content(kind: &ClipKind, raw: &str) -> ClipClassification {
+    if *kind == ClipKind::Image {
+        return ClipClassification {
+            visual_kind: "image",
+            preview_text: None,
+            char_count: 0,
+            color_rgba: None,
+            url_host: None,
+        };
+    }
+
+    let char_count = raw.chars().count() as u32;
+    let trimmed = raw.trim();
+    let preview = collapse_preview(trimmed, 200);
+
+    if trimmed.len() <= 42 {
+        if let Some((rgba, display)) = parse_color_literal(trimmed) {
+            return ClipClassification {
+                visual_kind: "color",
+                preview_text: Some(display),
+                char_count,
+                color_rgba: Some(rgba),
+                url_host: None,
+            };
+        }
+    }
+
+    if let Some(host) = extract_single_line_http_host(trimmed) {
+        return ClipClassification {
+            visual_kind: "url",
+            preview_text: Some(preview),
+            char_count,
+            color_rgba: None,
+            url_host: Some(host),
+        };
+    }
+
+    if looks_like_code(trimmed) {
+        return ClipClassification {
+            visual_kind: "code",
+            preview_text: Some(preview),
+            char_count,
+            color_rgba: None,
+            url_host: None,
+        };
+    }
+
+    ClipClassification {
+        visual_kind: "text",
+        preview_text: Some(preview),
+        char_count,
+        color_rgba: None,
+        url_host: None,
+    }
+}
+
+fn collapse_preview(s: &str, max_chars: usize) -> String {
+    let mut out = String::with_capacity(s.len().min(max_chars * 2));
+    let mut count = 0usize;
+    let mut last_ws = false;
+    let mut truncated = false;
+
+    for ch in s.chars() {
+        if ch.is_whitespace() {
+            if !last_ws && count > 0 {
+                if count >= max_chars {
+                    truncated = true;
+                    break;
+                }
+                out.push(' ');
+                count += 1;
+                last_ws = true;
+            }
+        } else {
+            if count >= max_chars {
+                truncated = true;
+                break;
+            }
+            out.push(ch);
+            count += 1;
+            last_ws = false;
+        }
+    }
+    if truncated {
+        out.push('…');
+    }
+    out
+}
+
+fn parse_color_literal(s: &str) -> Option<([u8; 4], String)> {
+    if let Some(hex) = s.strip_prefix('#') {
+        if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        match hex.len() {
+            3 => {
+                let v = u32::from_str_radix(hex, 16).ok()?;
+                let r = (((v >> 8) & 0xF) * 17) as u8;
+                let g = (((v >> 4) & 0xF) * 17) as u8;
+                let b = ((v & 0xF) * 17) as u8;
+                return Some(([r, g, b, 255], s.to_ascii_uppercase()));
+            }
+            6 => {
+                let v = u32::from_str_radix(hex, 16).ok()?;
+                return Some((
+                    [((v >> 16) & 0xFF) as u8, ((v >> 8) & 0xFF) as u8, (v & 0xFF) as u8, 255],
+                    s.to_ascii_uppercase(),
+                ));
+            }
+            8 => {
+                let v = u32::from_str_radix(hex, 16).ok()?;
+                return Some((
+                    [
+                        ((v >> 24) & 0xFF) as u8,
+                        ((v >> 16) & 0xFF) as u8,
+                        ((v >> 8) & 0xFF) as u8,
+                        (v & 0xFF) as u8,
+                    ],
+                    s.to_ascii_uppercase(),
+                ));
+            }
+            _ => return None,
+        }
+    }
+
+    let lower = s.to_ascii_lowercase();
+    let inner = lower
+        .strip_prefix("rgb(")
+        .or_else(|| lower.strip_prefix("rgba("))?
+        .strip_suffix(')')?;
+    let parts: Vec<f64> = inner
+        .split(',')
+        .map(|p| p.trim().parse::<f64>())
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    if parts.len() != 3 && parts.len() != 4 {
+        return None;
+    }
+    let r = parts[0].clamp(0.0, 255.0).round() as u8;
+    let g = parts[1].clamp(0.0, 255.0).round() as u8;
+    let b = parts[2].clamp(0.0, 255.0).round() as u8;
+    let a = if parts.len() == 4 {
+        (parts[3].clamp(0.0, 1.0) * 255.0).round() as u8
+    } else {
+        255
+    };
+    Some(([r, g, b, a], s.to_string()))
+}
+
+fn extract_single_line_http_host(s: &str) -> Option<String> {
+    if s.contains('\n') || s.contains('\r') || s.contains(' ') {
+        return None;
+    }
+    let rest = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+        .or_else(|| {
+            if s.len() > 8 && s[..8].eq_ignore_ascii_case("https://") {
+                Some(&s[8..])
+            } else if s.len() > 7 && s[..7].eq_ignore_ascii_case("http://") {
+                Some(&s[7..])
+            } else {
+                None
+            }
+        })?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host_port = authority.rsplit('@').next()?;
+    let host = if host_port.starts_with('[') {
+        host_port.split(']').next()?.trim_start_matches('[')
+    } else {
+        host_port.split(':').next()?
+    };
+    if host.is_empty() || !host.contains('.') && host != "localhost" {
+        return None;
+    }
+    Some(host.to_string())
+}
+
+fn looks_like_code(s: &str) -> bool {
+    if s.len() < 4 {
+        return false;
+    }
+    if ((s.starts_with('{') && s.ends_with('}')) || (s.starts_with('[') && s.ends_with(']')))
+        && (s.contains(':') || s.contains('"'))
+    {
+        return true;
+    }
+    const PREFIXES: &[&str] = &[
+        "func ", "fn ", "const ", "let ", "var ", "import ", "export ", "class ", "struct ",
+        "enum ", "def ", "SELECT ", "curl ", "git ", "docker ", "cargo ", "swift ", "npm ",
+        "#!/", "using ", "public ", "private ", "namespace ", "async ", "await ",
+    ];
+    if PREFIXES.iter().any(|p| s.starts_with(p)) {
+        return true;
+    }
+    s.contains('\n')
+        && (s.contains("->")
+            || s.contains("=>")
+            || s.contains("();")
+            || s.contains(" {\n")
+            || s.contains(" {\r\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -663,6 +936,48 @@ mod tests {
         assert!(contents.contains(&"pinned old"));
         assert!(contents.contains(&"recent 2"));
         assert!(contents.contains(&"recent 3"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn classifies_smart_cards_and_truncates_summary_only_payload() {
+        let (mut store, dir) = temp_store("smart_summary");
+        let long_text = "a".repeat(20_000);
+        let (long_id, _) = store.upsert_text(&long_text).unwrap();
+        thread::sleep(Duration::from_millis(2));
+        let (_color_id, _) = store.upsert_text("#3b82f6").unwrap();
+        thread::sleep(Duration::from_millis(2));
+        let (_url_id, _) = store.upsert_text("https://github.com/rust-lang/rust").unwrap();
+        thread::sleep(Duration::from_millis(2));
+        let (_code_id, _) = store.upsert_text("fn main() {\n    println!(\"hi\");\n}").unwrap();
+
+        let items = store
+            .list(&ClipQuery {
+                summary_only: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(items.len(), 4);
+
+        // Newest first: code, url, color, long_text
+        assert_eq!(items[0].visual_kind.as_deref(), Some("code"));
+        assert!(!items[0].content_truncated);
+
+        assert_eq!(items[1].visual_kind.as_deref(), Some("url"));
+        assert_eq!(items[1].url_host.as_deref(), Some("github.com"));
+
+        assert_eq!(items[2].visual_kind.as_deref(), Some("color"));
+        assert_eq!(items[2].color_rgba, Some([0x3B, 0x82, 0xF6, 0xFF]));
+
+        assert_eq!(items[3].id, long_id);
+        assert_eq!(items[3].visual_kind.as_deref(), Some("text"));
+        assert_eq!(items[3].char_count, 20_000);
+        assert!(items[3].content_truncated);
+        assert!(items[3].content.len() < 300);
+
+        let full = store.get_content_by_id(long_id).unwrap().unwrap();
+        assert_eq!(full.len(), 20_000);
 
         let _ = fs::remove_dir_all(dir);
     }

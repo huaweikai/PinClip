@@ -12,6 +12,15 @@ public sealed record WindowSnapCandidate(
     Rect PhysicalLocalRect,
     string Title);
 
+public sealed record FrozenMonitorCapture(
+    int X,
+    int Y,
+    int Width,
+    int Height,
+    System.Windows.Media.Imaging.BitmapSource Bitmap,
+    byte[] BgraPixels,
+    int Stride);
+
 public static class Win32Interop
 {
     private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
@@ -121,8 +130,90 @@ public static class Win32Interop
     private const uint MONITOR_DEFAULTTONEAREST = 2;
     private const int MDT_EFFECTIVE_DPI = 0;
 
+    private const uint SRCCOPY = 0x00CC0020;
+    private const uint CAPTUREBLT = 0x40000000;
+    private const uint DIB_RGB_COLORS = 0;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFO
+    {
+        public BITMAPINFOHEADER bmiHeader;
+        public uint bmiColors;
+    }
+
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern IntPtr CreateDIBSection(
+        IntPtr hdc,
+        ref BITMAPINFO pbmi,
+        uint iUsage,
+        out IntPtr ppvBits,
+        IntPtr hSection,
+        uint dwOffset);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteObject(IntPtr hObject);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool BitBlt(
+        IntPtr hdcDest,
+        int nXDest,
+        int nYDest,
+        int nWidth,
+        int nHeight,
+        IntPtr hdcSrc,
+        int nXSrc,
+        int nYSrc,
+        uint dwRop);
 
     [DllImport("shcore.dll")]
     private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
@@ -441,6 +532,90 @@ public static class Win32Interop
     /// using DWMWA_EXTENDED_FRAME_BOUNDS so snapping hugs the true visual window edges.
     /// Coordinates are returned in physical pixels relative to (monitorX, monitorY).
     /// </summary>
+    /// <summary>
+    /// Zero-disk Win32 GDI BitBlt capture of the monitor containing (cursorX, cursorY) directly into
+    /// a frozen WPF Bgr32 BitmapSource + raw top-down BGRA pixel buffer (~10-20ms on 4K displays).
+    /// Eliminates PNG encode -> disk write -> disk read -> PNG decode -> FormatConvertedBitmap overhead.
+    /// </summary>
+    public static FrozenMonitorCapture CaptureMonitorToMemory(int cursorX, int cursorY)
+    {
+        var hMon = MonitorFromPoint(new POINT { X = cursorX, Y = cursorY }, MONITOR_DEFAULTTONEAREST);
+        var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        if (hMon == IntPtr.Zero || !GetMonitorInfo(hMon, ref mi))
+        {
+            throw new InvalidOperationException("Failed to resolve target monitor bounds.");
+        }
+
+        int left = mi.rcMonitor.Left;
+        int top = mi.rcMonitor.Top;
+        int width = Math.Max(1, mi.rcMonitor.Right - mi.rcMonitor.Left);
+        int height = Math.Max(1, mi.rcMonitor.Bottom - mi.rcMonitor.Top);
+        int stride = width * 4;
+
+        IntPtr screenDc = IntPtr.Zero;
+        IntPtr memDc = IntPtr.Zero;
+        IntPtr hBitmap = IntPtr.Zero;
+        IntPtr oldObj = IntPtr.Zero;
+
+        try
+        {
+            screenDc = GetDC(IntPtr.Zero);
+            if (screenDc == IntPtr.Zero) throw new InvalidOperationException("GetDC(NULL) failed.");
+
+            memDc = CreateCompatibleDC(screenDc);
+            if (memDc == IntPtr.Zero) throw new InvalidOperationException("CreateCompatibleDC failed.");
+
+            var bmi = new BITMAPINFO
+            {
+                bmiHeader = new BITMAPINFOHEADER
+                {
+                    biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                    biWidth = width,
+                    biHeight = -height, // Top-down DIB matching WPF BitmapSource layout
+                    biPlanes = 1,
+                    biBitCount = 32,
+                    biCompression = 0, // BI_RGB
+                    biSizeImage = (uint)(stride * height)
+                }
+            };
+
+            hBitmap = CreateDIBSection(memDc, ref bmi, DIB_RGB_COLORS, out IntPtr bitsPtr, IntPtr.Zero, 0);
+            if (hBitmap == IntPtr.Zero || bitsPtr == IntPtr.Zero)
+            {
+                throw new InvalidOperationException("CreateDIBSection failed.");
+            }
+
+            oldObj = SelectObject(memDc, hBitmap);
+            if (!BitBlt(memDc, 0, 0, width, height, screenDc, left, top, SRCCOPY | CAPTUREBLT))
+            {
+                throw new InvalidOperationException("BitBlt screen capture failed.");
+            }
+
+            var pixels = new byte[stride * height];
+            Marshal.Copy(bitsPtr, pixels, 0, pixels.Length);
+
+            var bmp = System.Windows.Media.Imaging.BitmapSource.Create(
+                width,
+                height,
+                96,
+                96,
+                PixelFormats.Bgr32,
+                null,
+                pixels,
+                stride);
+            bmp.Freeze();
+
+            return new FrozenMonitorCapture(left, top, width, height, bmp, pixels, stride);
+        }
+        finally
+        {
+            if (oldObj != IntPtr.Zero && memDc != IntPtr.Zero) _ = SelectObject(memDc, oldObj);
+            if (hBitmap != IntPtr.Zero) _ = DeleteObject(hBitmap);
+            if (memDc != IntPtr.Zero) _ = DeleteDC(memDc);
+            if (screenDc != IntPtr.Zero) _ = ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
     public static List<WindowSnapCandidate> DiscoverVisibleWindows(
         int monitorX,
         int monitorY,

@@ -218,7 +218,7 @@ struct ClipboardPanelView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
-                        Text(row.item.content)
+                        Text(vm.previewFullText ?? row.item.content)
                             .font(row.visualKind == .code ? .system(size: 12, design: .monospaced) : .system(size: 13))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
