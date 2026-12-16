@@ -160,5 +160,16 @@
   "pin_toast_saved": "已保存桌面",
   "pin_toast_save_failed": "保存失败",
   "pin_toast_ocr_failed": "OCR 失败",
-  "pin_toast_translate_failed": "启动翻译失败"
+  "pin_toast_translate_failed": "启动翻译失败",
+
+  "capture_hint_select": "单击选中窗口 · 拖拽框选 · C 复制色值 · Esc 取消",
+  "capture_action_annotate": "标注",
+  "capture_action_pin": "贴图",
+  "capture_action_translate": "翻译",
+  "capture_action_save": "保存",
+  "capture_action_copy": "复制",
+  "capture_action_cancel": "取消",
+  "capture_text_placeholder": "输入文字，回车确认",
+  "capture_permission_title": "需要录屏权限",
+  "capture_permission_desc": "请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中开启 PinClip 权限后重试。"
 }

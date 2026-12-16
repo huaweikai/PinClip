@@ -159,6 +159,16 @@ public static class L10n
     public static string PinToastSaveFailed => I18n.T("保存失败", "Save failed");
     public static string PinToastOcrFailed => I18n.T("OCR 失败", "OCR failed");
     public static string PinToastTranslateFailed => I18n.T("启动翻译失败", "Translate failed");
+    public static string CaptureHintSelect => I18n.T("单击选中窗口 · 拖拽框选 · C 复制色值 · Esc 取消", "Click window · Drag region · C copy color · Esc cancel");
+    public static string CaptureActionAnnotate => I18n.T("标注", "Annotate");
+    public static string CaptureActionPin => I18n.T("贴图", "Pin");
+    public static string CaptureActionTranslate => I18n.T("翻译", "Translate");
+    public static string CaptureActionSave => I18n.T("保存", "Save");
+    public static string CaptureActionCopy => I18n.T("复制", "Copy");
+    public static string CaptureActionCancel => I18n.T("取消", "Cancel");
+    public static string CaptureTextPlaceholder => I18n.T("输入文字，回车确认", "Type text, Enter to confirm");
+    public static string CapturePermissionTitle => I18n.T("需要录屏权限", "Screen Recording Permission Required");
+    public static string CapturePermissionDesc => I18n.T("请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中开启 PinClip 权限后重试。", "Please enable PinClip in System Settings → Privacy & Security → Screen & System Audio Recording.");
 }
 
 public static class DesignTokens

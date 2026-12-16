@@ -160,5 +160,16 @@
   "pin_toast_saved": "Saved to Desktop",
   "pin_toast_save_failed": "Save failed",
   "pin_toast_ocr_failed": "OCR failed",
-  "pin_toast_translate_failed": "Translate failed"
+  "pin_toast_translate_failed": "Translate failed",
+
+  "capture_hint_select": "Click window · Drag region · C copy color · Esc cancel",
+  "capture_action_annotate": "Annotate",
+  "capture_action_pin": "Pin",
+  "capture_action_translate": "Translate",
+  "capture_action_save": "Save",
+  "capture_action_copy": "Copy",
+  "capture_action_cancel": "Cancel",
+  "capture_text_placeholder": "Type text, Enter to confirm",
+  "capture_permission_title": "Screen Recording Permission Required",
+  "capture_permission_desc": "Please enable PinClip in System Settings → Privacy & Security → Screen & System Audio Recording."
 }

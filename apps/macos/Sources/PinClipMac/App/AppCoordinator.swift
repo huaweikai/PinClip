@@ -17,8 +17,8 @@ final class AppCoordinator: NSObject {
     // Window controllers managed with deterministic ownership
     private var clipboardController: ClipboardPanelController?
     private var translateController: TranslatePanelController?
-    private var editorController: EditorWindowController?
     private var settingsController: SettingsWindowController?
+    private var screenshotController: ScreenshotOverlayController?
     private var pinControllers: [UUID: PinPanelController] = [:]
 
     func start() {
@@ -74,10 +74,10 @@ final class AppCoordinator: NSObject {
         clipboardController = nil
         translateController?.closeAndCleanup()
         translateController = nil
-        editorController?.close()
-        editorController = nil
         settingsController?.close()
         settingsController = nil
+        screenshotController?.closeAndCleanup()
+        screenshotController = nil
         for (_, pin) in pinControllers {
             pin.closeAndCleanup()
         }
@@ -263,62 +263,133 @@ final class AppCoordinator: NSObject {
     }
 
     private func triggerNativeMacScreenshot(forTranslate: Bool) {
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let tmpPath = NSTemporaryDirectory() + "pinclip_mac_\(Int(Date().timeIntervalSince1970 * 1000))_\(UUID().uuidString.prefix(6)).png"
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            proc.arguments = ["-i", "-x", "-o", "-t", "png", tmpPath]
-            try? proc.run()
-            proc.waitUntilExit()
+        // Toggle off if overlay is already active
+        if let active = screenshotController {
+            active.closeAndCleanup()
+            screenshotController = nil
+            return
+        }
 
-            guard proc.terminationStatus == 0, FileManager.default.fileExists(atPath: tmpPath) else {
-                try? FileManager.default.removeItem(atPath: tmpPath)
+        // Verify Screen Recording permission before freezing via ScreenCaptureKit
+        let perms = try? client.getPermissions(promptAccessibility: false, promptScreen: false)
+        if let perms, !perms.screen_recording {
+            _ = try? client.getPermissions(promptAccessibility: false, promptScreen: true)
+            showScreenRecordingPermissionAlert()
+            return
+        }
+
+        ScreenFreezeCapture.captureCursorDisplay { [weak self] snapshot in
+            guard let self else { return }
+            guard let snapshot else {
+                self.showScreenRecordingPermissionAlert()
                 return
             }
 
-            DispatchQueue.main.async {
-                guard let self else {
-                    try? FileManager.default.removeItem(atPath: tmpPath)
-                    return
+            let controller = ScreenshotOverlayController(
+                snapshot: snapshot,
+                isChinese: self.themeLocale.isChinese,
+                autoTranslateMode: forTranslate,
+                onAction: { [weak self] action in
+                    self?.handleScreenshotAction(action, snapshot: snapshot)
+                },
+                onClose: { [weak self] in
+                    self?.screenshotController = nil
                 }
-                if forTranslate {
-                    self.openTranslate(imagePath: tmpPath, isOwnedTempFile: true)
-                } else {
-                    self.openEditor(imagePath: tmpPath, isOwnedTempFile: true)
-                }
-            }
+            )
+            self.screenshotController = controller
+            controller.show()
         }
     }
 
-    private func openEditor(imagePath: String, isOwnedTempFile: Bool) {
-        editorController?.close()
-        editorController = nil
+    private func handleScreenshotAction(_ action: ScreenshotOverlayAction, snapshot: FrozenScreenSnapshot) {
+        let viewSize = snapshot.screen.frame.size
+        let screenFrame = snapshot.screen.frame
 
-        guard let created = EditorWindowController(
-            client: client,
-            locale: themeLocale,
-            imagePath: imagePath,
-            isOwnedTempFile: isOwnedTempFile,
-            onPin: { [weak self] pinPath, owned in
-                self?.openPinPanel(imagePath: pinPath, isOwnedTempFile: owned)
-            },
-            onTranslate: { [weak self] transPath, owned in
-                self?.openTranslate(imagePath: transPath, isOwnedTempFile: owned)
-            },
-            onClose: { [weak self] in
-                self?.editorController = nil
-            }
-        ) else {
-            if isOwnedTempFile {
-                try? FileManager.default.removeItem(atPath: imagePath)
-            }
+        // Tear down frozen overlay immediately so the large CGImage is freed as soon as we finish cropping
+        let activeOverlay = screenshotController
+        screenshotController = nil
+        activeOverlay?.closeAndCleanup()
+
+        switch action {
+        case .cancel:
             return
+
+        case .copyColor(let hex):
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(hex, forType: .string)
+            return
+
+        case .pin(let payload):
+            guard let path = ScreenFreezeCapture.exportCroppedPNG(
+                from: snapshot,
+                localRect: payload.rect,
+                viewSize: viewSize,
+                annotations: payload.annotations,
+                mosaicImage: payload.mosaicImage
+            ) else { return }
+            // Convert flipped top-left local overlay rect into AppKit bottom-left global screen rect for seamless in-place pinning
+            let appKitRect = NSRect(
+                x: screenFrame.origin.x + payload.rect.minX,
+                y: screenFrame.maxY - payload.rect.maxY,
+                width: payload.rect.width,
+                height: payload.rect.height
+            )
+            openPinPanel(imagePath: path, isOwnedTempFile: true, anchorScreenRect: appKitRect)
+
+        case .translate(let payload):
+            guard let path = ScreenFreezeCapture.exportCroppedPNG(
+                from: snapshot,
+                localRect: payload.rect,
+                viewSize: viewSize,
+                annotations: payload.annotations,
+                mosaicImage: payload.mosaicImage
+            ) else { return }
+            openTranslate(imagePath: path, isOwnedTempFile: true)
+
+        case .copy(let payload):
+            guard let path = ScreenFreezeCapture.exportCroppedPNG(
+                from: snapshot,
+                localRect: payload.rect,
+                viewSize: viewSize,
+                annotations: payload.annotations,
+                mosaicImage: payload.mosaicImage
+            ) else { return }
+            defer { try? FileManager.default.removeItem(atPath: path) }
+            try? client.copyImageFileToClipboard(path)
+
+        case .save(let payload):
+            guard let path = ScreenFreezeCapture.exportCroppedPNG(
+                from: snapshot,
+                localRect: payload.rect,
+                viewSize: viewSize,
+                annotations: payload.annotations,
+                mosaicImage: payload.mosaicImage
+            ) else { return }
+            defer { try? FileManager.default.removeItem(atPath: path) }
+            _ = try? client.saveImageFileToDesktop(path)
         }
-        editorController = created
-        created.show()
     }
 
-    private func openPinPanel(imagePath: String, isOwnedTempFile: Bool) {
+    private func showScreenRecordingPermissionAlert() {
+        ThemeLocaleService.activateApp()
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = themeLocale.str(L10n.Capture.permissionTitle)
+        alert.informativeText = themeLocale.str(L10n.Capture.permissionDesc)
+        alert.addButton(withTitle: themeLocale.str(L10n.Common.open))
+        alert.addButton(withTitle: themeLocale.str(L10n.Common.cancel))
+        if alert.runModal() == .alertFirstButtonReturn,
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func openPinPanel(
+        imagePath: String,
+        isOwnedTempFile: Bool,
+        anchorScreenRect: NSRect? = nil
+    ) {
         let id = UUID()
         guard let pin = PinPanelController(
             id: id,
@@ -326,6 +397,7 @@ final class AppCoordinator: NSObject {
             locale: themeLocale,
             imagePath: imagePath,
             isOwnedTempFile: isOwnedTempFile,
+            anchorScreenRect: anchorScreenRect,
             onTranslate: { [weak self] transPath, owned in
                 self?.openTranslate(imagePath: transPath, isOwnedTempFile: owned)
             },
@@ -629,82 +701,6 @@ private final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-private final class EditorWindowController: NSObject, NSWindowDelegate {
-    let viewModel: EditorViewModel
-    private let window: NSWindow
-    private let onClose: () -> Void
-    private var didClose = false
-
-    init?(
-        client: PinClipClient,
-        locale: ThemeLocaleService,
-        imagePath: String,
-        isOwnedTempFile: Bool,
-        onPin: @escaping (_ pngPath: String, _ isOwnedTempFile: Bool) -> Void,
-        onTranslate: @escaping (_ pngPath: String, _ isOwnedTempFile: Bool) -> Void,
-        onClose: @escaping () -> Void
-    ) {
-        self.onClose = onClose
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 920, height: 640),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        let callbacks = EditorCallbacks(
-            onPin: onPin,
-            onTranslate: onTranslate,
-            onClose: { [weak win] in
-                win?.close()
-            }
-        )
-        guard let vm = EditorViewModel(
-            client: client,
-            pngPath: imagePath,
-            isOwnedTempFile: isOwnedTempFile,
-            callbacks: callbacks
-        ) else {
-            return nil
-        }
-
-        self.viewModel = vm
-        self.window = win
-        super.init()
-
-        let scale = NSScreen.main?.backingScaleFactor ?? 2.0
-        let logicalW = CGFloat(vm.imageWidth) / max(scale, 1.0)
-        let logicalH = CGFloat(vm.imageHeight) / max(scale, 1.0)
-        let targetW = min(max(logicalW + 80, 740), 1240)
-        let targetH = min(max(logicalH + 150, 480), 860)
-
-        window.setContentSize(NSSize(width: targetW, height: targetH))
-        window.minSize = NSSize(width: 660, height: 440)
-        window.title = locale.str(L10n.Editor.windowTitle)
-        window.titlebarAppearsTransparent = true
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        window.contentView = NSHostingView(rootView: EditorView(vm: vm, locale: locale))
-        window.center()
-    }
-
-    func show() {
-        window.makeKeyAndOrderFront(nil)
-        ThemeLocaleService.activateApp()
-    }
-
-    func close() {
-        window.close()
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        guard !didClose else { return }
-        didClose = true
-        window.delegate = nil
-        window.contentView = nil
-        onClose()
-    }
-}
-
 private final class PinPanelController: NSObject, NSWindowDelegate {
     private let id: UUID
     private let viewModel: PinViewModel
@@ -720,6 +716,7 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         locale: ThemeLocaleService,
         imagePath: String,
         isOwnedTempFile: Bool,
+        anchorScreenRect: NSRect? = nil,
         onTranslate: @escaping (_ pngPath: String, _ isOwnedTempFile: Bool) -> Void,
         onClose: @escaping (UUID) -> Void
     ) {
@@ -817,7 +814,15 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         panel.onScrollWheel = { [weak self] deltaY in
             self?.viewModel.adjustZoom(deltaY: deltaY)
         }
-        panel.centerOnCursorScreen()
+        if let anchor = anchorScreenRect {
+            let panelOrigin = NSPoint(
+                x: round(anchor.midX - initialSize.width / 2),
+                y: round(anchor.midY - initialSize.height / 2)
+            )
+            panel.setFrameOrigin(panelOrigin)
+        } else {
+            panel.centerOnCursorScreen()
+        }
     }
 
     deinit {
@@ -875,5 +880,58 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         panel.delegate = nil
         panel.contentView = nil
         onClose(id)
+    }
+}
+
+private final class ScreenshotOverlayController: NSObject, NSWindowDelegate {
+    private let panel: ScreenshotOverlayPanel
+    private var overlayView: ScreenshotOverlayNSView?
+    private let onClose: () -> Void
+    private var didClose = false
+
+    init(
+        snapshot: FrozenScreenSnapshot,
+        isChinese: Bool,
+        autoTranslateMode: Bool,
+        onAction: @escaping (ScreenshotOverlayAction) -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        let frame = snapshot.screen.frame
+        let overlay = ScreenshotOverlayNSView(
+            frame: NSRect(origin: .zero, size: frame.size),
+            snapshot: snapshot,
+            isChinese: isChinese,
+            autoTranslateMode: autoTranslateMode,
+            onAction: onAction
+        )
+        self.panel = ScreenshotOverlayPanel(screenFrame: frame)
+        self.overlayView = overlay
+        self.onClose = onClose
+        super.init()
+
+        panel.delegate = self
+        panel.contentView = overlay
+    }
+
+    func show() {
+        panel.setFrame(panel.frame, display: true)
+        panel.makeKeyAndOrderFront(nil)
+        ThemeLocaleService.activateApp()
+        if let overlayView {
+            panel.makeFirstResponder(overlayView)
+        }
+    }
+
+    func closeAndCleanup() {
+        panel.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard !didClose else { return }
+        didClose = true
+        panel.delegate = nil
+        panel.contentView = nil
+        overlayView = nil
+        onClose()
     }
 }

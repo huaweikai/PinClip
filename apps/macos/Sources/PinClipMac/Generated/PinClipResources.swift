@@ -192,6 +192,19 @@ enum L10n {
         static let toastTranslateFailed = L10nText(zh: "启动翻译失败", en: "Translate failed")
     }
 
+    enum Capture {
+        static let hintSelect = L10nText(zh: "单击选中窗口 · 拖拽框选 · C 复制色值 · Esc 取消", en: "Click window · Drag region · C copy color · Esc cancel")
+        static let actionAnnotate = L10nText(zh: "标注", en: "Annotate")
+        static let actionPin = L10nText(zh: "贴图", en: "Pin")
+        static let actionTranslate = L10nText(zh: "翻译", en: "Translate")
+        static let actionSave = L10nText(zh: "保存", en: "Save")
+        static let actionCopy = L10nText(zh: "复制", en: "Copy")
+        static let actionCancel = L10nText(zh: "取消", en: "Cancel")
+        static let textPlaceholder = L10nText(zh: "输入文字，回车确认", en: "Type text, Enter to confirm")
+        static let permissionTitle = L10nText(zh: "需要录屏权限", en: "Screen Recording Permission Required")
+        static let permissionDesc = L10nText(zh: "请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中开启 PinClip 权限后重试。", en: "Please enable PinClip in System Settings → Privacy & Security → Screen & System Audio Recording.")
+    }
+
 }
 
 enum DesignTokens {
