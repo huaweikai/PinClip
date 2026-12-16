@@ -886,7 +886,7 @@ fn builtin_plugin_meta(id: &str) -> Option<BuiltinMeta> {
                 PluginFieldSpec {
                     key: "access_key_id".to_string(),
                     label: "AccessKey ID".to_string(),
-                    field_type: PluginFieldType::Text,
+                    field_type: PluginFieldType::Secret,
                     required: true,
                     default_value: None,
                     placeholder: Some("AKLT...".to_string()),

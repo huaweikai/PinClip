@@ -20,6 +20,8 @@ public partial class SettingsWindow : Window
     private readonly PinClipClient _core;
     private readonly GlobalHotkeyService _hotkeys;
     private bool _suppressEvents;
+    private string? _expandedPluginId;
+    private List<TranslatorPluginView> _lastPlugins = [];
 
     public SettingsWindow(PinClipClient core, GlobalHotkeyService hotkeys)
     {
@@ -344,6 +346,11 @@ public partial class SettingsWindow : Window
 
     private void RenderPlugins(List<TranslatorPluginView> plugins)
     {
+        _lastPlugins = plugins;
+        if (_expandedPluginId is not null && !plugins.Any(p => p.Id == _expandedPluginId))
+        {
+            _expandedPluginId = null;
+        }
         PluginsListPanel.Children.Clear();
         foreach (var plugin in plugins)
         {
@@ -351,8 +358,25 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private static bool IsSensitiveField(PluginFieldSpec field)
+    {
+        if (string.Equals(field.FieldType, "secret", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        var key = field.Key.ToLowerInvariant();
+        return key.Contains("secret", StringComparison.Ordinal)
+            || key.Contains("api_key", StringComparison.Ordinal)
+            || key.Contains("apikey", StringComparison.Ordinal)
+            || key.Contains("access_key", StringComparison.Ordinal)
+            || key.Contains("token", StringComparison.Ordinal)
+            || key.Contains("password", StringComparison.Ordinal);
+    }
+
     private UIElement BuildPluginCard(TranslatorPluginView plugin)
     {
+        bool isExpanded = _expandedPluginId == plugin.Id;
+
         var card = new Border
         {
             Style = (Style)FindResource("SettingsCardStyle"),
@@ -396,6 +420,24 @@ public partial class SettingsWindow : Window
                 catch (Exception ex) { ShowError(ex.Message); }
             };
             controls.Children.Add(defaultBtn);
+        }
+
+        if (plugin.ConfigSchema.Count > 0)
+        {
+            var toggleCfgBtn = new System.Windows.Controls.Button
+            {
+                Content = isExpanded ? L10n.SettingsPluginHide : L10n.SettingsPluginConfig,
+                Style = (Style)FindResource("SecondaryButtonStyle"),
+                Padding = new Thickness(9, 4, 9, 4),
+                Margin = new Thickness(0, 0, 5, 0),
+                FontSize = 11.5
+            };
+            toggleCfgBtn.Click += (_, _) =>
+            {
+                _expandedPluginId = isExpanded ? null : plugin.Id;
+                RenderPlugins(_lastPlugins);
+            };
+            controls.Children.Add(toggleCfgBtn);
         }
 
         controls.Children.Add(MakeIconBtn(PinClipIcons.MoveUp, L10n.SettingsPluginMoveUp, () => RenderPlugins(_core.MovePlugin(plugin.Id, "up"))));
@@ -447,9 +489,13 @@ public partial class SettingsWindow : Window
         {
             titleRow.Children.Add(MakePill(L10n.CommonDefault, "PinAccentSoftBrush", "PinAccentBrush"));
         }
-        if (plugin.Builtin)
+        titleRow.Children.Add(MakePill(
+            plugin.Builtin ? L10n.CommonBuiltin : L10n.CommonCustom,
+            "PinKeycapBrush",
+            "PinTextSecondaryBrush"));
+        if (!plugin.Configured)
         {
-            titleRow.Children.Add(MakePill(L10n.CommonBuiltin, "PinKeycapBrush", "PinTextSecondaryBrush"));
+            titleRow.Children.Add(MakePill(L10n.CommonSetupRequired, "PinDangerSoftBrush", "PinDangerBrush"));
         }
         titleStack.Children.Add(titleRow);
         titleStack.Children.Add(new TextBlock
@@ -463,10 +509,17 @@ public partial class SettingsWindow : Window
         header.Children.Add(titleStack);
         root.Children.Add(header);
 
-        if (plugin.ConfigSchema.Count > 0)
+        if (isExpanded && plugin.ConfigSchema.Count > 0)
         {
+            root.Children.Add(new Border
+            {
+                Height = 1,
+                Background = (System.Windows.Media.Brush)FindResource("PinDividerBrush"),
+                Margin = new Thickness(0, 12, 0, 12)
+            });
+
             var fieldInputs = new Dictionary<string, Func<string>>();
-            var formStack = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
+            var formStack = new StackPanel();
 
             foreach (var field in plugin.ConfigSchema)
             {
@@ -483,7 +536,7 @@ public partial class SettingsWindow : Window
                 });
 
                 var initialVal = plugin.Config.TryGetValue(field.Key, out var v) ? v : (field.DefaultValue ?? string.Empty);
-                if (field.FieldType == "secret")
+                if (IsSensitiveField(field))
                 {
                     var pb = new PasswordBox
                     {
@@ -493,6 +546,32 @@ public partial class SettingsWindow : Window
                     Grid.SetColumn(pb, 1);
                     row.Children.Add(pb);
                     fieldInputs[field.Key] = () => pb.Password;
+                }
+                else if (string.Equals(field.FieldType, "select", StringComparison.OrdinalIgnoreCase) && field.Options.Count > 0)
+                {
+                    var cb = new System.Windows.Controls.ComboBox();
+                    int selIdx = 0;
+                    for (int i = 0; i < field.Options.Count; i++)
+                    {
+                        cb.Items.Add(new ChoiceItem(field.Options[i].Value, field.Options[i].Label));
+                        if (field.Options[i].Value == initialVal) selIdx = i;
+                    }
+                    cb.SelectedIndex = selIdx;
+                    Grid.SetColumn(cb, 1);
+                    row.Children.Add(cb);
+                    fieldInputs[field.Key] = () => (cb.SelectedItem as ChoiceItem)?.Value ?? initialVal;
+                }
+                else if (string.Equals(field.FieldType, "boolean", StringComparison.OrdinalIgnoreCase))
+                {
+                    var chk = new System.Windows.Controls.CheckBox
+                    {
+                        IsChecked = string.Equals(initialVal, "true", StringComparison.OrdinalIgnoreCase),
+                        Style = (Style)FindResource("FluentToggleSwitchStyle"),
+                        HorizontalAlignment = System.Windows.HorizontalAlignment.Left
+                    };
+                    Grid.SetColumn(chk, 1);
+                    row.Children.Add(chk);
+                    fieldInputs[field.Key] = () => chk.IsChecked == true ? "true" : "false";
                 }
                 else
                 {
@@ -526,6 +605,7 @@ public partial class SettingsWindow : Window
                 var dict = fieldInputs.ToDictionary(kv => kv.Key, kv => kv.Value());
                 try
                 {
+                    _expandedPluginId = null; // Collapse back immediately after saving to keep keys hidden
                     RenderPlugins(_core.SavePluginConfig(plugin.Id, dict));
                     ShowStatus($"{plugin.Name}: {L10n.SettingsPluginConfigSaved}");
                 }
