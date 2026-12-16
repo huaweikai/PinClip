@@ -48,8 +48,8 @@ public sealed class TrayIconService : IDisposable
 
         menu.Items.Add(CreateItem($"{I18n.T("剪贴板历史", "Clipboard History")}   ({shortcuts.Clipboard})", _openClipboard));
         menu.Items.Add(CreateItem($"{I18n.T("划词 / 文本翻译", "Translate")}   ({shortcuts.Translate})", _openTranslate));
-        menu.Items.Add(CreateItem($"{I18n.T("截图翻译", "Screenshot Translate")}   ({shortcuts.ScreenshotTranslate})", _startScreenshotTranslate));
         menu.Items.Add(CreateItem($"{I18n.T("截图 & 贴图", "Screenshot & Pin")}   ({shortcuts.Screenshot})", _startScreenshotAnnotate));
+        menu.Items.Add(CreateItem(I18n.T("截图翻译", "Screenshot Translate"), _startScreenshotTranslate));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(CreateItem(I18n.T("设置...", "Settings..."), _openSettings));
         menu.Items.Add(CreateItem(I18n.T("退出 PinClip", "Quit PinClip"), _exitApp));

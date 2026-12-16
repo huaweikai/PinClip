@@ -86,10 +86,8 @@ public partial class SettingsWindow : Window
         ScClipboardHint.Text = I18n.T("唤起悬浮剪贴板搜索面板", "Toggle floating clipboard history panel");
         ScTranslateLabel.Text = I18n.T("划词 / 文本翻译", "Selection Translate");
         ScTranslateHint.Text = I18n.T("无污染抓取选中文本并立即翻译", "Capture selected text cleanly and translate");
-        ScShotTranslateLabel.Text = I18n.T("截图翻译", "Screenshot Translate");
-        ScShotTranslateHint.Text = I18n.T("框选区域 → 本地 OCR → 原位覆盖译文", "Select region → local OCR → in-place overlay");
         ScShotAnnotateLabel.Text = I18n.T("截图 & 贴图", "Screenshot & Pin");
-        ScShotAnnotateHint.Text = I18n.T("框选区域进行标注、马赛克或置顶贴图", "Select region to annotate or pin on screen");
+        ScShotAnnotateHint.Text = I18n.T("框选区域进行标注、贴图、OCR 或翻译", "Select region to annotate, pin, OCR, or translate");
         SaveShortcutsBtn.Content = I18n.T("保存快捷键", "Save Shortcuts");
         ResetShortcutsBtn.Content = I18n.T("恢复默认", "Reset Defaults");
 
@@ -123,12 +121,11 @@ public partial class SettingsWindow : Window
     {
         ScClipboardBox.Text = shortcuts.Clipboard;
         ScTranslateBox.Text = shortcuts.Translate;
-        ScShotTranslateBox.Text = shortcuts.ScreenshotTranslate;
         ScShotAnnotateBox.Text = shortcuts.Screenshot;
 
         QuickClipHint.Text = shortcuts.Clipboard;
         QuickTransHint.Text = shortcuts.Translate;
-        QuickShotTransHint.Text = shortcuts.ScreenshotTranslate;
+        QuickShotTransHint.Text = "OCR";
         QuickShotHint.Text = shortcuts.Screenshot;
     }
 
@@ -306,7 +303,6 @@ public partial class SettingsWindow : Window
             {
                 Clipboard = ScClipboardBox.Text.Trim(),
                 Translate = ScTranslateBox.Text.Trim(),
-                ScreenshotTranslate = ScShotTranslateBox.Text.Trim(),
                 Screenshot = ScShotAnnotateBox.Text.Trim()
             });
             ApplyShortcutsToUi(saved);

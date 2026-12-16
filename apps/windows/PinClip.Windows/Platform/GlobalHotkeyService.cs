@@ -8,7 +8,6 @@ public enum HotkeyAction
 {
     Clipboard = 1,
     Translate = 2,
-    ScreenshotTranslate = 3,
     ScreenshotAnnotate = 4
 }
 
@@ -59,7 +58,6 @@ public sealed class GlobalHotkeyService : IDisposable
 
         TryRegister(HotkeyAction.Clipboard, config.Clipboard, errors);
         TryRegister(HotkeyAction.Translate, config.Translate, errors);
-        TryRegister(HotkeyAction.ScreenshotTranslate, config.ScreenshotTranslate, errors);
         TryRegister(HotkeyAction.ScreenshotAnnotate, config.Screenshot, errors);
         return errors;
     }

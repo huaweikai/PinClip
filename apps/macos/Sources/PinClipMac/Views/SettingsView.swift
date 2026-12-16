@@ -181,7 +181,7 @@ struct SettingsView: View {
                     QuickLaunchTile(
                         icon: "text.viewfinder",
                         title: locale.t("截图翻译", "OCR Trans"),
-                        shortcut: HotKeyManager.formatDisplay(vm.shortcuts.screenshot_translate),
+                        shortcut: "OCR",
                         tint: .purple,
                         action: vm.actions.startScreenshotTranslate
                     )
@@ -390,16 +390,9 @@ struct SettingsView: View {
                 Divider().padding(.leading, 14)
 
                 shortcutRecorderRow(
-                    field: .screenshotTranslate,
-                    title: locale.t("截图翻译", "Screenshot Translate"),
-                    subtitle: locale.t("框选区域 → Apple Vision OCR → 原位覆盖译文", "Select region → Vision OCR → in-place overlay")
-                )
-                Divider().padding(.leading, 14)
-
-                shortcutRecorderRow(
                     field: .screenshot,
                     title: locale.t("截图 & 贴图", "Screenshot & Pin"),
-                    subtitle: locale.t("框选区域进行贴图或标注", "Select region to pin or annotate")
+                    subtitle: locale.t("框选区域进行标注、贴图、OCR 或翻译", "Select region to annotate, pin, OCR, or translate")
                 )
             }
 

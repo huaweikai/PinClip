@@ -18,7 +18,6 @@ struct ShortcutConfig: Codable, Equatable {
     var clipboard: String
     var screenshot: String
     var translate: String
-    var screenshot_translate: String
 }
 
 struct ClipItem: Codable, Identifiable, Equatable {
@@ -329,8 +328,7 @@ final class PinClipClient: ObservableObject {
         try invoke("save_shortcuts", payload: [
             "clipboard": config.clipboard,
             "screenshot": config.screenshot,
-            "translate": config.translate,
-            "screenshot_translate": config.screenshot_translate
+            "translate": config.translate
         ])
     }
 

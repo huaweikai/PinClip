@@ -153,9 +153,6 @@ public partial class App : System.Windows.Application
             case HotkeyAction.Translate:
                 TriggerSelectionTranslate(captureSelection: true);
                 break;
-            case HotkeyAction.ScreenshotTranslate:
-                StartScreenshotFlow("translate");
-                break;
             case HotkeyAction.ScreenshotAnnotate:
                 StartScreenshotFlow("annotate");
                 break;

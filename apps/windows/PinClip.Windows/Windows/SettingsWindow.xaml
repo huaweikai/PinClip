@@ -163,7 +163,7 @@
                             <StackPanel HorizontalAlignment="Center">
                                 <TextBlock Text="&#xE8B4;" FontFamily="{StaticResource PinIconFont}" FontSize="17" HorizontalAlignment="Center" Foreground="{DynamicResource PinAccentBrush}" Margin="0,0,0,6" />
                                 <TextBlock x:Name="QuickShotTransText" Text="截图翻译" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                                <TextBlock x:Name="QuickShotTransHint" Text="Alt+S" FontSize="11" FontFamily="{StaticResource PinMonoFont}" Foreground="{DynamicResource PinTextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,2,0,0" />
+                                <TextBlock x:Name="QuickShotTransHint" Text="OCR" FontSize="11" FontFamily="{StaticResource PinMonoFont}" Foreground="{DynamicResource PinTextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,2,0,0" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource SecondaryButtonStyle}" Padding="10,12" Click="QuickScreenshot_Click">
@@ -308,21 +308,11 @@
                         </Grid>
                     </Border>
 
-                    <Border Style="{StaticResource SettingsCardStyle}">
-                        <Grid>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock x:Name="ScShotTranslateLabel" Text="截图翻译" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
-                                <TextBlock x:Name="ScShotTranslateHint" Text="框选区域 → 本地 OCR → 原位覆盖译文" FontSize="11.5" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
-                            </StackPanel>
-                            <TextBox x:Name="ScShotTranslateBox" Width="170" HorizontalAlignment="Right" IsReadOnly="True" Style="{StaticResource ShortcutRecorderStyle}" GotFocus="ShortcutBox_GotFocus" LostFocus="ShortcutBox_LostFocus" PreviewKeyDown="ShortcutBox_PreviewKeyDown" />
-                        </Grid>
-                    </Border>
-
                     <Border Style="{StaticResource SettingsCardStyle}" Margin="0,0,0,18">
                         <Grid>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock x:Name="ScShotAnnotateLabel" Text="截图 &amp; 贴图" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
-                                <TextBlock x:Name="ScShotAnnotateHint" Text="框选区域进行标注、马赛克或置顶贴图" FontSize="11.5" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                                <TextBlock x:Name="ScShotAnnotateHint" Text="框选区域进行标注、贴图、OCR 或翻译" FontSize="11.5" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
                             </StackPanel>
                             <TextBox x:Name="ScShotAnnotateBox" Width="170" HorizontalAlignment="Right" IsReadOnly="True" Style="{StaticResource ShortcutRecorderStyle}" GotFocus="ShortcutBox_GotFocus" LostFocus="ShortcutBox_LostFocus" PreviewKeyDown="ShortcutBox_PreviewKeyDown" />
                         </Grid>

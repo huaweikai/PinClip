@@ -4,7 +4,6 @@ import Foundation
 enum MacHotKeyAction: UInt32, CaseIterable {
     case clipboard = 1
     case translate = 2
-    case screenshotTranslate = 3
     case screenshotAnnotate = 4
 }
 
@@ -67,7 +66,6 @@ final class HotKeyManager {
         let entries: [(MacHotKeyAction, String, String)] = [
             (.clipboard, "Clipboard", config.clipboard),
             (.translate, "Translate", config.translate),
-            (.screenshotTranslate, "Screenshot Translate", config.screenshot_translate),
             (.screenshotAnnotate, "Screenshot & Pin", config.screenshot)
         ]
 

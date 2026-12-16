@@ -10,7 +10,6 @@ pub struct ShortcutConfig {
     pub clipboard: String,
     pub screenshot: String,
     pub translate: String,
-    pub screenshot_translate: String,
 }
 
 impl Default for ShortcutConfig {
@@ -19,7 +18,6 @@ impl Default for ShortcutConfig {
             clipboard: "Alt+V".to_string(),
             screenshot: "Alt+A".to_string(),
             translate: "Alt+T".to_string(),
-            screenshot_translate: "Alt+S".to_string(),
         }
     }
 }
@@ -160,14 +158,12 @@ fn normalize_key_token(token: &str) -> Result<String, String> {
 pub fn validate_shortcut_config(cfg: &ShortcutConfig) -> Result<ShortcutConfig, String> {
     let clipboard = NormalizedShortcut::parse("剪贴板历史", &cfg.clipboard)?;
     let translate = NormalizedShortcut::parse("划词 / 文本翻译", &cfg.translate)?;
-    let screenshot_translate = NormalizedShortcut::parse("截图翻译", &cfg.screenshot_translate)?;
     let screenshot = NormalizedShortcut::parse("截图 & 贴图", &cfg.screenshot)?;
 
     let mut seen = HashSet::new();
     for (name, sc) in [
         ("剪贴板历史", &clipboard),
         ("划词 / 文本翻译", &translate),
-        ("截图翻译", &screenshot_translate),
         ("截图 & 贴图", &screenshot),
     ] {
         if !seen.insert(sc) {
@@ -179,7 +175,6 @@ pub fn validate_shortcut_config(cfg: &ShortcutConfig) -> Result<ShortcutConfig, 
         clipboard: clipboard.canonical_string(),
         screenshot: screenshot.canonical_string(),
         translate: translate.canonical_string(),
-        screenshot_translate: screenshot_translate.canonical_string(),
     })
 }
 
@@ -243,7 +238,6 @@ mod tests {
             clipboard: "option+v".to_string(),
             screenshot: "Ctrl+Shift+a".to_string(),
             translate: "alt+f2".to_string(),
-            screenshot_translate: "Alt+S".to_string(),
         };
         let normalized = validate_shortcut_config(&cfg).unwrap();
         assert_eq!(normalized.clipboard, "Alt+V");
@@ -257,7 +251,6 @@ mod tests {
             clipboard: "Alt+V".to_string(),
             screenshot: "Option+v".to_string(),
             translate: "Alt+T".to_string(),
-            screenshot_translate: "Alt+S".to_string(),
         };
         assert!(validate_shortcut_config(&dup).is_err());
 

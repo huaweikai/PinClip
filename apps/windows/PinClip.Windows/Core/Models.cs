@@ -48,9 +48,6 @@ public sealed class ShortcutConfig
 
     [JsonPropertyName("translate")]
     public string Translate { get; set; } = "Alt+T";
-
-    [JsonPropertyName("screenshot_translate")]
-    public string ScreenshotTranslate { get; set; } = "Alt+S";
 }
 
 public sealed class ClipQuery

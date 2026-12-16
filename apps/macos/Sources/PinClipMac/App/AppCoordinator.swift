@@ -124,19 +124,17 @@ final class AppCoordinator: NSObject {
         let sc = (try? client.getShortcuts()) ?? ShortcutConfig(
             clipboard: "Alt+V",
             screenshot: "Alt+A",
-            translate: "Alt+T",
-            screenshot_translate: "Alt+S"
+            translate: "Alt+T"
         )
         let clipKey = HotKeyManager.formatDisplay(sc.clipboard)
         let transKey = HotKeyManager.formatDisplay(sc.translate)
-        let shotTransKey = HotKeyManager.formatDisplay(sc.screenshot_translate)
         let shotPinKey = HotKeyManager.formatDisplay(sc.screenshot)
 
         let menu = NSMenu()
         menu.addItem(withTitle: "\(themeLocale.t("剪贴板历史", "Clipboard History")) (\(clipKey))", action: #selector(menuClipboard), keyEquivalent: "")
         menu.addItem(withTitle: "\(themeLocale.t("划词 / 文本翻译", "Selection Translate")) (\(transKey))", action: #selector(menuTranslate), keyEquivalent: "")
-        menu.addItem(withTitle: "\(themeLocale.t("截图翻译", "Screenshot Translate")) (\(shotTransKey))", action: #selector(menuScreenshotTranslate), keyEquivalent: "")
         menu.addItem(withTitle: "\(themeLocale.t("截图 & 贴图", "Screenshot & Pin")) (\(shotPinKey))", action: #selector(menuScreenshotPin), keyEquivalent: "")
+        menu.addItem(withTitle: themeLocale.t("截图翻译", "Screenshot Translate"), action: #selector(menuScreenshotTranslate), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: themeLocale.t("设置...", "Settings..."), action: #selector(menuSettings), keyEquivalent: ",")
         menu.addItem(withTitle: themeLocale.t("退出 PinClip", "Quit PinClip"), action: #selector(menuQuit), keyEquivalent: "q")
@@ -159,8 +157,6 @@ final class AppCoordinator: NSObject {
             toggleClipboardPanel()
         case .translate:
             triggerSelectionTranslate()
-        case .screenshotTranslate:
-            triggerNativeMacScreenshot(forTranslate: true)
         case .screenshotAnnotate:
             triggerNativeMacScreenshot(forTranslate: false)
         }
