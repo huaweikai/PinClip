@@ -91,7 +91,12 @@ public partial class App : System.Windows.Application
             Tray.RefreshMenu(Core.GetShortcuts());
             _clipboardWindow?.RefreshLocalizedText();
             _translateWindow?.RefreshLocalizedText();
+            _editorWindow?.RefreshLocalizedText();
             _settingsWindow?.RefreshLocalizedText();
+            foreach (var pin in _pinWindows)
+            {
+                pin.RefreshLocalizedText();
+            }
         };
 
         Core.ThemeChanged += () =>
@@ -178,16 +183,22 @@ public partial class App : System.Windows.Application
         _clipboardWindow.ShowAndFocus();
     }
 
+    public void OpenTranslateEmpty()
+    {
+        EnsureTranslateWindow();
+        _translateWindow!.ShowEmpty();
+    }
+
     public void OpenTranslateWithText(string text)
     {
         EnsureTranslateWindow();
         _translateWindow!.ShowWithText(text);
     }
 
-    public void OpenTranslateWithImageFile(string pngPath, uint width, uint height)
+    public void OpenTranslateWithImageFile(string pngPath, uint width, uint height, bool ownsTempFile = true)
     {
         EnsureTranslateWindow();
-        _translateWindow!.ShowWithImageFile(pngPath, width, height);
+        _translateWindow!.ShowWithImageFile(pngPath, width, height, ownsTempFile);
     }
 
     private void TriggerSelectionTranslate(bool captureSelection)
@@ -260,11 +271,11 @@ public partial class App : System.Windows.Application
                     {
                         if (captureMode == "translate")
                         {
-                            OpenTranslateWithImageFile(croppedPath, w, h);
+                            OpenTranslateWithImageFile(croppedPath, w, h, ownsTempFile: true);
                         }
                         else
                         {
-                            OpenEditorWithImageFile(croppedPath, w, h);
+                            OpenEditorWithImageFile(croppedPath, w, h, ownsTempFile: true);
                         }
                     };
                     _screenshotOverlay.ShowOnMonitor();
@@ -277,10 +288,10 @@ public partial class App : System.Windows.Application
         });
     }
 
-    public void OpenEditorWithImageFile(string pngPath, uint width, uint height)
+    public void OpenEditorWithImageFile(string pngPath, uint width, uint height, bool ownsTempFile = true)
     {
         _editorWindow?.Close();
-        _editorWindow = new EditorWindow(Core, pngPath, width, height);
+        _editorWindow = new EditorWindow(Core, pngPath, width, height, ownsTempFile);
         _editorWindow.Closed += (_, _) => _editorWindow = null;
         _editorWindow.PinRequested += OpenPinWindow;
         _editorWindow.TranslateRequested += OpenTranslateWithImageFile;
@@ -288,9 +299,9 @@ public partial class App : System.Windows.Application
         _editorWindow.Activate();
     }
 
-    public void OpenPinWindow(string pngPath, double displayWidth, double displayHeight)
+    public void OpenPinWindow(string pngPath, double displayWidth, double displayHeight, bool ownsTempFile = true)
     {
-        var pin = new PinWindow(Core, pngPath, displayWidth, displayHeight);
+        var pin = new PinWindow(Core, pngPath, displayWidth, displayHeight, ownsTempFile);
         pin.TranslateRequested += OpenTranslateWithImageFile;
         pin.Closed += (_, _) => _pinWindows.Remove(pin);
         _pinWindows.Add(pin);

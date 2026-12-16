@@ -23,6 +23,7 @@ public partial class EditorWindow : Window
 
     private readonly PinClipClient _core;
     private readonly string _sourcePngPath;
+    private bool _ownsSourceFile;
     private readonly uint _imageWidth;
     private readonly uint _imageHeight;
     private readonly BitmapSource? _sourceBitmap;
@@ -42,15 +43,16 @@ public partial class EditorWindow : Window
     private Canvas? _activeMosaicGroup;
     private List<OcrBlock>? _cachedOcr;
 
-    public event Action<string, double, double>? PinRequested;
-    public event Action<string, uint, uint>? TranslateRequested;
+    public event Action<string, double, double, bool>? PinRequested;
+    public event Action<string, uint, uint, bool>? TranslateRequested;
 
-    public EditorWindow(PinClipClient core, string pngPath, uint width, uint height)
+    public EditorWindow(PinClipClient core, string pngPath, uint width, uint height, bool ownsTempFile = true)
     {
         InitializeComponent();
-        Tag = Win32Interop.DWMSBT_MAINWINDOW;
+        Win32Interop.ConfigureCustomChrome(this, Win32Interop.DWMSBT_MAINWINDOW);
         _core = core;
         _sourcePngPath = pngPath;
+        _ownsSourceFile = ownsTempFile;
         _imageWidth = width;
         _imageHeight = height;
 
@@ -73,12 +75,22 @@ public partial class EditorWindow : Window
         }
 
         BuildColorPalette();
-        ApplyLocalizedLabels();
+        RefreshLocalizedText();
 
         double scaleGuess = width > 1600 || height > 1000 ? 2.0 : 1.0;
         Width = Math.Clamp(width / scaleGuess + 96, 680, 1220);
         Height = Math.Clamp(height / scaleGuess + 170, 480, 860);
         StatusText.Text = $"{width} × {height} px";
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        BaseImage.Source = null;
+        if (_ownsSourceFile)
+        {
+            Win32Interop.TryDeleteFile(_sourcePngPath);
+        }
+        base.OnClosed(e);
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -90,20 +102,23 @@ public partial class EditorWindow : Window
     private void MinimizeBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void CloseBtn_Click(object sender, RoutedEventArgs e) => Close();
 
-    private void ApplyLocalizedLabels()
+    public void RefreshLocalizedText()
     {
-        Title = I18n.T("PinClip 截图标注", "PinClip Editor");
+        Title = L10n.EditorWindowTitle;
         TitleHeaderText.Text = Title;
-        ToolRectLabel.Text = I18n.T("矩形", "Rect");
-        ToolArrowLabel.Text = I18n.T("箭头", "Arrow");
-        ToolPenLabel.Text = I18n.T("画笔", "Pen");
-        ToolMosaicLabel.Text = I18n.T("马赛克", "Mosaic");
-        ToolTextLabel.Text = I18n.T("文字", "Text");
-        ResetBtn.Content = I18n.T("重置", "Reset");
-        TranslateBtnLabel.Text = I18n.T("截图翻译", "Translate");
-        PinBtnLabel.Text = I18n.T("置顶贴图 (P)", "Pin (P)");
-        SaveBtnLabel.Text = I18n.T("保存桌面", "Save PNG");
-        CopyBtnLabel.Text = I18n.T("复制并完成", "Copy & Done");
+        ToolRectLabel.Text = L10n.EditorToolRectShort;
+        ToolArrowLabel.Text = L10n.EditorToolArrowShort;
+        ToolPenLabel.Text = L10n.EditorToolPenShort;
+        ToolMosaicLabel.Text = L10n.EditorToolMosaicShort;
+        ToolTextLabel.Text = L10n.EditorToolTextShort;
+        UndoBtn.ToolTip = L10n.EditorUndoWin;
+        RedoBtn.ToolTip = L10n.EditorRedoWin;
+        ResetBtn.Content = L10n.CommonReset;
+        OcrToggleBtn.ToolTip = L10n.EditorToolOcr;
+        TranslateBtnLabel.Text = L10n.MenuScreenshotTranslate;
+        PinBtnLabel.Text = L10n.EditorBtnPinWin;
+        SaveBtnLabel.Text = L10n.EditorBtnSaveDesktop;
+        CopyBtnLabel.Text = L10n.EditorBtnCopyDone;
     }
 
     private void BuildColorPalette()
@@ -423,13 +438,13 @@ public partial class EditorWindow : Window
     {
         if (OcrToggleBtn.IsChecked == true)
         {
-            StatusText.Text = I18n.T("正在本地 OCR 识别...", "Running local OCR...");
+            StatusText.Text = L10n.EditorOcrRunning;
             try
             {
                 _cachedOcr ??= await _core.OcrImageFileAsync(_sourcePngPath);
                 OcrCanvas.Visibility = Visibility.Visible;
                 RenderOcrOverlay();
-                StatusText.Text = I18n.T($"已识别 {_cachedOcr.Count} 段文字（可直接选中复制）", $"Recognized {_cachedOcr.Count} blocks (select to copy)");
+                StatusText.Text = $"{L10n.EditorOcrDonePrefix}{_cachedOcr.Count}{L10n.EditorOcrDoneSuffix}";
             }
             catch (Exception ex)
             {
@@ -472,11 +487,11 @@ public partial class EditorWindow : Window
         }
     }
 
-    private string ExportAnnotatedPngToTemp()
+    private (string Path, bool IsNewlyCreated) ExportAnnotatedPngToTemp()
     {
         if (AnnotationCanvas.Children.Count == 0)
         {
-            return _sourcePngPath;
+            return (_sourcePngPath, false);
         }
 
         // Hide OCR overlay during export
@@ -501,14 +516,16 @@ public partial class EditorWindow : Window
             $"pinclip_annotated_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}.png");
         using var fs = File.Create(outPath);
         encoder.Save(fs);
-        return outPath;
+        return (outPath, true);
     }
 
     private void CopyBtn_Click(object sender, RoutedEventArgs e)
     {
+        string? tempExport = null;
         try
         {
-            var path = ExportAnnotatedPngToTemp();
+            var (path, isNew) = ExportAnnotatedPngToTemp();
+            if (isNew) tempExport = path;
             _core.CopyImageFileToClipboard(path);
             Close();
         }
@@ -516,19 +533,29 @@ public partial class EditorWindow : Window
         {
             StatusText.Text = ex.Message;
         }
+        finally
+        {
+            Win32Interop.TryDeleteFile(tempExport);
+        }
     }
 
     private void SaveBtn_Click(object sender, RoutedEventArgs e)
     {
+        string? tempExport = null;
         try
         {
-            var path = ExportAnnotatedPngToTemp();
+            var (path, isNew) = ExportAnnotatedPngToTemp();
+            if (isNew) tempExport = path;
             var saved = _core.SaveImageFileToDesktop(path);
-            StatusText.Text = I18n.T($"已保存: {saved}", $"Saved: {saved}");
+            StatusText.Text = $"{L10n.EditorSavedPrefix}{saved}";
         }
         catch (Exception ex)
         {
             StatusText.Text = ex.Message;
+        }
+        finally
+        {
+            Win32Interop.TryDeleteFile(tempExport);
         }
     }
 
@@ -536,11 +563,13 @@ public partial class EditorWindow : Window
     {
         try
         {
-            var path = ExportAnnotatedPngToTemp();
+            var (path, isNew) = ExportAnnotatedPngToTemp();
+            bool handoffOwnsFile = isNew || _ownsSourceFile;
+            if (!isNew) _ownsSourceFile = false; // PinWindow now owns _sourcePngPath
             double dispW = ExportContainer.ActualWidth > 40 ? ExportContainer.ActualWidth : _imageWidth;
             double dispH = ExportContainer.ActualHeight > 40 ? ExportContainer.ActualHeight : _imageHeight;
             Close();
-            PinRequested?.Invoke(path, dispW, dispH);
+            PinRequested?.Invoke(path, dispW, dispH, handoffOwnsFile);
         }
         catch (Exception ex)
         {
@@ -552,9 +581,11 @@ public partial class EditorWindow : Window
     {
         try
         {
-            var path = ExportAnnotatedPngToTemp();
+            var (path, isNew) = ExportAnnotatedPngToTemp();
+            bool handoffOwnsFile = isNew || _ownsSourceFile;
+            if (!isNew) _ownsSourceFile = false; // TranslateWindow now owns _sourcePngPath
             Close();
-            TranslateRequested?.Invoke(path, _imageWidth, _imageHeight);
+            TranslateRequested?.Invoke(path, _imageWidth, _imageHeight, handoffOwnsFile);
         }
         catch (Exception ex)
         {

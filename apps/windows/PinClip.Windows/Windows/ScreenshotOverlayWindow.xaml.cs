@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using PinClip.Windows.Core;
+using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using MouseEventArgs = System.Windows.Input.MouseEventArgs;
@@ -31,8 +32,8 @@ public partial class ScreenshotOverlayWindow : Window
         _mode = mode;
 
         HintText.Text = mode == "translate"
-            ? I18n.T("截图翻译：拖动框选文字区域 · 右键 / Esc 取消", "Screenshot Translate: Drag to select text · Right-click / Esc to cancel")
-            : I18n.T("截图标注：拖动框选区域 · 右键 / Esc 取消", "Screenshot: Drag to select region · Right-click / Esc to cancel");
+            ? L10n.CaptureHintTranslateWin
+            : L10n.CaptureHintAnnotateWin;
 
         if (File.Exists(monitor.PngPath))
         {

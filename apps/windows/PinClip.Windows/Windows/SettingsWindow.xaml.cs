@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using PinClip.Windows.Core;
+using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using Orientation = System.Windows.Controls.Orientation;
@@ -23,7 +24,7 @@ public partial class SettingsWindow : Window
     public SettingsWindow(PinClipClient core, GlobalHotkeyService hotkeys)
     {
         InitializeComponent();
-        Tag = Win32Interop.DWMSBT_TABBEDWINDOW;
+        Win32Interop.ConfigureCustomChrome(this, Win32Interop.DWMSBT_TABBEDWINDOW);
         _core = core;
         _hotkeys = hotkeys;
 
@@ -41,61 +42,61 @@ public partial class SettingsWindow : Window
     private void CloseBtn_Click(object sender, RoutedEventArgs e) => Close();
 
     private void QuickClipboard_Click(object sender, RoutedEventArgs e) => App.CurrentApp.ToggleClipboardWindow();
-    private void QuickTranslate_Click(object sender, RoutedEventArgs e) => App.CurrentApp.OpenTranslateWithText(string.Empty);
+    private void QuickTranslate_Click(object sender, RoutedEventArgs e) => App.CurrentApp.OpenTranslateEmpty();
     private void QuickShotTranslate_Click(object sender, RoutedEventArgs e) => App.CurrentApp.StartScreenshotFlow("translate");
     private void QuickScreenshot_Click(object sender, RoutedEventArgs e) => App.CurrentApp.StartScreenshotFlow("annotate");
 
     public void RefreshLocalizedText()
     {
-        Title = I18n.T("PinClip 设置", "PinClip Settings");
-        SubtitleText.Text = I18n.T("Windows 原生版 · v0.2", "Windows Native · v0.2");
-        NavGeneralLabel.Text = I18n.T("常规与外观", "General");
-        NavClipboardLabel.Text = I18n.T("剪贴板策略", "Clipboard");
-        NavShortcutsLabel.Text = I18n.T("全局快捷键", "Shortcuts");
-        NavPluginsLabel.Text = I18n.T("翻译插件", "Plugins");
-        OpenDataDirLabel.Text = I18n.T("打开数据目录", "Data Folder");
+        Title = L10n.SettingsWindowTitle;
+        SubtitleText.Text = L10n.SettingsWindowsSubtitle;
+        NavGeneralLabel.Text = L10n.SettingsTabGeneral;
+        NavClipboardLabel.Text = L10n.SettingsTabClipboard;
+        NavShortcutsLabel.Text = L10n.SettingsTabShortcuts;
+        NavPluginsLabel.Text = L10n.SettingsTabPlugins;
+        OpenDataDirLabel.Text = L10n.CommonDataFolder;
 
-        GeneralHeading.Text = I18n.T("常规与外观", "General & Appearance");
-        QuickLaunchTitle.Text = I18n.T("快速启动", "Quick Launch");
-        QuickClipText.Text = I18n.T("剪贴板", "Clipboard");
-        QuickTransText.Text = I18n.T("文本翻译", "Translate");
-        QuickShotTransText.Text = I18n.T("截图翻译", "OCR Trans");
-        QuickShotText.Text = I18n.T("截图标注", "Screenshot");
-        PrefsTitle.Text = I18n.T("系统偏好", "Preferences");
+        GeneralHeading.Text = L10n.SettingsHeadingGeneral;
+        QuickLaunchTitle.Text = L10n.SettingsQuickLaunch;
+        QuickClipText.Text = L10n.SettingsQuickClipboard;
+        QuickTransText.Text = L10n.SettingsQuickTranslate;
+        QuickShotTransText.Text = L10n.SettingsQuickOcrTranslate;
+        QuickShotText.Text = L10n.SettingsQuickScreenshot;
+        PrefsTitle.Text = L10n.SettingsSectionPreferences;
 
-        AutostartTitle.Text = I18n.T("开机自动启动", "Launch at Login");
-        AutostartDesc.Text = I18n.T("登录 Windows 时自动静默常驻系统托盘", "Start PinClip automatically in the system tray");
-        LangTitle.Text = I18n.T("界面语言", "Interface Language");
-        LangDesc.Text = I18n.T("切换原生窗口与系统托盘菜单显示语言", "Choose UI and tray menu language");
-        ThemeTitle.Text = I18n.T("外观主题", "Appearance");
-        ThemeDesc.Text = I18n.T("跟随 Windows 11 系统浅色 / 深色与 Mica 毛玻璃", "Follow Windows 11 system theme & Mica backdrop");
+        AutostartTitle.Text = L10n.SettingsAutostartTitle;
+        AutostartDesc.Text = L10n.SettingsAutostartDesc;
+        LangTitle.Text = L10n.SettingsLangTitle;
+        LangDesc.Text = L10n.SettingsLangDesc;
+        ThemeTitle.Text = L10n.SettingsThemeTitle;
+        ThemeDesc.Text = L10n.SettingsThemeDesc;
 
-        ClipboardHeading.Text = I18n.T("剪贴板隐私与保留策略", "Clipboard Privacy & Retention");
-        ConcealedTitle.Text = I18n.T("自动忽略密码管理器内容", "Ignore Password Managers");
-        ConcealedDesc.Text = I18n.T("跳过带有 Windows 隐私剪贴板标记（1Password / Bitwarden 等）的敏感记录", "Skip concealed clipboard items written by password managers");
-        MaxItemsTitle.Text = I18n.T("最大未置顶条数（0 = 不限）", "Max Unpinned Items (0 = Unlimited)");
-        MaxItemsDesc.Text = I18n.T("超出上限自动清理最旧未置顶记录，置顶记录始终豁免", "Oldest unpinned items are pruned automatically; pinned items stay");
-        RetentionTitle.Text = I18n.T("保留天数（0 = 永久）", "Retention Days (0 = Forever)");
-        RetentionDesc.Text = I18n.T("超过指定天数的未置顶记录将自动清理", "Automatically expire unpinned items older than N days");
-        SaveClipboardBtn.Content = I18n.T("保存策略", "Save Policy");
-        ClearUnpinnedBtn.Content = I18n.T("立即清空所有未置顶记录", "Clear Unpinned Now");
+        ClipboardHeading.Text = L10n.SettingsHeadingClipboard;
+        ConcealedTitle.Text = L10n.SettingsClipConcealedTitle;
+        ConcealedDesc.Text = L10n.SettingsClipConcealedDesc;
+        MaxItemsTitle.Text = L10n.SettingsClipMaxTitle;
+        MaxItemsDesc.Text = L10n.SettingsClipMaxDesc;
+        RetentionTitle.Text = L10n.SettingsClipDaysTitle;
+        RetentionDesc.Text = L10n.SettingsClipDaysDesc;
+        SaveClipboardBtn.Content = L10n.SettingsClipSave;
+        ClearUnpinnedBtn.Content = L10n.SettingsClipClear;
 
-        ShortcutsHeading.Text = I18n.T("全局快捷键", "Global Shortcuts");
-        ShortcutsSub.Text = I18n.T("点击任意键帽框后按下新的组合键即可录制，保存后立即全局生效", "Click any keycap box and press a new combination to record");
-        ScClipboardLabel.Text = I18n.T("剪贴板历史", "Clipboard History");
-        ScClipboardHint.Text = I18n.T("唤起悬浮剪贴板搜索面板", "Toggle floating clipboard history panel");
-        ScTranslateLabel.Text = I18n.T("划词 / 文本翻译", "Selection Translate");
-        ScTranslateHint.Text = I18n.T("无污染抓取选中文本并立即翻译", "Capture selected text cleanly and translate");
-        ScShotAnnotateLabel.Text = I18n.T("截图 & 贴图", "Screenshot & Pin");
-        ScShotAnnotateHint.Text = I18n.T("框选区域进行标注、贴图、OCR 或翻译", "Select region to annotate, pin, OCR, or translate");
-        SaveShortcutsBtn.Content = I18n.T("保存快捷键", "Save Shortcuts");
-        ResetShortcutsBtn.Content = I18n.T("恢复默认", "Reset Defaults");
+        ShortcutsHeading.Text = L10n.SettingsTabShortcuts;
+        ShortcutsSub.Text = L10n.SettingsSectionShortcuts;
+        ScClipboardLabel.Text = L10n.MenuClipboard;
+        ScClipboardHint.Text = L10n.SettingsScClipboardDesc;
+        ScTranslateLabel.Text = L10n.MenuTranslate;
+        ScTranslateHint.Text = L10n.SettingsScTranslateDesc;
+        ScShotAnnotateLabel.Text = L10n.MenuScreenshotPin;
+        ScShotAnnotateHint.Text = L10n.SettingsScScreenshotDesc;
+        SaveShortcutsBtn.Content = L10n.SettingsScSave;
+        ResetShortcutsBtn.Content = L10n.SettingsScReset;
 
-        PluginsHeading.Text = I18n.T("翻译插件管理", "Translator Plugins");
-        ReloadPluginsLabel.Text = I18n.T("重载", "Reload");
-        OpenPluginsDirLabel.Text = I18n.T("插件目录", "Folder");
-        CustomPluginTitle.Text = I18n.T("安装自定义 HTTP / LLM 翻译插件", "Install Custom HTTP / LLM Plugin");
-        InstallPluginBtn.Content = I18n.T("安装 / 更新插件", "Install / Update Plugin");
+        PluginsHeading.Text = L10n.SettingsTabPlugins;
+        ReloadPluginsLabel.Text = L10n.CommonReload;
+        OpenPluginsDirLabel.Text = L10n.CommonFolder;
+        CustomPluginTitle.Text = L10n.SettingsSectionInstallPlugin;
+        InstallPluginBtn.Content = L10n.SettingsPluginInstall;
 
         PopulateCombos(_core.GetAppSettings());
         RenderPlugins(_core.ListTranslatorPlugins());
@@ -135,15 +136,15 @@ public partial class SettingsWindow : Window
         _suppressEvents = true;
 
         LanguageCombo.Items.Clear();
-        LanguageCombo.Items.Add(new ChoiceItem("auto", I18n.T("跟随系统", "System Default")));
+        LanguageCombo.Items.Add(new ChoiceItem("auto", L10n.SettingsLangAuto));
         LanguageCombo.Items.Add(new ChoiceItem("zh-CN", "简体中文"));
         LanguageCombo.Items.Add(new ChoiceItem("en", "English"));
         SelectComboByValue(LanguageCombo, settings.Language);
 
         ThemeCombo.Items.Clear();
-        ThemeCombo.Items.Add(new ChoiceItem("auto", I18n.T("跟随系统", "System Default")));
-        ThemeCombo.Items.Add(new ChoiceItem("light", I18n.T("浅色", "Light")));
-        ThemeCombo.Items.Add(new ChoiceItem("dark", I18n.T("深色", "Dark")));
+        ThemeCombo.Items.Add(new ChoiceItem("auto", L10n.SettingsThemeAuto));
+        ThemeCombo.Items.Add(new ChoiceItem("light", L10n.SettingsThemeLight));
+        ThemeCombo.Items.Add(new ChoiceItem("dark", L10n.SettingsThemeDark));
         SelectComboByValue(ThemeCombo, settings.Theme);
 
         _suppressEvents = prev;
@@ -176,7 +177,7 @@ public partial class SettingsWindow : Window
     {
         if (_suppressEvents) return;
         Win32Interop.SetAutostartEnabled(AutostartCheck.IsChecked == true);
-        ShowStatus(I18n.T("已更新开机自启设置", "Updated autostart setting"));
+        ShowStatus(L10n.SettingsStatusAutostartUpdated);
     }
 
     private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -186,7 +187,7 @@ public partial class SettingsWindow : Window
         {
             var res = _core.SetLanguage(item.Value);
             I18n.SetLocale(res.ResolvedLocale);
-            ShowStatus(I18n.T("已切换语言", "Language updated"));
+            ShowStatus(L10n.SettingsStatusLanguageUpdated);
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
@@ -198,7 +199,7 @@ public partial class SettingsWindow : Window
         {
             var saved = _core.SetTheme(item.Value);
             ThemeService.Apply(saved);
-            ShowStatus(I18n.T("已切换主题外观", "Theme updated"));
+            ShowStatus(L10n.SettingsStatusThemeUpdated);
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
@@ -208,7 +209,7 @@ public partial class SettingsWindow : Window
         if (!uint.TryParse(MaxItemsBox.Text.Trim(), out var maxItems)
             || !uint.TryParse(RetentionDaysBox.Text.Trim(), out var retentionDays))
         {
-            ShowError(I18n.T("请输入有效的非负整数", "Please enter valid non-negative integers"));
+            ShowError(L10n.SettingsErrorInvalidInteger);
             return;
         }
 
@@ -222,7 +223,7 @@ public partial class SettingsWindow : Window
             });
             MaxItemsBox.Text = saved.MaxItems.ToString();
             RetentionDaysBox.Text = saved.RetentionDays.ToString();
-            ShowStatus(I18n.T("剪贴板策略已保存", "Clipboard policy saved"));
+            ShowStatus(L10n.SettingsStatusClipboardSaved);
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
@@ -232,7 +233,7 @@ public partial class SettingsWindow : Window
         try
         {
             _core.ClearUnpinnedClipboard();
-            ShowStatus(I18n.T("已清空所有未置顶记录", "Cleared all unpinned clipboard items"));
+            ShowStatus(L10n.SettingsStatusClipboardCleared);
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
@@ -306,7 +307,7 @@ public partial class SettingsWindow : Window
                 Screenshot = ScShotAnnotateBox.Text.Trim()
             });
             ApplyShortcutsToUi(saved);
-            ShowStatus(I18n.T("快捷键已保存并生效", "Shortcuts saved and active"));
+            ShowStatus(L10n.SettingsStatusShortcutsSaved);
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
@@ -317,7 +318,7 @@ public partial class SettingsWindow : Window
         {
             var saved = _core.ResetShortcuts();
             ApplyShortcutsToUi(saved);
-            ShowStatus(I18n.T("已恢复默认快捷键", "Shortcuts reset to defaults"));
+            ShowStatus(L10n.SettingsStatusShortcutsReset);
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
@@ -383,7 +384,7 @@ public partial class SettingsWindow : Window
         {
             var defaultBtn = new System.Windows.Controls.Button
             {
-                Content = I18n.T("设为默认", "Default"),
+                Content = L10n.SettingsPluginSetDefault,
                 Style = (Style)FindResource("SecondaryButtonStyle"),
                 Padding = new Thickness(9, 4, 9, 4),
                 Margin = new Thickness(0, 0, 5, 0),
@@ -391,18 +392,18 @@ public partial class SettingsWindow : Window
             };
             defaultBtn.Click += (_, _) =>
             {
-                try { RenderPlugins(_core.SetPluginDefault(plugin.Id)); ShowStatus($"{plugin.Name} → {I18n.T("默认引擎", "Default")}"); }
+                try { RenderPlugins(_core.SetPluginDefault(plugin.Id)); ShowStatus($"{plugin.Name} → {L10n.SettingsPluginDefaultEngine}"); }
                 catch (Exception ex) { ShowError(ex.Message); }
             };
             controls.Children.Add(defaultBtn);
         }
 
-        controls.Children.Add(MakeIconBtn("\uE74A", I18n.T("上移", "Move Up"), () => RenderPlugins(_core.MovePlugin(plugin.Id, "up"))));
-        controls.Children.Add(MakeIconBtn("\uE74B", I18n.T("下移", "Move Down"), () => RenderPlugins(_core.MovePlugin(plugin.Id, "down"))));
+        controls.Children.Add(MakeIconBtn(PinClipIcons.MoveUp, L10n.SettingsPluginMoveUp, () => RenderPlugins(_core.MovePlugin(plugin.Id, "up"))));
+        controls.Children.Add(MakeIconBtn(PinClipIcons.MoveDown, L10n.SettingsPluginMoveDown, () => RenderPlugins(_core.MovePlugin(plugin.Id, "down"))));
 
         var testBtn = new System.Windows.Controls.Button
         {
-            Content = I18n.T("测试", "Test"),
+            Content = L10n.SettingsPluginTest,
             Style = (Style)FindResource("SecondaryButtonStyle"),
             Padding = new Thickness(9, 4, 9, 4),
             Margin = new Thickness(4, 0, 4, 0),
@@ -411,7 +412,7 @@ public partial class SettingsWindow : Window
         testBtn.Click += async (_, _) =>
         {
             testBtn.IsEnabled = false;
-            ShowStatus(I18n.T($"正在测试 {plugin.Name}...", $"Testing {plugin.Name}..."));
+            ShowStatus($"{L10n.SettingsPluginTestingPrefix}{plugin.Name}...");
             try
             {
                 var res = await _core.TestProviderAsync(plugin.Id);
@@ -424,9 +425,9 @@ public partial class SettingsWindow : Window
 
         if (!plugin.Builtin)
         {
-            controls.Children.Add(MakeIconBtn("\uE74D", I18n.T("删除插件", "Delete Plugin"), () =>
+            controls.Children.Add(MakeIconBtn(PinClipIcons.Trash, L10n.SettingsPluginDelete, () =>
             {
-                try { RenderPlugins(_core.DeleteCustomPlugin(plugin.Id)); ShowStatus(I18n.T("已删除插件", "Plugin deleted")); }
+                try { RenderPlugins(_core.DeleteCustomPlugin(plugin.Id)); ShowStatus(L10n.SettingsPluginDeleted); }
                 catch (Exception ex) { ShowError(ex.Message); }
             }));
         }
@@ -444,11 +445,11 @@ public partial class SettingsWindow : Window
         });
         if (plugin.IsDefault)
         {
-            titleRow.Children.Add(MakePill(I18n.T("默认", "Default"), "PinAccentSoftBrush", "PinAccentBrush"));
+            titleRow.Children.Add(MakePill(L10n.CommonDefault, "PinAccentSoftBrush", "PinAccentBrush"));
         }
         if (plugin.Builtin)
         {
-            titleRow.Children.Add(MakePill(I18n.T("内置", "Built-in"), "PinKeycapBrush", "PinTextSecondaryBrush"));
+            titleRow.Children.Add(MakePill(L10n.CommonBuiltin, "PinKeycapBrush", "PinTextSecondaryBrush"));
         }
         titleStack.Children.Add(titleRow);
         titleStack.Children.Add(new TextBlock
@@ -513,7 +514,7 @@ public partial class SettingsWindow : Window
 
             var saveCfgBtn = new System.Windows.Controls.Button
             {
-                Content = I18n.T("保存配置", "Save Config"),
+                Content = L10n.SettingsPluginSaveConfig,
                 Style = (Style)FindResource("PrimaryButtonStyle"),
                 HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
                 Padding = new Thickness(12, 5, 12, 5),
@@ -526,7 +527,7 @@ public partial class SettingsWindow : Window
                 try
                 {
                     RenderPlugins(_core.SavePluginConfig(plugin.Id, dict));
-                    ShowStatus(I18n.T($"已保存 {plugin.Name} 配置", $"Saved {plugin.Name} config"));
+                    ShowStatus($"{plugin.Name}: {L10n.SettingsPluginConfigSaved}");
                 }
                 catch (Exception ex) { ShowError(ex.Message); }
             };
@@ -580,7 +581,7 @@ public partial class SettingsWindow : Window
         try
         {
             RenderPlugins(_core.InstallCustomPlugin(json));
-            ShowStatus(I18n.T("自定义插件已安装", "Custom plugin installed"));
+            ShowStatus(L10n.SettingsPluginInstalled);
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
@@ -590,7 +591,7 @@ public partial class SettingsWindow : Window
         try
         {
             RenderPlugins(_core.ReloadPlugins());
-            ShowStatus(I18n.T("已重新加载插件目录", "Plugins reloaded"));
+            ShowStatus(L10n.SettingsPluginReloaded);
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }

@@ -25,6 +25,8 @@
   "trash": { "macos": "trash", "windows": "\uE74D" },
   "copy": { "macos": "doc.on.doc", "windows": "\uE8C8" },
   "save": { "macos": "square.and.arrow.down", "windows": "\uE74E" },
+  "move_up": { "macos": "arrow.up", "windows": "\uE74A" },
+  "move_down": { "macos": "arrow.down", "windows": "\uE74B" },
 
   "tool_rect": { "macos": "rectangle", "windows": "\uE739" },
   "tool_arrow": { "macos": "arrow.up.right", "windows": "\uE72A" },

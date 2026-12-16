@@ -8,61 +8,86 @@
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
-        WindowStartupLocation="CenterScreen"
+        WindowStartupLocation="Manual"
         PreviewMouseWheel="Window_PreviewMouseWheel"
         PreviewKeyDown="Window_PreviewKeyDown"
         MouseEnter="Window_MouseEnter"
         MouseLeave="Window_MouseLeave">
 
     <Border x:Name="FrameBorder"
-            Margin="10"
-            CornerRadius="10"
-            BorderBrush="#40FFFFFF"
-            BorderThickness="1"
+            Margin="16"
+            CornerRadius="4"
             Background="Transparent"
-            ClipToBounds="True"
             MouseLeftButtonDown="FrameBorder_MouseLeftButtonDown">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="22" ShadowDepth="5" Opacity="0.34" Color="#000000" />
+            <DropShadowEffect x:Name="HaloEffect"
+                              BlurRadius="15"
+                              ShadowDepth="0"
+                              Opacity="0.48"
+                              Color="#3B82F6" />
         </Border.Effect>
 
-        <Grid>
-            <Image x:Name="PinImage" Stretch="Fill" />
-            <Canvas x:Name="OcrOverlayCanvas" Visibility="Collapsed" />
+        <Border x:Name="ImageClipBorder"
+                CornerRadius="4"
+                ClipToBounds="True"
+                Background="Transparent">
+            <Grid>
+                <Image x:Name="PinImage"
+                       Stretch="Fill"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
+                <Canvas x:Name="OcrOverlayCanvas" Visibility="Collapsed" />
 
-            <!-- Sleek Frosted Hover Action Pill -->
-            <Border x:Name="HoverToolbar"
-                    Visibility="Collapsed"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Bottom"
-                    Margin="0,0,0,12"
-                    CornerRadius="18"
-                    Background="#E214171F"
-                    BorderBrush="#33FFFFFF"
-                    BorderThickness="1"
-                    Padding="8,5">
-                <StackPanel Orientation="Horizontal">
-                    <Button x:Name="OpacityBtn" ToolTip="半透明" Width="30" Height="26" Margin="1,0" Foreground="White" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="OpacityBtn_Click">
-                        <TextBlock Text="&#xE793;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
-                    </Button>
-                    <Button x:Name="OcrBtn" ToolTip="OCR 选字 (O)" Padding="7,0" Height="26" Margin="1,0" Foreground="White" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="OcrBtn_Click">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE8B4;" FontFamily="{StaticResource PinIconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,4,0" />
-                            <TextBlock Text="OCR" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="CopyBtn" ToolTip="复制图片 (Ctrl+C)" Width="30" Height="26" Margin="1,0" Foreground="White" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="CopyBtn_Click">
-                        <TextBlock Text="&#xE8C8;" FontFamily="{StaticResource PinIconFont}" FontSize="12.5" />
-                    </Button>
-                    <Button x:Name="TranslateBtn" ToolTip="截图翻译" Width="30" Height="26" Margin="1,0" Foreground="White" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="TranslateBtn_Click">
-                        <TextBlock Text="&#xE8C1;" FontFamily="{StaticResource PinIconFont}" FontSize="12.5" />
-                    </Button>
-                    <Border Width="1" Height="14" Background="#33FFFFFF" Margin="4,0" />
-                    <Button x:Name="CloseBtn" ToolTip="关闭 (Esc)" Width="30" Height="26" Margin="1,0" Foreground="#F87171" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="CloseBtn_Click">
-                        <TextBlock Text="&#xE8BB;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
-                    </Button>
-                </StackPanel>
-            </Border>
-        </Grid>
+                <!-- Sleek Frosted Hover Action Pill (Top-Right, matching macOS PinImageView) -->
+                <Border x:Name="HoverToolbar"
+                        Visibility="Collapsed"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Top"
+                        Margin="6"
+                        CornerRadius="14"
+                        Background="#C2000000"
+                        BorderBrush="#33FFFFFF"
+                        BorderThickness="0.75"
+                        Padding="6,4">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="OpacityBtn" Width="24" Height="22" Margin="1,0" Foreground="White" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="OpacityBtn_Click">
+                            <TextBlock Text="&#xE793;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                        </Button>
+                        <Button x:Name="OcrBtn" Width="24" Height="22" Margin="1,0" Foreground="White" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="OcrBtn_Click">
+                            <TextBlock Text="&#xE8B4;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                        </Button>
+                        <Button x:Name="TranslateBtn" Width="24" Height="22" Margin="1,0" Foreground="White" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="TranslateBtn_Click">
+                            <TextBlock Text="&#xE8C1;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                        </Button>
+                        <Button x:Name="CopyBtn" Width="24" Height="22" Margin="1,0" Foreground="White" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="CopyBtn_Click">
+                            <TextBlock Text="&#xE8C8;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                        </Button>
+                        <Button x:Name="SaveBtn" Width="24" Height="22" Margin="1,0" Foreground="White" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="SaveBtn_Click">
+                            <TextBlock Text="&#xE74E;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                        </Button>
+                        <Border Width="1" Height="11" Background="#40FFFFFF" Margin="4,0" />
+                        <Button x:Name="CloseBtn" Width="22" Height="22" Margin="1,0" Foreground="#F87171" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="CloseBtn_Click">
+                            <TextBlock Text="&#xE8BB;" FontFamily="{StaticResource PinIconFont}" FontSize="10.5" />
+                        </Button>
+                    </StackPanel>
+                </Border>
+
+                <!-- Ephemeral Feedback Toast (Bottom-Center) -->
+                <Border x:Name="ToastBadge"
+                        Visibility="Collapsed"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Bottom"
+                        Margin="0,0,0,8"
+                        CornerRadius="12"
+                        Background="#C2000000"
+                        Padding="10,4"
+                        IsHitTestVisible="False">
+                    <TextBlock x:Name="ToastText"
+                               Foreground="White"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               FontFamily="{StaticResource PinMonoFont}" />
+                </Border>
+            </Grid>
+        </Border>
     </Border>
 </Window>

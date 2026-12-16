@@ -234,46 +234,55 @@
 
                     <Border Style="{StaticResource SettingsCardStyle}">
                         <Grid>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" MaxWidth="460">
-                                <Border Width="34" Height="34" CornerRadius="8" Background="{DynamicResource PinAccentSoftBrush}" Margin="0,0,12,0" VerticalAlignment="Center">
-                                    <TextBlock Text="&#xE72E;" FontFamily="{StaticResource PinIconFont}" FontSize="15" Foreground="{DynamicResource PinAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </Border>
-                                <StackPanel>
-                                    <TextBlock x:Name="ConcealedTitle" Text="自动忽略密码管理器内容" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
-                                    <TextBlock x:Name="ConcealedDesc" Text="跳过带有 Windows 隐私剪贴板标记（1Password / Bitwarden 等）的敏感记录" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
-                                </StackPanel>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{DynamicResource PinAccentSoftBrush}" Margin="0,0,12,0" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE72E;" FontFamily="{StaticResource PinIconFont}" FontSize="15" Foreground="{DynamicResource PinAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock x:Name="ConcealedTitle" Text="自动忽略密码管理器内容" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                <TextBlock x:Name="ConcealedDesc" Text="跳过带有 Windows 隐私剪贴板标记（1Password / Bitwarden 等）的敏感记录" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
                             </StackPanel>
-                            <CheckBox x:Name="IgnoreConcealedCheck" Style="{StaticResource FluentToggleSwitchStyle}" HorizontalAlignment="Right" />
+                            <CheckBox x:Name="IgnoreConcealedCheck" Grid.Column="2" Style="{StaticResource FluentToggleSwitchStyle}" VerticalAlignment="Center" />
                         </Grid>
                     </Border>
 
                     <Border Style="{StaticResource SettingsCardStyle}">
                         <Grid>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border Width="34" Height="34" CornerRadius="8" Background="{DynamicResource PinAccentSoftBrush}" Margin="0,0,12,0">
-                                    <TextBlock Text="&#xE8FD;" FontFamily="{StaticResource PinIconFont}" FontSize="15" Foreground="{DynamicResource PinAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </Border>
-                                <StackPanel>
-                                    <TextBlock x:Name="MaxItemsTitle" Text="最大未置顶条数（0 = 不限）" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
-                                    <TextBlock x:Name="MaxItemsDesc" Text="超出上限自动清理最旧未置顶记录，置顶记录始终豁免" FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
-                                </StackPanel>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{DynamicResource PinAccentSoftBrush}" Margin="0,0,12,0" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE8FD;" FontFamily="{StaticResource PinIconFont}" FontSize="15" Foreground="{DynamicResource PinAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock x:Name="MaxItemsTitle" Text="最大未置顶条数（0 = 不限）" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                <TextBlock x:Name="MaxItemsDesc" Text="超出上限自动清理最旧未置顶记录，置顶记录始终豁免" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
                             </StackPanel>
-                            <TextBox x:Name="MaxItemsBox" Style="{StaticResource ModernTextBoxStyle}" Width="108" HorizontalAlignment="Right" VerticalAlignment="Center" TextAlignment="Right" />
+                            <TextBox x:Name="MaxItemsBox" Grid.Column="2" Style="{StaticResource ModernTextBoxStyle}" Width="108" VerticalAlignment="Center" TextAlignment="Right" />
                         </Grid>
                     </Border>
 
                     <Border Style="{StaticResource SettingsCardStyle}" Margin="0,0,0,18">
                         <Grid>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border Width="34" Height="34" CornerRadius="8" Background="{DynamicResource PinAccentSoftBrush}" Margin="0,0,12,0">
-                                    <TextBlock Text="&#xE823;" FontFamily="{StaticResource PinIconFont}" FontSize="15" Foreground="{DynamicResource PinAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </Border>
-                                <StackPanel>
-                                    <TextBlock x:Name="RetentionTitle" Text="保留天数（0 = 永久）" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
-                                    <TextBlock x:Name="RetentionDesc" Text="超过指定天数的未置顶记录将自动清理" FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
-                                </StackPanel>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{DynamicResource PinAccentSoftBrush}" Margin="0,0,12,0" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE823;" FontFamily="{StaticResource PinIconFont}" FontSize="15" Foreground="{DynamicResource PinAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock x:Name="RetentionTitle" Text="保留天数（0 = 永久）" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                <TextBlock x:Name="RetentionDesc" Text="超过指定天数的未置顶记录将自动清理" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
                             </StackPanel>
-                            <TextBox x:Name="RetentionDaysBox" Style="{StaticResource ModernTextBoxStyle}" Width="108" HorizontalAlignment="Right" VerticalAlignment="Center" TextAlignment="Right" />
+                            <TextBox x:Name="RetentionDaysBox" Grid.Column="2" Style="{StaticResource ModernTextBoxStyle}" Width="108" VerticalAlignment="Center" TextAlignment="Right" />
                         </Grid>
                     </Border>
 

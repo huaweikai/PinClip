@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using PinClip.Windows.Core;
+using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using Orientation = System.Windows.Controls.Orientation;
@@ -25,7 +26,7 @@ public partial class ClipboardWindow : Window
     public ClipboardWindow(PinClipClient core)
     {
         InitializeComponent();
-        Tag = Win32Interop.DWMSBT_TRANSIENTWINDOW;
+        Win32Interop.ConfigureCustomChrome(this, Win32Interop.DWMSBT_TRANSIENTWINDOW);
         _core = core;
         _searchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _searchDebounce.Tick += (_, _) =>
@@ -49,16 +50,16 @@ public partial class ClipboardWindow : Window
 
     public void RefreshLocalizedText()
     {
-        SearchPlaceholder.Text = I18n.T("搜索剪贴板历史...", "Search clipboard history...");
-        FilterAllBtn.Content = I18n.T("全部", "All");
-        FilterTextBtn.Content = I18n.T("文本", "Text");
-        FilterImageBtn.Content = I18n.T("图片", "Image");
-        FilterPinnedBtn.Content = I18n.T("置顶", "Pinned");
-        EmptyStateText.Text = I18n.T("暂无剪贴板记录", "No clipboard history yet");
-        HintPaste.Text = I18n.T("粘贴", "Paste");
-        HintTab.Text = I18n.T("分类", "Filter");
-        HintEsc.Text = I18n.T("关闭", "Hide");
-        ClearAllBtn.Content = I18n.T("清空未置顶", "Clear");
+        SearchPlaceholder.Text = L10n.ClipboardSearchPlaceholder;
+        FilterAllBtn.Content = L10n.ClipboardFilterAll;
+        FilterTextBtn.Content = L10n.ClipboardFilterText;
+        FilterImageBtn.Content = L10n.ClipboardFilterImage;
+        FilterPinnedBtn.Content = L10n.ClipboardFilterPinned;
+        EmptyStateText.Text = L10n.ClipboardEmpty;
+        HintPaste.Text = L10n.ClipboardFooterPaste;
+        HintTab.Text = L10n.ClipboardFooterFilter;
+        HintEsc.Text = L10n.ClipboardFooterHide;
+        ClearAllBtn.Content = L10n.ClipboardClearUnpinned;
     }
 
     public void ShowAndFocus()
@@ -214,7 +215,7 @@ public partial class ClipboardWindow : Window
         {
             contentStack.Children.Add(new TextBlock
             {
-                Text = I18n.T("图片截图", "Image"),
+                Text = L10n.ClipboardKindImage,
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 13,
                 Foreground = (System.Windows.Media.Brush)FindResource("PinTextPrimaryBrush")
@@ -275,20 +276,20 @@ public partial class ClipboardWindow : Window
 
         if (!item.IsImage)
         {
-            actions.Children.Add(CreateFluentAction("\uE8C1", I18n.T("翻译", "Translate"), false, () =>
+            actions.Children.Add(CreateFluentAction(PinClipIcons.Translate, L10n.ClipboardTooltipTranslateWin, false, () =>
             {
                 Hide();
                 TranslateTextRequested?.Invoke(item.Content);
             }));
         }
 
-        actions.Children.Add(CreateFluentAction("\uE718", I18n.T("置顶 / 取消", "Pin / Unpin"), item.Pinned, () =>
+        actions.Children.Add(CreateFluentAction(PinClipIcons.Pin, L10n.ClipboardTooltipPinWin, item.Pinned, () =>
         {
             _core.ToggleClipboardPin(item.Id);
             ReloadItems();
         }));
 
-        actions.Children.Add(CreateFluentAction("\uE74D", I18n.T("删除", "Delete"), false, () =>
+        actions.Children.Add(CreateFluentAction(PinClipIcons.Trash, L10n.ClipboardTooltipDeleteWin, false, () =>
         {
             _core.DeleteClipboardItem(item.Id);
             ReloadItems();
@@ -464,9 +465,9 @@ public partial class ClipboardWindow : Window
     {
         var dt = DateTimeOffset.FromUnixTimeMilliseconds(unixMs).ToLocalTime();
         var span = DateTimeOffset.Now - dt;
-        if (span.TotalSeconds < 60) return I18n.T("刚刚", "Just now");
-        if (span.TotalMinutes < 60) return I18n.T($"{(int)span.TotalMinutes} 分钟前", $"{(int)span.TotalMinutes}m ago");
-        if (span.TotalHours < 24) return I18n.T($"{(int)span.TotalHours} 小时前", $"{(int)span.TotalHours}h ago");
+        if (span.TotalSeconds < 60) return L10n.ClipboardTimeJustNow;
+        if (span.TotalMinutes < 60) return $"{(int)span.TotalMinutes}{L10n.ClipboardTimeMinsSuffix}";
+        if (span.TotalHours < 24) return $"{(int)span.TotalHours}{L10n.ClipboardTimeHoursSuffix}";
         return dt.ToString("MM-dd HH:mm");
     }
 }

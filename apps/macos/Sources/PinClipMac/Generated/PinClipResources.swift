@@ -56,6 +56,9 @@ enum L10n {
 
     enum Settings {
         static let windowTitle = L10nText(zh: "PinClip 设置", en: "PinClip Settings")
+        static let windowsSubtitle = L10nText(zh: "Windows 原生版 · v0.2", en: "Windows Native · v0.2")
+        static let headingGeneral = L10nText(zh: "常规与外观", en: "General & Appearance")
+        static let headingClipboard = L10nText(zh: "剪贴板隐私与保留策略", en: "Clipboard Privacy & Retention")
         static let tabGeneral = L10nText(zh: "常规与外观", en: "General")
         static let tabClipboard = L10nText(zh: "剪贴板策略", en: "Clipboard")
         static let tabShortcuts = L10nText(zh: "全局快捷键", en: "Shortcuts")
@@ -112,6 +115,20 @@ enum L10n {
         static let pluginDelete = L10nText(zh: "删除插件", en: "Delete")
         static let pluginMoveUp = L10nText(zh: "提高优先级", en: "Move Up")
         static let pluginMoveDown = L10nText(zh: "降低优先级", en: "Move Down")
+        static let statusAutostartUpdated = L10nText(zh: "已更新开机自启设置", en: "Updated autostart setting")
+        static let statusLanguageUpdated = L10nText(zh: "已切换语言", en: "Language updated")
+        static let statusThemeUpdated = L10nText(zh: "已切换主题外观", en: "Theme updated")
+        static let errorInvalidInteger = L10nText(zh: "请输入有效的非负整数", en: "Please enter valid non-negative integers")
+        static let statusClipboardSaved = L10nText(zh: "剪贴板策略已保存", en: "Clipboard policy saved")
+        static let statusClipboardCleared = L10nText(zh: "已清空所有未置顶记录", en: "Cleared all unpinned clipboard items")
+        static let statusShortcutsSaved = L10nText(zh: "快捷键已保存并生效", en: "Shortcuts saved and active")
+        static let statusShortcutsReset = L10nText(zh: "已恢复默认快捷键", en: "Shortcuts reset to defaults")
+        static let pluginDefaultEngine = L10nText(zh: "默认引擎", en: "Default Engine")
+        static let pluginTestingPrefix = L10nText(zh: "正在测试 ", en: "Testing ")
+        static let pluginDeleted = L10nText(zh: "已删除插件", en: "Plugin deleted")
+        static let pluginConfigSaved = L10nText(zh: "配置已保存", en: "Config saved")
+        static let pluginInstalled = L10nText(zh: "自定义插件已安装", en: "Custom plugin installed")
+        static let pluginReloaded = L10nText(zh: "已重新加载插件目录", en: "Plugins reloaded")
     }
 
     enum Clipboard {
@@ -145,9 +162,16 @@ enum L10n {
         static let tooltipOpenUrl = L10nText(zh: "在浏览器打开", en: "Open URL")
         static let tooltipPin = L10nText(zh: "置顶 (⌘P)", en: "Pin (⌘P)")
         static let tooltipDelete = L10nText(zh: "删除 (⌘⌫)", en: "Delete (⌘⌫)")
+        static let tooltipPinWin = L10nText(zh: "置顶 / 取消 (Ctrl+P)", en: "Pin / Unpin (Ctrl+P)")
+        static let tooltipDeleteWin = L10nText(zh: "删除 (Ctrl+Backspace)", en: "Delete (Ctrl+Backspace)")
+        static let tooltipTranslateWin = L10nText(zh: "翻译 (Ctrl+T)", en: "Translate (Ctrl+T)")
+        static let footerHide = L10nText(zh: "关闭", en: "Hide")
     }
 
     enum Translate {
+        static let windowTitle = L10nText(zh: "PinClip 翻译", en: "PinClip Translate")
+        static let sourceHeadingWin = L10nText(zh: "原文 · Ctrl+Enter 翻译", en: "Source · Ctrl+Enter to translate")
+        static let clear = L10nText(zh: "清空", en: "Clear")
         static let engine = L10nText(zh: "引擎", en: "Engine")
         static let sourceAuto = L10nText(zh: "自动检测", en: "Auto Detect")
         static let targetLang = L10nText(zh: "目标语言", en: "Target")
@@ -159,6 +183,12 @@ enum L10n {
         static let modeLivetext = L10nText(zh: "原图选字", en: "Live-Text")
         static let modeBilingual = L10nText(zh: "双语对照", en: "Bilingual")
         static let copyAll = L10nText(zh: "复制译文", en: "Copy Trans")
+        static let copyOrig = L10nText(zh: "复制原文", en: "Copy Orig")
+        static let loadingText = L10nText(zh: "正在翻译...", en: "Translating...")
+        static let loadingOcr = L10nText(zh: "正在本地 OCR 识别并翻译...", en: "Running local OCR & translating...")
+        static let loadingOcrShort = L10nText(zh: "OCR 识别中...", en: "Running OCR...")
+        static let retranslating = L10nText(zh: "正在重新翻译...", en: "Retranslating...")
+        static let copiedSingle = L10nText(zh: "已复制译文", en: "Copied translation")
         static let blocksUnit = L10nText(zh: "段文本", en: "blocks")
         static let copiedTrans = L10nText(zh: "已复制全部译文", en: "Copied all translations")
         static let copiedOrig = L10nText(zh: "已复制全部原文", en: "Copied all originals")
@@ -167,10 +197,19 @@ enum L10n {
         static let langEn = L10nText(zh: "英语", en: "English")
         static let langJa = L10nText(zh: "日语", en: "Japanese")
         static let langKo = L10nText(zh: "韩语", en: "Korean")
+        static let langFr = L10nText(zh: "法语", en: "French")
+        static let langDe = L10nText(zh: "德语", en: "German")
+        static let langEs = L10nText(zh: "西班牙语", en: "Spanish")
+        static let langRu = L10nText(zh: "俄语", en: "Russian")
     }
 
     enum Editor {
         static let windowTitle = L10nText(zh: "PinClip 截图标注", en: "PinClip Editor")
+        static let toolRectShort = L10nText(zh: "矩形", en: "Rect")
+        static let toolArrowShort = L10nText(zh: "箭头", en: "Arrow")
+        static let toolPenShort = L10nText(zh: "画笔", en: "Pen")
+        static let toolMosaicShort = L10nText(zh: "马赛克", en: "Mosaic")
+        static let toolTextShort = L10nText(zh: "文字", en: "Text")
         static let toolRect = L10nText(zh: "矩形 (1)", en: "Rectangle (1)")
         static let toolArrow = L10nText(zh: "箭头 (2)", en: "Arrow (2)")
         static let toolPen = L10nText(zh: "画笔 (3)", en: "Freehand Pen (3)")
@@ -179,11 +218,19 @@ enum L10n {
         static let toolOcr = L10nText(zh: "本地 OCR 选字模式 (O)", en: "Live-Text OCR Selection (O)")
         static let undo = L10nText(zh: "撤销 (⌘Z)", en: "Undo (⌘Z)")
         static let redo = L10nText(zh: "重做 (⇧⌘Z)", en: "Redo (⇧⌘Z)")
+        static let undoWin = L10nText(zh: "撤销 (Ctrl+Z)", en: "Undo (Ctrl+Z)")
+        static let redoWin = L10nText(zh: "重做 (Ctrl+Shift+Z)", en: "Redo (Ctrl+Shift+Z)")
         static let reset = L10nText(zh: "重置全部标注", en: "Reset All Annotations")
         static let btnTranslate = L10nText(zh: "翻译", en: "Translate")
         static let btnPin = L10nText(zh: "贴图", en: "Pin")
+        static let btnPinWin = L10nText(zh: "置顶贴图 (P)", en: "Pin (P)")
         static let btnSave = L10nText(zh: "保存", en: "Save")
+        static let btnSaveDesktop = L10nText(zh: "保存桌面", en: "Save PNG")
         static let btnCopyDone = L10nText(zh: "复制完成", en: "Copy & Done")
+        static let ocrRunning = L10nText(zh: "正在本地 OCR 识别...", en: "Running local OCR...")
+        static let ocrDonePrefix = L10nText(zh: "已识别 ", en: "Recognized ")
+        static let ocrDoneSuffix = L10nText(zh: " 段文字（可直接选中复制）", en: " blocks (select to copy)")
+        static let savedPrefix = L10nText(zh: "已保存: ", en: "Saved: ")
     }
 
     enum Pin {
@@ -192,6 +239,8 @@ enum L10n {
         static let translate = L10nText(zh: "翻译此图", en: "Translate Image")
         static let copy = L10nText(zh: "复制图片 (⌘C)", en: "Copy Image (⌘C)")
         static let save = L10nText(zh: "保存桌面 (⌘S)", en: "Save to Desktop (⌘S)")
+        static let copyWin = L10nText(zh: "复制图片 (Ctrl+C)", en: "Copy Image (Ctrl+C)")
+        static let saveWin = L10nText(zh: "保存桌面 (Ctrl+S)", en: "Save to Desktop (Ctrl+S)")
         static let close = L10nText(zh: "关闭 (双击 / Esc)", en: "Close (Double-click / Esc)")
         static let toastCopied = L10nText(zh: "已复制", en: "Copied")
         static let toastCopyFailed = L10nText(zh: "复制失败", en: "Copy failed")
@@ -203,6 +252,8 @@ enum L10n {
 
     enum Capture {
         static let hintSelect = L10nText(zh: "单击选中窗口 · 拖拽框选 · C 复制色值 · Esc 取消", en: "Click window · Drag region · C copy color · Esc cancel")
+        static let hintTranslateWin = L10nText(zh: "截图翻译：拖动框选文字区域 · 右键 / Esc 取消", en: "Screenshot Translate: Drag to select text · Right-click / Esc to cancel")
+        static let hintAnnotateWin = L10nText(zh: "截图标注：拖动框选区域 · 右键 / Esc 取消", en: "Screenshot: Drag to select region · Right-click / Esc to cancel")
         static let actionAnnotate = L10nText(zh: "标注", en: "Annotate")
         static let actionPin = L10nText(zh: "贴图", en: "Pin")
         static let actionTranslate = L10nText(zh: "翻译", en: "Translate")
@@ -266,6 +317,8 @@ enum PinClipIcons {
     static let trash = "trash"
     static let copy = "doc.on.doc"
     static let save = "square.and.arrow.down"
+    static let moveUp = "arrow.up"
+    static let moveDown = "arrow.down"
     static let toolRect = "rectangle"
     static let toolArrow = "arrow.up.right"
     static let toolPen = "scribble.variable"

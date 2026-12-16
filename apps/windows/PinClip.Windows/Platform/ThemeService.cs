@@ -37,9 +37,8 @@ public static class ThemeService
 
         foreach (Window win in app.Windows)
         {
-            if (win.IsLoaded)
+            if (win.IsLoaded && win.Tag is int backdrop)
             {
-                int backdrop = win.Tag is int b ? b : Win32Interop.DWMSBT_MAINWINDOW;
                 Win32Interop.ApplyWin11Chrome(win, IsDark, backdrop);
             }
         }

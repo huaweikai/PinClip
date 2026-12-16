@@ -25,9 +25,14 @@ public static class Win32Interop
     public const int DWMSBT_TRANSIENTWINDOW = 3; // Acrylic
     public const int DWMSBT_TABBEDWINDOW = 4;    // Mica Alt
 
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_FRAMECHANGED = 0x0020;
     private const uint SWP_SHOWWINDOW = 0x0040;
+    private const int GWL_STYLE = -16;
+    private const int WS_SYSMENU = 0x00080000;
     private static readonly IntPtr HWND_TOPMOST = new(-1);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -56,6 +61,21 @@ public static class Win32Interop
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool GetCursorPos(out POINT lpPoint);
 
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+    private const int MDT_EFFECTIVE_DPI = 0;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowPos(
@@ -73,10 +93,56 @@ public static class Win32Interop
     }
 
     /// <summary>
-    /// Enables genuine Windows 11 Mica / Acrylic hardware backdrop, rounded corners,
-    /// dark/light chrome sync, and frameless glass extension.
+    /// Attaches Win11 custom-chrome lifecycle before first paint (strips native Win32 caption
+    /// buttons on extended-glass windows while preserving Mica/Acrylic, rounded corners,
+    /// resizing, and Alt+F4).
     /// </summary>
-    public static void ApplyWin11Chrome(Window window, bool isDark, int backdropType = DWMSBT_MAINWINDOW, int cornerPref = DWMWCP_ROUND)
+    public static void ConfigureCustomChrome(Window window, int backdropType)
+    {
+        window.Tag = backdropType;
+        window.SourceInitialized += (_, _) => ApplyWin11Chrome(window, ThemeService.IsDark, backdropType);
+        window.StateChanged += (_, _) => StripNativeCaptionButtons(new WindowInteropHelper(window).Handle);
+        window.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.System
+                && e.SystemKey == System.Windows.Input.Key.F4
+                && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Alt)
+            {
+                e.Handled = true;
+                window.Close();
+            }
+        };
+    }
+
+    private static void StripNativeCaptionButtons(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        int style = GetWindowLong(hwnd, GWL_STYLE);
+        if ((style & WS_SYSMENU) != 0)
+        {
+            _ = SetWindowLong(hwnd, GWL_STYLE, style & ~WS_SYSMENU);
+            _ = SetWindowPos(
+                hwnd,
+                IntPtr.Zero,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+    }
+
+    /// <summary>
+    /// Enables genuine Windows 11 Mica / Acrylic hardware backdrop, rounded corners,
+    /// dark/light chrome sync, and frameless glass extension while suppressing DWM's
+    /// duplicate native caption buttons on custom-titlebar windows.
+    /// </summary>
+    public static void ApplyWin11Chrome(
+        Window window,
+        bool isDark,
+        int backdropType = DWMSBT_MAINWINDOW,
+        int cornerPref = DWMWCP_ROUND,
+        bool hideNativeCaptionButtons = true)
     {
         var hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == IntPtr.Zero) return;
@@ -89,6 +155,11 @@ public static class Win32Interop
 
         if (!window.AllowsTransparency && backdropType != DWMSBT_NONE)
         {
+            if (hideNativeCaptionButtons)
+            {
+                StripNativeCaptionButtons(hwnd);
+            }
+
             var src = HwndSource.FromHwnd(hwnd);
             if (src?.CompositionTarget is not null)
             {
@@ -182,6 +253,55 @@ public static class Win32Interop
         catch
         {
             // Ignore launch failures.
+        }
+    }
+
+    public static void TryDeleteFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            if (System.IO.File.Exists(path))
+            {
+                System.IO.File.Delete(path);
+            }
+        }
+        catch
+        {
+            // Ignore transient file lock on temp PNG cleanup.
+        }
+    }
+
+    /// <summary>
+    /// Returns the working area (in WPF DIPs) and exact Per-Monitor DPI scale of the monitor
+    /// containing the cursor (safe to call before Window.Show()).
+    /// </summary>
+    public static (Rect WorkAreaDips, double DpiScaleX, double DpiScaleY) GetMonitorInfoAtCursor(Window window)
+    {
+        var (cx, cy) = GetPhysicalCursorPos();
+        var fallbackDpi = VisualTreeHelper.GetDpi(window);
+        double scaleX = Math.Max(fallbackDpi.DpiScaleX, 1.0);
+        double scaleY = Math.Max(fallbackDpi.DpiScaleY, 1.0);
+
+        try
+        {
+            var hMon = MonitorFromPoint(new POINT { X = cx, Y = cy }, MONITOR_DEFAULTTONEAREST);
+            if (hMon != IntPtr.Zero && GetDpiForMonitor(hMon, MDT_EFFECTIVE_DPI, out uint dx, out uint dy) == 0 && dx > 0 && dy > 0)
+            {
+                scaleX = Math.Max(dx / 96.0, 1.0);
+                scaleY = Math.Max(dy / 96.0, 1.0);
+            }
+
+            var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(cx, cy));
+            var wa = screen.WorkingArea;
+            return (
+                new Rect(wa.Left / scaleX, wa.Top / scaleY, wa.Width / scaleX, wa.Height / scaleY),
+                scaleX,
+                scaleY);
+        }
+        catch
+        {
+            return (SystemParameters.WorkArea, scaleX, scaleY);
         }
     }
 }

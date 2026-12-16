@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using PinClip.Windows.Core;
+using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 
@@ -12,9 +13,9 @@ namespace PinClip.Windows.Windows;
 
 public partial class TranslateWindow : Window
 {
-    private sealed record LangOption(string Code, string ZhLabel, string EnLabel)
+    private sealed record LangOption(string Code, Func<string> LabelProvider)
     {
-        public override string ToString() => I18n.T(ZhLabel, EnLabel);
+        public override string ToString() => LabelProvider();
     }
 
     private sealed record ProviderOption(string Id, string Label)
@@ -24,14 +25,14 @@ public partial class TranslateWindow : Window
 
     private static readonly LangOption[] TargetLanguages =
     [
-        new("auto", "自动 (中⇄英)", "Auto (ZH ⇄ EN)"),
-        new("zh-CN", "简体中文", "Simplified Chinese"),
-        new("en", "English", "English"),
-        new("ja", "日本語", "Japanese"),
-        new("ko", "한국어", "Korean"),
-        new("fr", "Français", "French"),
-        new("de", "Deutsch", "German"),
-        new("es", "Español", "Spanish")
+        new("auto", () => L10n.TranslateTargetAuto),
+        new("zh-CN", () => "简体中文"),
+        new("en", () => "English"),
+        new("ja", () => "日本語"),
+        new("ko", () => "한국어"),
+        new("fr", () => "Français"),
+        new("de", () => "Deutsch"),
+        new("es", () => "Español")
     ];
 
     private readonly PinClipClient _core;
@@ -39,14 +40,21 @@ public partial class TranslateWindow : Window
     private bool _suppressSelectionEvents;
     private long _activeJobId;
     private string? _currentImagePath;
+    private bool _ownsCurrentImageFile;
     private uint _currentImageWidth;
     private uint _currentImageHeight;
     private List<TranslatedBlock> _currentBlocks = [];
 
+    private string? _lastProviderId;
+    private string? _detectedSourceLang;
+    private string? _resolvedTargetLang;
+    private Func<string>? _statusNoticeProvider;
+    private bool _isBusy;
+
     public TranslateWindow(PinClipClient core)
     {
         InitializeComponent();
-        Tag = Win32Interop.DWMSBT_MAINWINDOW;
+        Win32Interop.ConfigureCustomChrome(this, Win32Interop.DWMSBT_MAINWINDOW);
         _core = core;
         _core.PluginsChanged += RefreshProviders;
 
@@ -60,27 +68,48 @@ public partial class TranslateWindow : Window
         Win32Interop.ApplyWin11Chrome(this, ThemeService.IsDark, Win32Interop.DWMSBT_MAINWINDOW);
     }
 
+    protected override void OnClosed(EventArgs e)
+    {
+        _core.PluginsChanged -= RefreshProviders;
+        ReleaseOwnedTempImage();
+        PreviewImage.Source = null;
+        base.OnClosed(e);
+    }
+
+    private void ReleaseOwnedTempImage()
+    {
+        if (_ownsCurrentImageFile && !string.IsNullOrWhiteSpace(_currentImagePath))
+        {
+            Win32Interop.TryDeleteFile(_currentImagePath);
+        }
+        _currentImagePath = null;
+        _ownsCurrentImageFile = false;
+    }
+
     private void MinimizeBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void CloseBtn_Click(object sender, RoutedEventArgs e) => Close();
 
     public void RefreshLocalizedText()
     {
-        Title = I18n.T("PinClip 翻译", "PinClip Translate");
+        Title = L10n.TranslateWindowTitle;
         TitleHeaderText.Text = Title;
-        SourceHeading.Text = I18n.T("原文 · Ctrl+Enter 翻译", "Source · Ctrl+Enter to translate");
-        ResultHeading.Text = I18n.T("译文", "Translation");
-        ClearSourceBtn.Content = I18n.T("清空", "Clear");
-        CopyResultLabel.Text = I18n.T("复制译文", "Copy");
-        RetranslateBtnLabel.Text = I18n.T("翻译", "Translate");
-        ViewOverlayBtn.Content = I18n.T("原位覆盖", "Overlay");
-        ViewOriginalBtn.Content = I18n.T("原图选字", "Live-Text");
-        ViewBilingualBtn.Content = I18n.T("双语对照", "Bilingual");
-        CopyAllImageTextBtn.Content = I18n.T("复制全部译文", "Copy All");
-        ImageLoadingText.Text = I18n.T("正在本地 OCR 识别并翻译...", "Running local OCR & translating...");
+        SourceHeading.Text = L10n.TranslateSourceHeadingWin;
+        ResultHeading.Text = L10n.TranslateResultLabel;
+        ClearSourceBtn.Content = L10n.TranslateClear;
+        CopyResultLabel.Text = L10n.TranslateCopyAll;
+        RetranslateBtnLabel.Text = L10n.TranslateAction;
+        ViewOverlayBtn.Content = L10n.TranslateModeOverlay;
+        ViewOriginalBtn.Content = L10n.TranslateModeLivetext;
+        ViewBilingualBtn.Content = L10n.TranslateModeBilingual;
+        CopyOrigImageTextBtn.Content = L10n.TranslateCopyOrig;
+        CopyAllImageTextBtn.Content = L10n.TranslateCopyAll;
+        ImageLoadingText.Text = L10n.TranslateLoadingOcr;
 
         var selectedIdx = TargetLangCombo.SelectedIndex;
         PopulateTargetLanguages();
         TargetLangCombo.SelectedIndex = Math.Max(0, selectedIdx);
+
+        UpdateDetectionAndStatusUi();
     }
 
     private void PopulateTargetLanguages()
@@ -124,35 +153,64 @@ public partial class TranslateWindow : Window
         _suppressSelectionEvents = false;
     }
 
+    private void ResetTranslationMeta()
+    {
+        _lastProviderId = null;
+        _detectedSourceLang = null;
+        _resolvedTargetLang = null;
+        _statusNoticeProvider = null;
+        _isBusy = false;
+        UpdateDetectionAndStatusUi();
+    }
+
     public void ShowEmpty()
     {
+        ReleaseOwnedTempImage();
+        PreviewImage.Source = null;
         SwitchToTextMode();
         SourceTextBox.Text = string.Empty;
         ResultTextBox.Text = string.Empty;
         ClearError();
-        StatusLabel.Text = string.Empty;
+        ResetTranslationMeta();
         ShowAndActivate();
         SourceTextBox.Focus();
     }
 
     public void ShowWithText(string text)
     {
+        ReleaseOwnedTempImage();
+        PreviewImage.Source = null;
         SwitchToTextMode();
         SourceTextBox.Text = text;
         ResultTextBox.Text = string.Empty;
         ClearError();
+        ResetTranslationMeta();
         ShowAndActivate();
-        _ = RunTextTranslationAsync();
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            _ = RunTextTranslationAsync();
+        }
+        else
+        {
+            SourceTextBox.Focus();
+        }
     }
 
-    public void ShowWithImageFile(string pngPath, uint width, uint height)
+    public void ShowWithImageFile(string pngPath, uint width, uint height, bool ownsTempFile = false)
     {
+        if (!string.Equals(_currentImagePath, pngPath, StringComparison.OrdinalIgnoreCase))
+        {
+            ReleaseOwnedTempImage();
+        }
+
         _isImageMode = true;
         TextModePanel.Visibility = Visibility.Collapsed;
         ImageModePanel.Visibility = Visibility.Visible;
         ClearError();
+        ResetTranslationMeta();
 
         _currentImagePath = pngPath;
+        _ownsCurrentImageFile = ownsTempFile;
         _currentImageWidth = width;
         _currentImageHeight = height;
         _currentBlocks = [];
@@ -188,6 +246,59 @@ public partial class TranslateWindow : Window
     private string? SelectedProviderId => (ProviderCombo.SelectedItem as ProviderOption)?.Id;
     private string SelectedTargetLang => (TargetLangCombo.SelectedItem as LangOption)?.Code ?? "auto";
 
+    private void UpdateDetectionAndStatusUi()
+    {
+        SourceDetectText.Text = string.IsNullOrWhiteSpace(_detectedSourceLang)
+            ? L10n.TranslateSourceAuto
+            : $"{L10n.TranslateSourceAuto} · {LocalizedLangName(_detectedSourceLang)}";
+
+        if (_statusNoticeProvider is not null)
+        {
+            StatusLabel.Text = _statusNoticeProvider();
+            return;
+        }
+
+        if (_isBusy)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_lastProviderId))
+        {
+            StatusLabel.Text = string.Empty;
+            return;
+        }
+
+        string srcName = string.IsNullOrWhiteSpace(_detectedSourceLang)
+            ? L10n.TranslateSourceAuto
+            : LocalizedLangName(_detectedSourceLang);
+        string tgtName = string.IsNullOrWhiteSpace(_resolvedTargetLang)
+            ? SelectedTargetLang
+            : LocalizedLangName(_resolvedTargetLang);
+
+        StatusLabel.Text = _isImageMode
+            ? $"{_lastProviderId}  ·  {_currentBlocks.Count} {L10n.TranslateBlocksUnit}  ·  {srcName} → {tgtName}"
+            : $"{_lastProviderId}  ·  {srcName} → {tgtName}";
+    }
+
+    private static string LocalizedLangName(string code)
+    {
+        var lower = code.Trim().ToLowerInvariant();
+        return lower switch
+        {
+            "zh" or "zh-cn" or "zh-hans" => L10n.TranslateLangZhCn,
+            "zh-tw" or "zh-hk" or "zh-hant" => L10n.TranslateLangZhTw,
+            _ when lower.StartsWith("en", StringComparison.Ordinal) => L10n.TranslateLangEn,
+            _ when lower.StartsWith("ja", StringComparison.Ordinal) => L10n.TranslateLangJa,
+            _ when lower.StartsWith("ko", StringComparison.Ordinal) => L10n.TranslateLangKo,
+            _ when lower.StartsWith("fr", StringComparison.Ordinal) => L10n.TranslateLangFr,
+            _ when lower.StartsWith("de", StringComparison.Ordinal) => L10n.TranslateLangDe,
+            _ when lower.StartsWith("es", StringComparison.Ordinal) => L10n.TranslateLangEs,
+            _ when lower.StartsWith("ru", StringComparison.Ordinal) => L10n.TranslateLangRu,
+            _ => code
+        };
+    }
+
     private async Task RunTextTranslationAsync()
     {
         var text = SourceTextBox.Text.Trim();
@@ -195,7 +306,9 @@ public partial class TranslateWindow : Window
 
         long jobId = ++_activeJobId;
         ClearError();
-        StatusLabel.Text = I18n.T("正在翻译...", "Translating...");
+        _statusNoticeProvider = null;
+        _isBusy = true;
+        StatusLabel.Text = L10n.TranslateLoadingText;
 
         try
         {
@@ -208,13 +321,17 @@ public partial class TranslateWindow : Window
             });
 
             if (jobId != _activeJobId) return;
+            _isBusy = false;
             ResultTextBox.Text = resp.TranslatedText;
-            var src = string.IsNullOrEmpty(resp.DetectedSourceLang) ? "auto" : resp.DetectedSourceLang;
-            StatusLabel.Text = $"{resp.ProviderId}  ·  {src} → {resp.ResolvedTargetLang}";
+            _lastProviderId = resp.ProviderId;
+            _detectedSourceLang = resp.DetectedSourceLang;
+            _resolvedTargetLang = resp.ResolvedTargetLang;
+            UpdateDetectionAndStatusUi();
         }
         catch (Exception ex)
         {
             if (jobId != _activeJobId) return;
+            _isBusy = false;
             StatusLabel.Text = string.Empty;
             ShowError(ex.Message);
         }
@@ -224,19 +341,25 @@ public partial class TranslateWindow : Window
     {
         long jobId = ++_activeJobId;
         ClearError();
+        _statusNoticeProvider = null;
+        _isBusy = true;
         ImageLoadingOverlay.Visibility = Visibility.Visible;
-        StatusLabel.Text = I18n.T("OCR 识别中...", "Running OCR...");
+        StatusLabel.Text = L10n.TranslateLoadingOcrShort;
 
         try
         {
             var result = await _core.TranslateImageFileAsync(pngPath, SelectedProviderId, SelectedTargetLang);
             if (jobId != _activeJobId) return;
 
+            _isBusy = false;
             _currentBlocks = result.Blocks;
             _currentImageWidth = result.ImageWidth;
             _currentImageHeight = result.ImageHeight;
+            _lastProviderId = result.ProviderId;
+            _detectedSourceLang = result.DetectedSourceLang;
+            _resolvedTargetLang = result.ResolvedTargetLang;
             ImageLoadingOverlay.Visibility = Visibility.Collapsed;
-            StatusLabel.Text = $"{result.ProviderId}  ·  {result.Blocks.Count} {I18n.T("段文字", "blocks")}  ·  → {result.ResolvedTargetLang}";
+            UpdateDetectionAndStatusUi();
 
             RenderOverlayBlocks();
             RenderBilingualList();
@@ -244,6 +367,7 @@ public partial class TranslateWindow : Window
         catch (Exception ex)
         {
             if (jobId != _activeJobId) return;
+            _isBusy = false;
             ImageLoadingOverlay.Visibility = Visibility.Collapsed;
             StatusLabel.Text = string.Empty;
             ShowError(ex.Message);
@@ -263,23 +387,31 @@ public partial class TranslateWindow : Window
 
         long jobId = ++_activeJobId;
         ClearError();
+        _statusNoticeProvider = null;
+        _isBusy = true;
         ImageLoadingOverlay.Visibility = Visibility.Visible;
-        StatusLabel.Text = I18n.T("正在重新翻译...", "Retranslating...");
+        StatusLabel.Text = L10n.TranslateRetranslating;
 
         try
         {
             var res = await _core.RetranslateBlocksAsync(_currentBlocks, SelectedProviderId, SelectedTargetLang);
             if (jobId != _activeJobId) return;
 
+            _isBusy = false;
             _currentBlocks = res.Blocks;
+            _lastProviderId = res.ProviderId;
+            _detectedSourceLang = res.DetectedSourceLang;
+            _resolvedTargetLang = res.ResolvedTargetLang;
             ImageLoadingOverlay.Visibility = Visibility.Collapsed;
-            StatusLabel.Text = $"{res.ProviderId}  ·  {res.Blocks.Count} {I18n.T("段文字", "blocks")}  ·  → {res.ResolvedTargetLang}";
+            UpdateDetectionAndStatusUi();
+
             RenderOverlayBlocks();
             RenderBilingualList();
         }
         catch (Exception ex)
         {
             if (jobId != _activeJobId) return;
+            _isBusy = false;
             ImageLoadingOverlay.Visibility = Visibility.Collapsed;
             ShowError(ex.Message);
         }
@@ -333,7 +465,6 @@ public partial class TranslateWindow : Window
 
             if (isOriginalLiveText)
             {
-                // Live-Text transparent selectable overlay
                 var tb = new System.Windows.Controls.TextBox
                 {
                     Text = blk.Original,
@@ -355,7 +486,6 @@ public partial class TranslateWindow : Window
             }
             else
             {
-                // In-place translated overlay box with sampled background & high-contrast foreground
                 var bg = ColorParser.ParseCssBrush(blk.BgColor, new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xEB, 0x18, 0x18, 0x1B)));
                 var fg = ColorParser.ParseCssBrush(blk.TextColor, System.Windows.Media.Brushes.White);
 
@@ -487,6 +617,7 @@ public partial class TranslateWindow : Window
     {
         SourceTextBox.Text = string.Empty;
         ResultTextBox.Text = string.Empty;
+        ResetTranslationMeta();
         SourceTextBox.Focus();
     }
 
@@ -495,8 +626,18 @@ public partial class TranslateWindow : Window
         if (!string.IsNullOrEmpty(ResultTextBox.Text))
         {
             System.Windows.Clipboard.SetText(ResultTextBox.Text);
-            StatusLabel.Text = I18n.T("已复制译文", "Copied translation");
+            _statusNoticeProvider = () => L10n.TranslateCopiedSingle;
+            UpdateDetectionAndStatusUi();
         }
+    }
+
+    private void CopyOrigImageTextBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentBlocks.Count == 0) return;
+        var all = string.Join(Environment.NewLine, _currentBlocks.Select(b => b.Original));
+        System.Windows.Clipboard.SetText(all);
+        _statusNoticeProvider = () => L10n.TranslateCopiedOrig;
+        UpdateDetectionAndStatusUi();
     }
 
     private void CopyAllImageTextBtn_Click(object sender, RoutedEventArgs e)
@@ -504,7 +645,8 @@ public partial class TranslateWindow : Window
         if (_currentBlocks.Count == 0) return;
         var all = string.Join(Environment.NewLine, _currentBlocks.Select(b => b.Translated));
         System.Windows.Clipboard.SetText(all);
-        StatusLabel.Text = I18n.T("已复制全部译文", "Copied all translations");
+        _statusNoticeProvider = () => L10n.TranslateCopiedTrans;
+        UpdateDetectionAndStatusUi();
     }
 
     private void PinTopBtn_Changed(object sender, RoutedEventArgs e)
