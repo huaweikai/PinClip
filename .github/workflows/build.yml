@@ -92,10 +92,57 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
 
+      - name: Import macOS signing certificate (optional)
+        id: signing
+        env:
+          CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        shell: bash
+        run: |
+          if [[ -z "$CERT_P12_BASE64" || -z "$CERT_PASSWORD" ]]; then
+            echo "No MACOS_CERT_P12_BASE64 / MACOS_CERT_PASSWORD configured; falling back to ad-hoc signing."
+            echo "identity=-" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/pinclip-signing.keychain-db"
+          KEYCHAIN_PASS="$(uuidgen)"
+          CERT_PATH="$RUNNER_TEMP/pinclip_sign.p12"
+
+          printf '%s' "$CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$CERT_PASSWORD" -A -t cert -f pkcs12
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+          EXISTING_KEYCHAINS=()
+          while IFS= read -r kc; do
+            kc="$(echo "$kc" | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//')"
+            [[ -n "$kc" ]] && EXISTING_KEYCHAINS+=("$kc")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$KEYCHAIN_PATH" "${EXISTING_KEYCHAINS[@]}"
+          security find-identity -p codesigning "$KEYCHAIN_PATH"
+
+          RESOLVED_ID="${SIGN_IDENTITY:-PinClip Self-Signed}"
+          echo "identity=${RESOLVED_ID}" >> "$GITHUB_OUTPUT"
+          rm -f "$CERT_PATH"
+
       - name: Build Universal macOS .app & .dmg
         env:
           APP_VERSION: ${{ steps.ver.outputs.version }}
+          CODESIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
         run: ./apps/macos/build-macos.sh --universal --dmg
+
+      - name: Cleanup temporary signing keychain
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/pinclip_sign.p12"
+          if [[ -f "$RUNNER_TEMP/pinclip-signing.keychain-db" ]]; then
+            security delete-keychain "$RUNNER_TEMP/pinclip-signing.keychain-db" || true
+          fi
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4

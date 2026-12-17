@@ -8,7 +8,13 @@ MODE="universal" # universal | host
 CREATE_DMG=0
 APP_VERSION="${APP_VERSION:-0.2.0}"
 APP_VERSION="${APP_VERSION#v}"
-CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+if [[ -z "${CODESIGN_IDENTITY:-}" ]]; then
+    if security find-identity -p codesigning 2>/dev/null | grep -Fq '"PinClip Self-Signed"'; then
+        CODESIGN_IDENTITY="PinClip Self-Signed"
+    else
+        CODESIGN_IDENTITY="-"
+    fi
+fi
 
 for arg in "$@"; do
     case "$arg" in
@@ -149,11 +155,14 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
+echo "==> Signing PinClip.app with identity: $CODESIGN_IDENTITY"
 codesign --force --deep --sign "$CODESIGN_IDENTITY" "$APP_BUNDLE"
 
 echo ""
 echo "==> Verification:"
 lipo -info "$APP_BUNDLE/Contents/MacOS/PinClip"
+echo "==> Code signature designated requirement:"
+codesign -d -r - "$APP_BUNDLE" 2>&1 || true
 echo "==> Linked dynamic libraries (should only be /System or /usr/lib):"
 OTOOL_OUT="$(otool -L "$APP_BUNDLE/Contents/MacOS/PinClip")"
 echo "$OTOOL_OUT"
