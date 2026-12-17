@@ -1,305 +1,1045 @@
 import AppKit
-import SwiftUI
+import Combine
 
-struct ClipboardPanelView: View {
-    @ObservedObject var vm: ClipboardViewModel
-    @ObservedObject var locale: ThemeLocaleService
-    @FocusState private var searchFocused: Bool
+/// 100% pure AppKit Clipboard popup panel view (zero SwiftUI / AttributeGraph / Metal overhead).
+/// Keeps daily Clipboard + Screenshot usage completely free of SwiftUI framework residency while
+/// matching the visual polish, keyboard navigation, and Quick Look preview of the panel.
+final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
+    private static let filterTags = ["all", "text", "image", "pinned"]
 
-    var body: some View {
-        ZStack {
-            VisualEffectView(material: .popover, blendingMode: .behindWindow)
+    private weak var vm: ClipboardViewModel?
+    private let locale: ThemeLocaleService
+    private var cancellables = Set<AnyCancellable>()
+    private var isUpdatingSearchFieldProgrammatically = false
 
-            VStack(spacing: 0) {
-                searchHeader
-                filterBar
-                Divider().opacity(0.6)
-                contentList
-                Divider().opacity(0.6)
-                footerBar
-            }
+    // Chrome & containers
+    private let backdropView = NSVisualEffectView()
+    private let borderOverlayView = PassThroughBorderView()
+    private let searchContainer = NSView()
+    private let searchIconView = NSImageView()
+    private let searchField = NSTextField()
+    private let clearQueryButton = NSButton()
+    private let escHintPill = KeycapPillView(text: "Esc")
 
-            if let preview = vm.previewRow {
-                quickPreviewOverlay(row: preview)
-            }
+    private let filterContainer = NSView()
+    private let filterPillGroup = NSView()
+    private var filterButtons: [String: FilterPillButton] = [:]
+    private let countPill = CountBadgeView()
+
+    private let topDivider = NSView()
+    private let bottomDivider = NSView()
+
+    private let contentHost = NSView()
+    private var listView: ClipboardListContainerView!
+    private let emptyStateView = NSView()
+    private let emptyIconView = NSImageView()
+    private let emptyLabel = NSTextField(labelWithString: "")
+
+    private let footerContainer = NSView()
+    private let footerPasteHint = FooterHintView(key: "↵")
+    private let footerQuickHint = FooterHintView(key: "⌘1-9")
+    private let footerLookHint = FooterHintView(key: "⌘Y")
+    private let footerFilterHint = FooterHintView(key: "Tab")
+    private let clearUnpinnedButton = NSButton()
+
+    private let previewOverlay = QuickPreviewOverlayView()
+
+    init(frame: NSRect, vm: ClipboardViewModel, locale: ThemeLocaleService) {
+        self.vm = vm
+        self.locale = locale
+        super.init(frame: frame)
+
+        wantsLayer = true
+        layer?.cornerRadius = 15
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+
+        setupBackdrop()
+        setupSearchHeader()
+        setupFilterBar()
+        setupContentArea()
+        setupFooterBar()
+        setupPreviewOverlay()
+        setupBorderOverlay()
+        layoutHierarchy()
+        applyDynamicColors()
+        refreshLocalizedStrings()
+        bindViewModel()
+        syncAll()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    deinit {
+        teardown()
+    }
+
+    func focusSearchField() {
+        window?.makeFirstResponder(searchField)
+    }
+
+    func teardown() {
+        cancellables.removeAll()
+        searchField.delegate = nil
+        listView?.teardown()
+        previewOverlay.clear()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyDynamicColors()
+    }
+
+    // MARK: - View Construction
+
+    private func setupBackdrop() {
+        backdropView.material = .popover
+        backdropView.blendingMode = .behindWindow
+        backdropView.state = .active
+        backdropView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(backdropView)
+    }
+
+    private func setupSearchHeader() {
+        searchContainer.wantsLayer = true
+        searchContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        searchIconView.image = NSImage(systemSymbolName: PinClipIcons.search, accessibilityDescription: nil)
+        searchIconView.contentTintColor = .secondaryLabelColor
+        searchIconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .medium)
+        searchIconView.translatesAutoresizingMaskIntoConstraints = false
+
+        searchField.isBordered = false
+        searchField.drawsBackground = false
+        searchField.focusRingType = .none
+        searchField.font = .systemFont(ofSize: 14)
+        searchField.textColor = .labelColor
+        searchField.lineBreakMode = .byTruncatingTail
+        searchField.usesSingleLineMode = true
+        searchField.cell?.isScrollable = true
+        searchField.delegate = self
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+
+        clearQueryButton.isBordered = false
+        clearQueryButton.bezelStyle = .regularSquare
+        clearQueryButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: nil)
+        clearQueryButton.contentTintColor = .secondaryLabelColor
+        clearQueryButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        clearQueryButton.target = self
+        clearQueryButton.action = #selector(handleClearQuery)
+        clearQueryButton.isHidden = true
+        clearQueryButton.translatesAutoresizingMaskIntoConstraints = false
+
+        escHintPill.translatesAutoresizingMaskIntoConstraints = false
+
+        searchContainer.addSubview(searchIconView)
+        searchContainer.addSubview(searchField)
+        searchContainer.addSubview(clearQueryButton)
+        searchContainer.addSubview(escHintPill)
+        addSubview(searchContainer)
+    }
+
+    private func setupFilterBar() {
+        filterContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        filterPillGroup.wantsLayer = true
+        filterPillGroup.layer?.cornerRadius = 12
+        filterPillGroup.layer?.cornerCurve = .continuous
+        filterPillGroup.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.spacing = 2
+        stack.edgeInsets = NSEdgeInsets(top: 2.5, left: 2.5, bottom: 2.5, right: 2.5)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        for tag in Self.filterTags {
+            let btn = FilterPillButton(filterTag: tag)
+            btn.target = self
+            btn.action = #selector(handleFilterTap(_:))
+            filterButtons[tag] = btn
+            stack.addArrangedSubview(btn)
         }
-        .frame(width: 460, height: 580)
-        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.32), Color.primary.opacity(0.10)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1
-                )
+
+        filterPillGroup.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: filterPillGroup.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: filterPillGroup.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: filterPillGroup.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: filterPillGroup.trailingAnchor)
+        ])
+
+        countPill.translatesAutoresizingMaskIntoConstraints = false
+
+        filterContainer.addSubview(filterPillGroup)
+        filterContainer.addSubview(countPill)
+        addSubview(filterContainer)
+    }
+
+    private func setupContentArea() {
+        topDivider.wantsLayer = true
+        topDivider.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(topDivider)
+
+        contentHost.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(contentHost)
+
+        listView = ClipboardListContainerView(actions: makeTableActions())
+        listView.translatesAutoresizingMaskIntoConstraints = false
+        contentHost.addSubview(listView)
+
+        emptyStateView.translatesAutoresizingMaskIntoConstraints = false
+        emptyStateView.isHidden = true
+
+        emptyIconView.image = NSImage(systemSymbolName: PinClipIcons.clipboard, accessibilityDescription: nil)
+        emptyIconView.contentTintColor = .tertiaryLabelColor
+        emptyIconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 28, weight: .light)
+        emptyIconView.translatesAutoresizingMaskIntoConstraints = false
+
+        emptyLabel.font = .systemFont(ofSize: 13)
+        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.alignment = .center
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        emptyStateView.addSubview(emptyIconView)
+        emptyStateView.addSubview(emptyLabel)
+        contentHost.addSubview(emptyStateView)
+
+        NSLayoutConstraint.activate([
+            listView.topAnchor.constraint(equalTo: contentHost.topAnchor),
+            listView.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
+            listView.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
+            listView.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor),
+
+            emptyStateView.topAnchor.constraint(equalTo: contentHost.topAnchor),
+            emptyStateView.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
+            emptyStateView.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
+            emptyStateView.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor),
+
+            emptyIconView.centerXAnchor.constraint(equalTo: emptyStateView.centerXAnchor),
+            emptyIconView.centerYAnchor.constraint(equalTo: emptyStateView.centerYAnchor, constant: -14),
+            emptyLabel.topAnchor.constraint(equalTo: emptyIconView.bottomAnchor, constant: 10),
+            emptyLabel.centerXAnchor.constraint(equalTo: emptyStateView.centerXAnchor)
+        ])
+
+        bottomDivider.wantsLayer = true
+        bottomDivider.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(bottomDivider)
+    }
+
+    private func setupFooterBar() {
+        footerContainer.wantsLayer = true
+        footerContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        let hintsStack = NSStackView(views: [footerPasteHint, footerQuickHint, footerLookHint, footerFilterHint])
+        hintsStack.orientation = .horizontal
+        hintsStack.spacing = 8
+        hintsStack.alignment = .centerY
+        hintsStack.translatesAutoresizingMaskIntoConstraints = false
+
+        clearUnpinnedButton.isBordered = false
+        clearUnpinnedButton.bezelStyle = .regularSquare
+        clearUnpinnedButton.font = .systemFont(ofSize: 11)
+        clearUnpinnedButton.contentTintColor = .secondaryLabelColor
+        clearUnpinnedButton.target = self
+        clearUnpinnedButton.action = #selector(handleClearUnpinned)
+        clearUnpinnedButton.translatesAutoresizingMaskIntoConstraints = false
+
+        footerContainer.addSubview(hintsStack)
+        footerContainer.addSubview(clearUnpinnedButton)
+        addSubview(footerContainer)
+
+        NSLayoutConstraint.activate([
+            hintsStack.leadingAnchor.constraint(equalTo: footerContainer.leadingAnchor, constant: 12),
+            hintsStack.centerYAnchor.constraint(equalTo: footerContainer.centerYAnchor),
+            clearUnpinnedButton.trailingAnchor.constraint(equalTo: footerContainer.trailingAnchor, constant: -12),
+            clearUnpinnedButton.centerYAnchor.constraint(equalTo: footerContainer.centerYAnchor),
+            hintsStack.trailingAnchor.constraint(lessThanOrEqualTo: clearUnpinnedButton.leadingAnchor, constant: -8)
+        ])
+    }
+
+    private func setupPreviewOverlay() {
+        previewOverlay.isHidden = true
+        previewOverlay.translatesAutoresizingMaskIntoConstraints = false
+        previewOverlay.onClose = { [weak self] in
+            self?.vm?.closePreview()
+        }
+        previewOverlay.onTranslate = { [weak self] item in
+            self?.vm?.translate(item: item)
+        }
+        previewOverlay.onPaste = { [weak self] item in
+            self?.vm?.paste(item: item)
+        }
+        addSubview(previewOverlay)
+    }
+
+    private func setupBorderOverlay() {
+        borderOverlayView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(borderOverlayView)
+    }
+
+    private func layoutHierarchy() {
+        NSLayoutConstraint.activate([
+            backdropView.topAnchor.constraint(equalTo: topAnchor),
+            backdropView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            backdropView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            backdropView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            borderOverlayView.topAnchor.constraint(equalTo: topAnchor),
+            borderOverlayView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            borderOverlayView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            borderOverlayView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            // Search header
+            searchContainer.topAnchor.constraint(equalTo: topAnchor),
+            searchContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            searchContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            searchContainer.heightAnchor.constraint(equalToConstant: 44),
+
+            searchIconView.leadingAnchor.constraint(equalTo: searchContainer.leadingAnchor, constant: 14),
+            searchIconView.centerYAnchor.constraint(equalTo: searchContainer.centerYAnchor),
+            searchIconView.widthAnchor.constraint(equalToConstant: 16),
+            searchIconView.heightAnchor.constraint(equalToConstant: 16),
+
+            searchField.leadingAnchor.constraint(equalTo: searchIconView.trailingAnchor, constant: 9),
+            searchField.centerYAnchor.constraint(equalTo: searchContainer.centerYAnchor),
+            searchField.trailingAnchor.constraint(equalTo: escHintPill.leadingAnchor, constant: -8),
+
+            clearQueryButton.trailingAnchor.constraint(equalTo: searchContainer.trailingAnchor, constant: -14),
+            clearQueryButton.centerYAnchor.constraint(equalTo: searchContainer.centerYAnchor),
+            clearQueryButton.widthAnchor.constraint(equalToConstant: 18),
+            clearQueryButton.heightAnchor.constraint(equalToConstant: 18),
+
+            escHintPill.trailingAnchor.constraint(equalTo: searchContainer.trailingAnchor, constant: -14),
+            escHintPill.centerYAnchor.constraint(equalTo: searchContainer.centerYAnchor),
+
+            // Filter bar
+            filterContainer.topAnchor.constraint(equalTo: searchContainer.bottomAnchor),
+            filterContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            filterContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            filterContainer.heightAnchor.constraint(equalToConstant: 38),
+
+            filterPillGroup.leadingAnchor.constraint(equalTo: filterContainer.leadingAnchor, constant: 12),
+            filterPillGroup.centerYAnchor.constraint(equalTo: filterContainer.centerYAnchor),
+
+            countPill.trailingAnchor.constraint(equalTo: filterContainer.trailingAnchor, constant: -12),
+            countPill.centerYAnchor.constraint(equalTo: filterContainer.centerYAnchor),
+
+            // Dividers & content
+            topDivider.topAnchor.constraint(equalTo: filterContainer.bottomAnchor),
+            topDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
+            topDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
+            topDivider.heightAnchor.constraint(equalToConstant: 1),
+
+            contentHost.topAnchor.constraint(equalTo: topDivider.bottomAnchor),
+            contentHost.leadingAnchor.constraint(equalTo: leadingAnchor),
+            contentHost.trailingAnchor.constraint(equalTo: trailingAnchor),
+            contentHost.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor),
+
+            bottomDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
+            bottomDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
+            bottomDivider.bottomAnchor.constraint(equalTo: footerContainer.topAnchor),
+            bottomDivider.heightAnchor.constraint(equalToConstant: 1),
+
+            // Footer
+            footerContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            footerContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            footerContainer.bottomAnchor.constraint(equalTo: bottomAnchor),
+            footerContainer.heightAnchor.constraint(equalToConstant: 32),
+
+            // Preview overlay
+            previewOverlay.topAnchor.constraint(equalTo: topAnchor),
+            previewOverlay.leadingAnchor.constraint(equalTo: leadingAnchor),
+            previewOverlay.trailingAnchor.constraint(equalTo: trailingAnchor),
+            previewOverlay.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    private func makeTableActions() -> ClipboardTableActions {
+        ClipboardTableActions(
+            onSelect: { [weak self] id in self?.vm?.selectedId = id },
+            onPaste: { [weak self] item in self?.vm?.paste(item: item) },
+            onPreview: { [weak self] row in self?.vm?.openPreview(for: row) },
+            onOpenURL: { [weak self] url in self?.vm?.openURL(url) },
+            onPin: { [weak self] item in self?.vm?.togglePin(item: item) },
+            onTranslate: { [weak self] item in self?.vm?.translate(item: item) },
+            onDelete: { [weak self] item in self?.vm?.delete(item: item) }
         )
-        .onAppear {
-            searchFocused = true
-        }
-        .onChange(of: vm.focusSearchTrigger) { _ in
-            DispatchQueue.main.async {
-                searchFocused = true
-            }
-        }
     }
 
-    // MARK: - Top Search Bar
+    // MARK: - Combine Bindings (Zero SwiftUI)
 
-    private var searchHeader: some View {
-        HStack(spacing: 9) {
-            Image(systemName: PinClipIcons.search)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.secondary)
+    private func bindViewModel() {
+        guard let vm else { return }
 
-            TextField(locale.str(L10n.Clipboard.searchPlaceholder), text: $vm.query)
-                .textFieldStyle(.plain)
-                .font(.system(size: 14))
-                .focused($searchFocused)
-                .onSubmit { vm.pasteSelected() }
-
-            if !vm.query.isEmpty {
-                Button { vm.query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            } else {
-                KeycapHint("Esc")
+        vm.$rows
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.syncListAndCounts()
             }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(Color.primary.opacity(0.025))
-    }
+            .store(in: &cancellables)
 
-    // MARK: - Filter Segmented Capsule Bar
+        vm.$selectedId
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.syncListAndCounts()
+            }
+            .store(in: &cancellables)
 
-    private var filterBar: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 2) {
-                ForEach(filterPills, id: \.0) { tag, title in
-                    let active = vm.filter == tag
-                    Button {
-                        vm.filter = tag
-                    } label: {
-                        Text(title)
-                            .font(.system(size: 11.5, weight: active ? .semibold : .regular))
-                            .foregroundColor(active ? .primary : .secondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(
-                                active ? Color(nsColor: .controlBackgroundColor) : Color.clear,
-                                in: Capsule()
-                            )
-                    }
-                    .buttonStyle(.plain)
+        vm.$filter
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] activeFilter in
+                self?.syncFilterPills(activeFilter: activeFilter)
+            }
+            .store(in: &cancellables)
+
+        vm.$query
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] query in
+                self?.syncSearchField(query: query)
+            }
+            .store(in: &cancellables)
+
+        vm.$focusSearchTrigger
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.focusSearchField()
                 }
             }
-            .padding(2.5)
-            .background(Color.primary.opacity(0.06), in: Capsule())
+            .store(in: &cancellables)
 
-            Spacer()
+        Publishers.CombineLatest3(vm.$previewRow, vm.$previewFullImage, vm.$previewFullText)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] row, image, text in
+                self?.syncPreviewOverlay(row: row, fullImage: image, fullText: text)
+            }
+            .store(in: &cancellables)
 
-            Text("\(vm.rows.count)")
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(Color.primary.opacity(0.055), in: Capsule())
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        locale.$resolvedLocale
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshLocalizedStrings()
+                self?.syncAll()
+            }
+            .store(in: &cancellables)
     }
 
-    // MARK: - Pure AppKit NSTableView (Physical Cell Pool, 120fps)
+    private func syncAll() {
+        guard let vm else { return }
+        syncSearchField(query: vm.query)
+        syncFilterPills(activeFilter: vm.filter)
+        syncListAndCounts()
+        syncPreviewOverlay(row: vm.previewRow, fullImage: vm.previewFullImage, fullText: vm.previewFullText)
+    }
 
-    @ViewBuilder
-    private var contentList: some View {
-        if vm.rows.isEmpty {
-            VStack(spacing: 10) {
-                Spacer()
-                Image(systemName: PinClipIcons.clipboard)
-                    .font(.system(size: 28, weight: .light))
-                    .foregroundStyle(.tertiary)
-                Text(locale.str(L10n.Clipboard.empty))
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ClipboardTableRepresentable(
-                rows: vm.rows,
-                selectedId: vm.selectedId,
-                isChinese: locale.isChinese,
-                actions: ClipboardTableActions(
-                    onSelect: { id in vm.selectedId = id },
-                    onPaste: { item in vm.paste(item: item) },
-                    onPreview: { row in vm.openPreview(for: row) },
-                    onOpenURL: { url in vm.openURL(url) },
-                    onPin: { item in vm.togglePin(item: item) },
-                    onTranslate: { item in vm.translate(item: item) },
-                    onDelete: { item in vm.delete(item: item) }
-                )
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private func syncSearchField(query: String) {
+        if searchField.stringValue != query {
+            isUpdatingSearchFieldProgrammatically = true
+            searchField.stringValue = query
+            isUpdatingSearchFieldProgrammatically = false
+        }
+        let hasQuery = !query.isEmpty
+        clearQueryButton.isHidden = !hasQuery
+        escHintPill.isHidden = hasQuery
+    }
+
+    private func syncFilterPills(activeFilter: String) {
+        for (tag, btn) in filterButtons {
+            btn.setActive(tag == activeFilter)
         }
     }
 
-    // MARK: - Minimal Keyboard Footer
-
-    private var footerBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                FooterShortcutItem(key: "↵", label: locale.str(L10n.Clipboard.footerPaste))
-                FooterShortcutItem(key: "⌘1-9", label: locale.str(L10n.Clipboard.footerQuick))
-                FooterShortcutItem(key: "⌘Y", label: locale.str(L10n.Clipboard.footerLook))
-                FooterShortcutItem(key: "Tab", label: locale.str(L10n.Clipboard.footerFilter))
-            }
-            Spacer()
-            Button {
-                vm.clearUnpinned()
-            } label: {
-                Text(locale.str(L10n.Clipboard.clearUnpinned))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help(locale.str(L10n.Settings.clipClear))
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color.primary.opacity(0.02))
+    private func syncListAndCounts() {
+        guard let vm else { return }
+        let rows = vm.rows
+        countPill.setCount(rows.count)
+        let isEmpty = rows.isEmpty
+        emptyStateView.isHidden = !isEmpty
+        listView.isHidden = isEmpty
+        listView.sync(
+            rows: rows,
+            selectedId: vm.selectedId,
+            isChinese: locale.isChinese,
+            actions: makeTableActions()
+        )
     }
 
-    // MARK: - Quick Look Preview Overlay
-
-    private func quickPreviewOverlay(row: ClipRowPresentation) -> some View {
-        ZStack {
-            Color.black.opacity(0.28)
-                .onTapGesture { vm.closePreview() }
-
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Text(locale.str(L10n.Clipboard.previewTitle))
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Spacer()
-                    Text(locale.isChinese ? row.relativeTimeZh : row.relativeTimeEn)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    Button { vm.closePreview() } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 14))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-
-                Divider()
-
-                if row.item.isImage {
-                    Group {
-                        if let img = vm.previewFullImage {
-                            Image(nsImage: img)
-                                .resizable()
-                                .scaledToFit()
-                                .padding(12)
-                        } else {
-                            ProgressView()
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        Text(vm.previewFullText ?? row.item.content)
-                            .font(row.visualKind == .code ? .system(size: 12, design: .monospaced) : .system(size: 13))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(14)
-                    }
-                }
-
-                Divider()
-
-                HStack(spacing: 8) {
-                    if !row.item.isImage {
-                        Text("\(row.charCount) \(locale.str(L10n.Clipboard.unitChars))")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    } else if let w = row.item.image_width, let h = row.item.image_height {
-                        Text("\(w) × \(h) px")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if !row.item.isImage {
-                        Button(locale.str(L10n.Translate.action)) {
-                            vm.translate(item: row.item)
-                        }
-                        .controlSize(.small)
-                    }
-                    Button(locale.str(L10n.Clipboard.pasteEnter)) {
-                        vm.paste(item: row.item)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-            }
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.primary.opacity(0.14), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.22), radius: 14, y: 5)
-            .padding(16)
+    private func syncPreviewOverlay(row: ClipRowPresentation?, fullImage: NSImage?, fullText: String?) {
+        guard let row else {
+            previewOverlay.isHidden = true
+            previewOverlay.clear()
+            return
         }
+        previewOverlay.update(row: row, fullImage: fullImage, fullText: fullText, locale: locale)
+        previewOverlay.isHidden = false
     }
 
-    private var filterPills: [(String, String)] {
-        [
-            ("all", locale.str(L10n.Clipboard.filterAll)),
-            ("text", locale.str(L10n.Clipboard.filterText)),
-            ("image", locale.str(L10n.Clipboard.filterImage)),
-            ("pinned", locale.str(L10n.Clipboard.filterPinned))
+    private func refreshLocalizedStrings() {
+        searchField.placeholderString = locale.str(L10n.Clipboard.searchPlaceholder)
+        filterButtons["all"]?.setTitle(locale.str(L10n.Clipboard.filterAll))
+        filterButtons["text"]?.setTitle(locale.str(L10n.Clipboard.filterText))
+        filterButtons["image"]?.setTitle(locale.str(L10n.Clipboard.filterImage))
+        filterButtons["pinned"]?.setTitle(locale.str(L10n.Clipboard.filterPinned))
+        emptyLabel.stringValue = locale.str(L10n.Clipboard.empty)
+
+        footerPasteHint.setLabel(locale.str(L10n.Clipboard.footerPaste))
+        footerQuickHint.setLabel(locale.str(L10n.Clipboard.footerQuick))
+        footerLookHint.setLabel(locale.str(L10n.Clipboard.footerLook))
+        footerFilterHint.setLabel(locale.str(L10n.Clipboard.footerFilter))
+
+        let clearAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11),
+            .foregroundColor: NSColor.secondaryLabelColor
         ]
+        clearUnpinnedButton.attributedTitle = NSAttributedString(
+            string: locale.str(L10n.Clipboard.clearUnpinned),
+            attributes: clearAttrs
+        )
+        clearUnpinnedButton.toolTip = locale.str(L10n.Settings.clipClear)
+    }
+
+    private func applyDynamicColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            searchContainer.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.025).cgColor
+            filterPillGroup.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
+            topDivider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+            bottomDivider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+            footerContainer.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.02).cgColor
+            borderOverlayView.refreshAppearance()
+            escHintPill.refreshAppearance()
+            countPill.refreshAppearance()
+            for btn in filterButtons.values {
+                btn.refreshAppearance()
+            }
+            footerPasteHint.refreshAppearance()
+            footerQuickHint.refreshAppearance()
+            footerLookHint.refreshAppearance()
+            footerFilterHint.refreshAppearance()
+            previewOverlay.refreshAppearance()
+        }
+    }
+
+    // MARK: - Actions & NSTextFieldDelegate
+
+    @objc private func handleClearQuery() {
+        vm?.query = ""
+        focusSearchField()
+    }
+
+    @objc private func handleFilterTap(_ sender: FilterPillButton) {
+        vm?.filter = sender.filterTag
+    }
+
+    @objc private func handleClearUnpinned() {
+        vm?.clearUnpinned()
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard !isUpdatingSearchFieldProgrammatically else { return }
+        vm?.query = searchField.stringValue
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            vm?.pasteSelected()
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            vm?.handleEscape()
+            return true
+        }
+        if commandSelector == #selector(NSResponder.moveDown(_:)) {
+            vm?.moveSelection(delta: 1)
+            return true
+        }
+        if commandSelector == #selector(NSResponder.moveUp(_:)) {
+            vm?.moveSelection(delta: -1)
+            return true
+        }
+        return false
     }
 }
 
-// MARK: - Micro UI Primitives
+// MARK: - Pure AppKit Micro UI Primitives
 
-private struct KeycapHint: View {
-    let text: String
-    init(_ text: String) { self.text = text }
+private final class PassThroughBorderView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    var body: some View {
-        Text(text)
-            .font(.system(size: 10, weight: .medium, design: .monospaced))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1.5)
-            .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 15
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1
+        refreshAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    func refreshAppearance() {
+        layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.14).cgColor
     }
 }
 
-private struct FooterShortcutItem: View {
-    let key: String
-    let label: String
+private final class FilterPillButton: NSButton {
+    let filterTag: String
+    private var active = false
+    private var titleText = ""
 
-    var body: some View {
-        HStack(spacing: 4) {
-            KeycapHint(key)
-            Text(label)
-                .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
+    init(filterTag: String) {
+        self.filterTag = filterTag
+        super.init(frame: .zero)
+        isBordered = false
+        bezelStyle = .regularSquare
+        wantsLayer = true
+        layer?.cornerRadius = 9.5
+        layer?.cornerCurve = .continuous
+        setContentHuggingPriority(.required, for: .horizontal)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let base = super.intrinsicContentSize
+        return NSSize(width: base.width + 20, height: 22)
+    }
+
+    func setTitle(_ text: String) {
+        titleText = text
+        refreshAppearance()
+        invalidateIntrinsicContentSize()
+    }
+
+    func setActive(_ isActive: Bool) {
+        active = isActive
+        refreshAppearance()
+    }
+
+    func refreshAppearance() {
+        let font = NSFont.systemFont(ofSize: 11.5, weight: active ? .semibold : .regular)
+        let color: NSColor = active ? .labelColor : .secondaryLabelColor
+        attributedTitle = NSAttributedString(
+            string: titleText,
+            attributes: [.font: font, .foregroundColor: color]
+        )
+        layer?.backgroundColor = active
+            ? NSColor.controlBackgroundColor.cgColor
+            : NSColor.clear.cgColor
+    }
+}
+
+private final class KeycapPillView: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    init(text: String) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 4
+        layer?.cornerCurve = .continuous
+
+        label.stringValue = text
+        label.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 1.5),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1.5),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5)
+        ])
+        refreshAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    func refreshAppearance() {
+        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.065).cgColor
+    }
+}
+
+private final class CountBadgeView: NSView {
+    private let label = NSTextField(labelWithString: "0")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 9
+        layer?.cornerCurve = .continuous
+
+        label.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7)
+        ])
+        refreshAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    func setCount(_ count: Int) {
+        label.stringValue = "\(count)"
+    }
+
+    func refreshAppearance() {
+        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.055).cgColor
+    }
+}
+
+private final class FooterHintView: NSView {
+    private let pill: KeycapPillView
+    private let textLabel = NSTextField(labelWithString: "")
+
+    init(key: String) {
+        self.pill = KeycapPillView(text: key)
+        super.init(frame: .zero)
+        pill.translatesAutoresizingMaskIntoConstraints = false
+
+        textLabel.font = .systemFont(ofSize: 10.5)
+        textLabel.textColor = .secondaryLabelColor
+        textLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(pill)
+        addSubview(textLabel)
+
+        NSLayoutConstraint.activate([
+            pill.leadingAnchor.constraint(equalTo: leadingAnchor),
+            pill.centerYAnchor.constraint(equalTo: centerYAnchor),
+            textLabel.leadingAnchor.constraint(equalTo: pill.trailingAnchor, constant: 4),
+            textLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            textLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 20)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    func setLabel(_ text: String) {
+        textLabel.stringValue = text
+    }
+
+    func refreshAppearance() {
+        pill.refreshAppearance()
+    }
+}
+
+// MARK: - Pure AppKit Quick Look Preview Overlay
+
+private final class QuickPreviewOverlayView: NSView {
+    var onClose: (() -> Void)?
+    var onTranslate: ((ClipItem) -> Void)?
+    var onPaste: ((ClipItem) -> Void)?
+
+    private var currentRow: ClipRowPresentation?
+
+    private let scrimView = NSView()
+    private let cardBackdrop = NSVisualEffectView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let timeLabel = NSTextField(labelWithString: "")
+    private let closeButton = NSButton()
+    private let headerDivider = NSView()
+    private let footerDivider = NSView()
+
+    private let bodyHost = NSView()
+    private let imageView = NSImageView()
+    private let spinner = NSProgressIndicator()
+    private let textScrollView = NSScrollView()
+    private let textView = NSTextView()
+
+    private let metaLabel = NSTextField(labelWithString: "")
+    private let translateButton = NSButton()
+    private let pasteButton = NSButton()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setupViews()
+        refreshAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    private func setupViews() {
+        scrimView.wantsLayer = true
+        scrimView.translatesAutoresizingMaskIntoConstraints = false
+        let click = NSClickGestureRecognizer(target: self, action: #selector(handleScrimClick))
+        scrimView.addGestureRecognizer(click)
+        addSubview(scrimView)
+
+        cardBackdrop.material = .popover
+        cardBackdrop.blendingMode = .withinWindow
+        cardBackdrop.state = .active
+        cardBackdrop.wantsLayer = true
+        cardBackdrop.layer?.cornerRadius = 12
+        cardBackdrop.layer?.cornerCurve = .continuous
+        cardBackdrop.layer?.borderWidth = 1
+        cardBackdrop.layer?.masksToBounds = true
+        cardBackdrop.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(cardBackdrop)
+
+        let header = NSView()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        titleLabel.textColor = .labelColor
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        timeLabel.font = .systemFont(ofSize: 11)
+        timeLabel.textColor = .secondaryLabelColor
+        timeLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        closeButton.isBordered = false
+        closeButton.bezelStyle = .regularSquare
+        closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: nil)
+        closeButton.contentTintColor = .secondaryLabelColor
+        closeButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+        closeButton.target = self
+        closeButton.action = #selector(handleCloseTap)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+
+        header.addSubview(titleLabel)
+        header.addSubview(timeLabel)
+        header.addSubview(closeButton)
+        cardBackdrop.addSubview(header)
+
+        headerDivider.wantsLayer = true
+        headerDivider.translatesAutoresizingMaskIntoConstraints = false
+        cardBackdrop.addSubview(headerDivider)
+
+        bodyHost.translatesAutoresizingMaskIntoConstraints = false
+        cardBackdrop.addSubview(bodyHost)
+
+        imageView.imageScaling = .scaleProportionallyDown
+        imageView.imageAlignment = .alignCenter
+        imageView.animates = false
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        bodyHost.addSubview(imageView)
+
+        spinner.style = .spinning
+        spinner.controlSize = .regular
+        spinner.isDisplayedWhenStopped = false
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        bodyHost.addSubview(spinner)
+
+        textScrollView.drawsBackground = false
+        textScrollView.hasVerticalScroller = true
+        textScrollView.autohidesScrollers = true
+        textScrollView.borderType = .noBorder
+        textScrollView.translatesAutoresizingMaskIntoConstraints = false
+
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.drawsBackground = false
+        textView.textColor = .labelColor
+        textView.textContainerInset = NSSize(width: 10, height: 12)
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.containerSize = NSSize(width: 400, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = true
+        textScrollView.documentView = textView
+        bodyHost.addSubview(textScrollView)
+
+        footerDivider.wantsLayer = true
+        footerDivider.translatesAutoresizingMaskIntoConstraints = false
+        cardBackdrop.addSubview(footerDivider)
+
+        let footer = NSView()
+        footer.translatesAutoresizingMaskIntoConstraints = false
+
+        metaLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        metaLabel.textColor = .secondaryLabelColor
+        metaLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        translateButton.bezelStyle = .rounded
+        translateButton.controlSize = .small
+        translateButton.target = self
+        translateButton.action = #selector(handleTranslateTap)
+        translateButton.translatesAutoresizingMaskIntoConstraints = false
+
+        pasteButton.bezelStyle = .rounded
+        pasteButton.controlSize = .small
+        pasteButton.bezelColor = .controlAccentColor
+        pasteButton.target = self
+        pasteButton.action = #selector(handlePasteTap)
+        pasteButton.translatesAutoresizingMaskIntoConstraints = false
+
+        footer.addSubview(metaLabel)
+        footer.addSubview(translateButton)
+        footer.addSubview(pasteButton)
+        cardBackdrop.addSubview(footer)
+
+        NSLayoutConstraint.activate([
+            scrimView.topAnchor.constraint(equalTo: topAnchor),
+            scrimView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrimView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scrimView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            cardBackdrop.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            cardBackdrop.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            cardBackdrop.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            cardBackdrop.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+
+            header.topAnchor.constraint(equalTo: cardBackdrop.topAnchor),
+            header.leadingAnchor.constraint(equalTo: cardBackdrop.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: cardBackdrop.trailingAnchor),
+            header.heightAnchor.constraint(equalToConstant: 36),
+
+            titleLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 14),
+            titleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            closeButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -12),
+            closeButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            closeButton.widthAnchor.constraint(equalToConstant: 18),
+            closeButton.heightAnchor.constraint(equalToConstant: 18),
+            timeLabel.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
+            timeLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            headerDivider.topAnchor.constraint(equalTo: header.bottomAnchor),
+            headerDivider.leadingAnchor.constraint(equalTo: cardBackdrop.leadingAnchor),
+            headerDivider.trailingAnchor.constraint(equalTo: cardBackdrop.trailingAnchor),
+            headerDivider.heightAnchor.constraint(equalToConstant: 1),
+
+            bodyHost.topAnchor.constraint(equalTo: headerDivider.bottomAnchor),
+            bodyHost.leadingAnchor.constraint(equalTo: cardBackdrop.leadingAnchor),
+            bodyHost.trailingAnchor.constraint(equalTo: cardBackdrop.trailingAnchor),
+            bodyHost.bottomAnchor.constraint(equalTo: footerDivider.topAnchor),
+
+            imageView.topAnchor.constraint(equalTo: bodyHost.topAnchor, constant: 12),
+            imageView.leadingAnchor.constraint(equalTo: bodyHost.leadingAnchor, constant: 12),
+            imageView.trailingAnchor.constraint(equalTo: bodyHost.trailingAnchor, constant: -12),
+            imageView.bottomAnchor.constraint(equalTo: bodyHost.bottomAnchor, constant: -12),
+
+            spinner.centerXAnchor.constraint(equalTo: bodyHost.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: bodyHost.centerYAnchor),
+
+            textScrollView.topAnchor.constraint(equalTo: bodyHost.topAnchor),
+            textScrollView.leadingAnchor.constraint(equalTo: bodyHost.leadingAnchor),
+            textScrollView.trailingAnchor.constraint(equalTo: bodyHost.trailingAnchor),
+            textScrollView.bottomAnchor.constraint(equalTo: bodyHost.bottomAnchor),
+
+            footerDivider.leadingAnchor.constraint(equalTo: cardBackdrop.leadingAnchor),
+            footerDivider.trailingAnchor.constraint(equalTo: cardBackdrop.trailingAnchor),
+            footerDivider.bottomAnchor.constraint(equalTo: footer.topAnchor),
+            footerDivider.heightAnchor.constraint(equalToConstant: 1),
+
+            footer.leadingAnchor.constraint(equalTo: cardBackdrop.leadingAnchor),
+            footer.trailingAnchor.constraint(equalTo: cardBackdrop.trailingAnchor),
+            footer.bottomAnchor.constraint(equalTo: cardBackdrop.bottomAnchor),
+            footer.heightAnchor.constraint(equalToConstant: 40),
+
+            metaLabel.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 14),
+            metaLabel.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
+            pasteButton.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -14),
+            pasteButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
+            translateButton.trailingAnchor.constraint(equalTo: pasteButton.leadingAnchor, constant: -8),
+            translateButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
+        ])
+    }
+
+    func update(row: ClipRowPresentation, fullImage: NSImage?, fullText: String?, locale: ThemeLocaleService) {
+        currentRow = row
+        titleLabel.stringValue = locale.str(L10n.Clipboard.previewTitle)
+        timeLabel.stringValue = locale.isChinese ? row.relativeTimeZh : row.relativeTimeEn
+        translateButton.title = locale.str(L10n.Translate.action)
+        pasteButton.title = locale.str(L10n.Clipboard.pasteEnter)
+
+        if row.item.isImage {
+            textScrollView.isHidden = true
+            translateButton.isHidden = true
+            if let img = fullImage {
+                spinner.stopAnimation(nil)
+                imageView.image = img
+                imageView.isHidden = false
+            } else {
+                imageView.image = nil
+                imageView.isHidden = true
+                spinner.startAnimation(nil)
+            }
+            if let w = row.item.image_width, let h = row.item.image_height {
+                metaLabel.stringValue = "\(w) × \(h) px"
+            } else {
+                metaLabel.stringValue = ""
+            }
+        } else {
+            spinner.stopAnimation(nil)
+            imageView.image = nil
+            imageView.isHidden = true
+            textScrollView.isHidden = false
+            translateButton.isHidden = false
+            textView.font = row.visualKind == .code
+                ? .monospacedSystemFont(ofSize: 12, weight: .regular)
+                : .systemFont(ofSize: 13)
+            let displayText = fullText ?? row.item.content
+            if textView.string != displayText {
+                textView.string = displayText
+                textView.scrollToBeginningOfDocument(nil)
+            }
+            metaLabel.stringValue = "\(row.charCount) \(locale.str(L10n.Clipboard.unitChars))"
+        }
+    }
+
+    func clear() {
+        currentRow = nil
+        spinner.stopAnimation(nil)
+        imageView.image = nil
+        textView.string = ""
+    }
+
+    func refreshAppearance() {
+        scrimView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor
+        cardBackdrop.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.14).cgColor
+        headerDivider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+        footerDivider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+    }
+
+    @objc private func handleScrimClick() {
+        onClose?()
+    }
+
+    @objc private func handleCloseTap() {
+        onClose?()
+    }
+
+    @objc private func handleTranslateTap() {
+        if let item = currentRow?.item {
+            onTranslate?(item)
+        }
+    }
+
+    @objc private func handlePasteTap() {
+        if let item = currentRow?.item {
+            onPaste?(item)
         }
     }
 }

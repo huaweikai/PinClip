@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 struct ClipboardTableActions {
     let onSelect: (Int64) -> Void
@@ -11,20 +10,17 @@ struct ClipboardTableActions {
     let onDelete: (ClipItem) -> Void
 }
 
-/// Pure AppKit `NSTableView` bridge with physical cell reuse pool (~8-10 views total),
-/// O(1) cached row heights, single-tracker hover detection, and zero SwiftUI per-row overhead.
-struct ClipboardTableRepresentable: NSViewRepresentable {
-    let rows: [ClipRowPresentation]
-    let selectedId: Int64?
-    let isChinese: Bool
-    let actions: ClipboardTableActions
+/// Pure AppKit `NSTableView` container with physical cell reuse pool (~8-10 views total),
+/// O(1) cached row heights, single-tracker hover detection, and zero SwiftUI dependency.
+final class ClipboardListContainerView: NSView {
+    private let scrollView = NSScrollView()
+    private let table = HoverTrackingTableView()
+    private let coordinator: Coordinator
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(actions: actions)
-    }
+    init(actions: ClipboardTableActions) {
+        self.coordinator = Coordinator(actions: actions)
+        super.init(frame: .zero)
 
-    func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
@@ -32,8 +28,8 @@ struct ClipboardTableRepresentable: NSViewRepresentable {
         scrollView.scrollerStyle = .overlay
         scrollView.borderType = .noBorder
         scrollView.contentInsets = NSEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        let table = HoverTrackingTableView()
         table.backgroundColor = .clear
         table.headerView = nil
         table.selectionHighlightStyle = .none
@@ -50,7 +46,6 @@ struct ClipboardTableRepresentable: NSViewRepresentable {
         table.addTableColumn(column)
         table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
 
-        let coordinator = context.coordinator
         coordinator.tableView = table
         table.delegate = coordinator
         table.dataSource = coordinator
@@ -62,23 +57,36 @@ struct ClipboardTableRepresentable: NSViewRepresentable {
         }
 
         scrollView.documentView = table
+        addSubview(scrollView)
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    func sync(
+        rows: [ClipRowPresentation],
+        selectedId: Int64?,
+        isChinese: Bool,
+        actions: ClipboardTableActions
+    ) {
         coordinator.sync(rows: rows, selectedId: selectedId, isChinese: isChinese, actions: actions)
-        return scrollView
     }
 
-    func updateNSView(_ nsView: NSScrollView, context: Context) {
-        context.coordinator.sync(rows: rows, selectedId: selectedId, isChinese: isChinese, actions: actions)
-    }
-
-    static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
-        if let table = nsView.documentView as? HoverTrackingTableView {
-            table.onHoverRowChanged = nil
-            table.delegate = nil
-            table.dataSource = nil
-            table.target = nil
-            table.reloadData()
-        }
-        nsView.documentView = nil
+    func teardown() {
+        table.onHoverRowChanged = nil
+        table.delegate = nil
+        table.dataSource = nil
+        table.target = nil
+        table.reloadData()
+        scrollView.documentView = nil
         coordinator.teardown()
     }
 

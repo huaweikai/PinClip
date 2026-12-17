@@ -496,6 +496,7 @@ private final class ClipboardPanelController {
     private let onTeardown: () -> Void
 
     private var viewModel: ClipboardViewModel?
+    private var rootView: ClipboardPanelNSView?
     private var panel: FloatingPanel?
     private var keyMonitor: Any?
     private var idleWorkItem: DispatchWorkItem?
@@ -527,7 +528,12 @@ private final class ClipboardPanelController {
             contentRect: NSRect(x: 0, y: 0, width: 460, height: 580),
             styleMask: [.borderless, .nonactivatingPanel]
         )
-        panel.contentView = NSHostingView(rootView: ClipboardPanelView(vm: vm, locale: locale))
+        let contentView = ClipboardPanelNSView(
+            frame: NSRect(x: 0, y: 0, width: 460, height: 580),
+            vm: vm,
+            locale: locale
+        )
+        panel.contentView = contentView
         panel.onEscape = { [weak self] in
             self?.viewModel?.handleEscape()
         }
@@ -535,6 +541,7 @@ private final class ClipboardPanelController {
             guard let self, self.isVisible else { return }
             self.hide(restoreFocus: false)
         }
+        self.rootView = contentView
         self.panel = panel
     }
 
@@ -550,6 +557,7 @@ private final class ClipboardPanelController {
         panel?.positionNearCursor()
         panel?.makeKeyAndOrderFront(nil)
         ThemeLocaleService.activateApp()
+        rootView?.focusSearchField()
         installKeyMonitor()
     }
 
@@ -572,6 +580,8 @@ private final class ClipboardPanelController {
         idleWorkItem?.cancel()
         idleWorkItem = nil
         removeKeyMonitor()
+        rootView?.teardown()
+        rootView = nil
         panel?.orderOut(nil)
         panel?.setFrame(NSRect(x: 0, y: 0, width: 1, height: 1), display: false)
         panel?.contentView = nil
