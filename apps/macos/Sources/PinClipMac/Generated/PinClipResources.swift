@@ -270,21 +270,22 @@ enum L10n {
 }
 
 enum DesignTokens {
-    static let brandGradientStart = Color(red: 0.1608, green: 0.4510, blue: 0.9882)
-    static let brandGradientEnd = Color(red: 0.3098, green: 0.4000, blue: 0.9490)
-    static let accentLight = Color(red: 0.1451, green: 0.3882, blue: 0.9216)
-    static let accentDark = Color(red: 0.3765, green: 0.6471, blue: 0.9804)
-    static let cardRadius: CGFloat = 11
-    static let controlRadius: CGFloat = 8
-    static let pinWindowRadius: CGFloat = 8
+    // Legacy aliases kept for incremental migration (values identical to pre-Vivid-Glass tokens).
+    static let brandGradientStart = Color(nsColor: Aurora.start.light)
+    static let brandGradientEnd = Color(nsColor: Aurora.mid.light)
+    static let accentLight = Color(nsColor: Theme.Accent.fg.light)
+    static let accentDark = Color(nsColor: Theme.Accent.fg.dark)
+    static let cardRadius: CGFloat = Radius.card
+    static let controlRadius: CGFloat = Radius.control
+    static let pinWindowRadius: CGFloat = Radius.pinWindow
 
     static let annotationPalette: [NSColor] = [
-        NSColor(srgbRed: 0.9373, green: 0.2667, blue: 0.2667, alpha: 1.0), // red
-        NSColor(srgbRed: 0.9608, green: 0.6196, blue: 0.0431, alpha: 1.0), // amber
-        NSColor(srgbRed: 0.0627, green: 0.7255, blue: 0.5059, alpha: 1.0), // emerald
-        NSColor(srgbRed: 0.2314, green: 0.5098, blue: 0.9647, alpha: 1.0), // blue
-        NSColor(srgbRed: 0.6588, green: 0.3333, blue: 0.9686, alpha: 1.0), // purple
-        NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 1.0), // white
+        NSColor(srgbRed: 0.9373, green: 0.2667, blue: 0.2667, alpha: 1.0000), // red
+        NSColor(srgbRed: 0.9608, green: 0.6196, blue: 0.0431, alpha: 1.0000), // amber
+        NSColor(srgbRed: 0.0627, green: 0.7255, blue: 0.5059, alpha: 1.0000), // emerald
+        NSColor(srgbRed: 0.2314, green: 0.5098, blue: 0.9647, alpha: 1.0000), // blue
+        NSColor(srgbRed: 0.6588, green: 0.3333, blue: 0.9686, alpha: 1.0000), // purple
+        NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 1.0000), // white
     ]
 
     static let strokePresets: [(label: String, width: CGFloat)] = [
@@ -292,6 +293,250 @@ enum DesignTokens {
         ("M", 5.5),
         ("L", 9.5),
     ]
+
+    enum Aurora {
+        static let start = ThemeColor(
+            light: NSColor(srgbRed: 0.1608, green: 0.4510, blue: 0.9882, alpha: 1.0000),
+            dark: NSColor(srgbRed: 0.2314, green: 0.5098, blue: 0.9647, alpha: 1.0000)
+        )
+        static let mid = ThemeColor(
+            light: NSColor(srgbRed: 0.3098, green: 0.4000, blue: 0.9490, alpha: 1.0000),
+            dark: NSColor(srgbRed: 0.3882, green: 0.4000, blue: 0.9451, alpha: 1.0000)
+        )
+        static let end = ThemeColor(
+            light: NSColor(srgbRed: 0.5451, green: 0.3608, blue: 0.9647, alpha: 1.0000),
+            dark: NSColor(srgbRed: 0.6549, green: 0.5451, blue: 0.9804, alpha: 1.0000)
+        )
+        static let glow = ThemeColor(
+            light: NSColor(srgbRed: 0.3098, green: 0.4000, blue: 0.9490, alpha: 1.0000),
+            dark: NSColor(srgbRed: 0.5059, green: 0.5490, blue: 0.9725, alpha: 1.0000)
+        )
+        static let glowOpacityLight: CGFloat = 0.35
+        static let glowOpacityDark: CGFloat = 0.45
+    }
+
+    enum Theme {
+        enum Surface {
+            static let base = ThemeColor(
+                light: NSColor(srgbRed: 0.9725, green: 0.9804, blue: 0.9882, alpha: 0.2118),
+                dark: NSColor(srgbRed: 0.0627, green: 0.0706, blue: 0.0863, alpha: 0.1569)
+            )
+            static let raised = ThemeColor(
+                light: NSColor(srgbRed: 0.9451, green: 0.9608, blue: 0.9765, alpha: 0.2824),
+                dark: NSColor(srgbRed: 0.0784, green: 0.0863, blue: 0.1059, alpha: 0.2706)
+            )
+            static let overlay = ThemeColor(
+                light: NSColor(srgbRed: 0.9804, green: 0.9843, blue: 0.9922, alpha: 0.6588),
+                dark: NSColor(srgbRed: 0.1059, green: 0.1137, blue: 0.1333, alpha: 0.5333)
+            )
+            static let solid = ThemeColor(
+                light: NSColor(srgbRed: 0.9529, green: 0.9608, blue: 0.9765, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.0941, green: 0.0980, blue: 0.1137, alpha: 1.0000)
+            )
+        }
+
+        enum Card {
+            static let rest = ThemeColor(
+                light: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.8000),
+                dark: NSColor(srgbRed: 0.1412, green: 0.1529, blue: 0.1804, alpha: 0.5412)
+            )
+            static let hover = ThemeColor(
+                light: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.9490),
+                dark: NSColor(srgbRed: 0.1843, green: 0.2000, blue: 0.2392, alpha: 0.7216)
+            )
+            static let selected = ThemeColor(
+                light: NSColor(srgbRed: 0.1451, green: 0.3882, blue: 0.9216, alpha: 0.1176),
+                dark: NSColor(srgbRed: 0.3765, green: 0.6471, blue: 0.9804, alpha: 0.2118)
+            )
+            static let pressed = ThemeColor(
+                light: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.9020),
+                dark: NSColor(srgbRed: 0.2275, green: 0.2471, blue: 0.2902, alpha: 0.7608)
+            )
+        }
+
+        enum Border {
+            static let hairline = ThemeColor(
+                light: NSColor(srgbRed: 0.0588, green: 0.0902, blue: 0.1647, alpha: 0.0863),
+                dark: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.1176)
+            )
+            static let strong = ThemeColor(
+                light: NSColor(srgbRed: 0.0588, green: 0.0902, blue: 0.1647, alpha: 0.1569),
+                dark: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.2039)
+            )
+            static let highlight = ThemeColor(
+                light: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.6196),
+                dark: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.1686)
+            )
+            static let divider = ThemeColor(
+                light: NSColor(srgbRed: 0.0588, green: 0.0902, blue: 0.1647, alpha: 0.0706),
+                dark: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.0941)
+            )
+        }
+
+        enum Text {
+            static let primary = ThemeColor(
+                light: NSColor(srgbRed: 0.0588, green: 0.0902, blue: 0.1647, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.9569, green: 0.9608, blue: 0.9686, alpha: 1.0000)
+            )
+            static let secondary = ThemeColor(
+                light: NSColor(srgbRed: 0.2784, green: 0.3333, blue: 0.4118, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.6314, green: 0.6588, blue: 0.7216, alpha: 1.0000)
+            )
+            static let tertiary = ThemeColor(
+                light: NSColor(srgbRed: 0.5804, green: 0.6392, blue: 0.7216, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.4510, green: 0.4824, blue: 0.5490, alpha: 1.0000)
+            )
+            static let onAccent = ThemeColor(
+                light: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 1.0000),
+                dark: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 1.0000)
+            )
+        }
+
+        enum Accent {
+            static let fg = ThemeColor(
+                light: NSColor(srgbRed: 0.1451, green: 0.3882, blue: 0.9216, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.3765, green: 0.6471, blue: 0.9804, alpha: 1.0000)
+            )
+            static let fill = ThemeColor(
+                light: NSColor(srgbRed: 0.1451, green: 0.3882, blue: 0.9216, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.2314, green: 0.5098, blue: 0.9647, alpha: 1.0000)
+            )
+            static let hover = ThemeColor(
+                light: NSColor(srgbRed: 0.1137, green: 0.3059, blue: 0.8471, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.1451, green: 0.3882, blue: 0.9216, alpha: 1.0000)
+            )
+            static let soft = ThemeColor(
+                light: NSColor(srgbRed: 0.1451, green: 0.3882, blue: 0.9216, alpha: 0.1098),
+                dark: NSColor(srgbRed: 0.3765, green: 0.6471, blue: 0.9804, alpha: 0.1647)
+            )
+        }
+
+        enum Status {
+            static let success = ThemeColor(
+                light: NSColor(srgbRed: 0.0196, green: 0.5882, blue: 0.4118, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.2039, green: 0.8275, blue: 0.6000, alpha: 1.0000)
+            )
+            static let successSoft = ThemeColor(
+                light: NSColor(srgbRed: 0.0196, green: 0.5882, blue: 0.4118, alpha: 0.1020),
+                dark: NSColor(srgbRed: 0.0627, green: 0.7255, blue: 0.5059, alpha: 0.1412)
+            )
+            static let warning = ThemeColor(
+                light: NSColor(srgbRed: 0.8510, green: 0.4667, blue: 0.0235, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.9843, green: 0.7490, blue: 0.1412, alpha: 1.0000)
+            )
+            static let warningSoft = ThemeColor(
+                light: NSColor(srgbRed: 0.9608, green: 0.6196, blue: 0.0431, alpha: 0.1020),
+                dark: NSColor(srgbRed: 0.9608, green: 0.6196, blue: 0.0431, alpha: 0.1412)
+            )
+            static let danger = ThemeColor(
+                light: NSColor(srgbRed: 0.8627, green: 0.1490, blue: 0.1490, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.9725, green: 0.4431, blue: 0.4431, alpha: 1.0000)
+            )
+            static let dangerSoft = ThemeColor(
+                light: NSColor(srgbRed: 0.8627, green: 0.1490, blue: 0.1490, alpha: 0.0941),
+                dark: NSColor(srgbRed: 0.9373, green: 0.2667, blue: 0.2667, alpha: 0.1412)
+            )
+        }
+
+        enum Input {
+            static let rest = ThemeColor(
+                light: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.8745),
+                dark: NSColor(srgbRed: 0.1216, green: 0.1333, blue: 0.1569, alpha: 0.6039)
+            )
+            static let hover = ThemeColor(
+                light: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.1490, green: 0.1647, blue: 0.1961, alpha: 0.7294)
+            )
+            static let focusRing = ThemeColor(
+                light: NSColor(srgbRed: 0.3098, green: 0.4000, blue: 0.9490, alpha: 0.5020),
+                dark: NSColor(srgbRed: 0.3882, green: 0.4000, blue: 0.9451, alpha: 0.5020)
+            )
+        }
+
+        enum Control {
+            static let keycap = ThemeColor(
+                light: NSColor(srgbRed: 0.9451, green: 0.9608, blue: 0.9765, alpha: 0.9098),
+                dark: NSColor(srgbRed: 0.1686, green: 0.1843, blue: 0.2235, alpha: 0.4706)
+            )
+            static let toggleOff = ThemeColor(
+                light: NSColor(srgbRed: 0.0588, green: 0.0902, blue: 0.1647, alpha: 0.1882),
+                dark: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.2510)
+            )
+            static let scrollThumb = ThemeColor(
+                light: NSColor(srgbRed: 0.0588, green: 0.0902, blue: 0.1647, alpha: 0.2353),
+                dark: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.2824)
+            )
+            static let track = ThemeColor(
+                light: NSColor(srgbRed: 0.0588, green: 0.0902, blue: 0.1647, alpha: 0.0784),
+                dark: NSColor(srgbRed: 0.0706, green: 0.0784, blue: 0.0941, alpha: 0.4000)
+            )
+            static let active = ThemeColor(
+                light: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.1961, green: 0.2118, blue: 0.2510, alpha: 0.8745)
+            )
+        }
+
+    }
+
+    enum ContentType {
+        static let text = NSColor(srgbRed: 0.3922, green: 0.4549, blue: 0.5451, alpha: 1.0000)
+        static let link = NSColor(srgbRed: 0.0549, green: 0.6471, blue: 0.9137, alpha: 1.0000)
+        static let code = NSColor(srgbRed: 0.5451, green: 0.3608, blue: 0.9647, alpha: 1.0000)
+        static let image = NSColor(srgbRed: 0.0627, green: 0.7255, blue: 0.5059, alpha: 1.0000)
+        static let file = NSColor(srgbRed: 0.9608, green: 0.6196, blue: 0.0431, alpha: 1.0000)
+    }
+
+    enum Radius {
+        static let window: CGFloat = 16
+        static let card: CGFloat = 11
+        static let control: CGFloat = 8
+        static let chip: CGFloat = 999
+        static let pinWindow: CGFloat = 8
+    }
+
+    enum Space {
+        static let s1: CGFloat = 4
+        static let s2: CGFloat = 8
+        static let s3: CGFloat = 12
+        static let s4: CGFloat = 16
+        static let s5: CGFloat = 20
+        static let s6: CGFloat = 24
+        static let s8: CGFloat = 32
+    }
+
+    enum TypeScale {
+        static let display = TypeSpec(size: 22, weight: .semibold)
+        static let title = TypeSpec(size: 15, weight: .semibold)
+        static let body = TypeSpec(size: 13, weight: .regular)
+        static let caption = TypeSpec(size: 11, weight: .medium)
+        static let mono = TypeSpec(size: 12, weight: .regular, mono: true)
+    }
+
+    enum Shadow {
+        static let float = ShadowSpec(y: 4, blur: 16, opacity: 0.12)
+        static let lifted = ShadowSpec(y: 10, blur: 30, opacity: 0.22)
+        static let dragging = ShadowSpec(y: 18, blur: 44, opacity: 0.30)
+    }
+
+    enum Motion {
+        enum Duration {
+            static let instant: TimeInterval = 0.090
+            static let fast: TimeInterval = 0.140
+            static let normal: TimeInterval = 0.220
+            static let slow: TimeInterval = 0.340
+            static let signature: TimeInterval = 0.480
+            static let stagger: TimeInterval = 0.018
+            static let staggerMax: Int = 6
+        }
+
+        enum Spring {
+            static let snappy = SpringSpec(response: 0.28, damping: 0.86, backAmplitude: 0.00, bezier: (0.2, 0.9, 0.25, 1))
+            static let bouncy = SpringSpec(response: 0.38, damping: 0.68, backAmplitude: 0.35, bezier: nil)
+            static let gentle = SpringSpec(response: 0.50, damping: 0.92, backAmplitude: 0.00, bezier: (0.25, 0.8, 0.3, 1))
+        }
+
+        static let easeExit = (x1: 0.4, y1: 0.0, x2: 1.0, y2: 1.0)
+    }
 }
 
 enum PinClipIcons {
@@ -324,6 +569,7 @@ enum PinClipIcons {
     static let preview = "eye"
     static let openExternal = "arrow.up.right.square"
     static let code = "chevron.left.forwardslash.chevron.right"
+    static let link = "link"
     static let toolRect = "rectangle"
     static let toolArrow = "arrow.up.right"
     static let toolPen = "scribble.variable"

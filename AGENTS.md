@@ -24,14 +24,19 @@ All cross-platform text, colors, palettes, icon mappings, and plugin templates *
      - **macOS (Swift)**: `locale.str(L10n.<Group>.<key>)` or `L10n.<Group>.<key>.resolve(isChinese: isChinese)`
      - **Windows (C#)**: `L10n.<PascalKey>`
 2. **NEVER duplicate shared design tokens, palettes, icons, or plugin templates.**
-   - Brand colors, Light/Dark theme tokens, annotation palette, stroke presets, and radii belong in `shared/design/tokens.json` → `DesignTokens`.
+   - Brand aurora, semantic `theme.light` / `theme.dark` colors, content-type colors, radii, spacing, type scale, shadows and motion (durations + springs) all belong in `shared/design/tokens.json` → `DesignTokens`.
+     - **macOS (Swift)**: `DesignTokens.Theme.<Group>.<member>` returns a `ThemeColor` (`.dynamic` for auto appearance, `.cgColor(isDark:)` for CALayer); motion via `DesignTokens.Motion` + the `PinMotion` facade.
+     - **Windows (C#)**: `DesignTokens.<Group>.<Name>` constants + brushes injected by `ThemeService` from `Generated/ThemeBrushes.xaml`.
+   - Semantic theme keys are group-qualified (`card.rest`, `status.dangerSoft`, `control.keycap`). `windows_legacy_map` keeps the old `Pin*Brush` keys alive during migration — delete it only after every XAML style uses semantic keys.
    - Semantic icon mappings (macOS SF Symbols ↔ Windows Segoe Fluent glyphs) belong in `shared/icons/icons.json` → `PinClipIcons`.
    - Custom translator plugin presets belong in `shared/design/plugin_templates.json` → `SharedPluginTemplates`.
    - App icons live in `shared/icons/app/`. Future Lottie JSON animations belong in `shared/animations/`.
 3. **NEVER hand-edit generated files**:
    - `apps/macos/Sources/PinClipMac/Generated/PinClipResources.swift`
    - `apps/windows/PinClip.Windows/Generated/PinClipResources.cs`
+   - `apps/windows/PinClip.Windows/Generated/ThemeBrushes.xaml`
    - Keep `gen-resources.py` idempotent (write only when content changes so mtimes stay intact for 0ms incremental rebuilds) and keep Swift `L10n` as grouped `static let` structs (never a giant `switch` body).
+   - `python3 shared/gen-resources.py --check` fails (exit 1) when any generated file is stale or tokens are inconsistent — use it in CI.
 4. **UI / Motion Overhaul ("Vivid Glass")**: Any visual, theming, component, or animation work **MUST** follow [`docs/design-overhaul.md`](docs/design-overhaul.md) — read it first, tick completed `[ ]` items, and append new decisions to its Decision Log. All colors, spacing, radii, shadows, and motion durations/springs come from `shared/design/tokens.json` (never hardcoded in Swift/C#).
 
 ---

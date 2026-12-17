@@ -500,6 +500,8 @@ private final class ClipboardPanelController {
     private var panel: FloatingPanel?
     private var keyMonitor: Any?
     private var idleWorkItem: DispatchWorkItem?
+    private var animator: WindowAnimator?
+    private var isHiding = false
 
     var isVisible: Bool { panel?.isVisible == true }
 
@@ -553,22 +555,45 @@ private final class ClipboardPanelController {
     func show() {
         idleWorkItem?.cancel()
         idleWorkItem = nil
+        isHiding = false
         viewModel?.prepareForOpen()
-        panel?.positionNearCursor()
-        panel?.makeKeyAndOrderFront(nil)
+        guard let panel else { return }
+
+        panel.positionNearCursor()
+        if animator == nil {
+            animator = WindowAnimator(window: panel)
+        }
+
+        // Anchor the spring at the cursor so the panel grows out of its trigger.
+        let mouse = NSEvent.mouseLocation
+        let anchor = NSPoint(x: mouse.x - panel.frame.minX, y: mouse.y - panel.frame.minY)
+        animator?.animateIn(anchor: anchor)
+
         ThemeLocaleService.activateApp()
         rootView?.focusSearchField()
         installKeyMonitor()
     }
 
     func hide(restoreFocus: Bool) {
+        guard !isHiding else { return }
+        isHiding = true
         removeKeyMonitor()
         viewModel?.handleWillHide()
-        panel?.orderOut(nil)
         if restoreFocus {
             client.restorePreviousApp()
         }
-        scheduleIdleTeardown()
+
+        guard let animator else {
+            panel?.orderOut(nil)
+            isHiding = false
+            scheduleIdleTeardown()
+            return
+        }
+
+        animator.animateOut { [weak self] in
+            self?.isHiding = false
+            self?.scheduleIdleTeardown()
+        }
     }
 
     func notifyClipboardChanged() {
@@ -580,6 +605,8 @@ private final class ClipboardPanelController {
         idleWorkItem?.cancel()
         idleWorkItem = nil
         removeKeyMonitor()
+        animator?.cancelPendingHide()
+        animator = nil
         rootView?.teardown()
         rootView = nil
         panel?.orderOut(nil)

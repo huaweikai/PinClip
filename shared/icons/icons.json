@@ -30,6 +30,7 @@
   "preview": { "macos": "eye", "windows": "\uE7B3" },
   "open_external": { "macos": "arrow.up.right.square", "windows": "\uE8A7" },
   "code": { "macos": "chevron.left.forwardslash.chevron.right", "windows": "\uE943" },
+  "link": { "macos": "link", "windows": "\uE71B" },
 
   "tool_rect": { "macos": "rectangle", "windows": "\uE739" },
   "tool_arrow": { "macos": "arrow.up.right", "windows": "\uE72A" },

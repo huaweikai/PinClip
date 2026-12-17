@@ -188,9 +188,9 @@
 - 空状态 / 无结果：`PinEmptyState`。
 
 **动效**
-- [ ] 呼出：从光标位置为锚点 scale 0.96→1 + opacity + y 6px，`normal + bouncy`；关闭 `fast` 反向。0ms 复开路径保持不变（隐藏不销毁）。
-- [ ] 键盘 ↑↓：指示器 `snappy` 滑动；长按连续滚动时指示器直接跟随，不排队。
-- [ ] 鼠标悬停：行背景 `instant` 渐变（table 级 tracking area 驱动）。
+- [x] 呼出：从光标位置为锚点 scale 0.96→1 + opacity + y 6px，`normal + bouncy`；关闭 `fast` 反向。0ms 复开路径保持不变（隐藏不销毁）。
+- [x] 键盘 ↑↓：指示器 `snappy` 滑动；长按连续滚动时指示器直接跟随，不排队。
+- [x] 鼠标悬停：行背景 `instant` 渐变（table 级 tracking area 驱动）。
 - [ ] 新条目到达（面板打开时）：`insertRows(withAnimation: .slideDown)` + 该行一次 aurora 光晕脉冲。
 - [ ] 删除：行 `effectFade + slideLeft`。
 - [ ] 收藏/置顶：星标 `bouncy` 弹跳 + 粒子感微光（可选）。
@@ -301,10 +301,10 @@
 ```
 
 **生成器改动**
-- [ ] `gen-resources.py` 生成 Swift `DesignTokens.Theme / Aurora / ContentType / Radius / Space / TypeScale / Shadow / Motion`（分组 `static let`，不用巨型 switch）。
-- [ ] 生成 C# 对应常量 + 一份 `Generated/ThemeBrushes.xaml`（ResourceDictionary），替代手写 Brush。
-- [ ] 保持 `windows_theme` 旧 key → 新语义 key 的映射期，迁移完成后删除。
-- [ ] 校验：light/dark key 一致；保持幂等（内容不变不写文件）。
+- [x] `gen-resources.py` 生成 Swift `DesignTokens.Theme / Aurora / ContentType / Radius / Space / TypeScale / Shadow / Motion`（分组 `static let`，不用巨型 switch）。
+- [x] 生成 C# 对应常量 + 一份 `Generated/ThemeBrushes.xaml`（ResourceDictionary），替代手写 Brush。
+- [x] 保持 `windows_theme` 旧 key → 新语义 key 的映射期，迁移完成后删除。
+- [x] 校验：light/dark key 一致；保持幂等（内容不变不写文件）。
 
 ---
 
@@ -363,13 +363,13 @@ flowchart LR
 ```
 
 ### P0 · 规范与生成器
-- [ ] 按第 5 节重构 `tokens.json`
-- [ ] 扩展 `gen-resources.py`（Swift + C# + ThemeBrushes.xaml），通过幂等与 key 一致性校验
-- [ ] 更新 `shared/README.md` 与 AGENTS.md 中的 token 说明
+- [x] 按第 5 节重构 `tokens.json`
+- [x] 扩展 `gen-resources.py`（Swift + C# + ThemeBrushes.xaml），通过幂等与 key 一致性校验
+- [x] 更新 `shared/README.md` 与 AGENTS.md 中的 token 说明
 - [ ] 给每个界面截图存档作为「改版前」对照
 
 ### P1 · 组件库与动效基建
-- [ ] macOS `DesignSystem/`：Theme、Motion（含 ReduceMotion）、WindowAnimator、AuroraIndicatorLayer
+- [x] macOS `DesignSystem/`：Theme、Motion（含 ReduceMotion）、WindowAnimator、AuroraIndicatorLayer
 - [ ] 组件：PinButton / PinCard / PinSegmented / PinChip / PinSearchField / PinFloatingToolbar / PinHUD / PinKeycap / PinSkeleton / PinEmptyState / PinTypeBadge
 - [ ] 一个 Debug 专用组件预览窗口（仅 Debug 构建）用于调参
 - [ ] 清理各 View 中硬编码的 `Color(...)` / `.opacity(...)`，改用语义 token
@@ -409,3 +409,11 @@ flowchart LR
 | 2026-12-17 | 先出完整方案，再分阶段实施 | 用户要求 |
 | 2026-12-17 | D1：aurora 渐变加入紫色尾巴（蓝 `#2973FC` → 靛 `#4F66F2` → 紫 `#8B5CF6`） | 用户确认 |
 | 2026-12-17 | 方案文档迁入仓库 `docs/design-overhaul.md`，AGENTS.md 引用 | 用户确认 |
+| 2026-12-17 | 实施节奏：P0 地基 + 剪贴板面板垂直切片 | 用户确认 |
+| 2026-12-17 | 语义键统一为 `group.member`：`divider` → `border.divider`，`keycap`/`toggle.off`/`scrollThumb` → `control.*`；新增 `control.track` / `control.active` 承接 Windows 旧 Pill 画刷 | 生成器可无特例分组 |
+| 2026-12-17 | Windows 迁移期：`windows_legacy_map` 由生成器同时产出旧 key 与新语义 key，`ThemeService` 无需改动即可注入 | 迁移完成后删除 map |
+| 2026-12-17 | 剪贴板选中态改为**单个** `AuroraIndicatorLayer` 覆盖层，移除 cell 内的选中背景/描边 | 符合「无逐行效果」与 120fps 纪律 |
+| 2026-12-17 | Aurora 指示器的 glow `shadowPath` 直接取目标尺寸，不随弹簧插值 | 避免路径动画开销；滚动时本就逐帧跟随 |
+| 2026-12-17 | 本期筛选行**不含「文件」类型**：核心无文件分类来源；`link` / `code` 筛选需核心侧按 `visual_kind` 过滤（该字段非索引列，需 over-fetch 或加列） | 留待 P2 后续 |
+| 2026-12-17 | 预览遮罩沿用固定黑色 28% 透明度，不进 token | 双模式通用，无对应语义色 |
+| 2026-12-17 | 图标仅新增 `link`；`file` / `sparkles` / `scan` 随对应功能落地再补 | 避免未验证的 Segoe 字形 |

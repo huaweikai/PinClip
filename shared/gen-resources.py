@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-PinClip Cross-Platform Resource Code Generator (macOS Swift + Windows C#).
-Single source of truth under `shared/`:
+PinClip Cross-Platform Resource Code Generator (macOS Swift + Windows C# + WPF XAML).
+Single source of truth under shared/:
   - shared/i18n/{zh-CN,en}.json
   - shared/design/tokens.json
   - shared/design/plugin_templates.json
@@ -9,6 +9,9 @@ Single source of truth under `shared/`:
   - shared/animations/*.json (reserved for optional Lottie assets)
 
 Writes target files ONLY when generated content changes (0ms incremental rebuild when untouched).
+Usage:
+  python3 shared/gen-resources.py           # regenerate when needed
+  python3 shared/gen-resources.py --check   # fail (exit 1) when any output is stale, never writes
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SHARED = ROOT / "shared"
 SWIFT_OUT = ROOT / "apps/macos/Sources/PinClipMac/Generated/PinClipResources.swift"
 CSHARP_OUT = ROOT / "apps/windows/PinClip.Windows/Generated/PinClipResources.cs"
+XAML_OUT = ROOT / "apps/windows/PinClip.Windows/Generated/ThemeBrushes.xaml"
 
 
 SWIFT_KEYWORDS = {
@@ -30,14 +34,14 @@ SWIFT_KEYWORDS = {
     "private", "precedencegroup", "protocol", "public", "rethrows", "static",
     "struct", "subscript", "typealias", "var", "break", "case", "catch",
     "continue", "default", "defer", "do", "else", "fallthrough", "for",
-    "guard", "if", "in", "repeat", "return", "switch", "throw", "where",
-    "while", "as", "false", "is", "nil", "self", "Self", "super", "throws",
-    "true", "try",
+    "guard", "if", "in", "is", "nil", "precedencegroup", "repeat", "return",
+    "switch", "throw", "where", "while", "as", "false", "self", "Self", "super",
+    "throws", "true", "try",
 }
 
 
 def swift_ident(name: str) -> str:
-    return f"`{name}`" if name in SWIFT_KEYWORDS else name
+    return "`" + name + "`" if name in SWIFT_KEYWORDS else name
 
 
 def to_camel(snake: str) -> str:
@@ -49,6 +53,10 @@ def to_camel(snake: str) -> str:
 
 def to_pascal(snake: str) -> str:
     return "".join(p.capitalize() for p in snake.split("_") if p)
+
+
+def dotted_to_pascal(dotted: str) -> str:
+    return "".join(to_pascal(seg) for seg in dotted.split("."))
 
 
 def parse_hex(hex_str: str) -> tuple[int, int, int, int]:
@@ -118,6 +126,101 @@ def scan_animations() -> list[str]:
     return sorted(p.stem for p in anim_dir.glob("*.json"))
 
 
+# ---------------------------------------------------------------------------
+# Token helpers
+# ---------------------------------------------------------------------------
+
+
+def swift_nscolor(hex_str: str) -> str:
+    a, r, g, b = parse_hex(hex_str)
+    return (
+        f"NSColor(srgbRed: {r / 255.0:.4f}, green: {g / 255.0:.4f}, "
+        f"blue: {b / 255.0:.4f}, alpha: {a / 255.0:.4f})"
+    )
+
+
+def csharp_color(hex_str: str) -> str:
+    a, r, g, b = parse_hex(hex_str)
+    if a == 255:
+        return f"MediaColor.FromRgb(0x{r:02X}, 0x{g:02X}, 0x{b:02X})"
+    return f"MediaColor.FromArgb(0x{a:02X}, 0x{r:02X}, 0x{g:02X}, 0x{b:02X})"
+
+
+def xaml_color(hex_str: str) -> str:
+    a, r, g, b = parse_hex(hex_str)
+    return f"#{a:02X}{r:02X}{g:02X}{b:02X}"
+
+
+def swift_weight(weight: str) -> str:
+    mapping = {
+        "regular": ".regular",
+        "medium": ".medium",
+        "semibold": ".semibold",
+        "bold": ".bold",
+    }
+    if weight not in mapping:
+        raise ValueError(f"Unsupported font weight: {weight}")
+    return mapping[weight]
+
+
+def csharp_weight(weight: str) -> str:
+    return to_pascal(weight)
+
+
+def semantic_brush_key(dotted: str) -> str:
+    """card.rest -> PinCardRestBrush"""
+    return f"Pin{dotted_to_pascal(dotted)}Brush"
+
+
+def validate_tokens(tokens: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+
+    theme = tokens.get("theme")
+    if not isinstance(theme, dict) or "light" not in theme or "dark" not in theme:
+        return ["tokens.theme must contain both 'light' and 'dark'"]
+
+    light_keys = set(theme["light"].keys())
+    dark_keys = set(theme["dark"].keys())
+    if light_keys != dark_keys:
+        errors.append(
+            f"theme light/dark key mismatch! only in light: {sorted(light_keys - dark_keys)}, "
+            f"only in dark: {sorted(dark_keys - light_keys)}"
+        )
+
+    for mode in ("light", "dark"):
+        for key, value in theme[mode].items():
+            if "." not in key:
+                errors.append(f"theme.{mode} key '{key}' must be group-qualified (e.g. 'card.rest')")
+            try:
+                parse_hex(value)
+            except ValueError as exc:
+                errors.append(f"theme.{mode}.{key}: {exc}")
+
+    legacy = tokens.get("windows_legacy_map", {})
+    for legacy_key, semantic_key in legacy.items():
+        if semantic_key not in light_keys:
+            errors.append(f"windows_legacy_map['{legacy_key}'] -> unknown semantic key '{semantic_key}'")
+
+    aurora = tokens.get("brand", {}).get("aurora", {})
+    for stop in ("start", "mid", "end", "glow"):
+        entry = aurora.get(stop)
+        if not isinstance(entry, dict) or "light" not in entry or "dark" not in entry:
+            errors.append(f"brand.aurora.{stop} must define both 'light' and 'dark'")
+
+    for name, hex_val in tokens.get("content_types", {}).items():
+        try:
+            parse_hex(hex_val)
+        except ValueError as exc:
+            errors.append(f"content_types.{name}: {exc}")
+
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# Swift
+# ---------------------------------------------------------------------------
+
+
 def generate_swift(
     zh: dict[str, str],
     en: dict[str, str],
@@ -168,42 +271,141 @@ def generate_swift(
     lines.append("}")
     lines.append("")
 
-    # Design Tokens
-    brand = tokens["brand"]
-    _, g1r, g1g, g1b = parse_hex(brand["gradient_start"])
-    _, g2r, g2g, g2b = parse_hex(brand["gradient_end"])
-    _, alr, alg, alb = parse_hex(brand["accent_light"])
-    _, adr, adg, adb = parse_hex(brand["accent_dark"])
+    # ---------------- Design Tokens ----------------
+    aurora = tokens["brand"]["aurora"]
+    glow_opacity = tokens["brand"]["glow_opacity"]
+    light = tokens["theme"]["light"]
+    dark = tokens["theme"]["dark"]
 
     lines.append("enum DesignTokens {")
-    lines.append(
-        f"    static let brandGradientStart = Color(red: {g1r / 255.0:.4f}, green: {g1g / 255.0:.4f}, blue: {g1b / 255.0:.4f})"
-    )
-    lines.append(
-        f"    static let brandGradientEnd = Color(red: {g2r / 255.0:.4f}, green: {g2g / 255.0:.4f}, blue: {g2b / 255.0:.4f})"
-    )
-    lines.append(
-        f"    static let accentLight = Color(red: {alr / 255.0:.4f}, green: {alg / 255.0:.4f}, blue: {alb / 255.0:.4f})"
-    )
-    lines.append(
-        f"    static let accentDark = Color(red: {adr / 255.0:.4f}, green: {adg / 255.0:.4f}, blue: {adb / 255.0:.4f})"
-    )
-    lines.append(f'    static let cardRadius: CGFloat = {tokens["radii"]["card"]}')
-    lines.append(f'    static let controlRadius: CGFloat = {tokens["radii"]["control"]}')
-    lines.append(f'    static let pinWindowRadius: CGFloat = {tokens["radii"]["pin_window"]}')
+    lines.append("    // Legacy aliases kept for incremental migration (values identical to pre-Vivid-Glass tokens).")
+    lines.append("    static let brandGradientStart = Color(nsColor: Aurora.start.light)")
+    lines.append("    static let brandGradientEnd = Color(nsColor: Aurora.mid.light)")
+    lines.append("    static let accentLight = Color(nsColor: Theme.Accent.fg.light)")
+    lines.append("    static let accentDark = Color(nsColor: Theme.Accent.fg.dark)")
+    lines.append("    static let cardRadius: CGFloat = Radius.card")
+    lines.append("    static let controlRadius: CGFloat = Radius.control")
+    lines.append("    static let pinWindowRadius: CGFloat = Radius.pinWindow")
     lines.append("")
     lines.append("    static let annotationPalette: [NSColor] = [")
     for entry in tokens["annotation_palette"]:
-        _, r, g, b = parse_hex(entry["hex"])
-        lines.append(
-            f'        NSColor(srgbRed: {r / 255.0:.4f}, green: {g / 255.0:.4f}, blue: {b / 255.0:.4f}, alpha: 1.0), // {entry["name"]}'
-        )
+        lines.append(f'        {swift_nscolor(entry["hex"])}, // {entry["name"]}')
     lines.append("    ]")
     lines.append("")
     lines.append("    static let strokePresets: [(label: String, width: CGFloat)] = [")
     for preset in tokens["stroke_presets"]:
         lines.append(f'        ("{swift_escape(preset["label"])}", {float(preset["width"]):.1f}),')
     lines.append("    ]")
+    lines.append("")
+
+    # Aurora
+    lines.append("    enum Aurora {")
+    for stop in ("start", "mid", "end", "glow"):
+        entry = aurora[stop]
+        lines.append("        static let " + stop + " = ThemeColor(")
+        lines.append(f'            light: {swift_nscolor(entry["light"])},')
+        lines.append(f'            dark: {swift_nscolor(entry["dark"])}')
+        lines.append("        )")
+    lines.append(f"        static let glowOpacityLight: CGFloat = {float(glow_opacity['light']):.2f}")
+    lines.append(f"        static let glowOpacityDark: CGFloat = {float(glow_opacity['dark']):.2f}")
+    lines.append("    }")
+    lines.append("")
+
+    # Semantic theme colors, grouped by dotted prefix
+    theme_groups: dict[str, list[tuple[str, str]]] = {}
+    for dotted in light:
+        group, member = dotted.split(".", 1)
+        theme_groups.setdefault(group, []).append((member, dotted))
+
+    lines.append("    enum Theme {")
+    for group, members in theme_groups.items():
+        lines.append(f"        enum {to_pascal(group)} {{")
+        for member, dotted in members:
+            lines.append(f"            static let {swift_ident(to_camel(member))} = ThemeColor(")
+            lines.append(f"                light: {swift_nscolor(light[dotted])},")
+            lines.append(f"                dark: {swift_nscolor(dark[dotted])}")
+            lines.append("            )")
+        lines.append("        }")
+        lines.append("")
+    lines.append("    }")
+    lines.append("")
+
+    # Content type colors
+    lines.append("    enum ContentType {")
+    for name, hex_val in tokens["content_types"].items():
+        lines.append(f"        static let {swift_ident(to_camel(name))} = {swift_nscolor(hex_val)}")
+    lines.append("    }")
+    lines.append("")
+
+    # Radii
+    lines.append("    enum Radius {")
+    for name, value in tokens["radii"].items():
+        lines.append(f"        static let {swift_ident(to_camel(name))}: CGFloat = {value}")
+    lines.append("    }")
+    lines.append("")
+
+    # Spacing
+    lines.append("    enum Space {")
+    for name, value in tokens["spacing"].items():
+        lines.append(f"        static let s{name}: CGFloat = {value}")
+    lines.append("    }")
+    lines.append("")
+
+    # Type scale
+    lines.append("    enum TypeScale {")
+    for name, spec in tokens["type"].items():
+        mono = ", mono: true" if spec.get("mono") else ""
+        lines.append(
+            f"        static let {swift_ident(to_camel(name))} = TypeSpec("
+            f"size: {spec['size']}, weight: {swift_weight(spec['weight'])}{mono})"
+        )
+    lines.append("    }")
+    lines.append("")
+
+    # Shadows
+    lines.append("    enum Shadow {")
+    for name, spec in tokens["shadow"].items():
+        lines.append(
+            f"        static let {swift_ident(to_camel(name))} = ShadowSpec("
+            f"y: {spec['y']}, blur: {spec['blur']}, opacity: {float(spec['opacity']):.2f})"
+        )
+    lines.append("    }")
+    lines.append("")
+
+    # Motion
+    duration = tokens["motion"]["duration"]
+    lines.append("    enum Motion {")
+    lines.append("        enum Duration {")
+    for name, ms in duration.items():
+        if name == "stagger_max":
+            lines.append(f"            static let staggerMax: Int = {int(ms)}")
+        else:
+            lines.append(
+                f"            static let {swift_ident(to_camel(name))}: TimeInterval = {float(ms) / 1000.0:.3f}"
+            )
+    lines.append("        }")
+    lines.append("")
+    lines.append("        enum Spring {")
+    for name, spec in tokens["motion"]["spring"].items():
+        bezier = spec.get("bezier")
+        bezier_literal = (
+            f"({bezier[0]}, {bezier[1]}, {bezier[2]}, {bezier[3]})" if bezier else "nil"
+        )
+        lines.append(
+            f"            static let {swift_ident(to_camel(name))} = SpringSpec("
+            f"response: {float(spec['response']):.2f}, "
+            f"damping: {float(spec['damping']):.2f}, "
+            f"backAmplitude: {float(spec.get('back_amplitude', 0.0)):.2f}, "
+            f"bezier: {bezier_literal})"
+        )
+    lines.append("        }")
+    lines.append("")
+    ease_exit = tokens["motion"]["ease_exit"]
+    lines.append(
+        f"        static let easeExit = (x1: {float(ease_exit[0])}, y1: {float(ease_exit[1])}, "
+        f"x2: {float(ease_exit[2])}, y2: {float(ease_exit[3])})"
+    )
+    lines.append("    }")
     lines.append("}")
     lines.append("")
 
@@ -242,6 +444,22 @@ def generate_swift(
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# C#
+# ---------------------------------------------------------------------------
+
+
+def brush_entries(tokens: dict[str, Any], mode: str) -> list[tuple[str, str]]:
+    """Legacy brush keys first (migration period), then new semantic keys."""
+    theme = tokens["theme"][mode]
+    entries: list[tuple[str, str]] = []
+    for legacy_key, semantic_key in tokens.get("windows_legacy_map", {}).items():
+        entries.append((legacy_key, theme[semantic_key]))
+    for dotted, hex_val in theme.items():
+        entries.append((semantic_brush_key(dotted), hex_val))
+    return entries
+
+
 def generate_csharp(
     zh: dict[str, str],
     en: dict[str, str],
@@ -270,31 +488,111 @@ def generate_csharp(
     lines.append("}")
     lines.append("")
 
-    # Design Tokens
     lines.append("public static class DesignTokens")
     lines.append("{")
     lines.append("    public static readonly MediaColor[] AnnotationPalette =")
     lines.append("    [")
     for entry in tokens["annotation_palette"]:
-        _, r, g, b = parse_hex(entry["hex"])
-        lines.append(f'        MediaColor.FromRgb(0x{r:02X}, 0x{g:02X}, 0x{b:02X}), // {entry["name"]}')
+        lines.append(f'        {csharp_color(entry["hex"])}, // {entry["name"]}')
     lines.append("    ];")
     lines.append("")
 
     for mode_key, prop_name in [("dark", "DarkBrushes"), ("light", "LightBrushes")]:
         lines.append(f"    public static readonly (string Key, MediaColor Color)[] {prop_name} =")
         lines.append("    [")
-        for brush_key, hex_val in tokens["windows_theme"][mode_key].items():
-            a, r, g, b = parse_hex(hex_val)
-            lines.append(
-                f'        ("{csharp_escape(brush_key)}", MediaColor.FromArgb(0x{a:02X}, 0x{r:02X}, 0x{g:02X}, 0x{b:02X})),'
-            )
+        for brush_key, hex_val in brush_entries(tokens, mode_key):
+            lines.append(f'        ("{csharp_escape(brush_key)}", {csharp_color(hex_val)}),')
         lines.append("    ];")
         lines.append("")
+
+    aurora = tokens["brand"]["aurora"]
+    glow_opacity = tokens["brand"]["glow_opacity"]
+    lines.append("    public static class Aurora")
+    lines.append("    {")
+    for stop in ("start", "mid", "end", "glow"):
+        entry = aurora[stop]
+        lines.append(
+            f"        public static readonly MediaColor {to_pascal(stop)}Light = {csharp_color(entry['light'])};"
+        )
+        lines.append(
+            f"        public static readonly MediaColor {to_pascal(stop)}Dark = {csharp_color(entry['dark'])};"
+        )
+    lines.append(f"        public const double GlowOpacityLight = {float(glow_opacity['light']):.2f};")
+    lines.append(f"        public const double GlowOpacityDark = {float(glow_opacity['dark']):.2f};")
+    lines.append("    }")
+    lines.append("")
+
+    lines.append("    public static class ContentType")
+    lines.append("    {")
+    for name, hex_val in tokens["content_types"].items():
+        lines.append(f"        public static readonly MediaColor {to_pascal(name)} = {csharp_color(hex_val)};")
+    lines.append("    }")
+    lines.append("")
+
+    lines.append("    public static class Radius")
+    lines.append("    {")
+    for name, value in tokens["radii"].items():
+        lines.append(f"        public const double {to_pascal(name)} = {value};")
+    lines.append("    }")
+    lines.append("")
+
+    lines.append("    public static class Space")
+    lines.append("    {")
+    for name, value in tokens["spacing"].items():
+        lines.append(f"        public const double S{name} = {value};")
+    lines.append("    }")
+    lines.append("")
+
+    lines.append("    public static class TypeScale")
+    lines.append("    {")
+    for name, spec in tokens["type"].items():
+        pascal = to_pascal(name)
+        lines.append(f"        public const double {pascal}Size = {spec['size']};")
+        lines.append(f'        public const string {pascal}Weight = "{csharp_weight(spec["weight"])}";')
+        lines.append(f"        public const bool {pascal}IsMono = {str(bool(spec.get('mono'))).lower()};")
+    lines.append("    }")
+    lines.append("")
+
+    lines.append("    public static class Shadow")
+    lines.append("    {")
+    for name, spec in tokens["shadow"].items():
+        pascal = to_pascal(name)
+        lines.append(f"        public const double {pascal}Y = {spec['y']};")
+        lines.append(f"        public const double {pascal}Blur = {spec['blur']};")
+        lines.append(f"        public const double {pascal}Opacity = {float(spec['opacity']):.2f};")
+    lines.append("    }")
+    lines.append("")
+
+    lines.append("    public static class Motion")
+    lines.append("    {")
+    for name, ms in tokens["motion"]["duration"].items():
+        if name == "stagger_max":
+            lines.append(f"        public const int StaggerMax = {int(ms)};")
+        else:
+            lines.append(f"        public const double {to_pascal(name)}Ms = {ms};")
+    lines.append("")
+    lines.append("        public static class Spring")
+    lines.append("        {")
+    for name, spec in tokens["motion"]["spring"].items():
+        pascal = to_pascal(name)
+        lines.append(f"            public const double {pascal}Response = {float(spec['response']):.2f};")
+        lines.append(f"            public const double {pascal}Damping = {float(spec['damping']):.2f};")
+        lines.append(
+            f"            public const double {pascal}BackAmplitude = {float(spec.get('back_amplitude', 0.0)):.2f};"
+        )
+        bezier = spec.get("bezier")
+        if bezier:
+            joined = ", ".join(f"{float(v):.2f}" for v in bezier)
+            lines.append(f"            public static readonly double[] {pascal}Bezier = [{joined}];")
+    lines.append("        }")
+    lines.append("")
+    ease_exit = tokens["motion"]["ease_exit"]
+    joined = ", ".join(f"{float(v):.2f}" for v in ease_exit)
+    lines.append(f"        public static readonly double[] EaseExit = [{joined}];")
+    lines.append("    }")
     lines.append("}")
     lines.append("")
 
-    # Semantic Icons (Windows Segoe Fluent)
     lines.append("public static class PinClipIcons")
     lines.append("{")
     for key, mapping in icons.items():
@@ -302,7 +600,6 @@ def generate_csharp(
     lines.append("}")
     lines.append("")
 
-    # Plugin Templates
     lines.append("public static class SharedPluginTemplates")
     lines.append("{")
     lines.append("    public static readonly IReadOnlyList<PluginTemplateItem> Presets =")
@@ -318,7 +615,6 @@ def generate_csharp(
     lines.append("}")
     lines.append("")
 
-    # Reserved Animations Registry
     lines.append("public static class PinClipAnimations")
     lines.append("{")
     if animations:
@@ -332,6 +628,30 @@ def generate_csharp(
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# WPF ResourceDictionary
+# ---------------------------------------------------------------------------
+
+
+def generate_theme_xaml(tokens: dict[str, Any]) -> str:
+    lines: list[str] = [
+        "<!-- AUTO-GENERATED BY shared/gen-resources.py — DO NOT EDIT DIRECTLY. -->",
+        "<!-- Source of truth: shared/design/tokens.json (theme.light defaults; ThemeService overrides at runtime). -->",
+        '<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"',
+        '                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">',
+        "",
+    ]
+    for brush_key, hex_val in brush_entries(tokens, "light"):
+        lines.append(f'    <SolidColorBrush x:Key="{brush_key}" Color="{xaml_color(hex_val)}" />')
+    lines.append("")
+    lines.append("</ResourceDictionary>")
+    lines.append("")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+
+
 def write_if_changed(path: pathlib.Path, content: str) -> bool:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and path.read_text(encoding="utf-8") == content:
@@ -340,7 +660,15 @@ def write_if_changed(path: pathlib.Path, content: str) -> bool:
     return True
 
 
+def is_stale(path: pathlib.Path, content: str) -> bool:
+    if not path.exists():
+        return True
+    return path.read_text(encoding="utf-8") != content
+
+
 def main() -> int:
+    check_only = "--check" in sys.argv[1:]
+
     zh = load_json("i18n/zh-CN.json")
     en = load_json("i18n/en.json")
 
@@ -353,19 +681,43 @@ def main() -> int:
         return 1
 
     tokens = load_json("design/tokens.json")
+    token_errors = validate_tokens(tokens)
+    if token_errors:
+        for err in token_errors:
+            print(f"[gen-resources] token error: {err}", file=sys.stderr)
+        return 1
+
     icons = load_json("icons/icons.json")
     templates = load_json("design/plugin_templates.json")
     animations = scan_animations()
 
-    swift_code = generate_swift(zh, en, tokens, icons, templates, animations)
-    csharp_code = generate_csharp(zh, en, tokens, icons, templates, animations)
+    outputs = [
+        (SWIFT_OUT, generate_swift(zh, en, tokens, icons, templates, animations), "Swift"),
+        (CSHARP_OUT, generate_csharp(zh, en, tokens, icons, templates, animations), "C#"),
+        (XAML_OUT, generate_theme_xaml(tokens), "ThemeBrushes.xaml"),
+    ]
 
-    swift_changed = write_if_changed(SWIFT_OUT, swift_code)
-    csharp_changed = write_if_changed(CSHARP_OUT, csharp_code)
+    if check_only:
+        stale = [label for path, content, label in outputs if is_stale(path, content)]
+        if stale:
+            print(f"[gen-resources] stale outputs: {', '.join(stale)} — run python3 shared/gen-resources.py", file=sys.stderr)
+            return 1
+        print("[gen-resources] check OK — all generated files up-to-date")
+        return 0
 
-    status_s = "updated" if swift_changed else "up-to-date"
-    status_c = "updated" if csharp_changed else "up-to-date"
-    print(f"[gen-resources] Swift: {status_s} | C#: {status_c} ({len(zh)} strings, {len(icons)} icons, {len(templates)} templates)")
+    changed = []
+    for path, content, label in outputs:
+        if write_if_changed(path, content):
+            changed.append(label)
+
+    status = ", ".join(
+        f"{label}: {'updated' if label in changed else 'up-to-date'}" for _, _, label in outputs
+    )
+    print(
+        f"[gen-resources] {status} "
+        f"({len(zh)} strings, {len(icons)} icons, {len(templates)} templates, "
+        f"{len(tokens['theme']['light'])} theme tokens)"
+    )
     return 0
 
 

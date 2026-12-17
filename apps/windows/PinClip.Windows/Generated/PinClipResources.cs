@@ -250,7 +250,7 @@ public static class DesignTokens
         ("PinWindowBackdropTint", MediaColor.FromArgb(0x28, 0x10, 0x12, 0x16)),
         ("PinSidebarBrush", MediaColor.FromArgb(0x45, 0x14, 0x16, 0x1B)),
         ("PinSurfaceBrush", MediaColor.FromArgb(0x88, 0x1B, 0x1D, 0x22)),
-        ("PinSurfaceSolidBrush", MediaColor.FromArgb(0xFF, 0x18, 0x19, 0x1D)),
+        ("PinSurfaceSolidBrush", MediaColor.FromRgb(0x18, 0x19, 0x1D)),
         ("PinCardBrush", MediaColor.FromArgb(0x8A, 0x24, 0x27, 0x2E)),
         ("PinCardHoverBrush", MediaColor.FromArgb(0xB8, 0x2F, 0x33, 0x3D)),
         ("PinCardSelectedBrush", MediaColor.FromArgb(0x36, 0x60, 0xA5, 0xFA)),
@@ -261,20 +261,54 @@ public static class DesignTokens
         ("PinBorderBrush", MediaColor.FromArgb(0x1E, 0xFF, 0xFF, 0xFF)),
         ("PinBorderStrongBrush", MediaColor.FromArgb(0x34, 0xFF, 0xFF, 0xFF)),
         ("PinDividerBrush", MediaColor.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
-        ("PinTextPrimaryBrush", MediaColor.FromArgb(0xFF, 0xF4, 0xF5, 0xF7)),
-        ("PinTextSecondaryBrush", MediaColor.FromArgb(0xFF, 0xA1, 0xA8, 0xB8)),
-        ("PinTextTertiaryBrush", MediaColor.FromArgb(0xFF, 0x73, 0x7B, 0x8C)),
-        ("PinAccentBrush", MediaColor.FromArgb(0xFF, 0x60, 0xA5, 0xFA)),
-        ("PinAccentFillBrush", MediaColor.FromArgb(0xFF, 0x3B, 0x82, 0xF6)),
-        ("PinAccentHoverBrush", MediaColor.FromArgb(0xFF, 0x25, 0x63, 0xEB)),
+        ("PinTextPrimaryBrush", MediaColor.FromRgb(0xF4, 0xF5, 0xF7)),
+        ("PinTextSecondaryBrush", MediaColor.FromRgb(0xA1, 0xA8, 0xB8)),
+        ("PinTextTertiaryBrush", MediaColor.FromRgb(0x73, 0x7B, 0x8C)),
+        ("PinAccentBrush", MediaColor.FromRgb(0x60, 0xA5, 0xFA)),
+        ("PinAccentFillBrush", MediaColor.FromRgb(0x3B, 0x82, 0xF6)),
+        ("PinAccentHoverBrush", MediaColor.FromRgb(0x25, 0x63, 0xEB)),
         ("PinAccentSoftBrush", MediaColor.FromArgb(0x2A, 0x60, 0xA5, 0xFA)),
         ("PinToggleOffBrush", MediaColor.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
-        ("PinDangerBrush", MediaColor.FromArgb(0xFF, 0xF8, 0x71, 0x71)),
+        ("PinDangerBrush", MediaColor.FromRgb(0xF8, 0x71, 0x71)),
         ("PinDangerSoftBrush", MediaColor.FromArgb(0x24, 0xEF, 0x44, 0x44)),
-        ("PinSuccessBrush", MediaColor.FromArgb(0xFF, 0x34, 0xD3, 0x99)),
+        ("PinSuccessBrush", MediaColor.FromRgb(0x34, 0xD3, 0x99)),
         ("PinSuccessSoftBrush", MediaColor.FromArgb(0x24, 0x10, 0xB9, 0x81)),
         ("PinKeycapBrush", MediaColor.FromArgb(0x78, 0x2B, 0x2F, 0x39)),
         ("PinScrollThumbBrush", MediaColor.FromArgb(0x48, 0xFF, 0xFF, 0xFF)),
+        ("PinSurfaceBaseBrush", MediaColor.FromArgb(0x28, 0x10, 0x12, 0x16)),
+        ("PinSurfaceRaisedBrush", MediaColor.FromArgb(0x45, 0x14, 0x16, 0x1B)),
+        ("PinSurfaceOverlayBrush", MediaColor.FromArgb(0x88, 0x1B, 0x1D, 0x22)),
+        ("PinSurfaceSolidBrush", MediaColor.FromRgb(0x18, 0x19, 0x1D)),
+        ("PinCardRestBrush", MediaColor.FromArgb(0x8A, 0x24, 0x27, 0x2E)),
+        ("PinCardHoverBrush", MediaColor.FromArgb(0xB8, 0x2F, 0x33, 0x3D)),
+        ("PinCardSelectedBrush", MediaColor.FromArgb(0x36, 0x60, 0xA5, 0xFA)),
+        ("PinCardPressedBrush", MediaColor.FromArgb(0xC2, 0x3A, 0x3F, 0x4A)),
+        ("PinBorderHairlineBrush", MediaColor.FromArgb(0x1E, 0xFF, 0xFF, 0xFF)),
+        ("PinBorderStrongBrush", MediaColor.FromArgb(0x34, 0xFF, 0xFF, 0xFF)),
+        ("PinBorderHighlightBrush", MediaColor.FromArgb(0x2B, 0xFF, 0xFF, 0xFF)),
+        ("PinBorderDividerBrush", MediaColor.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
+        ("PinTextPrimaryBrush", MediaColor.FromRgb(0xF4, 0xF5, 0xF7)),
+        ("PinTextSecondaryBrush", MediaColor.FromRgb(0xA1, 0xA8, 0xB8)),
+        ("PinTextTertiaryBrush", MediaColor.FromRgb(0x73, 0x7B, 0x8C)),
+        ("PinTextOnaccentBrush", MediaColor.FromRgb(0xFF, 0xFF, 0xFF)),
+        ("PinAccentFgBrush", MediaColor.FromRgb(0x60, 0xA5, 0xFA)),
+        ("PinAccentFillBrush", MediaColor.FromRgb(0x3B, 0x82, 0xF6)),
+        ("PinAccentHoverBrush", MediaColor.FromRgb(0x25, 0x63, 0xEB)),
+        ("PinAccentSoftBrush", MediaColor.FromArgb(0x2A, 0x60, 0xA5, 0xFA)),
+        ("PinStatusSuccessBrush", MediaColor.FromRgb(0x34, 0xD3, 0x99)),
+        ("PinStatusSuccesssoftBrush", MediaColor.FromArgb(0x24, 0x10, 0xB9, 0x81)),
+        ("PinStatusWarningBrush", MediaColor.FromRgb(0xFB, 0xBF, 0x24)),
+        ("PinStatusWarningsoftBrush", MediaColor.FromArgb(0x24, 0xF5, 0x9E, 0x0B)),
+        ("PinStatusDangerBrush", MediaColor.FromRgb(0xF8, 0x71, 0x71)),
+        ("PinStatusDangersoftBrush", MediaColor.FromArgb(0x24, 0xEF, 0x44, 0x44)),
+        ("PinInputRestBrush", MediaColor.FromArgb(0x9A, 0x1F, 0x22, 0x28)),
+        ("PinInputHoverBrush", MediaColor.FromArgb(0xBA, 0x26, 0x2A, 0x32)),
+        ("PinInputFocusringBrush", MediaColor.FromArgb(0x80, 0x63, 0x66, 0xF1)),
+        ("PinControlKeycapBrush", MediaColor.FromArgb(0x78, 0x2B, 0x2F, 0x39)),
+        ("PinControlToggleoffBrush", MediaColor.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
+        ("PinControlScrollthumbBrush", MediaColor.FromArgb(0x48, 0xFF, 0xFF, 0xFF)),
+        ("PinControlTrackBrush", MediaColor.FromArgb(0x66, 0x12, 0x14, 0x18)),
+        ("PinControlActiveBrush", MediaColor.FromArgb(0xDF, 0x32, 0x36, 0x40)),
     ];
 
     public static readonly (string Key, MediaColor Color)[] LightBrushes =
@@ -282,33 +316,169 @@ public static class DesignTokens
         ("PinWindowBackdropTint", MediaColor.FromArgb(0x36, 0xF8, 0xFA, 0xFC)),
         ("PinSidebarBrush", MediaColor.FromArgb(0x48, 0xF1, 0xF5, 0xF9)),
         ("PinSurfaceBrush", MediaColor.FromArgb(0xA8, 0xFA, 0xFB, 0xFD)),
-        ("PinSurfaceSolidBrush", MediaColor.FromArgb(0xFF, 0xF3, 0xF5, 0xF9)),
+        ("PinSurfaceSolidBrush", MediaColor.FromRgb(0xF3, 0xF5, 0xF9)),
         ("PinCardBrush", MediaColor.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)),
         ("PinCardHoverBrush", MediaColor.FromArgb(0xF2, 0xFF, 0xFF, 0xFF)),
         ("PinCardSelectedBrush", MediaColor.FromArgb(0x1E, 0x25, 0x63, 0xEB)),
         ("PinPillTrackBrush", MediaColor.FromArgb(0x14, 0x0F, 0x17, 0x2A)),
-        ("PinPillActiveBrush", MediaColor.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)),
+        ("PinPillActiveBrush", MediaColor.FromRgb(0xFF, 0xFF, 0xFF)),
         ("PinInputBrush", MediaColor.FromArgb(0xDF, 0xFF, 0xFF, 0xFF)),
-        ("PinInputHoverBrush", MediaColor.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)),
+        ("PinInputHoverBrush", MediaColor.FromRgb(0xFF, 0xFF, 0xFF)),
         ("PinBorderBrush", MediaColor.FromArgb(0x16, 0x0F, 0x17, 0x2A)),
         ("PinBorderStrongBrush", MediaColor.FromArgb(0x28, 0x0F, 0x17, 0x2A)),
         ("PinDividerBrush", MediaColor.FromArgb(0x12, 0x0F, 0x17, 0x2A)),
-        ("PinTextPrimaryBrush", MediaColor.FromArgb(0xFF, 0x0F, 0x17, 0x2A)),
-        ("PinTextSecondaryBrush", MediaColor.FromArgb(0xFF, 0x47, 0x55, 0x69)),
-        ("PinTextTertiaryBrush", MediaColor.FromArgb(0xFF, 0x94, 0xA3, 0xB8)),
-        ("PinAccentBrush", MediaColor.FromArgb(0xFF, 0x25, 0x63, 0xEB)),
-        ("PinAccentFillBrush", MediaColor.FromArgb(0xFF, 0x25, 0x63, 0xEB)),
-        ("PinAccentHoverBrush", MediaColor.FromArgb(0xFF, 0x1D, 0x4E, 0xD8)),
+        ("PinTextPrimaryBrush", MediaColor.FromRgb(0x0F, 0x17, 0x2A)),
+        ("PinTextSecondaryBrush", MediaColor.FromRgb(0x47, 0x55, 0x69)),
+        ("PinTextTertiaryBrush", MediaColor.FromRgb(0x94, 0xA3, 0xB8)),
+        ("PinAccentBrush", MediaColor.FromRgb(0x25, 0x63, 0xEB)),
+        ("PinAccentFillBrush", MediaColor.FromRgb(0x25, 0x63, 0xEB)),
+        ("PinAccentHoverBrush", MediaColor.FromRgb(0x1D, 0x4E, 0xD8)),
         ("PinAccentSoftBrush", MediaColor.FromArgb(0x1C, 0x25, 0x63, 0xEB)),
         ("PinToggleOffBrush", MediaColor.FromArgb(0x30, 0x0F, 0x17, 0x2A)),
-        ("PinDangerBrush", MediaColor.FromArgb(0xFF, 0xDC, 0x26, 0x26)),
+        ("PinDangerBrush", MediaColor.FromRgb(0xDC, 0x26, 0x26)),
         ("PinDangerSoftBrush", MediaColor.FromArgb(0x18, 0xDC, 0x26, 0x26)),
-        ("PinSuccessBrush", MediaColor.FromArgb(0xFF, 0x05, 0x96, 0x69)),
+        ("PinSuccessBrush", MediaColor.FromRgb(0x05, 0x96, 0x69)),
         ("PinSuccessSoftBrush", MediaColor.FromArgb(0x1A, 0x05, 0x96, 0x69)),
         ("PinKeycapBrush", MediaColor.FromArgb(0xE8, 0xF1, 0xF5, 0xF9)),
         ("PinScrollThumbBrush", MediaColor.FromArgb(0x3C, 0x0F, 0x17, 0x2A)),
+        ("PinSurfaceBaseBrush", MediaColor.FromArgb(0x36, 0xF8, 0xFA, 0xFC)),
+        ("PinSurfaceRaisedBrush", MediaColor.FromArgb(0x48, 0xF1, 0xF5, 0xF9)),
+        ("PinSurfaceOverlayBrush", MediaColor.FromArgb(0xA8, 0xFA, 0xFB, 0xFD)),
+        ("PinSurfaceSolidBrush", MediaColor.FromRgb(0xF3, 0xF5, 0xF9)),
+        ("PinCardRestBrush", MediaColor.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)),
+        ("PinCardHoverBrush", MediaColor.FromArgb(0xF2, 0xFF, 0xFF, 0xFF)),
+        ("PinCardSelectedBrush", MediaColor.FromArgb(0x1E, 0x25, 0x63, 0xEB)),
+        ("PinCardPressedBrush", MediaColor.FromArgb(0xE6, 0xFF, 0xFF, 0xFF)),
+        ("PinBorderHairlineBrush", MediaColor.FromArgb(0x16, 0x0F, 0x17, 0x2A)),
+        ("PinBorderStrongBrush", MediaColor.FromArgb(0x28, 0x0F, 0x17, 0x2A)),
+        ("PinBorderHighlightBrush", MediaColor.FromArgb(0x9E, 0xFF, 0xFF, 0xFF)),
+        ("PinBorderDividerBrush", MediaColor.FromArgb(0x12, 0x0F, 0x17, 0x2A)),
+        ("PinTextPrimaryBrush", MediaColor.FromRgb(0x0F, 0x17, 0x2A)),
+        ("PinTextSecondaryBrush", MediaColor.FromRgb(0x47, 0x55, 0x69)),
+        ("PinTextTertiaryBrush", MediaColor.FromRgb(0x94, 0xA3, 0xB8)),
+        ("PinTextOnaccentBrush", MediaColor.FromRgb(0xFF, 0xFF, 0xFF)),
+        ("PinAccentFgBrush", MediaColor.FromRgb(0x25, 0x63, 0xEB)),
+        ("PinAccentFillBrush", MediaColor.FromRgb(0x25, 0x63, 0xEB)),
+        ("PinAccentHoverBrush", MediaColor.FromRgb(0x1D, 0x4E, 0xD8)),
+        ("PinAccentSoftBrush", MediaColor.FromArgb(0x1C, 0x25, 0x63, 0xEB)),
+        ("PinStatusSuccessBrush", MediaColor.FromRgb(0x05, 0x96, 0x69)),
+        ("PinStatusSuccesssoftBrush", MediaColor.FromArgb(0x1A, 0x05, 0x96, 0x69)),
+        ("PinStatusWarningBrush", MediaColor.FromRgb(0xD9, 0x77, 0x06)),
+        ("PinStatusWarningsoftBrush", MediaColor.FromArgb(0x1A, 0xF5, 0x9E, 0x0B)),
+        ("PinStatusDangerBrush", MediaColor.FromRgb(0xDC, 0x26, 0x26)),
+        ("PinStatusDangersoftBrush", MediaColor.FromArgb(0x18, 0xDC, 0x26, 0x26)),
+        ("PinInputRestBrush", MediaColor.FromArgb(0xDF, 0xFF, 0xFF, 0xFF)),
+        ("PinInputHoverBrush", MediaColor.FromRgb(0xFF, 0xFF, 0xFF)),
+        ("PinInputFocusringBrush", MediaColor.FromArgb(0x80, 0x4F, 0x66, 0xF2)),
+        ("PinControlKeycapBrush", MediaColor.FromArgb(0xE8, 0xF1, 0xF5, 0xF9)),
+        ("PinControlToggleoffBrush", MediaColor.FromArgb(0x30, 0x0F, 0x17, 0x2A)),
+        ("PinControlScrollthumbBrush", MediaColor.FromArgb(0x3C, 0x0F, 0x17, 0x2A)),
+        ("PinControlTrackBrush", MediaColor.FromArgb(0x14, 0x0F, 0x17, 0x2A)),
+        ("PinControlActiveBrush", MediaColor.FromRgb(0xFF, 0xFF, 0xFF)),
     ];
 
+    public static class Aurora
+    {
+        public static readonly MediaColor StartLight = MediaColor.FromRgb(0x29, 0x73, 0xFC);
+        public static readonly MediaColor StartDark = MediaColor.FromRgb(0x3B, 0x82, 0xF6);
+        public static readonly MediaColor MidLight = MediaColor.FromRgb(0x4F, 0x66, 0xF2);
+        public static readonly MediaColor MidDark = MediaColor.FromRgb(0x63, 0x66, 0xF1);
+        public static readonly MediaColor EndLight = MediaColor.FromRgb(0x8B, 0x5C, 0xF6);
+        public static readonly MediaColor EndDark = MediaColor.FromRgb(0xA7, 0x8B, 0xFA);
+        public static readonly MediaColor GlowLight = MediaColor.FromRgb(0x4F, 0x66, 0xF2);
+        public static readonly MediaColor GlowDark = MediaColor.FromRgb(0x81, 0x8C, 0xF8);
+        public const double GlowOpacityLight = 0.35;
+        public const double GlowOpacityDark = 0.45;
+    }
+
+    public static class ContentType
+    {
+        public static readonly MediaColor Text = MediaColor.FromRgb(0x64, 0x74, 0x8B);
+        public static readonly MediaColor Link = MediaColor.FromRgb(0x0E, 0xA5, 0xE9);
+        public static readonly MediaColor Code = MediaColor.FromRgb(0x8B, 0x5C, 0xF6);
+        public static readonly MediaColor Image = MediaColor.FromRgb(0x10, 0xB9, 0x81);
+        public static readonly MediaColor File = MediaColor.FromRgb(0xF5, 0x9E, 0x0B);
+    }
+
+    public static class Radius
+    {
+        public const double Window = 16;
+        public const double Card = 11;
+        public const double Control = 8;
+        public const double Chip = 999;
+        public const double PinWindow = 8;
+    }
+
+    public static class Space
+    {
+        public const double S1 = 4;
+        public const double S2 = 8;
+        public const double S3 = 12;
+        public const double S4 = 16;
+        public const double S5 = 20;
+        public const double S6 = 24;
+        public const double S8 = 32;
+    }
+
+    public static class TypeScale
+    {
+        public const double DisplaySize = 22;
+        public const string DisplayWeight = "Semibold";
+        public const bool DisplayIsMono = false;
+        public const double TitleSize = 15;
+        public const string TitleWeight = "Semibold";
+        public const bool TitleIsMono = false;
+        public const double BodySize = 13;
+        public const string BodyWeight = "Regular";
+        public const bool BodyIsMono = false;
+        public const double CaptionSize = 11;
+        public const string CaptionWeight = "Medium";
+        public const bool CaptionIsMono = false;
+        public const double MonoSize = 12;
+        public const string MonoWeight = "Regular";
+        public const bool MonoIsMono = true;
+    }
+
+    public static class Shadow
+    {
+        public const double FloatY = 4;
+        public const double FloatBlur = 16;
+        public const double FloatOpacity = 0.12;
+        public const double LiftedY = 10;
+        public const double LiftedBlur = 30;
+        public const double LiftedOpacity = 0.22;
+        public const double DraggingY = 18;
+        public const double DraggingBlur = 44;
+        public const double DraggingOpacity = 0.30;
+    }
+
+    public static class Motion
+    {
+        public const double InstantMs = 90;
+        public const double FastMs = 140;
+        public const double NormalMs = 220;
+        public const double SlowMs = 340;
+        public const double SignatureMs = 480;
+        public const double StaggerMs = 18;
+        public const int StaggerMax = 6;
+
+        public static class Spring
+        {
+            public const double SnappyResponse = 0.28;
+            public const double SnappyDamping = 0.86;
+            public const double SnappyBackAmplitude = 0.00;
+            public static readonly double[] SnappyBezier = [0.20, 0.90, 0.25, 1.00];
+            public const double BouncyResponse = 0.38;
+            public const double BouncyDamping = 0.68;
+            public const double BouncyBackAmplitude = 0.35;
+            public const double GentleResponse = 0.50;
+            public const double GentleDamping = 0.92;
+            public const double GentleBackAmplitude = 0.00;
+            public static readonly double[] GentleBezier = [0.25, 0.80, 0.30, 1.00];
+        }
+
+        public static readonly double[] EaseExit = [0.40, 0.00, 1.00, 1.00];
+    }
 }
 
 public static class PinClipIcons
@@ -342,6 +512,7 @@ public static class PinClipIcons
     public const string Preview = "\uE7B3";
     public const string OpenExternal = "\uE8A7";
     public const string Code = "\uE943";
+    public const string Link = "\uE71B";
     public const string ToolRect = "\uE739";
     public const string ToolArrow = "\uE72A";
     public const string ToolPen = "\uEE56";

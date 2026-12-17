@@ -13,9 +13,18 @@ struct ClipboardTableActions {
 /// Pure AppKit `NSTableView` container with physical cell reuse pool (~8-10 views total),
 /// O(1) cached row heights, single-tracker hover detection, and zero SwiftUI dependency.
 final class ClipboardListContainerView: NSView {
+    /// Horizontal inset of the card inside its row (kept in sync with `ClipboardCardCellView.layout`).
+    static let cardInsetX: CGFloat = 10
+
     private let scrollView = NSScrollView()
     private let table = HoverTrackingTableView()
     private let coordinator: Coordinator
+
+    /// ⭐2 Selection is a SINGLE overlay layer above the table — never painted per cell.
+    private let selectionOverlay = SelectionOverlayView()
+    private let selectionIndicator = AuroraIndicatorLayer(style: .row)
+    private var lastIndicatorTarget: CGRect = .zero
+    private var boundsObserver: NSObjectProtocol?
 
     init(actions: ClipboardTableActions) {
         self.coordinator = Coordinator(actions: actions)
@@ -58,12 +67,79 @@ final class ClipboardListContainerView: NSView {
 
         scrollView.documentView = table
         addSubview(scrollView)
+
+        selectionOverlay.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(selectionOverlay)
+
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor)
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            selectionOverlay.topAnchor.constraint(equalTo: scrollView.topAnchor),
+            selectionOverlay.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
+            selectionOverlay.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
+            selectionOverlay.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor)
         ])
+
+        selectionIndicator.applyColors(isDark: ThemeColor.isDark(effectiveAppearance))
+        selectionIndicator.install(into: selectionOverlay.layer!)
+
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        boundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView,
+            queue: .main
+        ) { [weak self] _ in
+            // Scrolling must track exactly — never queue a spring here.
+            self?.updateSelectionIndicator(animated: false)
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        selectionIndicator.applyColors(isDark: ThemeColor.isDark(effectiveAppearance))
+    }
+
+    override func layout() {
+        super.layout()
+        updateSelectionIndicator(animated: false)
+    }
+
+    private func updateSelectionIndicator(animated: Bool) {
+        guard let table = coordinator.tableView,
+              let selectedId = coordinator.selectedId,
+              let idx = coordinator.rows.firstIndex(where: { $0.id == selectedId }) else {
+            selectionIndicator.setVisible(false)
+            lastIndicatorTarget = .zero
+            return
+        }
+
+        let rowRect = table.rect(ofRow: idx)
+        guard rowRect.width > 0, rowRect.height > 0 else {
+            selectionIndicator.setVisible(false)
+            return
+        }
+
+        let cardRect = NSRect(
+            x: rowRect.minX + Self.cardInsetX,
+            y: rowRect.minY,
+            width: rowRect.width - Self.cardInsetX * 2,
+            height: rowRect.height
+        )
+        let target = table.convert(cardRect, to: selectionOverlay)
+
+        if !animated,
+           abs(target.minX - lastIndicatorTarget.minX) < 0.5,
+           abs(target.minY - lastIndicatorTarget.minY) < 0.5,
+           abs(target.width - lastIndicatorTarget.width) < 0.5,
+           abs(target.height - lastIndicatorTarget.height) < 0.5 {
+            return
+        }
+
+        lastIndicatorTarget = target
+        selectionIndicator.setFrame(target, animated: animated)
     }
 
     @available(*, unavailable)
@@ -77,10 +153,21 @@ final class ClipboardListContainerView: NSView {
         isChinese: Bool,
         actions: ClipboardTableActions
     ) {
-        coordinator.sync(rows: rows, selectedId: selectedId, isChinese: isChinese, actions: actions)
+        let outcome = coordinator.sync(
+            rows: rows,
+            selectedId: selectedId,
+            isChinese: isChinese,
+            actions: actions
+        )
+        updateSelectionIndicator(animated: outcome == .selectionChanged)
     }
 
     func teardown() {
+        if let boundsObserver {
+            NotificationCenter.default.removeObserver(boundsObserver)
+            self.boundsObserver = nil
+        }
+        selectionIndicator.removeFromSuperlayer()
         table.onHoverRowChanged = nil
         table.delegate = nil
         table.dataSource = nil
@@ -92,11 +179,17 @@ final class ClipboardListContainerView: NSView {
 
     // MARK: - Coordinator (NSTableViewDataSource + Delegate)
 
+    enum SyncOutcome {
+        case dataChanged
+        case selectionChanged
+        case unchanged
+    }
+
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         fileprivate weak var tableView: HoverTrackingTableView?
         private var actions: ClipboardTableActions
-        private var rows: [ClipRowPresentation] = []
-        private var selectedId: Int64?
+        fileprivate var rows: [ClipRowPresentation] = []
+        fileprivate var selectedId: Int64?
         private var isChinese: Bool = true
         private var hoveredRow: Int = -1
         private var heightCache: [Int64: CGFloat] = [:]
@@ -113,12 +206,13 @@ final class ClipboardListContainerView: NSView {
             tableView = nil
         }
 
+        @discardableResult
         func sync(
             rows nextRows: [ClipRowPresentation],
             selectedId nextSelectedId: Int64?,
             isChinese nextIsChinese: Bool,
             actions nextActions: ClipboardTableActions
-        ) {
+        ) -> SyncOutcome {
             self.actions = nextActions
             let dataChanged = (nextRows != self.rows) || (nextIsChinese != self.isChinese)
             let prevSelectedId = self.selectedId
@@ -127,7 +221,7 @@ final class ClipboardListContainerView: NSView {
 
             guard let table = tableView else {
                 self.rows = nextRows
-                return
+                return .dataChanged
             }
 
             if dataChanged {
@@ -139,6 +233,7 @@ final class ClipboardListContainerView: NSView {
                 if let sel = nextSelectedId, let idx = nextRows.firstIndex(where: { $0.id == sel }) {
                     table.scrollRowToVisible(idx)
                 }
+                return .dataChanged
             } else if prevSelectedId != nextSelectedId {
                 // O(1) surgical update: only touch the 2 cells whose selection changed
                 if let prev = prevSelectedId, let oldIdx = rows.firstIndex(where: { $0.id == prev }) {
@@ -148,7 +243,9 @@ final class ClipboardListContainerView: NSView {
                     refreshVisibleCell(at: newIdx)
                     table.scrollRowToVisible(newIdx)
                 }
+                return .selectionChanged
             }
+            return .unchanged
         }
 
         func handleHoverChanged(oldRow: Int, newRow: Int) {
@@ -315,8 +412,8 @@ private final class ClipboardCardCellView: NSTableCellView {
     private let quickKeycap = makeLabel(size: 10, weight: .medium, mono: true)
 
     // Action micro-buttons (shown on hover / selection)
-    private let previewBtn = makeIconButton(symbol: "eye")
-    private let openUrlBtn = makeIconButton(symbol: "safari")
+    private let previewBtn = makeIconButton(symbol: PinClipIcons.preview)
+    private let openUrlBtn = makeIconButton(symbol: PinClipIcons.openExternal)
     private let translateBtn = makeIconButton(symbol: PinClipIcons.translate)
     private let pinBtn = makeIconButton(symbol: PinClipIcons.pin)
     private let deleteBtn = makeIconButton(symbol: PinClipIcons.trash)
@@ -365,16 +462,16 @@ private final class ClipboardCardCellView: NSTableCellView {
         cardView.addSubview(typePill)
 
         pinBadge.image = NSImage(systemSymbolName: PinClipIcons.pinFilled, accessibilityDescription: nil)
-        pinBadge.contentTintColor = .systemOrange
+        pinBadge.contentTintColor = DesignTokens.Theme.Status.warning.dynamic
         pinBadge.imageScaling = .scaleProportionallyDown
         cardView.addSubview(pinBadge)
 
-        metaLabel.textColor = .secondaryLabelColor
+        metaLabel.textColor = DesignTokens.Theme.Text.secondary.dynamic
         metaLabel.lineBreakMode = .byTruncatingTail
         cardView.addSubview(metaLabel)
 
         quickKeycap.alignment = .center
-        quickKeycap.textColor = .secondaryLabelColor
+        quickKeycap.textColor = DesignTokens.Theme.Text.secondary.dynamic
         quickKeycap.wantsLayer = true
         quickKeycap.layer?.cornerRadius = 4
         cardView.addSubview(quickKeycap)
@@ -420,7 +517,7 @@ private final class ClipboardCardCellView: NSTableCellView {
         colorSwatch.layer?.cornerRadius = 7
         colorSwatch.layer?.cornerCurve = .continuous
         colorSwatch.layer?.borderWidth = 0.75
-        colorRgbLabel.textColor = .secondaryLabelColor
+        colorRgbLabel.textColor = DesignTokens.Theme.Text.secondary.dynamic
         cardView.addSubview(colorSwatch)
         cardView.addSubview(colorHexLabel)
         cardView.addSubview(colorRgbLabel)
@@ -429,12 +526,12 @@ private final class ClipboardCardCellView: NSTableCellView {
         urlIconBg.wantsLayer = true
         urlIconBg.layer?.cornerRadius = 7
         urlIconBg.layer?.cornerCurve = .continuous
-        urlIconView.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
-        urlIconView.contentTintColor = .systemBlue
+        urlIconView.image = NSImage(systemSymbolName: PinClipIcons.link, accessibilityDescription: nil)
+        urlIconView.contentTintColor = DesignTokens.ContentType.link
         urlIconView.imageScaling = .scaleProportionallyDown
         urlIconBg.addSubview(urlIconView)
         urlHostLabel.lineBreakMode = .byTruncatingTail
-        urlPathLabel.textColor = .secondaryLabelColor
+        urlPathLabel.textColor = DesignTokens.Theme.Text.secondary.dynamic
         urlPathLabel.lineBreakMode = .byTruncatingMiddle
         cardView.addSubview(urlIconBg)
         cardView.addSubview(urlHostLabel)
@@ -456,11 +553,20 @@ private final class ClipboardCardCellView: NSTableCellView {
         // Meta bar
         let (typeText, tintColor): (String, NSColor) = {
             switch row.visualKind {
-            case .image: return (L10n.Clipboard.kindImage.resolve(isChinese: isChinese), .systemPurple)
-            case .color: return (L10n.Clipboard.kindColor.resolve(isChinese: isChinese), .systemPink)
-            case .url: return (L10n.Clipboard.kindLink.resolve(isChinese: isChinese), .systemBlue)
-            case .code: return (L10n.Clipboard.kindCode.resolve(isChinese: isChinese), .systemIndigo)
-            case .text: return (L10n.Clipboard.kindText.resolve(isChinese: isChinese), .secondaryLabelColor)
+            case .image:
+                return (L10n.Clipboard.kindImage.resolve(isChinese: isChinese), DesignTokens.ContentType.image)
+            case .color(_, let r, let g, let b, let a):
+                // Color rows show the captured color itself as the badge tint.
+                return (
+                    L10n.Clipboard.kindColor.resolve(isChinese: isChinese),
+                    NSColor(srgbRed: r, green: g, blue: b, alpha: max(a, 0.35))
+                )
+            case .url:
+                return (L10n.Clipboard.kindLink.resolve(isChinese: isChinese), DesignTokens.ContentType.link)
+            case .code:
+                return (L10n.Clipboard.kindCode.resolve(isChinese: isChinese), DesignTokens.ContentType.code)
+            case .text:
+                return (L10n.Clipboard.kindText.resolve(isChinese: isChinese), DesignTokens.ContentType.text)
             }
         }()
 
@@ -487,9 +593,11 @@ private final class ClipboardCardCellView: NSTableCellView {
         translateBtn.toolTip = L10n.Translate.action.resolve(isChinese: isChinese)
         pinBtn.toolTip = L10n.Clipboard.tooltipPin.resolve(isChinese: isChinese)
         pinBtn.image = NSImage(systemSymbolName: row.item.pinned ? PinClipIcons.pinFilled : PinClipIcons.pin, accessibilityDescription: nil)
-        pinBtn.contentTintColor = row.item.pinned ? .systemOrange : .secondaryLabelColor
+        pinBtn.contentTintColor = row.item.pinned
+            ? DesignTokens.Theme.Status.warning.dynamic
+            : DesignTokens.Theme.Text.secondary.dynamic
         deleteBtn.toolTip = L10n.Clipboard.tooltipDelete.resolve(isChinese: isChinese)
-        deleteBtn.contentTintColor = NSColor.systemRed.withAlphaComponent(0.82)
+        deleteBtn.contentTintColor = DesignTokens.Theme.Status.danger.dynamic
 
         // Toggle body views cleanly
         codeBgView.isHidden = true
@@ -540,13 +648,13 @@ private final class ClipboardCardCellView: NSTableCellView {
             codeBgView.isHidden = false
             bodyLabel.isHidden = false
             bodyLabel.font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
-            bodyLabel.textColor = .labelColor
+            bodyLabel.textColor = DesignTokens.Theme.Text.primary.dynamic
             bodyLabel.stringValue = row.previewText
 
         case .text:
             bodyLabel.isHidden = false
             bodyLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
-            bodyLabel.textColor = .labelColor
+            bodyLabel.textColor = DesignTokens.Theme.Text.primary.dynamic
             bodyLabel.stringValue = row.previewText
         }
 
@@ -558,7 +666,7 @@ private final class ClipboardCardCellView: NSTableCellView {
         guard isSelected != isSelectedState || isHovered != isHoveredState else { return }
         isSelectedState = isSelected
         isHoveredState = isHovered
-        applyVisualChrome()
+        applyVisualChrome(animated: true)
         needsLayout = true
     }
 
@@ -567,28 +675,30 @@ private final class ClipboardCardCellView: NSTableCellView {
         applyVisualChrome()
     }
 
-    private func applyVisualChrome() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            if isSelectedState {
-                cardView.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.13).cgColor
-                cardView.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.75).cgColor
-                cardView.layer?.borderWidth = 1.25
-            } else if isHoveredState {
-                cardView.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.92).cgColor
-                cardView.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.16).cgColor
-                cardView.layer?.borderWidth = 0.75
-            } else {
-                cardView.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.65).cgColor
-                cardView.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
-                cardView.layer?.borderWidth = 0.75
-            }
+    private func applyVisualChrome(animated: Bool = false) {
+        let isDark = ThemeColor.isDark(effectiveAppearance)
+        let card = isHoveredState ? DesignTokens.Theme.Card.hover : DesignTokens.Theme.Card.rest
+        let border = isHoveredState ? DesignTokens.Theme.Border.strong : DesignTokens.Theme.Border.hairline
 
-            quickKeycap.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.065).cgColor
-            codeBgView.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
-            thumbView.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
-            colorSwatch.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.18).cgColor
-            urlIconBg.layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.12).cgColor
+        // Selection is NOT painted here — a single AuroraIndicatorLayer overlay owns it.
+        let cardColor = card.cgColor(isDark: isDark)
+        let borderColor = border.cgColor(isDark: isDark)
+        cardView.layer?.backgroundColor = cardColor
+        cardView.layer?.borderColor = borderColor
+        cardView.layer?.borderWidth = 0.75
+
+        if animated && PinMotion.allowsTransform {
+            // Hover / unhover: motion.instant color cross-fade, driven by the table-level tracker.
+            let duration = DesignTokens.Motion.Duration.instant
+            addColorAnimation(to: cardView.layer, keyPath: "backgroundColor", to: cardColor, duration: duration)
+            addColorAnimation(to: cardView.layer, keyPath: "borderColor", to: borderColor, duration: duration)
         }
+
+        quickKeycap.layer?.backgroundColor = DesignTokens.Theme.Control.keycap.cgColor(isDark: isDark)
+        codeBgView.layer?.backgroundColor = DesignTokens.Theme.Surface.base.cgColor(isDark: isDark)
+        thumbView.layer?.backgroundColor = DesignTokens.Theme.Surface.base.cgColor(isDark: isDark)
+        colorSwatch.layer?.borderColor = DesignTokens.Theme.Border.strong.cgColor(isDark: isDark)
+        urlIconBg.layer?.backgroundColor = DesignTokens.ContentType.link.withAlphaComponent(0.12).cgColor
 
         let showActions = isHoveredState || isSelectedState
         let isImage = currentRow?.item.isImage == true
@@ -607,7 +717,7 @@ private final class ClipboardCardCellView: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let padX: CGFloat = 10
+        let padX = ClipboardListContainerView.cardInsetX
         let cardFrame = NSRect(x: padX, y: 0, width: max(0, bounds.width - padX * 2), height: bounds.height)
         cardView.frame = cardFrame
 
@@ -695,6 +805,16 @@ private final class ClipboardCardCellView: NSTableCellView {
 
     // MARK: - Helpers
 
+    private func addColorAnimation(to layer: CALayer?, keyPath: String, to value: CGColor, duration: TimeInterval) {
+        guard let layer else { return }
+        let anim = CABasicAnimation(keyPath: keyPath)
+        anim.fromValue = layer.presentation()?.value(forKeyPath: keyPath) ?? layer.value(forKeyPath: keyPath)
+        anim.toValue = value
+        anim.duration = duration
+        anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(anim, forKey: "hover." + keyPath)
+    }
+
     private static func makeLabel(size: CGFloat, weight: NSFont.Weight, mono: Bool = false) -> NSTextField {
         let tf = NSTextField(labelWithString: "")
         tf.font = mono
@@ -713,11 +833,28 @@ private final class ClipboardCardCellView: NSTableCellView {
         btn.bezelStyle = .inline
         btn.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         btn.imageScaling = .scaleProportionallyDown
-        btn.contentTintColor = .secondaryLabelColor
+        btn.contentTintColor = DesignTokens.Theme.Text.secondary.dynamic
         return btn
     }
 }
 
 private final class FlippedLayerView: NSView {
     override var isFlipped: Bool { true }
+}
+
+/// Non-interactive overlay that hosts the selection indicator above the table.
+/// Clips to the scroll view's visible rect and never intercepts mouse events.
+private final class SelectionOverlayView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
 }

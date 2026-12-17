@@ -26,6 +26,11 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     private var filterButtons: [String: FilterPillButton] = [:]
     private let countPill = CountBadgeView()
 
+    /// ⭐2 The single aurora block that slides between filter chips.
+    private let filterIndicator = AuroraIndicatorLayer(style: .pill)
+    private var currentFilter = "all"
+    private var lastFilterIndicatorTarget: CGRect = .zero
+
     private let topDivider = NSView()
     private let bottomDivider = NSView()
 
@@ -50,7 +55,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         super.init(frame: frame)
 
         wantsLayer = true
-        layer?.cornerRadius = 15
+        layer?.cornerRadius = DesignTokens.Radius.window
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
 
@@ -108,7 +113,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         searchContainer.translatesAutoresizingMaskIntoConstraints = false
 
         searchIconView.image = NSImage(systemSymbolName: PinClipIcons.search, accessibilityDescription: nil)
-        searchIconView.contentTintColor = .secondaryLabelColor
+        searchIconView.contentTintColor = DesignTokens.Theme.Text.secondary.dynamic
         searchIconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .medium)
         searchIconView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -116,7 +121,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         searchField.drawsBackground = false
         searchField.focusRingType = .none
         searchField.font = .systemFont(ofSize: 14)
-        searchField.textColor = .labelColor
+        searchField.textColor = DesignTokens.Theme.Text.primary.dynamic
         searchField.lineBreakMode = .byTruncatingTail
         searchField.usesSingleLineMode = true
         searchField.cell?.isScrollable = true
@@ -126,7 +131,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         clearQueryButton.isBordered = false
         clearQueryButton.bezelStyle = .regularSquare
         clearQueryButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: nil)
-        clearQueryButton.contentTintColor = .secondaryLabelColor
+        clearQueryButton.contentTintColor = DesignTokens.Theme.Text.secondary.dynamic
         clearQueryButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
         clearQueryButton.target = self
         clearQueryButton.action = #selector(handleClearQuery)
@@ -146,7 +151,8 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         filterContainer.translatesAutoresizingMaskIntoConstraints = false
 
         filterPillGroup.wantsLayer = true
-        filterPillGroup.layer?.cornerRadius = 12
+        // Concentric radii: track radius = indicator radius + stack edge inset (2.5).
+        filterPillGroup.layer?.cornerRadius = DesignTokens.Radius.control + 2.5
         filterPillGroup.layer?.cornerCurve = .continuous
         filterPillGroup.translatesAutoresizingMaskIntoConstraints = false
 
@@ -172,6 +178,10 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             stack.trailingAnchor.constraint(equalTo: filterPillGroup.trailingAnchor)
         ])
 
+        // Installed at index 0 so chip titles stay readable above the aurora pill.
+        filterIndicator.applyColors(isDark: ThemeColor.isDark(effectiveAppearance))
+        filterIndicator.install(into: filterPillGroup.layer!, at: 0)
+
         countPill.translatesAutoresizingMaskIntoConstraints = false
 
         filterContainer.addSubview(filterPillGroup)
@@ -195,12 +205,12 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         emptyStateView.isHidden = true
 
         emptyIconView.image = NSImage(systemSymbolName: PinClipIcons.clipboard, accessibilityDescription: nil)
-        emptyIconView.contentTintColor = .tertiaryLabelColor
+        emptyIconView.contentTintColor = DesignTokens.Theme.Text.tertiary.dynamic
         emptyIconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 28, weight: .light)
         emptyIconView.translatesAutoresizingMaskIntoConstraints = false
 
         emptyLabel.font = .systemFont(ofSize: 13)
-        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.textColor = DesignTokens.Theme.Text.secondary.dynamic
         emptyLabel.alignment = .center
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -243,7 +253,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         clearUnpinnedButton.isBordered = false
         clearUnpinnedButton.bezelStyle = .regularSquare
         clearUnpinnedButton.font = .systemFont(ofSize: 11)
-        clearUnpinnedButton.contentTintColor = .secondaryLabelColor
+        clearUnpinnedButton.contentTintColor = DesignTokens.Theme.Text.secondary.dynamic
         clearUnpinnedButton.target = self
         clearUnpinnedButton.action = #selector(handleClearUnpinned)
         clearUnpinnedButton.translatesAutoresizingMaskIntoConstraints = false
@@ -449,9 +459,35 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     }
 
     private func syncFilterPills(activeFilter: String) {
+        currentFilter = activeFilter
         for (tag, btn) in filterButtons {
             btn.setActive(tag == activeFilter)
         }
+        updateFilterIndicator(animated: true)
+    }
+
+    private func updateFilterIndicator(animated: Bool) {
+        guard let btn = filterButtons[currentFilter], btn.window != nil else {
+            filterIndicator.setVisible(false)
+            return
+        }
+        let target = btn.convert(btn.bounds, to: filterPillGroup)
+        guard target.width > 0, target.height > 0 else { return }
+
+        if !animated,
+           abs(target.minX - lastFilterIndicatorTarget.minX) < 0.5,
+           abs(target.minY - lastFilterIndicatorTarget.minY) < 0.5,
+           abs(target.width - lastFilterIndicatorTarget.width) < 0.5,
+           abs(target.height - lastFilterIndicatorTarget.height) < 0.5 {
+            return
+        }
+        lastFilterIndicatorTarget = target
+        filterIndicator.setFrame(target, animated: animated)
+    }
+
+    override func layout() {
+        super.layout()
+        updateFilterIndicator(animated: false)
     }
 
     private func syncListAndCounts() {
@@ -482,8 +518,14 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     private func refreshLocalizedStrings() {
         searchField.placeholderString = locale.str(L10n.Clipboard.searchPlaceholder)
         filterButtons["all"]?.setTitle(locale.str(L10n.Clipboard.filterAll))
-        filterButtons["text"]?.setTitle(locale.str(L10n.Clipboard.filterText))
-        filterButtons["image"]?.setTitle(locale.str(L10n.Clipboard.filterImage))
+        filterButtons["text"]?.setTitle(
+            locale.str(L10n.Clipboard.filterText),
+            dotColor: DesignTokens.ContentType.text
+        )
+        filterButtons["image"]?.setTitle(
+            locale.str(L10n.Clipboard.filterImage),
+            dotColor: DesignTokens.ContentType.image
+        )
         filterButtons["pinned"]?.setTitle(locale.str(L10n.Clipboard.filterPinned))
         emptyLabel.stringValue = locale.str(L10n.Clipboard.empty)
 
@@ -494,7 +536,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
 
         let clearAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11),
-            .foregroundColor: NSColor.secondaryLabelColor
+            .foregroundColor: DesignTokens.Theme.Text.secondary.dynamic
         ]
         clearUnpinnedButton.attributedTitle = NSAttributedString(
             string: locale.str(L10n.Clipboard.clearUnpinned),
@@ -504,24 +546,26 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     }
 
     private func applyDynamicColors() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            searchContainer.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.025).cgColor
-            filterPillGroup.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
-            topDivider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
-            bottomDivider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
-            footerContainer.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.02).cgColor
-            borderOverlayView.refreshAppearance()
-            escHintPill.refreshAppearance()
-            countPill.refreshAppearance()
-            for btn in filterButtons.values {
-                btn.refreshAppearance()
-            }
-            footerPasteHint.refreshAppearance()
-            footerQuickHint.refreshAppearance()
-            footerLookHint.refreshAppearance()
-            footerFilterHint.refreshAppearance()
-            previewOverlay.refreshAppearance()
+        let isDark = ThemeColor.isDark(effectiveAppearance)
+
+        searchContainer.layer?.backgroundColor = DesignTokens.Theme.Input.rest.cgColor(isDark: isDark)
+        filterPillGroup.layer?.backgroundColor = DesignTokens.Theme.Control.track.cgColor(isDark: isDark)
+        topDivider.layer?.backgroundColor = DesignTokens.Theme.Border.divider.cgColor(isDark: isDark)
+        bottomDivider.layer?.backgroundColor = DesignTokens.Theme.Border.divider.cgColor(isDark: isDark)
+        footerContainer.layer?.backgroundColor = DesignTokens.Theme.Surface.raised.cgColor(isDark: isDark)
+
+        filterIndicator.applyColors(isDark: isDark)
+        borderOverlayView.refreshAppearance()
+        escHintPill.refreshAppearance()
+        countPill.refreshAppearance()
+        for btn in filterButtons.values {
+            btn.refreshAppearance()
         }
+        footerPasteHint.refreshAppearance()
+        footerQuickHint.refreshAppearance()
+        footerLookHint.refreshAppearance()
+        footerFilterHint.refreshAppearance()
+        previewOverlay.refreshAppearance()
     }
 
     // MARK: - Actions & NSTextFieldDelegate
@@ -573,7 +617,7 @@ private final class PassThroughBorderView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 15
+        layer?.cornerRadius = DesignTokens.Radius.window
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 1
         refreshAppearance()
@@ -585,7 +629,8 @@ private final class PassThroughBorderView: NSView {
     }
 
     func refreshAppearance() {
-        layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.14).cgColor
+        layer?.borderColor = DesignTokens.Theme.Border.strong
+            .cgColor(isDark: ThemeColor.isDark(effectiveAppearance))
     }
 }
 
@@ -593,6 +638,8 @@ private final class FilterPillButton: NSButton {
     let filterTag: String
     private var active = false
     private var titleText = ""
+    private var dotColor: NSColor?
+    private var dotImageCache: NSImage?
 
     init(filterTag: String) {
         self.filterTag = filterTag
@@ -600,8 +647,6 @@ private final class FilterPillButton: NSButton {
         isBordered = false
         bezelStyle = .regularSquare
         wantsLayer = true
-        layer?.cornerRadius = 9.5
-        layer?.cornerCurve = .continuous
         setContentHuggingPriority(.required, for: .horizontal)
         translatesAutoresizingMaskIntoConstraints = false
     }
@@ -616,8 +661,10 @@ private final class FilterPillButton: NSButton {
         return NSSize(width: base.width + 20, height: 22)
     }
 
-    func setTitle(_ text: String) {
+    func setTitle(_ text: String, dotColor: NSColor? = nil) {
         titleText = text
+        self.dotColor = dotColor
+        dotImageCache = nil
         refreshAppearance()
         invalidateIntrinsicContentSize()
     }
@@ -628,15 +675,41 @@ private final class FilterPillButton: NSButton {
     }
 
     func refreshAppearance() {
-        let font = NSFont.systemFont(ofSize: 11.5, weight: active ? .semibold : .regular)
-        let color: NSColor = active ? .labelColor : .secondaryLabelColor
-        attributedTitle = NSAttributedString(
-            string: titleText,
-            attributes: [.font: font, .foregroundColor: color]
+        let isDark = ThemeColor.isDark(effectiveAppearance)
+        let font = DesignTokens.TypeScale.caption.font
+        let color = active
+            ? DesignTokens.Theme.Text.onAccent.resolved(isDark: isDark)
+            : DesignTokens.Theme.Text.secondary.resolved(isDark: isDark)
+
+        let title = NSMutableAttributedString()
+        if let dotColor {
+            let attachment = NSTextAttachment()
+            attachment.image = makeDotImage(color: dotColor)
+            attachment.bounds = NSRect(x: 0, y: 1.5, width: 6, height: 6)
+            title.append(NSAttributedString(attachment: attachment))
+            title.append(NSAttributedString(string: " ", attributes: [.font: font]))
+        }
+        title.append(
+            NSAttributedString(
+                string: titleText,
+                attributes: [.font: font, .foregroundColor: color]
+            )
         )
-        layer?.backgroundColor = active
-            ? NSColor.controlBackgroundColor.cgColor
-            : NSColor.clear.cgColor
+        attributedTitle = title
+        // The active fill belongs to AuroraIndicatorLayer, not to the button.
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    private func makeDotImage(color: NSColor) -> NSImage {
+        if let dotImageCache { return dotImageCache }
+        let size = NSSize(width: 6, height: 6)
+        let image = NSImage(size: size, flipped: false) { rect in
+            color.setFill()
+            NSBezierPath(ovalIn: rect).fill()
+            return true
+        }
+        dotImageCache = image
+        return image
     }
 }
 
@@ -651,7 +724,7 @@ private final class KeycapPillView: NSView {
 
         label.stringValue = text
         label.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
-        label.textColor = .secondaryLabelColor
+        label.textColor = DesignTokens.Theme.Text.secondary.dynamic
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
 
@@ -670,7 +743,8 @@ private final class KeycapPillView: NSView {
     }
 
     func refreshAppearance() {
-        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.065).cgColor
+        layer?.backgroundColor = DesignTokens.Theme.Control.keycap
+            .cgColor(isDark: ThemeColor.isDark(effectiveAppearance))
     }
 }
 
@@ -684,7 +758,7 @@ private final class CountBadgeView: NSView {
         layer?.cornerCurve = .continuous
 
         label.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
-        label.textColor = .secondaryLabelColor
+        label.textColor = DesignTokens.Theme.Text.secondary.dynamic
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
 
@@ -707,7 +781,8 @@ private final class CountBadgeView: NSView {
     }
 
     func refreshAppearance() {
-        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.055).cgColor
+        layer?.backgroundColor = DesignTokens.Theme.Control.keycap
+            .cgColor(isDark: ThemeColor.isDark(effectiveAppearance))
     }
 }
 
@@ -721,7 +796,7 @@ private final class FooterHintView: NSView {
         pill.translatesAutoresizingMaskIntoConstraints = false
 
         textLabel.font = .systemFont(ofSize: 10.5)
-        textLabel.textColor = .secondaryLabelColor
+        textLabel.textColor = DesignTokens.Theme.Text.secondary.dynamic
         textLabel.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(pill)
@@ -810,17 +885,17 @@ private final class QuickPreviewOverlayView: NSView {
         let header = NSView()
         header.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        titleLabel.textColor = .labelColor
+        titleLabel.textColor = DesignTokens.Theme.Text.primary.dynamic
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         timeLabel.font = .systemFont(ofSize: 11)
-        timeLabel.textColor = .secondaryLabelColor
+        timeLabel.textColor = DesignTokens.Theme.Text.secondary.dynamic
         timeLabel.translatesAutoresizingMaskIntoConstraints = false
 
         closeButton.isBordered = false
         closeButton.bezelStyle = .regularSquare
         closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: nil)
-        closeButton.contentTintColor = .secondaryLabelColor
+        closeButton.contentTintColor = DesignTokens.Theme.Text.secondary.dynamic
         closeButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
         closeButton.target = self
         closeButton.action = #selector(handleCloseTap)
@@ -859,7 +934,7 @@ private final class QuickPreviewOverlayView: NSView {
         textView.isEditable = false
         textView.isSelectable = true
         textView.drawsBackground = false
-        textView.textColor = .labelColor
+        textView.textColor = DesignTokens.Theme.Text.primary.dynamic
         textView.textContainerInset = NSSize(width: 10, height: 12)
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -879,7 +954,7 @@ private final class QuickPreviewOverlayView: NSView {
         footer.translatesAutoresizingMaskIntoConstraints = false
 
         metaLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        metaLabel.textColor = .secondaryLabelColor
+        metaLabel.textColor = DesignTokens.Theme.Text.secondary.dynamic
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
 
         translateButton.bezelStyle = .rounded
@@ -890,7 +965,7 @@ private final class QuickPreviewOverlayView: NSView {
 
         pasteButton.bezelStyle = .rounded
         pasteButton.controlSize = .small
-        pasteButton.bezelColor = .controlAccentColor
+        pasteButton.bezelColor = DesignTokens.Theme.Accent.fill.dynamic
         pasteButton.target = self
         pasteButton.action = #selector(handlePasteTap)
         pasteButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1017,10 +1092,12 @@ private final class QuickPreviewOverlayView: NSView {
     }
 
     func refreshAppearance() {
+        let isDark = ThemeColor.isDark(effectiveAppearance)
+        // Dim overlay: intentionally a fixed black alpha in both appearances (no palette token).
         scrimView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor
-        cardBackdrop.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.14).cgColor
-        headerDivider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
-        footerDivider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor
+        cardBackdrop.layer?.borderColor = DesignTokens.Theme.Border.strong.cgColor(isDark: isDark)
+        headerDivider.layer?.backgroundColor = DesignTokens.Theme.Border.divider.cgColor(isDark: isDark)
+        footerDivider.layer?.backgroundColor = DesignTokens.Theme.Border.divider.cgColor(isDark: isDark)
     }
 
     @objc private func handleScrimClick() {
