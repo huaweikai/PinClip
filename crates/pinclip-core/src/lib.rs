@@ -5,7 +5,7 @@ pub mod shortcuts;
 pub mod translate;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::Serialize;
 
@@ -22,14 +22,14 @@ pub struct SystemPermissionsStatus {
     pub screen_recording: bool,
 }
 
-/// Top-level facade owning all shared PinClip services and a multi-threaded Tokio runtime.
+/// Top-level facade owning all shared PinClip services and a lazily-initialized Tokio runtime.
 pub struct PinClipCore {
     pub data_dir: PathBuf,
     pub settings: Arc<AppSettingsManager>,
     pub shortcuts: Arc<ShortcutStore>,
     pub clipboard: Arc<ClipboardManager>,
     pub translate: Arc<TranslateManager>,
-    pub runtime: tokio::runtime::Runtime,
+    runtime: OnceLock<Result<tokio::runtime::Runtime, String>>,
     listener_handle: Mutex<Option<ListenerHandle>>,
 }
 
@@ -41,21 +41,35 @@ impl PinClipCore {
         let clipboard = ClipboardManager::new(data_dir, &initial_clip_settings)?;
         let translate = TranslateManager::new(data_dir)?;
 
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|e| format!("Failed to initialize Tokio runtime: {e}"))?;
-
         Ok(Self {
             data_dir: data_dir.to_path_buf(),
             settings,
             shortcuts,
             clipboard,
             translate,
-            runtime,
+            runtime: OnceLock::new(),
             listener_handle: Mutex::new(None),
         })
+    }
+
+    /// Lazily initializes the multi-threaded Tokio runtime on first async call (e.g. translation),
+    /// avoiding idle worker threads and memory pages during pure clipboard/screenshot background usage.
+    pub fn runtime(&self) -> Result<&tokio::runtime::Runtime, String> {
+        self.runtime
+            .get_or_init(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                    .map_err(|e| format!("Failed to initialize Tokio runtime: {e}"))
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// Reclaims transient caches (e.g. SQLite page cache) when the app transitions to idle.
+    pub fn trim_memory(&self) {
+        self.clipboard.shrink_memory();
     }
 
     pub fn start_clipboard_watcher(&self) {

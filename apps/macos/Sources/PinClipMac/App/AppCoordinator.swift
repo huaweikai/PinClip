@@ -1,12 +1,13 @@
 import AppKit
 import Carbon
+import Darwin
 import SwiftUI
 
 /// Central Coordinator owning app services and deterministic window lifecycles.
-/// - Clipboard panel: hybrid lifecycle (hides for 0ms re-open; tears down VM + cache after 120s idle)
+/// - Clipboard panel: hybrid lifecycle (hides for 0ms re-open; tears down VM + cache after 20s idle)
 /// - Translate / Settings / Pin windows: destroyed immediately on close to keep idle RSS minimal.
 final class AppCoordinator: NSObject {
-    private static let clipboardIdleTeardownSeconds: TimeInterval = 120
+    private static let clipboardIdleTeardownSeconds: TimeInterval = 20
 
     private let singleInstanceGuard = SingleInstanceGuard()
     private var client: PinClipClient!
@@ -19,9 +20,14 @@ final class AppCoordinator: NSObject {
     private var translateController: TranslatePanelController?
     private var settingsController: SettingsWindowController?
     private var screenshotController: ScreenshotOverlayController?
+    private var isCapturingScreenshot = false
     private var pinControllers: [UUID: PinPanelController] = [:]
+    private var memoryTrimWorkItem: DispatchWorkItem?
 
     func start() {
+        URLCache.shared.memoryCapacity = 0
+        URLCache.shared.diskCapacity = 0
+
         do {
             client = try PinClipClient()
         } catch {
@@ -65,10 +71,29 @@ final class AppCoordinator: NSObject {
 
         #if DEBUG
         openSettings()
+        #else
+        scheduleMemoryTrim(delay: 2.0)
         #endif
     }
 
+    /// Reclaims transient SQLite page caches and asks Darwin libmalloc to return unused heap
+    /// pages to XNU once heavy windows (screenshot, pin, translate, settings, clipboard) close.
+    private func scheduleMemoryTrim(delay: TimeInterval = 0.35) {
+        memoryTrimWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.memoryTrimWorkItem = nil
+            URLCache.shared.removeAllCachedResponses()
+            self.client?.trimMemory()
+            malloc_zone_pressure_relief(nil, 0)
+        }
+        memoryTrimWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
     func shutdown() {
+        memoryTrimWorkItem?.cancel()
+        memoryTrimWorkItem = nil
         hotKeyManager?.unregisterAll()
         clipboardController?.teardown()
         clipboardController = nil
@@ -91,7 +116,12 @@ final class AppCoordinator: NSObject {
     private func handleCoreEvent(_ event: PinClipCoreEvent) {
         switch event {
         case .clipboardChanged:
-            clipboardController?.notifyClipboardChanged()
+            if clipboardController?.isVisible == true {
+                clipboardController?.notifyClipboardChanged()
+            } else {
+                // Reclaim temporary Rust RGBA/PNG encoder pages after background image copies
+                scheduleMemoryTrim(delay: 1.0)
+            }
         case .pluginsChanged:
             translateController?.viewModel.refreshPlugins()
             settingsController?.viewModel.loadAll()
@@ -222,6 +252,7 @@ final class AppCoordinator: NSObject {
                 },
                 onTeardown: { [weak self] in
                     self?.clipboardController = nil
+                    self?.scheduleMemoryTrim()
                 }
             )
         }
@@ -256,6 +287,7 @@ final class AppCoordinator: NSObject {
             locale: themeLocale,
             onClose: { [weak self] in
                 self?.translateController = nil
+                self?.scheduleMemoryTrim()
             }
         )
         translateController = created
@@ -263,6 +295,8 @@ final class AppCoordinator: NSObject {
     }
 
     private func triggerNativeMacScreenshot(forTranslate: Bool) {
+        guard !isCapturingScreenshot else { return }
+
         // Toggle off if overlay is already active
         if let active = screenshotController {
             active.closeAndCleanup()
@@ -278,8 +312,10 @@ final class AppCoordinator: NSObject {
             return
         }
 
+        isCapturingScreenshot = true
         ScreenFreezeCapture.captureCursorDisplay { [weak self] snapshot in
             guard let self else { return }
+            self.isCapturingScreenshot = false
             guard let snapshot else {
                 self.showScreenRecordingPermissionAlert()
                 return
@@ -294,6 +330,7 @@ final class AppCoordinator: NSObject {
                 },
                 onClose: { [weak self] in
                     self?.screenshotController = nil
+                    self?.scheduleMemoryTrim(delay: 0.25)
                 }
             )
             self.screenshotController = controller
@@ -312,12 +349,14 @@ final class AppCoordinator: NSObject {
 
         switch action {
         case .cancel:
+            scheduleMemoryTrim(delay: 0.25)
             return
 
         case .copyColor(let hex):
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setString(hex, forType: .string)
+            scheduleMemoryTrim(delay: 0.25)
             return
 
         case .pin(let payload):
@@ -355,7 +394,10 @@ final class AppCoordinator: NSObject {
                 annotations: payload.annotations,
                 mosaicImage: payload.mosaicImage
             ) else { return }
-            defer { try? FileManager.default.removeItem(atPath: path) }
+            defer {
+                try? FileManager.default.removeItem(atPath: path)
+                scheduleMemoryTrim(delay: 0.35)
+            }
             try? client.copyImageFileToClipboard(path)
 
         case .save(let payload):
@@ -366,7 +408,10 @@ final class AppCoordinator: NSObject {
                 annotations: payload.annotations,
                 mosaicImage: payload.mosaicImage
             ) else { return }
-            defer { try? FileManager.default.removeItem(atPath: path) }
+            defer {
+                try? FileManager.default.removeItem(atPath: path)
+                scheduleMemoryTrim(delay: 0.35)
+            }
             _ = try? client.saveImageFileToDesktop(path)
         }
     }
@@ -403,6 +448,7 @@ final class AppCoordinator: NSObject {
             },
             onClose: { [weak self] closedId in
                 self?.pinControllers[closedId] = nil
+                self?.scheduleMemoryTrim()
             }
         ) else {
             if isOwnedTempFile {
@@ -433,6 +479,7 @@ final class AppCoordinator: NSObject {
             actions: actions,
             onClose: { [weak self] in
                 self?.settingsController = nil
+                self?.scheduleMemoryTrim()
             }
         )
         settingsController = created
@@ -526,7 +573,9 @@ private final class ClipboardPanelController {
         idleWorkItem = nil
         removeKeyMonitor()
         panel?.orderOut(nil)
+        panel?.setFrame(NSRect(x: 0, y: 0, width: 1, height: 1), display: false)
         panel?.contentView = nil
+        panel?.close()
         panel = nil
         viewModel = nil
         ThumbnailCache.shared.clearAll()
@@ -930,6 +979,8 @@ private final class ScreenshotOverlayController: NSObject, NSWindowDelegate {
         guard !didClose else { return }
         didClose = true
         panel.delegate = nil
+        panel.orderOut(nil)
+        panel.setFrame(NSRect(x: 0, y: 0, width: 1, height: 1), display: false)
         panel.contentView = nil
         overlayView = nil
         onClose()

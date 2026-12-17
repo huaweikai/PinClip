@@ -1,9 +1,11 @@
 use std::fs;
+use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
-use image::{imageops::FilterType, DynamicImage, ImageFormat, RgbaImage};
+use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
+use image::{imageops, ColorType, ImageBuffer, ImageEncoder, Rgba};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -97,6 +99,7 @@ impl ClipboardStore {
             "
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
+            PRAGMA cache_size = -1024;
             CREATE TABLE IF NOT EXISTS clipboard_items (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 kind TEXT NOT NULL,
@@ -128,6 +131,11 @@ impl ClipboardStore {
         self.max_unpinned_items = max_items;
         self.retention_days = retention_days;
         self.prune_old_unpinned()
+    }
+
+    /// Asks SQLite to release as much cached page memory as possible while idle.
+    pub fn shrink_memory(&self) {
+        let _ = self.conn.execute_batch("PRAGMA shrink_memory;");
     }
 
     pub fn latest_hash(&self) -> Result<Option<String>, String> {
@@ -200,28 +208,60 @@ impl ClipboardStore {
             return Ok((id, hash));
         }
 
-        let img = RgbaImage::from_raw(width, height, rgba.to_vec())
+        // Borrow `rgba` directly without cloning the full multi-megabyte framebuffer.
+        let img_view: ImageBuffer<Rgba<u8>, &[u8]> = ImageBuffer::from_raw(width, height, rgba)
             .ok_or_else(|| "Invalid RGBA image buffer dimensions".to_string())?;
-        let dynamic = DynamicImage::ImageRgba8(img);
 
         let full_path = self.images_dir.join(format!("{hash}.png"));
         let thumb_path = self.images_dir.join(format!("{hash}_thumb.png"));
 
         if !full_path.exists() {
-            dynamic
-                .save_with_format(&full_path, ImageFormat::Png)
+            let file = fs::File::create(&full_path)
+                .map_err(|e| format!("Failed to create clipboard image: {e}"))?;
+            let writer = BufWriter::new(file);
+            let encoder =
+                PngEncoder::new_with_quality(writer, CompressionType::Fast, PngFilter::NoFilter);
+            encoder
+                .write_image(rgba, width, height, ColorType::Rgba8.into())
                 .map_err(|e| format!("Failed to save clipboard image: {e}"))?;
         }
 
         if !thumb_path.exists() {
-            let thumb = if width > THUMBNAIL_MAX_DIM || height > THUMBNAIL_MAX_DIM {
-                dynamic.resize(THUMBNAIL_MAX_DIM, THUMBNAIL_MAX_DIM, FilterType::Triangle)
+            if width > THUMBNAIL_MAX_DIM || height > THUMBNAIL_MAX_DIM {
+                let (thumb_w, thumb_h) = fit_thumbnail_dims(width, height, THUMBNAIL_MAX_DIM);
+                let thumb = imageops::resize(
+                    &img_view,
+                    thumb_w,
+                    thumb_h,
+                    imageops::FilterType::Triangle,
+                );
+                let file = fs::File::create(&thumb_path)
+                    .map_err(|e| format!("Failed to create clipboard thumbnail: {e}"))?;
+                let writer = BufWriter::new(file);
+                let encoder = PngEncoder::new_with_quality(
+                    writer,
+                    CompressionType::Fast,
+                    PngFilter::NoFilter,
+                );
+                encoder
+                    .write_image(thumb.as_raw(), thumb_w, thumb_h, ColorType::Rgba8.into())
+                    .map_err(|e| format!("Failed to save clipboard thumbnail: {e}"))?;
+            } else if full_path.exists() {
+                fs::copy(&full_path, &thumb_path)
+                    .map_err(|e| format!("Failed to copy clipboard thumbnail: {e}"))?;
             } else {
-                dynamic
-            };
-            thumb
-                .save_with_format(&thumb_path, ImageFormat::Png)
-                .map_err(|e| format!("Failed to save clipboard thumbnail: {e}"))?;
+                let file = fs::File::create(&thumb_path)
+                    .map_err(|e| format!("Failed to create clipboard thumbnail: {e}"))?;
+                let writer = BufWriter::new(file);
+                let encoder = PngEncoder::new_with_quality(
+                    writer,
+                    CompressionType::Fast,
+                    PngFilter::NoFilter,
+                );
+                encoder
+                    .write_image(rgba, width, height, ColorType::Rgba8.into())
+                    .map_err(|e| format!("Failed to save clipboard thumbnail: {e}"))?;
+            }
         }
 
         let label = format!("图片 {width} × {height}");
@@ -786,6 +826,19 @@ fn parse_color_literal(s: &str) -> Option<([u8; 4], String)> {
         255
     };
     Some(([r, g, b, a], s.to_string()))
+}
+
+fn fit_thumbnail_dims(width: u32, height: u32, max_dim: u32) -> (u32, u32) {
+    if width == 0 || height == 0 || max_dim == 0 {
+        return (1, 1);
+    }
+    if width >= height {
+        let h = ((height as f64 / width as f64) * max_dim as f64).round() as u32;
+        (max_dim, h.max(1))
+    } else {
+        let w = ((width as f64 / height as f64) * max_dim as f64).round() as u32;
+        (w.max(1), max_dim)
+    }
 }
 
 fn extract_single_line_http_host(s: &str) -> Option<String> {

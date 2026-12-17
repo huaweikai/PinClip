@@ -134,6 +134,7 @@ public partial class App : System.Windows.Application
         {
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () =>
             {
+                try { Core?.TrimMemory(); } catch { }
                 Win32Interop.TrimProcessMemory(compactLoh);
             });
         }, TaskScheduler.Default);

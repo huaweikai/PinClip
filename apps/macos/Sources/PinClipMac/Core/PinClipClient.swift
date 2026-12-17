@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import CPinClipFFI
 
@@ -446,11 +447,33 @@ final class PinClipClient: ObservableObject {
         try invoke("ocr_image_file", payload: ["png_path": pngPath])
     }
 
+    /// Writes raw PNG bytes directly to macOS `NSPasteboard` without decoding into an
+    /// uncompressed RGBA buffer via Rust + arboard (0 decode, 0 large heap spike).
     func copyImageFileToClipboard(_ pngPath: String) throws {
-        try invokeVoid("copy_image_file_to_clipboard", payload: ["png_path": pngPath])
+        let pngData = try Data(contentsOf: URL(fileURLWithPath: pngPath))
+        var succeeded = false
+        let writeToPasteboard = {
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            let item = NSPasteboardItem()
+            item.setData(pngData, forType: .png)
+            succeeded = pb.writeObjects([item])
+        }
+        if Thread.isMainThread {
+            writeToPasteboard()
+        } else {
+            DispatchQueue.main.sync(execute: writeToPasteboard)
+        }
+        if !succeeded {
+            throw PinClipCoreError.message("写入图片到剪贴板失败")
+        }
     }
 
     func saveImageFileToDesktop(_ pngPath: String) throws -> String {
         try invoke("save_image_file_to_desktop", payload: ["png_path": pngPath])
+    }
+
+    func trimMemory() {
+        try? invokeVoid("trim_memory")
     }
 }

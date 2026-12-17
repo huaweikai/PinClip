@@ -38,7 +38,6 @@ let package = Package(
                 .linkedFramework("Vision"),
                 .linkedFramework("ImageIO"),
                 .linkedFramework("CoreGraphics"),
-                .linkedFramework("CoreImage"),
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("Security"),

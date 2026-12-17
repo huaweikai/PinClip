@@ -141,6 +141,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac</key>
+    <true/>
     <key>NSScreenCaptureUsageDescription</key>
     <string>PinClip 需要录屏权限以进行截图、标注、贴图和本地 OCR 识别。</string>
 </dict>

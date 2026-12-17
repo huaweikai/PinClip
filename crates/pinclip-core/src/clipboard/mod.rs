@@ -287,4 +287,10 @@ impl ClipboardManager {
         self.notify_changed();
         Ok(())
     }
+
+    pub fn shrink_memory(&self) {
+        if let Ok(store) = self.store.lock() {
+            store.shrink_memory();
+        }
+    }
 }

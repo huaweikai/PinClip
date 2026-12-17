@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import CoreGraphics
+import QuartzCore
 
 struct ScreenshotCapturePayload {
     let rect: CGRect
@@ -76,11 +77,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private let autoTranslateMode: Bool
     private let onAction: (ScreenshotOverlayAction) -> Void
 
-    // Zero-copy pixel backing for O(1) color sampling under magnifier
-    private let pixelData: CFData?
-    private let pixelBytesPerRow: Int
-    private let pixelBytesPerPixel: Int
-    private let isBGRA: Bool
+    // Tiny reusable 1x1 RGBA scratch buffer (4 bytes) for O(1) color sampling under magnifier,
+    // avoiding a full-screen 35-60 MB CPU copy via CGDataProviderCopyData.
+    private var samplePixelBuf: [UInt8] = [0, 0, 0, 0]
+    private let sampleColorSpace = CGColorSpaceCreateDeviceRGB()
 
     // Selection & hover state
     private var phase: Phase = .hovering
@@ -103,6 +103,21 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private weak var inlineTextField: NSTextField?
     private var inlineTextOrigin: CGPoint?
     private var isCancellingInlineText = false
+
+    // Zero-backing-store layered subviews (avoids a duplicate 35-60 MB full-screen CABackingStore):
+    // 1. frozenImageView: non-flipped CALayer displaying snapshot.image IOSurface directly on GPU
+    // 2. annotationView: sized strictly to cutoutRect, hidden & 0x0 when there are no annotations
+    // 3. chromeHostView: vector CAShapeLayers (dim mask, selection border, 8 resize handles)
+    // 4. badgeView / hintBannerView / loupeView: tiny floating chrome pills (~0.4 MB total)
+    private let frozenImageView = PassThroughFrozenImageView()
+    private let annotationView = PassThroughAnnotationView()
+    private let chromeHostView = PassThroughFlippedView()
+    private let dimLayer = CAShapeLayer()
+    private let selectionBorderLayer = CAShapeLayer()
+    private let handlesLayer = CAShapeLayer()
+    private let badgeView = PassThroughBadgeView()
+    private let hintBannerView = PassThroughHintBannerView()
+    private let loupeView = PassThroughLoupeView()
 
     // Floating frosted HUD toolbars shown in `.selected` phase
     private let actionBar = NSVisualEffectView()
@@ -132,6 +147,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil {
             cancelInlineTextInput()
+            frozenImageView.clearImage()
+            annotationView.clear()
+            loupeView.clear()
+            cachedMosaicImage = nil
             NSCursor.arrow.set()
         }
     }
@@ -148,16 +167,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         self.autoTranslateMode = autoTranslateMode
         self.onAction = onAction
 
-        let img = snapshot.image
-        self.pixelData = img.dataProvider?.data
-        self.pixelBytesPerRow = img.bytesPerRow
-        self.pixelBytesPerPixel = max(img.bitsPerPixel / 8, 4)
-        let alphaInfo = img.alphaInfo
-        let byteOrder = img.bitmapInfo.intersection(.byteOrderMask)
-        self.isBGRA = (byteOrder == .byteOrder32Little) && (alphaInfo == .premultipliedFirst || alphaInfo == .first || alphaInfo == .noneSkipFirst)
-
         super.init(frame: frame)
         wantsLayer = true
+        setupLayeredOverlay()
         setupActionBar()
         setupStyleBar()
 
@@ -168,6 +180,61 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         let localY = snapshot.screen.frame.height - (mouseGlobal.y - screenOrigin.y)
         cursorPt = CGPoint(x: localX, y: localY)
         hoveredCandidate = hitWindowCandidate(at: cursorPt)
+        refreshOverlayLayers()
+    }
+
+    private func setupLayeredOverlay() {
+        frozenImageView.frame = bounds
+        frozenImageView.autoresizingMask = [.width, .height]
+        addSubview(frozenImageView)
+        frozenImageView.setImage(snapshot.image)
+
+        annotationView.frame = .zero
+        annotationView.isHidden = true
+        addSubview(annotationView)
+
+        chromeHostView.frame = bounds
+        chromeHostView.autoresizingMask = [.width, .height]
+        chromeHostView.wantsLayer = true
+        addSubview(chromeHostView)
+        let accentCG = NSColor(srgbRed: 0.16, green: 0.45, blue: 0.99, alpha: 1.0).cgColor
+
+        dimLayer.frame = bounds
+        dimLayer.fillRule = .evenOdd
+        dimLayer.fillColor = NSColor.black.withAlphaComponent(0.42).cgColor
+        chromeHostView.layer?.addSublayer(dimLayer)
+
+        selectionBorderLayer.frame = bounds
+        selectionBorderLayer.fillColor = nil
+        selectionBorderLayer.strokeColor = accentCG
+        selectionBorderLayer.lineWidth = 2.0
+        chromeHostView.layer?.addSublayer(selectionBorderLayer)
+
+        handlesLayer.frame = bounds
+        handlesLayer.fillColor = NSColor.white.cgColor
+        handlesLayer.strokeColor = accentCG
+        handlesLayer.lineWidth = 1.5
+        chromeHostView.layer?.addSublayer(handlesLayer)
+
+        badgeView.isHidden = true
+        addSubview(badgeView)
+
+        hintBannerView.configure(text: L10n.Capture.hintSelect.resolve(isChinese: isChinese))
+        addSubview(hintBannerView)
+
+        loupeView.isHidden = true
+        addSubview(loupeView)
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dimLayer.frame = bounds
+        selectionBorderLayer.frame = bounds
+        handlesLayer.frame = bounds
+        CATransaction.commit()
+        refreshOverlayLayers()
     }
 
     @available(*, unavailable)
@@ -468,20 +535,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         return false
     }
 
-    // MARK: - CoreGraphics 120fps Drawing
+    // MARK: - Zero-Backing-Store Layered Rendering (120fps)
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-
-        // 1. Draw frozen Retina display image right-side-up inside flipped NSView
-        ctx.saveGState()
-        ctx.interpolationQuality = .none
-        ctx.translateBy(x: 0, y: bounds.height)
-        ctx.scaleBy(x: 1, y: -1)
-        ctx.draw(snapshot.image, in: bounds)
-        ctx.restoreGState()
-
-        // 2. Determine active cutout rect
+    private func refreshOverlayLayers() {
         let cutoutRect: CGRect?
         let highlightLabel: String?
         switch phase {
@@ -505,122 +561,112 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             highlightLabel = nil
         }
 
-        // 3. Draw committed & in-progress inline annotations clipped cleanly inside cutoutRect
-        if let rect = cutoutRect, (!committedAnnotations.isEmpty || activePreviewAnnotation != nil) {
-            ctx.saveGState()
-            ctx.clip(to: rect)
-            for item in committedAnnotations {
-                AnnotationRenderer.draw(item, in: ctx, mosaicImage: cachedMosaicImage, mosaicBounds: bounds)
-            }
-            if let preview = activePreviewAnnotation {
-                AnnotationRenderer.draw(preview, in: ctx, mosaicImage: cachedMosaicImage, mosaicBounds: bounds)
-            }
-            ctx.restoreGState()
-        }
+        let validCutout: CGRect? = {
+            guard let r = cutoutRect, r.width >= 2, r.height >= 2 else { return nil }
+            return r
+        }()
 
-        // 4. Dim everything outside cutout using CoreGraphics even-odd rule
-        ctx.saveGState()
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.42).cgColor)
+        // 1. Update vector dim mask, border, and resize handles without implicit CA animations
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
         let dimPath = CGMutablePath()
         dimPath.addRect(bounds)
-        if let rect = cutoutRect, rect.width >= 2, rect.height >= 2 {
+        if let rect = validCutout {
             dimPath.addRect(rect)
         }
-        ctx.addPath(dimPath)
-        ctx.fillPath(using: .evenOdd)
-        ctx.restoreGState()
+        dimLayer.path = dimPath
 
-        // 5. Draw crisp highlight outline, handles, and dimension badge
-        if let rect = cutoutRect, rect.width >= 2, rect.height >= 2 {
-            drawSelectionChrome(ctx: ctx, rect: rect, label: highlightLabel)
+        if let rect = validCutout {
+            selectionBorderLayer.path = CGPath(rect: rect.insetBy(dx: -1, dy: -1), transform: nil)
+            if case .selected = phase {
+                let handlesPath = CGMutablePath()
+                for handle in ResizeHandle.allCases {
+                    let pt = handlePoint(for: handle, in: rect)
+                    handlesPath.addEllipse(in: CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8))
+                }
+                handlesLayer.path = handlesPath
+            } else {
+                handlesLayer.path = nil
+            }
+        } else {
+            selectionBorderLayer.path = nil
+            handlesLayer.path = nil
         }
 
-        // 6. Draw 120fps Pixel Magnifier Loupe during hovering / dragging / resizing
+        CATransaction.commit()
+
+        // 2. Annotation subview: only allocated & sized to cutoutRect when annotations exist
+        if let rect = validCutout, (!committedAnnotations.isEmpty || activePreviewAnnotation != nil) {
+            annotationView.isHidden = false
+            annotationView.frame = rect
+            annotationView.update(
+                committed: committedAnnotations,
+                preview: activePreviewAnnotation,
+                mosaicImage: cachedMosaicImage,
+                overlayBounds: bounds,
+                cutoutOrigin: rect.origin
+            )
+        } else if !annotationView.isHidden {
+            annotationView.isHidden = true
+            annotationView.frame = .zero
+            annotationView.clear()
+        }
+
+        // 3. Dimension & window name pill
+        if let rect = validCutout {
+            let pxW = Int(round(rect.width * snapshot.backingScale))
+            let pxH = Int(round(rect.height * snapshot.backingScale))
+            let badgeText: String
+            if let label = highlightLabel, !label.isEmpty {
+                let short = label.count > 28 ? String(label.prefix(27)) + "…" : label
+                badgeText = "\(short)  ·  \(pxW) × \(pxH)"
+            } else {
+                badgeText = "\(pxW) × \(pxH)"
+            }
+            let pillSize = badgeView.update(text: badgeText)
+            let pillX = min(max(6, rect.minX), bounds.width - pillSize.width - 6)
+            let pillY = rect.minY >= pillSize.height + 10 ? rect.minY - pillSize.height - 6 : rect.minY + 6
+            badgeView.frame = CGRect(origin: CGPoint(x: round(pillX), y: round(pillY)), size: pillSize)
+            badgeView.isHidden = false
+        } else {
+            badgeView.isHidden = true
+        }
+
+        // 4. Magnifier loupe (only ~132x141 pt backing store)
         switch phase {
         case .hovering, .draggingNew, .resizingSelection:
-            drawMagnifierLoupe(ctx: ctx, at: cursorPt)
+            updateMagnifierLoupe(at: cursorPt)
+            loupeView.isHidden = false
         default:
-            break
+            loupeView.isHidden = true
         }
 
-        // 7. Top-center subtle hint banner during initial hover
+        // 5. Top-center hint banner during initial hover
         if case .hovering = phase {
-            drawTopHintBanner(ctx: ctx)
-        }
-    }
-
-    private func drawSelectionChrome(ctx: CGContext, rect: CGRect, label: String?) {
-        let accent = NSColor(srgbRed: 0.16, green: 0.45, blue: 0.99, alpha: 1.0)
-
-        ctx.saveGState()
-        ctx.setStrokeColor(accent.cgColor)
-        ctx.setLineWidth(2.0)
-        ctx.stroke(rect.insetBy(dx: -1, dy: -1))
-        ctx.restoreGState()
-
-        // Draw 8 resize handles in `.selected` phase
-        if case .selected = phase {
-            for handle in ResizeHandle.allCases {
-                let pt = handlePoint(for: handle, in: rect)
-                let dotRect = CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8)
-                ctx.saveGState()
-                ctx.setFillColor(NSColor.white.cgColor)
-                ctx.setStrokeColor(accent.cgColor)
-                ctx.setLineWidth(1.5)
-                ctx.fillEllipse(in: dotRect)
-                ctx.strokeEllipse(in: dotRect)
-                ctx.restoreGState()
-            }
-        }
-
-        // Dimension & window name pill above top-left of selection
-        let pxW = Int(round(rect.width * snapshot.backingScale))
-        let pxH = Int(round(rect.height * snapshot.backingScale))
-        let badgeText: String
-        if let label, !label.isEmpty {
-            let short = label.count > 28 ? String(label.prefix(27)) + "…" : label
-            badgeText = "\(short)  ·  \(pxW) × \(pxH)"
+            let sz = hintBannerView.preferredSize
+            hintBannerView.frame = CGRect(
+                x: round((bounds.width - sz.width) / 2),
+                y: 18,
+                width: sz.width,
+                height: sz.height
+            )
+            hintBannerView.isHidden = false
         } else {
-            badgeText = "\(pxW) × \(pxH)"
+            hintBannerView.isHidden = true
         }
-
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .semibold),
-            .foregroundColor: NSColor.white
-        ]
-        let textSize = (badgeText as NSString).size(withAttributes: attrs)
-        let pillW = ceil(textSize.width) + 16
-        let pillH: CGFloat = 22
-        let pillX = min(max(6, rect.minX), bounds.width - pillW - 6)
-        let pillY = rect.minY >= pillH + 10 ? rect.minY - pillH - 6 : rect.minY + 6
-        let pillRect = CGRect(x: pillX, y: pillY, width: pillW, height: pillH)
-
-        ctx.saveGState()
-        let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.76).cgColor)
-        ctx.addPath(pillPath)
-        ctx.fillPath()
-        ctx.restoreGState()
-
-        (badgeText as NSString).draw(
-            at: CGPoint(x: pillRect.minX + 8, y: pillRect.minY + 3.5),
-            withAttributes: attrs
-        )
     }
 
-    private func drawMagnifierLoupe(ctx: CGContext, at pt: CGPoint) {
+    private func updateMagnifierLoupe(at pt: CGPoint) {
         let loupeW: CGFloat = 132
-        let gridH: CGFloat = 99   // 11x9 pixel cells at ~11pt each
-        let infoH: CGFloat = 42
-        let totalH = gridH + infoH
+        let totalH: CGFloat = 141
         let offset: CGFloat = 20
 
         var x = pt.x + offset
         var y = pt.y + offset
         if x + loupeW > bounds.width - 10 { x = pt.x - loupeW - offset }
         if y + totalH > bounds.height - 10 { y = pt.y - totalH - offset }
-        let loupeRect = CGRect(x: round(x), y: round(y), width: loupeW, height: totalH)
-        let gridRect = CGRect(x: loupeRect.minX, y: loupeRect.minY, width: loupeW, height: gridH)
+        loupeView.frame = CGRect(x: round(x), y: round(y), width: loupeW, height: totalH)
 
         let scaleX = CGFloat(snapshot.image.width) / max(bounds.width, 1)
         let scaleY = CGFloat(snapshot.image.height) / max(bounds.height, 1)
@@ -633,85 +679,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             width: 11,
             height: 9
         )
-
-        ctx.saveGState()
-        let clipPath = CGPath(roundedRect: loupeRect, cornerWidth: 9, cornerHeight: 9, transform: nil)
-        ctx.addPath(clipPath)
-        ctx.clip()
-
-        ctx.setFillColor(NSColor(srgbRed: 0.10, green: 0.11, blue: 0.13, alpha: 0.92).cgColor)
-        ctx.fill(loupeRect)
-
-        if let zoomed = snapshot.image.cropping(to: cropRect) {
-            ctx.saveGState()
-            ctx.interpolationQuality = .none
-            ctx.translateBy(x: 0, y: gridRect.minY + gridRect.maxY)
-            ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(zoomed, in: gridRect)
-            ctx.restoreGState()
-        }
-
-        let cellW = loupeW / 11.0
-        let cellH = gridH / 9.0
-        let centerCell = CGRect(
-            x: gridRect.minX + 5 * cellW,
-            y: gridRect.minY + 4 * cellH,
-            width: cellW,
-            height: cellH
-        )
-        ctx.setStrokeColor(NSColor(srgbRed: 0.16, green: 0.45, blue: 0.99, alpha: 0.95).cgColor)
-        ctx.setLineWidth(1.5)
-        ctx.stroke(centerCell)
-
+        let zoomed = snapshot.image.cropping(to: cropRect)
         let sampled = samplePixelColor(pxX: pxX, pxY: pxY)
-        let swatchRect = CGRect(x: loupeRect.minX + 9, y: gridRect.maxY + 13, width: 15, height: 15)
-        ctx.setFillColor(sampled.nsColor.cgColor)
-        ctx.fill(swatchRect)
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.55).cgColor)
-        ctx.setLineWidth(0.75)
-        ctx.stroke(swatchRect)
-
-        let hexAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold),
-            .foregroundColor: NSColor.white
-        ]
-        let coordAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .regular),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.72)
-        ]
-        (sampled.hex as NSString).draw(at: CGPoint(x: loupeRect.minX + 30, y: gridRect.maxY + 6), withAttributes: hexAttrs)
-        ("(\(pxX), \(pxY))" as NSString).draw(at: CGPoint(x: loupeRect.minX + 30, y: gridRect.maxY + 22), withAttributes: coordAttrs)
-
-        ctx.restoreGState()
-
-        ctx.saveGState()
-        let borderPath = CGPath(roundedRect: loupeRect, cornerWidth: 9, cornerHeight: 9, transform: nil)
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.32).cgColor)
-        ctx.setLineWidth(1.0)
-        ctx.addPath(borderPath)
-        ctx.strokePath()
-        ctx.restoreGState()
-    }
-
-    private func drawTopHintBanner(ctx: CGContext) {
-        let hint = L10n.Capture.hintSelect.resolve(isChinese: isChinese)
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.95)
-        ]
-        let sz = (hint as NSString).size(withAttributes: attrs)
-        let w = ceil(sz.width) + 24
-        let h: CGFloat = 28
-        let rect = CGRect(x: round((bounds.width - w) / 2), y: 18, width: w, height: h)
-
-        ctx.saveGState()
-        let path = CGPath(roundedRect: rect, cornerWidth: 14, cornerHeight: 14, transform: nil)
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.72).cgColor)
-        ctx.addPath(path)
-        ctx.fillPath()
-        ctx.restoreGState()
-
-        (hint as NSString).draw(at: CGPoint(x: rect.minX + 12, y: rect.minY + 6), withAttributes: attrs)
+        loupeView.update(zoomed: zoomed, color: sampled.nsColor, hex: sampled.hex, pxX: pxX, pxY: pxY)
     }
 
     // MARK: - Pointer & Keyboard Interaction
@@ -724,7 +694,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         case .hovering:
             hoveredCandidate = hitWindowCandidate(at: pt)
             NSCursor.crosshair.set()
-            needsDisplay = true
+            refreshOverlayLayers()
 
         case .selected(let rect):
             if isPointInToolbars(pt) {
@@ -774,7 +744,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             if let handle = hitResizeHandle(at: pt, in: rect) {
                 phase = .resizingSelection(initialRect: rect, handle: handle, startPt: pt)
                 updateToolbarsVisibility()
-                needsDisplay = true
+                refreshOverlayLayers()
                 return
             }
 
@@ -800,7 +770,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 NSCursor.closedHand.set()
                 phase = .movingSelection(initialRect: rect, startPt: pt)
                 updateToolbarsVisibility()
-                needsDisplay = true
+                refreshOverlayLayers()
                 return
             }
 
@@ -810,7 +780,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 pendingClickCandidate = hitWindowCandidate(at: pt)
                 phase = .hovering
                 updateToolbarsVisibility()
-                needsDisplay = true
+                refreshOverlayLayers()
             }
 
         default:
@@ -828,12 +798,12 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 phase = .draggingNew(anchor: start, current: pt)
                 pendingClickDownPt = nil
                 pendingClickCandidate = nil
-                needsDisplay = true
+                refreshOverlayLayers()
             }
 
         case .draggingNew(let anchor, _):
             phase = .draggingNew(anchor: anchor, current: pt)
-            needsDisplay = true
+            refreshOverlayLayers()
 
         case .movingSelection(let initialRect, let startPt):
             let dx = pt.x - startPt.x
@@ -842,12 +812,12 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             let nextY = min(max(0, initialRect.origin.y + dy), bounds.height - initialRect.height)
             let moved = CGRect(x: nextX, y: nextY, width: initialRect.width, height: initialRect.height)
             phase = .movingSelection(initialRect: moved, startPt: pt)
-            needsDisplay = true
+            refreshOverlayLayers()
 
         case .resizingSelection(let initialRect, let handle, let startPt):
             let resized = applyResize(rect: initialRect, handle: handle, delta: CGPoint(x: pt.x - startPt.x, y: pt.y - startPt.y))
             phase = .resizingSelection(initialRect: resized, handle: handle, startPt: pt)
-            needsDisplay = true
+            refreshOverlayLayers()
 
         case .drawingAnnotation(let rect, let tool, let startPt, var points):
             let clamped = CGPoint(
@@ -881,7 +851,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             case .text:
                 break
             }
-            needsDisplay = true
+            refreshOverlayLayers()
 
         case .selected:
             break
@@ -906,19 +876,19 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 finalizeSelection(rect)
             } else {
                 phase = .hovering
-                needsDisplay = true
+                refreshOverlayLayers()
             }
 
         case .movingSelection(let rect, _):
             NSCursor.openHand.set()
             phase = .selected(rect)
             updateToolbarsVisibility()
-            needsDisplay = true
+            refreshOverlayLayers()
 
         case .resizingSelection(let rect, _, _):
             phase = .selected(rect)
             updateToolbarsVisibility()
-            needsDisplay = true
+            refreshOverlayLayers()
 
         case .drawingAnnotation(let rect, _, _, _):
             if let item = activePreviewAnnotation {
@@ -926,7 +896,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             }
             activePreviewAnnotation = nil
             phase = .selected(rect)
-            needsDisplay = true
+            refreshOverlayLayers()
 
         case .selected:
             break
@@ -953,7 +923,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 phase = .hovering
                 hoveredCandidate = hitWindowCandidate(at: cursorPt)
                 updateToolbarsVisibility()
-                needsDisplay = true
+                refreshOverlayLayers()
             }
         default:
             onAction(.cancel)
@@ -1032,7 +1002,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         }
         phase = .selected(rect)
         updateToolbarsVisibility()
-        needsDisplay = true
+        refreshOverlayLayers()
     }
 
     // MARK: - Inline Annotation State & Text Input
@@ -1061,7 +1031,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         committedAnnotations.append(item)
         redoAnnotations.removeAll()
         refreshToolbarState()
-        needsDisplay = true
+        refreshOverlayLayers()
     }
 
     private func undoAnnotation() {
@@ -1069,7 +1039,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         guard let last = committedAnnotations.popLast() else { return }
         redoAnnotations.append(last)
         refreshToolbarState()
-        needsDisplay = true
+        refreshOverlayLayers()
     }
 
     private func redoAnnotation() {
@@ -1077,7 +1047,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         guard let next = redoAnnotations.popLast() else { return }
         committedAnnotations.append(next)
         refreshToolbarState()
-        needsDisplay = true
+        refreshOverlayLayers()
     }
 
     private func beginInlineTextInput(at pt: CGPoint, in rect: CGRect) {
@@ -1284,30 +1254,40 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     }
 
     private func samplePixelColor(pxX: Int, pxY: Int) -> (nsColor: NSColor, hex: String) {
-        guard let data = pixelData,
-              let ptr = CFDataGetBytePtr(data) else {
-            return (.black, "#000000")
-        }
         let clampedX = min(max(0, pxX), snapshot.image.width - 1)
         let clampedY = min(max(0, pxY), snapshot.image.height - 1)
-        let offset = clampedY * pixelBytesPerRow + clampedX * pixelBytesPerPixel
-        let totalLen = CFDataGetLength(data)
-        guard offset + 3 < totalLen else {
+        let cropRect = CGRect(x: clampedX, y: clampedY, width: 1, height: 1)
+        guard let onePx = snapshot.image.cropping(to: cropRect) else {
             return (.black, "#000000")
         }
 
-        let r: UInt8
-        let g: UInt8
-        let b: UInt8
-        if isBGRA {
-            b = ptr[offset]
-            g = ptr[offset + 1]
-            r = ptr[offset + 2]
-        } else {
-            r = ptr[offset]
-            g = ptr[offset + 1]
-            b = ptr[offset + 2]
+        samplePixelBuf[0] = 0
+        samplePixelBuf[1] = 0
+        samplePixelBuf[2] = 0
+        samplePixelBuf[3] = 255
+        let ok = samplePixelBuf.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress,
+                  let ctx = CGContext(
+                      data: base,
+                      width: 1,
+                      height: 1,
+                      bitsPerComponent: 8,
+                      bytesPerRow: 4,
+                      space: sampleColorSpace,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else {
+                return false
+            }
+            ctx.draw(onePx, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return true
         }
+        guard ok else {
+            return (.black, "#000000")
+        }
+
+        let r = samplePixelBuf[0]
+        let g = samplePixelBuf[1]
+        let b = samplePixelBuf[2]
         let hex = String(format: "#%02X%02X%02X", r, g, b)
         let color = NSColor(srgbRed: CGFloat(r) / 255.0, green: CGFloat(g) / 255.0, blue: CGFloat(b) / 255.0, alpha: 1.0)
         return (color, hex)
@@ -1427,5 +1407,242 @@ private final class HudPillButton: NSButton {
         let textX = Self.horizontalPadding + iconSize.width + Self.iconTitleGap
         let textY = (bounds.height - textSize.height) / 2.0 - 0.5
         (pillTitle as NSString).draw(at: NSPoint(x: textX, y: textY), withAttributes: titleAttrs)
+    }
+}
+
+// MARK: - Zero-Backing-Store Subviews for ScreenshotOverlayNSView
+
+/// Non-flipped layer-hosting NSView displaying the frozen Retina `CGImage` directly via `CALayer.contents`
+/// without overriding `draw(_:)`, saving an entire 35-60 MB full-screen `CABackingStore`.
+private final class PassThroughFrozenImageView: NSView {
+    private let imageLayer = CALayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        imageLayer.isGeometryFlipped = false
+        imageLayer.contentsGravity = .resize
+        imageLayer.magnificationFilter = .nearest
+        self.layer = imageLayer
+        self.wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func setImage(_ image: CGImage) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.contents = image
+        CATransaction.commit()
+    }
+
+    func clearImage() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.contents = nil
+        CATransaction.commit()
+    }
+}
+
+/// Flipped transparent container for vector `CAShapeLayer` overlays (zero backing store).
+private final class PassThroughFlippedView: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// Annotation drawing layer strictly sized to `cutoutRect` and hidden when empty,
+/// so screenshots without annotations allocate 0 bytes of annotation backing store.
+private final class PassThroughAnnotationView: NSView {
+    private var committed: [AnnotationItem] = []
+    private var preview: AnnotationItem?
+    private var mosaicImage: CGImage?
+    private var overlayBounds: CGRect = .zero
+    private var cutoutOrigin: CGPoint = .zero
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(
+        committed: [AnnotationItem],
+        preview: AnnotationItem?,
+        mosaicImage: CGImage?,
+        overlayBounds: CGRect,
+        cutoutOrigin: CGPoint
+    ) {
+        self.committed = committed
+        self.preview = preview
+        self.mosaicImage = mosaicImage
+        self.overlayBounds = overlayBounds
+        self.cutoutOrigin = cutoutOrigin
+        needsDisplay = true
+    }
+
+    func clear() {
+        committed.removeAll(keepingCapacity: false)
+        preview = nil
+        mosaicImage = nil
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.saveGState()
+        ctx.translateBy(x: -cutoutOrigin.x, y: -cutoutOrigin.y)
+        for item in committed {
+            AnnotationRenderer.draw(item, in: ctx, mosaicImage: mosaicImage, mosaicBounds: overlayBounds)
+        }
+        if let preview {
+            AnnotationRenderer.draw(preview, in: ctx, mosaicImage: mosaicImage, mosaicBounds: overlayBounds)
+        }
+        ctx.restoreGState()
+    }
+}
+
+/// Compact pill showing window name & pixel dimensions above the active selection.
+private final class PassThroughBadgeView: NSView {
+    private static let attrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .semibold),
+        .foregroundColor: NSColor.white
+    ]
+    private var text: String = ""
+    private var cachedSize: CGSize = .zero
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    @discardableResult
+    func update(text: String) -> CGSize {
+        if text != self.text {
+            self.text = text
+            let sz = (text as NSString).size(withAttributes: Self.attrs)
+            cachedSize = CGSize(width: ceil(sz.width) + 16, height: 22)
+            needsDisplay = true
+        }
+        return cachedSize
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext, !text.isEmpty else { return }
+        let pillPath = CGPath(roundedRect: bounds, cornerWidth: 6, cornerHeight: 6, transform: nil)
+        ctx.setFillColor(NSColor.black.withAlphaComponent(0.76).cgColor)
+        ctx.addPath(pillPath)
+        ctx.fillPath()
+        (text as NSString).draw(at: CGPoint(x: 8, y: 3.5), withAttributes: Self.attrs)
+    }
+}
+
+/// Top-center translucent hint pill shown during initial window-hover phase.
+private final class PassThroughHintBannerView: NSView {
+    private static let attrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+        .foregroundColor: NSColor.white.withAlphaComponent(0.95)
+    ]
+    private var text: String = ""
+    private(set) var preferredSize: CGSize = .zero
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func configure(text: String) {
+        self.text = text
+        let sz = (text as NSString).size(withAttributes: Self.attrs)
+        preferredSize = CGSize(width: ceil(sz.width) + 24, height: 28)
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext, !text.isEmpty else { return }
+        let path = CGPath(roundedRect: bounds, cornerWidth: 14, cornerHeight: 14, transform: nil)
+        ctx.setFillColor(NSColor.black.withAlphaComponent(0.72).cgColor)
+        ctx.addPath(path)
+        ctx.fillPath()
+        (text as NSString).draw(at: CGPoint(x: 12, y: 6), withAttributes: Self.attrs)
+    }
+}
+
+/// 132x141 pt pixel magnifier loupe with hex color swatch and pixel coordinates.
+private final class PassThroughLoupeView: NSView {
+    private static let hexAttrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold),
+        .foregroundColor: NSColor.white
+    ]
+    private static let coordAttrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .regular),
+        .foregroundColor: NSColor.white.withAlphaComponent(0.72)
+    ]
+
+    private var zoomed: CGImage?
+    private var color: NSColor = .black
+    private var hex: String = "#000000"
+    private var pxX: Int = 0
+    private var pxY: Int = 0
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(zoomed: CGImage?, color: NSColor, hex: String, pxX: Int, pxY: Int) {
+        self.zoomed = zoomed
+        self.color = color
+        self.hex = hex
+        self.pxX = pxX
+        self.pxY = pxY
+        needsDisplay = true
+    }
+
+    func clear() {
+        zoomed = nil
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let loupeW = bounds.width
+        let gridH: CGFloat = 99
+        let gridRect = CGRect(x: 0, y: 0, width: loupeW, height: gridH)
+
+        ctx.saveGState()
+        let clipPath = CGPath(roundedRect: bounds, cornerWidth: 9, cornerHeight: 9, transform: nil)
+        ctx.addPath(clipPath)
+        ctx.clip()
+
+        ctx.setFillColor(NSColor(srgbRed: 0.10, green: 0.11, blue: 0.13, alpha: 0.92).cgColor)
+        ctx.fill(bounds)
+
+        if let zoomed {
+            ctx.saveGState()
+            ctx.interpolationQuality = .none
+            ctx.translateBy(x: 0, y: gridRect.minY + gridRect.maxY)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(zoomed, in: gridRect)
+            ctx.restoreGState()
+        }
+
+        let cellW = loupeW / 11.0
+        let cellH = gridH / 9.0
+        let centerCell = CGRect(x: 5 * cellW, y: 4 * cellH, width: cellW, height: cellH)
+        ctx.setStrokeColor(NSColor(srgbRed: 0.16, green: 0.45, blue: 0.99, alpha: 0.95).cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.stroke(centerCell)
+
+        let swatchRect = CGRect(x: 9, y: gridRect.maxY + 13, width: 15, height: 15)
+        ctx.setFillColor(color.cgColor)
+        ctx.fill(swatchRect)
+        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.55).cgColor)
+        ctx.setLineWidth(0.75)
+        ctx.stroke(swatchRect)
+
+        (hex as NSString).draw(at: CGPoint(x: 30, y: gridRect.maxY + 6), withAttributes: Self.hexAttrs)
+        ("(\(pxX), \(pxY))" as NSString).draw(at: CGPoint(x: 30, y: gridRect.maxY + 22), withAttributes: Self.coordAttrs)
+        ctx.restoreGState()
+
+        ctx.saveGState()
+        let borderPath = CGPath(roundedRect: bounds, cornerWidth: 9, cornerHeight: 9, transform: nil)
+        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.32).cgColor)
+        ctx.setLineWidth(1.0)
+        ctx.addPath(borderPath)
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 }

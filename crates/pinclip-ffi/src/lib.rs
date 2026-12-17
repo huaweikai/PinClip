@@ -471,7 +471,7 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
 
         "translate_text" => {
             let req: TranslateRequest = parse_payload(payload)?;
-            let resp = core.runtime.block_on(core.translate.translate(req))?;
+            let resp = core.runtime()?.block_on(core.translate.translate(req))?;
             serde_json::to_value(resp).map_err(|e| e.to_string())
         }
 
@@ -482,7 +482,7 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             }
             let req: Req = parse_payload(payload)?;
             let resp = core
-                .runtime
+                .runtime()?
                 .block_on(core.translate.test_provider(&req.provider_id))?;
             serde_json::to_value(resp).map_err(|e| e.to_string())
         }
@@ -496,7 +496,7 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             }
             let req: Req = parse_payload(payload)?;
             let (blocks, provider_id, detected_source_lang, resolved_target_lang) = core
-                .runtime
+                .runtime()?
                 .block_on(core.translate.retranslate_blocks(
                     req.blocks,
                     req.provider_id,
@@ -568,7 +568,7 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             let rgba = image::load_from_memory(&png_bytes)
                 .map_err(|e| format!("解码图片失败: {e}"))?
                 .to_rgba8();
-            let result = core.runtime.block_on(core.translate.translate_image(
+            let result = core.runtime()?.block_on(core.translate.translate_image(
                 rgba,
                 png_bytes,
                 String::new(),
@@ -607,6 +607,11 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             let png_bytes = fs::read(&req.png_path).map_err(|e| format!("读取图片失败: {e}"))?;
             let saved = imaging::save_png_bytes_to_desktop(&png_bytes)?;
             Ok(json!(saved))
+        }
+
+        "trim_memory" => {
+            core.trim_memory();
+            Ok(Value::Null)
         }
 
         other => Err(format!("Unsupported PinClip FFI action: {other}")),
@@ -651,6 +656,17 @@ mod tests {
         let parsed: Value = serde_json::from_str(&resp_str).unwrap();
         assert_eq!(parsed["ok"], true);
         assert_eq!(parsed["data"]["clipboard"], "Alt+V");
+
+        let trim_action = CString::new("trim_memory").unwrap();
+        let trim_resp_ptr = unsafe { pinclip_invoke(handle, trim_action.as_ptr(), empty.as_ptr()) };
+        assert!(!trim_resp_ptr.is_null());
+        let trim_resp_str = unsafe { CStr::from_ptr(trim_resp_ptr) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        unsafe { pinclip_string_free(trim_resp_ptr) };
+        let trim_parsed: Value = serde_json::from_str(&trim_resp_str).unwrap();
+        assert_eq!(trim_parsed["ok"], true);
 
         unsafe { pinclip_destroy(handle) };
         let _ = fs::remove_dir_all(dir);

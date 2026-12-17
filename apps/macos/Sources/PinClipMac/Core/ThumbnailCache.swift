@@ -10,8 +10,8 @@ final class ThumbnailCache {
     private let decodeQueue = DispatchQueue(label: "com.pinclip.thumbnail-decode", qos: .userInitiated, attributes: .concurrent)
 
     private init() {
-        cache.countLimit = 120
-        cache.totalCostLimit = 24 * 1024 * 1024 // 24 MB hard memory budget
+        cache.countLimit = 36
+        cache.totalCostLimit = 6 * 1024 * 1024 // 6 MB hard memory budget
     }
 
     func cachedImage(for path: String) -> NSImage? {

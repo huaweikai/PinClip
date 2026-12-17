@@ -1,21 +1,38 @@
 import AppKit
 import CoreGraphics
-import CoreImage
 import Foundation
 
 /// Pure CoreGraphics annotation renderer shared by the inline frozen screenshot overlay
 /// and offscreen Retina PNG export. All coordinates are in flipped (top-left origin) space.
 enum AnnotationRenderer {
-    /// Generates a pixelated copy of `sourceImage` for brush-clipped mosaic rendering.
+    /// Generates a tiny downsampled `CGImage` (~25-150 KB instead of 40-60 MB full-screen)
+    /// using pure CoreGraphics — avoiding CoreImage/Metal framework residency entirely.
+    /// Drawn back with `.none` interpolation to produce crisp pixel-block mosaic strokes.
     static func makeMosaicImage(from sourceImage: CGImage, blockScale: Double? = nil) -> CGImage? {
-        let ciImage = CIImage(cgImage: sourceImage)
-        let autoScale = max(14.0, min(Double(sourceImage.width), Double(sourceImage.height)) / 65.0)
-        guard let filter = CIFilter(name: "CIPixellate") else { return nil }
-        filter.setValue(ciImage.clampedToExtent(), forKey: kCIInputImageKey)
-        filter.setValue(blockScale ?? autoScale, forKey: kCIInputScaleKey)
-        guard let output = filter.outputImage?.cropped(to: ciImage.extent) else { return nil }
-        let ciCtx = CIContext(options: [.useSoftwareRenderer: false])
-        return ciCtx.createCGImage(output, from: ciImage.extent)
+        let srcW = sourceImage.width
+        let srcH = sourceImage.height
+        guard srcW > 0, srcH > 0 else { return nil }
+
+        let autoScale = max(14.0, min(Double(srcW), Double(srcH)) / 65.0)
+        let block = max(2.0, blockScale ?? autoScale)
+        let smallW = max(1, Int(round(Double(srcW) / block)))
+        let smallH = max(1, Int(round(Double(srcH) / block)))
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: smallW,
+            height: smallH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .low
+        ctx.draw(sourceImage, in: CGRect(x: 0, y: 0, width: smallW, height: smallH))
+        return ctx.makeImage()
     }
 
     /// Draws a single `AnnotationItem` into a flipped (top-left origin) CoreGraphics context.
@@ -101,7 +118,8 @@ enum AnnotationRenderer {
             )
             ctx.addPath(stroked)
             ctx.clip()
-            // Flip back to draw CGImage right-side-up inside flipped context
+            // Flip back and draw tiny mosaic image with nearest-neighbor scaling for crisp pixel blocks
+            ctx.interpolationQuality = .none
             ctx.translateBy(x: 0, y: mosaicBounds.minY + mosaicBounds.maxY)
             ctx.scaleBy(x: 1, y: -1)
             ctx.draw(mosaicImage, in: mosaicBounds)

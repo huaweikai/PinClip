@@ -70,6 +70,18 @@ struct ClipboardTableRepresentable: NSViewRepresentable {
         context.coordinator.sync(rows: rows, selectedId: selectedId, isChinese: isChinese, actions: actions)
     }
 
+    static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
+        if let table = nsView.documentView as? HoverTrackingTableView {
+            table.onHoverRowChanged = nil
+            table.delegate = nil
+            table.dataSource = nil
+            table.target = nil
+            table.reloadData()
+        }
+        nsView.documentView = nil
+        coordinator.teardown()
+    }
+
     // MARK: - Coordinator (NSTableViewDataSource + Delegate)
 
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
@@ -83,6 +95,14 @@ struct ClipboardTableRepresentable: NSViewRepresentable {
 
         init(actions: ClipboardTableActions) {
             self.actions = actions
+        }
+
+        func teardown() {
+            rows.removeAll(keepingCapacity: false)
+            heightCache.removeAll(keepingCapacity: false)
+            selectedId = nil
+            hoveredRow = -1
+            tableView = nil
         }
 
         func sync(

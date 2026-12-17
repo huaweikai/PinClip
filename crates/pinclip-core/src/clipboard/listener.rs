@@ -51,6 +51,16 @@ impl Drop for ListenerHandle {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn with_platform_autoreleasepool<R>(f: impl FnOnce() -> R) -> R {
+    objc2::rc::autoreleasepool(|_| f())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn with_platform_autoreleasepool<R>(f: impl FnOnce() -> R) -> R {
+    f()
+}
+
 pub fn spawn_listener(manager: Arc<ClipboardManager>) -> ListenerHandle {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let stop_for_thread = stop_flag.clone();
@@ -58,11 +68,11 @@ pub fn spawn_listener(manager: Arc<ClipboardManager>) -> ListenerHandle {
     thread::Builder::new()
         .name("pinclip-clipboard-watcher".to_string())
         .spawn(move || {
-            let mut clipboard = Clipboard::new().ok();
+            let mut clipboard = with_platform_autoreleasepool(|| Clipboard::new().ok());
             let mut last_seq = clipboard_change_count();
 
             if let Some(cb) = clipboard.as_mut() {
-                if read_and_record(cb, &manager) {
+                if with_platform_autoreleasepool(|| read_and_record(cb, &manager)) {
                     manager.notify_changed();
                 }
             }
@@ -85,11 +95,11 @@ pub fn spawn_listener(manager: Arc<ClipboardManager>) -> ListenerHandle {
                 }
 
                 if clipboard.is_none() {
-                    clipboard = Clipboard::new().ok();
+                    clipboard = with_platform_autoreleasepool(|| Clipboard::new().ok());
                 }
 
                 if let Some(cb) = clipboard.as_mut() {
-                    if read_and_record(cb, &manager) {
+                    if with_platform_autoreleasepool(|| read_and_record(cb, &manager)) {
                         manager.notify_changed();
                     }
                 }

@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -130,14 +129,10 @@ final class EditorViewModel: ObservableObject {
         if let existing = mosaicCGImage {
             return existing
         }
-        let ciImage = CIImage(cgImage: baseCGImage)
         let blockScale = max(12.0, min(Double(imageWidth), Double(imageHeight)) / 55.0)
-        guard let filter = CIFilter(name: "CIPixellate") else { return nil }
-        filter.setValue(ciImage.clampedToExtent(), forKey: kCIInputImageKey)
-        filter.setValue(blockScale, forKey: kCIInputScaleKey)
-        guard let output = filter.outputImage?.cropped(to: ciImage.extent) else { return nil }
-        let ciCtx = CIContext(options: [.useSoftwareRenderer: false])
-        guard let cg = ciCtx.createCGImage(output, from: ciImage.extent) else { return nil }
+        guard let cg = AnnotationRenderer.makeMosaicImage(from: baseCGImage, blockScale: blockScale) else {
+            return nil
+        }
         mosaicCGImage = cg
         return cg
     }
@@ -255,7 +250,8 @@ final class EditorViewModel: ObservableObject {
             )
             ctx.addPath(stroked)
             ctx.clip()
-            // Flip back to draw CGImage right-side-up inside flipped context
+            // Flip back and draw tiny mosaic image with nearest-neighbor scaling for crisp pixel blocks
+            ctx.interpolationQuality = .none
             ctx.translateBy(x: 0, y: CGFloat(imageHeight))
             ctx.scaleBy(x: 1, y: -1)
             ctx.draw(mosaicImg, in: CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight))

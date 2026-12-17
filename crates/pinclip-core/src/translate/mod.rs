@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 use image::RgbaImage;
@@ -209,7 +209,7 @@ pub struct TranslateManager {
     registry: RwLock<RegistryData>,
     pending_payload: Mutex<Option<PendingTranslatePayload>>,
     latest_image_job: AtomicU64,
-    client: Client,
+    client: OnceLock<Result<Client, String>>,
 }
 
 impl TranslateManager {
@@ -236,12 +236,6 @@ impl TranslateManager {
         let custom_plugins = load_custom_plugins_from_dir(&plugins_dir);
         sync_order_with_known(&mut state, &custom_plugins);
 
-        let client = Client::builder()
-            .timeout(Duration::from_secs(20))
-            .user_agent("PinClip/0.1")
-            .build()
-            .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
-
         let manager = Arc::new(Self {
             state_path,
             plugins_dir,
@@ -251,7 +245,7 @@ impl TranslateManager {
             }),
             pending_payload: Mutex::new(None),
             latest_image_job: AtomicU64::new(0),
-            client,
+            client: OnceLock::new(),
         });
 
         // Persist migrated state once if needed.
@@ -809,9 +803,11 @@ impl TranslateManager {
             (cfg_map, custom_spec)
         };
 
+        let client = self.http_client()?;
+
         match provider_id {
             "google-free" => {
-                google::translate_batch(&self.client, texts, source_lang, target_lang).await
+                google::translate_batch(client, texts, source_lang, target_lang).await
             }
             "volcengine" => {
                 let volc_cfg = VolcengineConfig {
@@ -832,7 +828,7 @@ impl TranslateManager {
                         .unwrap_or_else(|| "2020-06-01".to_string()),
                 };
                 volcengine::translate_batch(
-                    &self.client,
+                    client,
                     &volc_cfg,
                     texts,
                     source_lang,
@@ -844,7 +840,7 @@ impl TranslateManager {
                 let spec = custom_spec
                     .ok_or_else(|| format!("未找到翻译插件: {provider_id}"))?;
                 http_adapter::translate_batch(
-                    &self.client,
+                    client,
                     &spec,
                     &cfg_map,
                     texts,
@@ -854,6 +850,23 @@ impl TranslateManager {
                 .await
             }
         }
+    }
+
+    /// Lazily initializes the HTTP/TLS client on first translation call so cold startup
+    /// skips root CA loading and connection pool allocation until actually needed.
+    fn http_client(&self) -> Result<&Client, String> {
+        self.client
+            .get_or_init(|| {
+                Client::builder()
+                    .timeout(Duration::from_secs(20))
+                    .user_agent("PinClip/0.1")
+                    .pool_idle_timeout(Duration::from_secs(30))
+                    .pool_max_idle_per_host(2)
+                    .build()
+                    .map_err(|e| format!("Failed to create HTTP client: {e}"))
+            })
+            .as_ref()
+            .map_err(Clone::clone)
     }
 }
 
