@@ -735,7 +735,9 @@ private final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.minSize = NSSize(width: 780, height: 540)
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentViewController = NSHostingController(rootView: SettingsView(vm: viewModel, locale: locale))
+        let hostingController = NSHostingController(rootView: SettingsView(vm: viewModel, locale: locale))
+        hostingController.sizingOptions = []
+        window.contentViewController = hostingController
         window.setContentSize(NSSize(width: 860, height: 600))
         window.center()
     }

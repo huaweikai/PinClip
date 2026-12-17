@@ -94,9 +94,12 @@ final class SettingsViewModel: ObservableObject {
     }
 
     private func syncPlugins(_ list: [TranslatorPluginView]) {
-        plugins = list
+        if plugins != list {
+            plugins = list
+        }
+        var nextDrafts = pluginConfigDrafts
         for plugin in list {
-            var draft = pluginConfigDrafts[plugin.id] ?? [:]
+            var draft = nextDrafts[plugin.id] ?? [:]
             for field in plugin.config_schema {
                 if let saved = plugin.config[field.key] {
                     draft[field.key] = saved
@@ -104,7 +107,10 @@ final class SettingsViewModel: ObservableObject {
                     draft[field.key] = defVal
                 }
             }
-            pluginConfigDrafts[plugin.id] = draft
+            nextDrafts[plugin.id] = draft
+        }
+        if nextDrafts != pluginConfigDrafts {
+            pluginConfigDrafts = nextDrafts
         }
     }
 

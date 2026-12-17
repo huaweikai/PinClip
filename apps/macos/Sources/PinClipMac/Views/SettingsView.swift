@@ -62,12 +62,6 @@ struct SettingsView: View {
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                if let err = vm.errorBanner {
-                    SidebarToast(text: err, isError: true)
-                } else if let status = vm.statusBanner {
-                    SidebarToast(text: status, isError: false)
-                }
-
                 Divider()
 
                 Button {
@@ -142,6 +136,19 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(Color(nsColor: .underPageBackgroundColor).opacity(0.55))
+        .overlay(alignment: .bottom) {
+            if let err = vm.errorBanner {
+                SidebarToast(text: err, isError: true)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 14)
+                    .allowsHitTesting(false)
+            } else if let status = vm.statusBanner {
+                SidebarToast(text: status, isError: false)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 14)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     // MARK: - Section 1: General
@@ -774,17 +781,20 @@ private struct SidebarToast: View {
     let isError: Bool
 
     var body: some View {
+        let tint: Color = isError ? .red : .green
         Text(text)
-            .font(.system(size: 11))
-            .foregroundColor(isError ? .red : .green)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundColor(tint)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                (isError ? Color.red : Color.green).opacity(0.11),
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(tint.opacity(0.22), lineWidth: 0.75)
             )
+            .shadow(color: Color.black.opacity(0.08), radius: 6, y: 2)
     }
 }
 
