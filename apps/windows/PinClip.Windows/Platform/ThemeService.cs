@@ -9,6 +9,9 @@ public static class ThemeService
 {
     public static bool IsDark { get; private set; }
 
+    /// <summary>Raised after light/dark theme resources have been swapped.</summary>
+    public static event Action? ThemeChanged;
+
     public static void Apply(string setting)
     {
         IsDark = setting switch
@@ -42,6 +45,8 @@ public static class ThemeService
                 Win32Interop.ApplyWin11Chrome(win, IsDark, backdrop);
             }
         }
+
+        ThemeChanged?.Invoke();
     }
 
     private static void SetBrush(ResourceDictionary res, string key, MediaColor color)

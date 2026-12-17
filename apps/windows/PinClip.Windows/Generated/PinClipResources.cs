@@ -231,6 +231,13 @@ public static class L10n
     public static string CaptureTextPlaceholder => I18n.T("输入文字，回车确认", "Type text, Enter to confirm");
     public static string CapturePermissionTitle => I18n.T("需要录屏权限", "Screen Recording Permission Required");
     public static string CapturePermissionDesc => I18n.T("请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中开启 PinClip 权限后重试。", "Please enable PinClip in System Settings → Privacy & Security → Screen & System Audio Recording.");
+    public static string ClipboardCopied => I18n.T("已复制", "Copied");
+    public static string ClipboardPinned => I18n.T("已置顶", "Pinned");
+    public static string ClipboardUnpinned => I18n.T("已取消置顶", "Unpinned");
+    public static string ClipboardDeleted => I18n.T("已删除", "Deleted");
+    public static string ClipboardEmptyHint => I18n.T("复制任意内容，历史记录会出现在这里", "Copy anything — your history shows up here");
+    public static string ClipboardNoResult => I18n.T("没有匹配的记录", "No matching items");
+    public static string ClipboardNoResultHint => I18n.T("没有匹配的记录，换个关键词试试", "No matching items — try another keyword");
 }
 
 public static class DesignTokens
@@ -278,23 +285,13 @@ public static class DesignTokens
         ("PinSurfaceBaseBrush", MediaColor.FromArgb(0x28, 0x10, 0x12, 0x16)),
         ("PinSurfaceRaisedBrush", MediaColor.FromArgb(0x45, 0x14, 0x16, 0x1B)),
         ("PinSurfaceOverlayBrush", MediaColor.FromArgb(0x88, 0x1B, 0x1D, 0x22)),
-        ("PinSurfaceSolidBrush", MediaColor.FromRgb(0x18, 0x19, 0x1D)),
         ("PinCardRestBrush", MediaColor.FromArgb(0x8A, 0x24, 0x27, 0x2E)),
-        ("PinCardHoverBrush", MediaColor.FromArgb(0xB8, 0x2F, 0x33, 0x3D)),
-        ("PinCardSelectedBrush", MediaColor.FromArgb(0x36, 0x60, 0xA5, 0xFA)),
         ("PinCardPressedBrush", MediaColor.FromArgb(0xC2, 0x3A, 0x3F, 0x4A)),
         ("PinBorderHairlineBrush", MediaColor.FromArgb(0x1E, 0xFF, 0xFF, 0xFF)),
-        ("PinBorderStrongBrush", MediaColor.FromArgb(0x34, 0xFF, 0xFF, 0xFF)),
         ("PinBorderHighlightBrush", MediaColor.FromArgb(0x2B, 0xFF, 0xFF, 0xFF)),
         ("PinBorderDividerBrush", MediaColor.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
-        ("PinTextPrimaryBrush", MediaColor.FromRgb(0xF4, 0xF5, 0xF7)),
-        ("PinTextSecondaryBrush", MediaColor.FromRgb(0xA1, 0xA8, 0xB8)),
-        ("PinTextTertiaryBrush", MediaColor.FromRgb(0x73, 0x7B, 0x8C)),
         ("PinTextOnaccentBrush", MediaColor.FromRgb(0xFF, 0xFF, 0xFF)),
         ("PinAccentFgBrush", MediaColor.FromRgb(0x60, 0xA5, 0xFA)),
-        ("PinAccentFillBrush", MediaColor.FromRgb(0x3B, 0x82, 0xF6)),
-        ("PinAccentHoverBrush", MediaColor.FromRgb(0x25, 0x63, 0xEB)),
-        ("PinAccentSoftBrush", MediaColor.FromArgb(0x2A, 0x60, 0xA5, 0xFA)),
         ("PinStatusSuccessBrush", MediaColor.FromRgb(0x34, 0xD3, 0x99)),
         ("PinStatusSuccesssoftBrush", MediaColor.FromArgb(0x24, 0x10, 0xB9, 0x81)),
         ("PinStatusWarningBrush", MediaColor.FromRgb(0xFB, 0xBF, 0x24)),
@@ -302,7 +299,6 @@ public static class DesignTokens
         ("PinStatusDangerBrush", MediaColor.FromRgb(0xF8, 0x71, 0x71)),
         ("PinStatusDangersoftBrush", MediaColor.FromArgb(0x24, 0xEF, 0x44, 0x44)),
         ("PinInputRestBrush", MediaColor.FromArgb(0x9A, 0x1F, 0x22, 0x28)),
-        ("PinInputHoverBrush", MediaColor.FromArgb(0xBA, 0x26, 0x2A, 0x32)),
         ("PinInputFocusringBrush", MediaColor.FromArgb(0x80, 0x63, 0x66, 0xF1)),
         ("PinControlKeycapBrush", MediaColor.FromArgb(0x78, 0x2B, 0x2F, 0x39)),
         ("PinControlToggleoffBrush", MediaColor.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
@@ -344,23 +340,13 @@ public static class DesignTokens
         ("PinSurfaceBaseBrush", MediaColor.FromArgb(0x36, 0xF8, 0xFA, 0xFC)),
         ("PinSurfaceRaisedBrush", MediaColor.FromArgb(0x48, 0xF1, 0xF5, 0xF9)),
         ("PinSurfaceOverlayBrush", MediaColor.FromArgb(0xA8, 0xFA, 0xFB, 0xFD)),
-        ("PinSurfaceSolidBrush", MediaColor.FromRgb(0xF3, 0xF5, 0xF9)),
         ("PinCardRestBrush", MediaColor.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)),
-        ("PinCardHoverBrush", MediaColor.FromArgb(0xF2, 0xFF, 0xFF, 0xFF)),
-        ("PinCardSelectedBrush", MediaColor.FromArgb(0x1E, 0x25, 0x63, 0xEB)),
         ("PinCardPressedBrush", MediaColor.FromArgb(0xE6, 0xFF, 0xFF, 0xFF)),
         ("PinBorderHairlineBrush", MediaColor.FromArgb(0x16, 0x0F, 0x17, 0x2A)),
-        ("PinBorderStrongBrush", MediaColor.FromArgb(0x28, 0x0F, 0x17, 0x2A)),
         ("PinBorderHighlightBrush", MediaColor.FromArgb(0x9E, 0xFF, 0xFF, 0xFF)),
         ("PinBorderDividerBrush", MediaColor.FromArgb(0x12, 0x0F, 0x17, 0x2A)),
-        ("PinTextPrimaryBrush", MediaColor.FromRgb(0x0F, 0x17, 0x2A)),
-        ("PinTextSecondaryBrush", MediaColor.FromRgb(0x47, 0x55, 0x69)),
-        ("PinTextTertiaryBrush", MediaColor.FromRgb(0x94, 0xA3, 0xB8)),
         ("PinTextOnaccentBrush", MediaColor.FromRgb(0xFF, 0xFF, 0xFF)),
         ("PinAccentFgBrush", MediaColor.FromRgb(0x25, 0x63, 0xEB)),
-        ("PinAccentFillBrush", MediaColor.FromRgb(0x25, 0x63, 0xEB)),
-        ("PinAccentHoverBrush", MediaColor.FromRgb(0x1D, 0x4E, 0xD8)),
-        ("PinAccentSoftBrush", MediaColor.FromArgb(0x1C, 0x25, 0x63, 0xEB)),
         ("PinStatusSuccessBrush", MediaColor.FromRgb(0x05, 0x96, 0x69)),
         ("PinStatusSuccesssoftBrush", MediaColor.FromArgb(0x1A, 0x05, 0x96, 0x69)),
         ("PinStatusWarningBrush", MediaColor.FromRgb(0xD9, 0x77, 0x06)),
@@ -368,7 +354,6 @@ public static class DesignTokens
         ("PinStatusDangerBrush", MediaColor.FromRgb(0xDC, 0x26, 0x26)),
         ("PinStatusDangersoftBrush", MediaColor.FromArgb(0x18, 0xDC, 0x26, 0x26)),
         ("PinInputRestBrush", MediaColor.FromArgb(0xDF, 0xFF, 0xFF, 0xFF)),
-        ("PinInputHoverBrush", MediaColor.FromRgb(0xFF, 0xFF, 0xFF)),
         ("PinInputFocusringBrush", MediaColor.FromArgb(0x80, 0x4F, 0x66, 0xF2)),
         ("PinControlKeycapBrush", MediaColor.FromArgb(0xE8, 0xF1, 0xF5, 0xF9)),
         ("PinControlToggleoffBrush", MediaColor.FromArgb(0x30, 0x0F, 0x17, 0x2A)),
@@ -461,6 +446,7 @@ public static class DesignTokens
         public const double SignatureMs = 480;
         public const double StaggerMs = 18;
         public const int StaggerMax = 6;
+        public const double SkeletonMs = 1200;
 
         public static class Spring
         {

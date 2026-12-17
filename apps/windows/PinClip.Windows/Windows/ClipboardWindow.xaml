@@ -1,6 +1,7 @@
 <Window x:Class="PinClip.Windows.Windows.ClipboardWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:PinClip.Windows.Controls"
         Title="PinClip Clipboard"
         Width="468"
         Height="596"
@@ -22,7 +23,7 @@
                       UseAeroCaptionButtons="False" />
     </WindowChrome.WindowChrome>
 
-    <Grid Background="{DynamicResource PinWindowBackdropTint}">
+    <Grid x:Name="RootGrid" Background="{DynamicResource PinWindowBackdropTint}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -104,17 +105,9 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0"
-                    CornerRadius="9"
-                    Background="{DynamicResource PinPillTrackBrush}"
-                    Padding="3">
-                <StackPanel Orientation="Horizontal">
-                    <RadioButton x:Name="FilterAllBtn" GroupName="ClipFilter" IsChecked="True" Tag="all" Checked="FilterBtn_Checked" Style="{StaticResource SegmentedPillStyle}" Content="全部" />
-                    <RadioButton x:Name="FilterTextBtn" GroupName="ClipFilter" Tag="text" Checked="FilterBtn_Checked" Style="{StaticResource SegmentedPillStyle}" Content="文本" />
-                    <RadioButton x:Name="FilterImageBtn" GroupName="ClipFilter" Tag="image" Checked="FilterBtn_Checked" Style="{StaticResource SegmentedPillStyle}" Content="图片" />
-                    <RadioButton x:Name="FilterPinnedBtn" GroupName="ClipFilter" Tag="pinned" Checked="FilterBtn_Checked" Style="{StaticResource SegmentedPillStyle}" Content="置顶" />
-                </StackPanel>
-            </Border>
+            <controls:PinSegmented x:Name="FilterSegment"
+                                  Grid.Column="0"
+                                  VerticalAlignment="Center" />
 
             <Border x:Name="CountPill"
                     Grid.Column="2"
@@ -157,6 +150,9 @@
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="ListBoxItem">
+                                <!-- The card outline IS the selection stroke — one line only.
+                                     The arrival cue flashes this same outline (see PlayNewItemArrival),
+                                     never a second ring stacked on top of it. -->
                                 <Border x:Name="ItemBorder"
                                         CornerRadius="10"
                                         Padding="11,9"
@@ -409,22 +405,9 @@
             </ListBox.ItemTemplate>
         </ListBox>
 
-        <StackPanel x:Name="EmptyStatePanel"
-                    Grid.Row="2"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Visibility="Collapsed">
-            <TextBlock Text="&#xF0E3;"
-                       FontFamily="{StaticResource PinIconFont}"
-                       FontSize="28"
-                       HorizontalAlignment="Center"
-                       Foreground="{DynamicResource PinTextTertiaryBrush}"
-                       Margin="0,0,0,8" />
-            <TextBlock x:Name="EmptyStateText"
-                       FontSize="13"
-                       Foreground="{DynamicResource PinTextSecondaryBrush}"
-                       Text="暂无剪贴板记录" />
-        </StackPanel>
+        <controls:PinEmptyState x:Name="EmptyState"
+                                Grid.Row="2"
+                                Visibility="Collapsed" />
 
         <!-- Minimal Keycap Footer -->
         <Border Grid.Row="3"
@@ -587,5 +570,10 @@
                 </Grid>
             </Border>
         </Grid>
+
+        <!-- HUD Toast Layer (copy / pin / delete feedback) -->
+        <controls:PinHUD x:Name="HudLayer"
+                         Grid.RowSpan="4"
+                         Panel.ZIndex="30" />
     </Grid>
 </Window>

@@ -168,6 +168,13 @@ enum L10n {
         static let tooltipPreviewWin = L10nText(zh: "预览 (Ctrl+Y)", en: "Preview (Ctrl+Y)")
         static let tooltipPinScreen = L10nText(zh: "置顶贴图", en: "Pin to Screen")
         static let footerHide = L10nText(zh: "关闭", en: "Hide")
+        static let copied = L10nText(zh: "已复制", en: "Copied")
+        static let pinned = L10nText(zh: "已置顶", en: "Pinned")
+        static let unpinned = L10nText(zh: "已取消置顶", en: "Unpinned")
+        static let deleted = L10nText(zh: "已删除", en: "Deleted")
+        static let emptyHint = L10nText(zh: "复制任意内容，历史记录会出现在这里", en: "Copy anything — your history shows up here")
+        static let noResult = L10nText(zh: "没有匹配的记录", en: "No matching items")
+        static let noResultHint = L10nText(zh: "没有匹配的记录，换个关键词试试", en: "No matching items — try another keyword")
     }
 
     enum Translate {
@@ -527,6 +534,7 @@ enum DesignTokens {
             static let signature: TimeInterval = 0.480
             static let stagger: TimeInterval = 0.018
             static let staggerMax: Int = 6
+            static let skeleton: TimeInterval = 1.200
         }
 
         enum Spring {

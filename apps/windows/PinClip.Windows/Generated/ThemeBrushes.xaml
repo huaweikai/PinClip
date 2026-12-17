@@ -34,23 +34,13 @@
     <SolidColorBrush x:Key="PinSurfaceBaseBrush" Color="#36F8FAFC" />
     <SolidColorBrush x:Key="PinSurfaceRaisedBrush" Color="#48F1F5F9" />
     <SolidColorBrush x:Key="PinSurfaceOverlayBrush" Color="#A8FAFBFD" />
-    <SolidColorBrush x:Key="PinSurfaceSolidBrush" Color="#FFF3F5F9" />
     <SolidColorBrush x:Key="PinCardRestBrush" Color="#CCFFFFFF" />
-    <SolidColorBrush x:Key="PinCardHoverBrush" Color="#F2FFFFFF" />
-    <SolidColorBrush x:Key="PinCardSelectedBrush" Color="#1E2563EB" />
     <SolidColorBrush x:Key="PinCardPressedBrush" Color="#E6FFFFFF" />
     <SolidColorBrush x:Key="PinBorderHairlineBrush" Color="#160F172A" />
-    <SolidColorBrush x:Key="PinBorderStrongBrush" Color="#280F172A" />
     <SolidColorBrush x:Key="PinBorderHighlightBrush" Color="#9EFFFFFF" />
     <SolidColorBrush x:Key="PinBorderDividerBrush" Color="#120F172A" />
-    <SolidColorBrush x:Key="PinTextPrimaryBrush" Color="#FF0F172A" />
-    <SolidColorBrush x:Key="PinTextSecondaryBrush" Color="#FF475569" />
-    <SolidColorBrush x:Key="PinTextTertiaryBrush" Color="#FF94A3B8" />
     <SolidColorBrush x:Key="PinTextOnaccentBrush" Color="#FFFFFFFF" />
     <SolidColorBrush x:Key="PinAccentFgBrush" Color="#FF2563EB" />
-    <SolidColorBrush x:Key="PinAccentFillBrush" Color="#FF2563EB" />
-    <SolidColorBrush x:Key="PinAccentHoverBrush" Color="#FF1D4ED8" />
-    <SolidColorBrush x:Key="PinAccentSoftBrush" Color="#1C2563EB" />
     <SolidColorBrush x:Key="PinStatusSuccessBrush" Color="#FF059669" />
     <SolidColorBrush x:Key="PinStatusSuccesssoftBrush" Color="#1A059669" />
     <SolidColorBrush x:Key="PinStatusWarningBrush" Color="#FFD97706" />
@@ -58,7 +48,6 @@
     <SolidColorBrush x:Key="PinStatusDangerBrush" Color="#FFDC2626" />
     <SolidColorBrush x:Key="PinStatusDangersoftBrush" Color="#18DC2626" />
     <SolidColorBrush x:Key="PinInputRestBrush" Color="#DFFFFFFF" />
-    <SolidColorBrush x:Key="PinInputHoverBrush" Color="#FFFFFFFF" />
     <SolidColorBrush x:Key="PinInputFocusringBrush" Color="#804F66F2" />
     <SolidColorBrush x:Key="PinControlKeycapBrush" Color="#E8F1F5F9" />
     <SolidColorBrush x:Key="PinControlToggleoffBrush" Color="#300F172A" />

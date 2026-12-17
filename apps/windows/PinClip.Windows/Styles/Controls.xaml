@@ -1,41 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- Fonts -->
-    <FontFamily x:Key="PinUiFont">Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI</FontFamily>
-    <FontFamily x:Key="PinDisplayFont">Segoe UI Variable Display, Segoe UI, Microsoft YaHei UI</FontFamily>
-    <FontFamily x:Key="PinMonoFont">Cascadia Code, Consolas, Microsoft YaHei UI</FontFamily>
-    <FontFamily x:Key="PinIconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
-
-    <!-- Default Window Typography -->
-    <Style TargetType="Window">
-        <Setter Property="Icon" Value="pack://application:,,,/Assets/app-icon.png" />
-        <Setter Property="FontFamily" Value="{StaticResource PinUiFont}" />
-        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
-        <Setter Property="TextOptions.TextRenderingMode" Value="ClearType" />
-        <Setter Property="UseLayoutRounding" Value="True" />
-        <Setter Property="SnapsToDevicePixels" Value="True" />
-    </Style>
-
-    <!-- Custom Chrome Window Template (prevents PresentationFramework.Fluent from rendering duplicate titlebar buttons) -->
-    <Style x:Key="PinClipChromeWindowStyle" TargetType="Window">
-        <Setter Property="Icon" Value="pack://application:,,,/Assets/app-icon.png" />
-        <Setter Property="FontFamily" Value="{StaticResource PinUiFont}" />
-        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
-        <Setter Property="TextOptions.TextRenderingMode" Value="ClearType" />
-        <Setter Property="UseLayoutRounding" Value="True" />
-        <Setter Property="SnapsToDevicePixels" Value="True" />
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Window">
-                    <Border Background="{TemplateBinding Background}">
-                        <ContentPresenter />
-                    </Border>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
+    <!-- ================= Inputs ================= -->
 
     <!-- Seamless Transparent TextBox (zero focus chrome/box pop-in; for Search & Translate cards) -->
     <Style x:Key="SeamlessTextBoxStyle" TargetType="TextBox">
@@ -62,7 +28,7 @@
     <!-- Modern Cohesive Input Box (matches Mica/Card palette; clean 1px accent border on focus) -->
     <Style x:Key="ModernTextBoxStyle" TargetType="TextBox">
         <Setter Property="FontFamily" Value="{StaticResource PinUiFont}" />
-        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontSize" Value="{StaticResource PinTypeBodySize}" />
         <Setter Property="Foreground" Value="{DynamicResource PinTextPrimaryBrush}" />
         <Setter Property="CaretBrush" Value="{DynamicResource PinAccentBrush}" />
         <Setter Property="Background" Value="{DynamicResource PinInputBrush}" />
@@ -74,7 +40,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
                     <Border x:Name="Bd"
-                            CornerRadius="7"
+                            CornerRadius="{StaticResource PinRadiusControl}"
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
@@ -100,7 +66,7 @@
 
     <Style x:Key="ModernPasswordBoxStyle" TargetType="PasswordBox">
         <Setter Property="FontFamily" Value="{StaticResource PinUiFont}" />
-        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontSize" Value="{StaticResource PinTypeBodySize}" />
         <Setter Property="Foreground" Value="{DynamicResource PinTextPrimaryBrush}" />
         <Setter Property="CaretBrush" Value="{DynamicResource PinAccentBrush}" />
         <Setter Property="Background" Value="{DynamicResource PinInputBrush}" />
@@ -112,12 +78,12 @@
             <Setter.Value>
                 <ControlTemplate TargetType="PasswordBox">
                     <Border x:Name="Bd"
-                            CornerRadius="7"
+                            CornerRadius="{StaticResource PinRadiusControl}"
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
                             Padding="{TemplateBinding Padding}">
-                        <ScrollViewer x:Name="PART_ContentHost" Focusable="False" />
+                        <ScrollViewer x:Name="PART_ContentHost" VerticalScrollBarVisibility="Hidden" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -133,6 +99,8 @@
         </Setter>
     </Style>
 
+    <!-- ================= Navigation & Segments ================= -->
+
     <!-- Win11 NavigationView Sidebar Item (RadioButton without radio dot!) -->
     <Style x:Key="FluentNavItemStyle" TargetType="RadioButton">
         <Setter Property="Foreground" Value="{DynamicResource PinTextSecondaryBrush}" />
@@ -146,7 +114,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
                     <Border x:Name="Bd"
-                            CornerRadius="8"
+                            CornerRadius="{StaticResource PinRadiusControl}"
                             Background="Transparent"
                             Padding="10,0,12,0">
                         <Grid>
@@ -194,7 +162,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
                     <Border x:Name="PillBd"
-                            CornerRadius="7"
+                            CornerRadius="{StaticResource PinRadiusControl}"
                             Background="Transparent"
                             BorderBrush="Transparent"
                             BorderThickness="1"
@@ -230,10 +198,10 @@
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
                     <Border x:Name="Bd"
-                            CornerRadius="7"
+                            CornerRadius="{StaticResource PinRadiusControl}"
                             Background="Transparent"
-                            BorderThickness="1"
                             BorderBrush="Transparent"
+                            BorderThickness="1"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
@@ -299,6 +267,8 @@
         </Setter>
     </Style>
 
+    <!-- ================= Buttons ================= -->
+
     <!-- Primary Accent CTA Button -->
     <Style x:Key="PrimaryButtonStyle" TargetType="Button">
         <Setter Property="Background" Value="{DynamicResource PinAccentFillBrush}" />
@@ -312,7 +282,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="Bd"
-                            CornerRadius="7"
+                            CornerRadius="{StaticResource PinRadiusControl}"
                             Background="{TemplateBinding Background}"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -347,7 +317,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="Bd"
-                            CornerRadius="7"
+                            CornerRadius="{StaticResource PinRadiusControl}"
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="1"
@@ -387,7 +357,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" CornerRadius="6" Background="{TemplateBinding Background}">
+                    <Border x:Name="Bd" CornerRadius="{StaticResource PinRadiusControl}" Background="{TemplateBinding Background}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
@@ -404,95 +374,43 @@
         </Setter>
     </Style>
 
-    <!-- Titlebar Window Chrome Buttons -->
-    <Style x:Key="CaptionButtonStyle" TargetType="Button">
-        <Setter Property="Width" Value="42" />
-        <Setter Property="Height" Value="34" />
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Foreground" Value="{DynamicResource PinTextSecondaryBrush}" />
-        <Setter Property="FontFamily" Value="{StaticResource PinIconFont}" />
-        <Setter Property="FontSize" Value="10" />
-        <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="{TemplateBinding Background}">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PinCardHoverBrush}" />
-                            <Setter Property="Foreground" Value="{DynamicResource PinTextPrimaryBrush}" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <Style x:Key="CaptionCloseButtonStyle" TargetType="Button" BasedOn="{StaticResource CaptionButtonStyle}">
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="{TemplateBinding Background}">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#E81123" />
-                            <Setter Property="Foreground" Value="White" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <!-- Fluent Toggle Button (Pin Topmost / OCR) -->
-    <Style x:Key="FluentToggleButtonStyle" TargetType="ToggleButton">
-        <Setter Property="Background" Value="{DynamicResource PinCardBrush}" />
-        <Setter Property="Foreground" Value="{DynamicResource PinTextSecondaryBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource PinBorderStrongBrush}" />
-        <Setter Property="FontFamily" Value="{StaticResource PinUiFont}" />
-        <Setter Property="FontSize" Value="12" />
-        <Setter Property="FontWeight" Value="Medium" />
-        <Setter Property="Padding" Value="10,5" />
-        <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="ToggleButton">
-                    <Border x:Name="Bd"
-                            CornerRadius="7"
-                            Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="1"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PinCardHoverBrush}" />
-                            <Setter Property="Foreground" Value="{DynamicResource PinTextPrimaryBrush}" />
-                        </Trigger>
-                        <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PinAccentSoftBrush}" />
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource PinAccentBrush}" />
-                            <Setter Property="Foreground" Value="{DynamicResource PinAccentBrush}" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
+    <!-- ================= Containers ================= -->
 
     <!-- Settings Card Container -->
     <Style x:Key="SettingsCardStyle" TargetType="Border">
-        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="CornerRadius" Value="{StaticResource PinRadiusCard}" />
         <Setter Property="Background" Value="{DynamicResource PinCardBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource PinBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Padding" Value="16,14" />
         <Setter Property="Margin" Value="0,0,0,10" />
+    </Style>
+
+    <!-- PinCard (L1): hairline border + rounded corners -->
+    <Style x:Key="PinCardStyle" TargetType="Border">
+        <Setter Property="CornerRadius" Value="{StaticResource PinRadiusCard}" />
+        <Setter Property="Background" Value="{DynamicResource PinCardBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PinBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="12,10" />
+    </Style>
+
+    <!-- PinKeycap: shortcut keycap -->
+    <Style x:Key="PinKeycapStyle" TargetType="Border">
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Background" Value="{DynamicResource PinKeycapBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PinBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="6,1" />
+    </Style>
+
+    <!-- PinFloatingToolbar (L2 capsule) -->
+    <Style x:Key="PinFloatingToolbarStyle" TargetType="Border">
+        <Setter Property="CornerRadius" Value="{StaticResource PinRadiusChip}" />
+        <Setter Property="Background" Value="{DynamicResource PinSurfaceOverlayBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PinBorderStrongBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="6" />
     </Style>
 
     <!-- Shortcut Recorder Keycap Input -->
@@ -511,7 +429,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
                     <Border x:Name="Bd"
-                            CornerRadius="7"
+                            CornerRadius="{StaticResource PinRadiusControl}"
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
@@ -528,6 +446,8 @@
             </Setter.Value>
         </Setter>
     </Style>
+
+    <!-- ================= ScrollBar ================= -->
 
     <!-- Slim Modern ScrollBar -->
     <Style TargetType="ScrollBar">
@@ -552,6 +472,44 @@
                             </Track.Thumb>
                         </Track>
                     </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Fluent Toggle Button (Pin Topmost / OCR) -->
+    <Style x:Key="FluentToggleButtonStyle" TargetType="ToggleButton">
+        <Setter Property="Background" Value="{DynamicResource PinCardBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource PinTextSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PinBorderStrongBrush}" />
+        <Setter Property="FontFamily" Value="{StaticResource PinUiFont}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Padding" Value="10,5" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Bd"
+                            CornerRadius="{StaticResource PinRadiusControl}"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="1"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PinCardHoverBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource PinTextPrimaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PinAccentSoftBrush}" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource PinAccentBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource PinAccentBrush}" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

@@ -1,0 +1,49 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- ================= Shared Storyboards =================
+         Durations and easings come from Generated/Tokens.xaml (tokens.json),
+         never hardcoded here. -->
+
+    <!-- Fade in (appear) -->
+    <Storyboard x:Key="PinFadeInStory">
+        <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                         From="0"
+                         To="1"
+                         Duration="{StaticResource PinMotionNormal}"
+                         EasingFunction="{StaticResource PinEaseGentle}" />
+    </Storyboard>
+
+    <!-- Fade out (disappear — fast + ease.exit) -->
+    <Storyboard x:Key="PinFadeOutStory">
+        <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                         From="1"
+                         To="0"
+                         Duration="{StaticResource PinMotionFast}"
+                         EasingFunction="{StaticResource PinEaseExit}" />
+    </Storyboard>
+
+    <!-- Press feedback: scale 0.97 (motion.instant) -->
+    <Storyboard x:Key="PinPressScaleStory">
+        <DoubleAnimation Storyboard.TargetProperty="RenderTransform.ScaleX"
+                         To="0.97"
+                         Duration="{StaticResource PinMotionInstant}"
+                         EasingFunction="{StaticResource PinEaseSnappy}" />
+        <DoubleAnimation Storyboard.TargetProperty="RenderTransform.ScaleY"
+                         To="0.97"
+                         Duration="{StaticResource PinMotionInstant}"
+                         EasingFunction="{StaticResource PinEaseSnappy}" />
+    </Storyboard>
+
+    <Storyboard x:Key="PinReleaseScaleStory">
+        <DoubleAnimation Storyboard.TargetProperty="RenderTransform.ScaleX"
+                         To="1"
+                         Duration="{StaticResource PinMotionInstant}"
+                         EasingFunction="{StaticResource PinEaseSnappy}" />
+        <DoubleAnimation Storyboard.TargetProperty="RenderTransform.ScaleY"
+                         To="1"
+                         Duration="{StaticResource PinMotionInstant}"
+                         EasingFunction="{StaticResource PinEaseSnappy}" />
+    </Storyboard>
+
+</ResourceDictionary>

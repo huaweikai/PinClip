@@ -373,8 +373,21 @@ flowchart LR
 - [ ] 组件：PinButton / PinCard / PinSegmented / PinChip / PinSearchField / PinFloatingToolbar / PinHUD / PinKeycap / PinSkeleton / PinEmptyState / PinTypeBadge
 - [ ] 一个 Debug 专用组件预览窗口（仅 Debug 构建）用于调参
 - [ ] 清理各 View 中硬编码的 `Color(...)` / `.opacity(...)`，改用语义 token
+- [x] Windows 动效基建：`Platform/Motion.cs` 门面（时长 / 弹簧 / ReduceMotion / Transform 辅助）+ `SpringEasingFunction`（阻尼弹簧解析解）+ `CubicBezierEasingFunction`（WPF 无此内置类，Newton-Raphson 求解）+ `Platform/WindowAnimator.cs`（只动根内容层，保住 Mica 材质）
+- [x] Windows 组件：PinSegmented / PinEmptyState / PinSkeleton / PinHUD / PinTypeBadge / PinKeycap（`Controls/`，纯 C# 构建，不依赖 XAML 模板）
+- [x] Windows 样式拆分：`Styles/Theme.xaml`（字体 + 窗口框架）/ `Styles/Motion.xaml`（Storyboard）/ `Styles/Controls.xaml`（控件样式）；旧 `Styles/DesignSystem.xaml` 移除
+- [x] 生成器扩展：产出 `Generated/Tokens.xaml`（时长 / 缓动 / 圆角 / 间距 / 字号），XAML 不再硬编码这些值
 
 ### P2 · 剪贴板面板（4.1 全部条目）
+- [x] Windows：面板呼出 / 收起弹簧（锚定光标，`normal + bouncy`）
+- [x] Windows：筛选切换改为 `PinSegmented`（⭐2 极光滑动指示器）
+- [x] Windows：新条目到达 → 单元格下滑入场 + 极光描边脉冲
+- [x] Windows：删除 → 淡出 + 左滑后再真正删除
+- [x] Windows：置顶 / 取消置顶 → 星标 `bouncy` 弹跳 + HUD 提示
+- [x] Windows：粘贴 → 选中行 120ms 高亮闪烁 → 面板 `fast` 收起
+- [x] Windows：首次打开前 6 行 `stagger` 入场（热启动不播放）
+- [x] Windows：空状态 / 无结果 → `PinEmptyState`（图标 + 极光光晕 + Keycap 提示）
+- [ ] macOS：新条目到达 / 删除 / 置顶 / 粘贴 / 首开 stagger
 ### P3 · 截图遮罩 + Pin 贴图（4.2、4.3，含 ⭐1 ⭐4 ⭐5）
 ### P4 · 编辑器 + 翻译/OCR（4.4、4.5，含 ⭐3）
 ### P5 · 设置 + 托盘 + 声音触感（4.6、4.7、4.8）
@@ -417,3 +430,18 @@ flowchart LR
 | 2026-12-17 | 本期筛选行**不含「文件」类型**：核心无文件分类来源；`link` / `code` 筛选需核心侧按 `visual_kind` 过滤（该字段非索引列，需 over-fetch 或加列） | 留待 P2 后续 |
 | 2026-12-17 | 预览遮罩沿用固定黑色 28% 透明度，不进 token | 双模式通用，无对应语义色 |
 | 2026-12-17 | 图标仅新增 `link`；`file` / `sparkles` / `scan` 随对应功能落地再补 | 避免未验证的 Segoe 字形 |
+| 2026-12-17 | 本轮先做 Windows（P1 组件库 + P2 剪贴板收尾），macOS 端暂不动 | 用户当前手上只有 Windows；Windows 侧原本零动效基建 |
+| 2026-12-17 | Windows 动效参数全部由生成器产出 `Generated/Tokens.xaml`（时长 / 贝塞尔控制点 / 阻尼弹簧参数 / 圆角 / 间距 / 字号），`Styles/Motion.xaml` 只放 Storyboard | 满足「不在 XAML 硬编码」约束，参数仍以 tokens.json 为唯一来源 |
+| 2026-12-17 | WPF 没有 `CubicBezierEasingFunction`（那是 UWP API），自建 Newton-Raphson 求值类；`spring.bouncy` 用阻尼弹簧解析解并放大自然过冲 | 与 macOS `CASpringAnimation` 手感对齐，两端共用同一组 token |
+| 2026-12-17 | Windows 窗口动画只作用于根内容层（Opacity + ScaleTransform），不动 Window 本身 | 避免破坏 Win11 Mica / Acrylic 材质与非分层窗口 |
+| 2026-12-17 | 剪贴板「新条目到达」用「重排 + 单元格入场动画」而非增量插入 ItemsSource | 虚拟化回收 ListBox 上做增量插入会与容器回收冲突 |
+| 2026-12-17 | `PinSegmented` 指示器用 `Canvas` + `TranslateTransform` + `snappy` 贝塞尔；位置变化 < 0.5px 时跳过写入 | 避免 `LayoutUpdated` 反复写 Canvas 触发布局循环 |
+| 2026-12-17 | WPF `FillBehavior.Stop` 要求 base 值必须等于动画结束后的静止值，否则播完属性回落 | 剪贴板首开动效结束后整列 item 隐身（Opacity 回落为 0）的根因 |
+| 2026-12-17 | 单选语义一律用 `RadioButton` + 共享 `GroupName`，不用 `ToggleButton` | `ToggleButton` 允许再次点击取消选中，全取消时无选中项，指示器随之消失 |
+| 2026-12-17 | `PinSegmented` 指示器位移动画：base 固定为 `0`（动画 From=偏移 → To=0），偏移量只作为 From 值 | base 若设为起点值，指示器播完会弹回旧位置 |
+| 2026-12-17 | 预览/验收用离屏宿主必须直接链接真实工程资源文件，不得拷贝副本 | 副本会陈旧，导致误报「资源缺失」并掩盖真实缺陷 |
+| 2026-12-17 | WPF 新主题 API（`Application.ThemeMode`）加载的 Fluent 主题会给所有 `RadioButton` 设 `MinWidth=120`；代码构建的自定义控件必须显式覆盖 `MinWidth` / `HorizontalAlignment`，否则主题默认值会撑爆整行布局 | 剪贴板 4 个 tab 各占 120pt（合计 480 > 面板 468），第 4 个 tab 与计数徽章被挤出窗口 |
+| 2026-12-17 | 自定义 ControlTemplate 里的 `ContentPresenter` 必须显式写 `HorizontalAlignment/VerticalAlignment=Center` | 拆分 `DesignSystem.xaml` 时漏写，标题栏最小化/关闭图标贴到按钮左上角、被窗口上沿裁掉 |
+| 2026-12-17 | 布局验收必须在**真实运行的进程**里做（离屏宿主不加载应用主题，会漏掉主题带来的度量差异） | 离屏宿主量到 197pt、实机 480pt，差了整整一轮排查 |
+| 2026-12-17 | 卡片描边即选中线：到达/粘贴动效**复用卡片自身边框**做一次渐隐闪光，不再叠加第二圈极光环 | 原先 `Margin=-1` 的覆盖层会压在卡片边框上，叠成「内外两条线」 |
+| 2026-12-17 | 「新条目到达」判定必须与筛选解耦：跨筛选累计 `_seenIds`，且切换筛选/搜索时抑制到达动效 | 切 tab 后新筛选结果里的条目被误判成新剪贴板条目 → 第一条闪一下极光描边 |

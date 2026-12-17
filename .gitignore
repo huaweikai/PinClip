@@ -27,3 +27,7 @@ npm-debug.log*
 .openidea/
 .vscode/*
 !.vscode/extensions.json
+
+# Python (shared/gen-resources.py bytecode cache)
+__pycache__/
+*.py[cod]

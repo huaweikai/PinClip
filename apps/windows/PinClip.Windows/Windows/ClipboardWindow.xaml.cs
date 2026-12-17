@@ -3,8 +3,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using PinClip.Windows.Controls;
 using PinClip.Windows.Core;
 using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
@@ -19,13 +21,28 @@ public partial class ClipboardWindow : Window
     private readonly DispatcherTimer _searchDebounce;
     private readonly DispatcherTimer _hideTrimTimer;
     private readonly DispatcherTimer _idleCleanupTimer;
+    private readonly DispatcherTimer _pasteHideTimer;
+    private (long Id, bool AutoPaste)? _pendingPaste;
+    private readonly HashSet<long> _deletingIds = [];
 
     private List<ClipCardItem> _rows = [];
     private string _activeFilter = "all";
     private bool _suppressDeactivate;
+    private bool _suppressFilterEvents;
+    private bool _hasPlayedEntrance;
     private ClipCardItem? _previewCard;
     private long _previewGeneration;
     private long _reloadGeneration;
+    private HashSet<long> _knownIds = [];
+
+    // Every id ever seen, across all filters. An entry that only shows up
+    // because the user switched the filter is NOT a new clipboard entry.
+    private readonly HashSet<long> _seenIds = [];
+
+    // A reload caused by the user switching the filter / typing a search is not
+    // an "arrival" — the items showing up are not new clipboard entries.
+    private bool _suppressArrivalCue;
+    private readonly WindowAnimator _animator;
 
     public event Action<string>? TranslateTextRequested;
     public event Action<string, uint, uint, bool>? TranslateImageRequested;
@@ -36,11 +53,23 @@ public partial class ClipboardWindow : Window
         InitializeComponent();
         Win32Interop.ConfigureCustomChrome(this, Win32Interop.DWMSBT_TRANSIENTWINDOW);
         _core = core;
+        _animator = new WindowAnimator(this);
+
+        RefreshFilterLabels();
+        FilterSegment.SelectedKey = "all";
+        FilterSegment.SelectionChanged += key =>
+        {
+            if (_suppressFilterEvents) return;
+            _activeFilter = key;
+            _suppressArrivalCue = true;
+            if (IsLoaded) ReloadItems();
+        };
 
         _searchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         _searchDebounce.Tick += (_, _) =>
         {
             _searchDebounce.Stop();
+            _suppressArrivalCue = true;
             ReloadItems();
         };
 
@@ -70,6 +99,21 @@ public partial class ClipboardWindow : Window
             }
         };
 
+        _pasteHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _pasteHideTimer.Tick += (_, _) =>
+        {
+            _pasteHideTimer.Stop();
+            if (_pendingPaste is not { } pending) return;
+            _pendingPaste = null;
+
+            HidePanel();
+            _ = Task.Run(() =>
+            {
+                try { _core.CopyClipboardItem(pending.Id, pending.AutoPaste); }
+                catch { /* ignore transient clipboard lock */ }
+            });
+        };
+
         _core.ClipboardChanged += () =>
         {
             if (IsVisible) ReloadItems();
@@ -86,11 +130,8 @@ public partial class ClipboardWindow : Window
     public void RefreshLocalizedText()
     {
         SearchPlaceholder.Text = L10n.ClipboardSearchPlaceholder;
-        FilterAllBtn.Content = L10n.ClipboardFilterAll;
-        FilterTextBtn.Content = L10n.ClipboardFilterText;
-        FilterImageBtn.Content = L10n.ClipboardFilterImage;
-        FilterPinnedBtn.Content = L10n.ClipboardFilterPinned;
-        EmptyStateText.Text = L10n.ClipboardEmpty;
+        RefreshFilterLabels();
+        UpdateEmptyState();
         HintPaste.Text = L10n.ClipboardFooterPaste;
         HintQuick.Text = L10n.ClipboardFooterQuick;
         HintLook.Text = L10n.ClipboardFooterLook;
@@ -111,13 +152,19 @@ public partial class ClipboardWindow : Window
 
     public void ShowAndFocus()
     {
+        _animator.CancelPendingHide();
+        _pasteHideTimer.Stop();
+        _pendingPaste = null;
+        _deletingIds.Clear();
         _hideTrimTimer.Stop();
         _idleCleanupTimer.Stop();
         _suppressDeactivate = true;
         ClosePreview();
         SearchBox.Text = string.Empty;
         _activeFilter = "all";
-        FilterAllBtn.IsChecked = true;
+        _suppressFilterEvents = true;
+        FilterSegment.SelectedKey = "all";
+        _suppressFilterEvents = false;
         PositionNearCursor();
         ReloadItems();
         Show();
@@ -130,6 +177,17 @@ public partial class ClipboardWindow : Window
             Keyboard.Focus(SearchBox);
             _suppressDeactivate = false;
         });
+
+        AnimateWindowIn();
+    }
+
+    /// <summary>Panel entrance: spring from the cursor anchor (motion.normal + bouncy).</summary>
+    private void AnimateWindowIn()
+    {
+        var (_, dpiX, dpiY) = Win32Interop.GetMonitorInfoAtCursor(this);
+        var (px, py) = Win32Interop.GetPhysicalCursorPos();
+        var anchor = new Point(px / dpiX - Left, py / dpiY - Top);
+        _animator.AnimateIn(RootGrid, anchor);
     }
 
     public void HideAndRestoreFocus()
@@ -141,11 +199,14 @@ public partial class ClipboardWindow : Window
     private void HidePanel()
     {
         ClosePreview();
-        Hide();
-        _hideTrimTimer.Stop();
-        _hideTrimTimer.Start();
-        _idleCleanupTimer.Stop();
-        _idleCleanupTimer.Start();
+        // Collapse fast (motion.fast + ease.exit) instead of snapping away.
+        _animator.AnimateOut(RootGrid, () =>
+        {
+            _hideTrimTimer.Stop();
+            _hideTrimTimer.Start();
+            _idleCleanupTimer.Stop();
+            _idleCleanupTimer.Start();
+        });
     }
 
     private void TeardownIdleCache()
@@ -153,8 +214,10 @@ public partial class ClipboardWindow : Window
         _hideTrimTimer.Stop();
         ClosePreview();
         _rows = [];
+        _knownIds.Clear();
         ClipListBox.ItemsSource = null;
         _thumbCache.Clear();
+        HudLayer.Teardown();
         Win32Interop.TrimProcessMemory(compactLoh: true);
     }
 
@@ -207,17 +270,28 @@ public partial class ClipboardWindow : Window
             built.Add(ClipCardItem.Create(rawItems[i], i, now, _thumbCache));
         }
         _rows = built;
+        _knownIds = new HashSet<long>(built.Select(r => r.Id));
+
+        // Only ids we have never seen in ANY filter count as a new clipboard
+        // entry. Switching the filter must not fire the arrival cue.
+        bool allowArrival = !_suppressArrivalCue;
+        _suppressArrivalCue = false;
+        ClipCardItem? fresh = allowArrival ? built.FirstOrDefault(r => !_seenIds.Contains(r.Id)) : null;
+        _seenIds.UnionWith(_knownIds);
 
         ClipListBox.ItemsSource = _rows;
         CountBadge.Text = _rows.Count.ToString();
         CountPill.Visibility = _rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyStatePanel.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        UpdateEmptyState();
 
         if (_rows.Count > 0)
         {
             int idx = _rows.FindIndex(r => r.Id == prevId);
             ClipListBox.SelectedIndex = idx >= 0 ? idx : 0;
         }
+
+        PlayArrivalAnimations(fresh, built);
 
         if (_previewCard is not null)
         {
@@ -234,6 +308,209 @@ public partial class ClipboardWindow : Window
     }
 
     private ClipCardItem? SelectedCard => ClipListBox.SelectedItem as ClipCardItem;
+
+    // MARK: - Motion
+
+
+    private void RefreshFilterLabels()
+    {
+        string selected = FilterSegment.SelectedKey;
+        if (string.IsNullOrEmpty(selected)) selected = "all";
+
+        _suppressFilterEvents = true;
+        FilterSegment.SetItems([
+            new PinSegmentItem("all", L10n.ClipboardFilterAll),
+            new PinSegmentItem("text", L10n.ClipboardFilterText),
+            new PinSegmentItem("image", L10n.ClipboardFilterImage),
+            new PinSegmentItem("pinned", L10n.ClipboardFilterPinned),
+        ]);
+        FilterSegment.SelectedKey = selected;
+        _suppressFilterEvents = false;
+    }
+
+    private void UpdateEmptyState()
+    {
+        bool hasQuery = !string.IsNullOrWhiteSpace(SearchBox.Text);
+        if (_rows.Count == 0)
+        {
+            EmptyState.Visibility = Visibility.Visible;
+            if (hasQuery)
+            {
+                EmptyState.SetContent("\uE721", L10n.ClipboardNoResult, L10n.ClipboardNoResultHint);
+            }
+            else
+            {
+                EmptyState.SetContent("\uF0E3", L10n.ClipboardEmpty, L10n.ClipboardEmptyHint, "Enter");
+            }
+            EmptyState.PlayEntrance();
+        }
+        else
+        {
+            EmptyState.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>First open: the first rows fade in with a stagger. Later opens stay instant.</summary>
+    private void PlayArrivalAnimations(ClipCardItem? fresh, List<ClipCardItem> rows)
+    {
+        if (rows.Count == 0) return;
+
+        if (!_hasPlayedEntrance)
+        {
+            _hasPlayedEntrance = true;
+            PlayEntranceStagger();
+            return;
+        }
+
+        if (!IsVisible) return;
+
+        // Only a genuinely new clipboard entry gets the arrival cue — no flicker spam.
+        if (fresh is not null) PlayNewItemArrival(fresh);
+    }
+
+    private void PlayEntranceStagger()
+    {
+        if (PinMotion.IsOff) return;
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (!IsVisible) return;
+
+            int count = Math.Min(DesignTokens.Motion.StaggerMax, _rows.Count);
+            var pending = new Queue<int>();
+            // Hide every staggered row upfront so rows 1..N do not blink visible
+            // before their turn arrives.
+            for (int i = 0; i < count; i++)
+            {
+                if (ContainerAt(i) is { } container)
+                {
+                    container.Opacity = 0.0;
+                    if (PinMotion.AllowsTransform)
+                    {
+                        var (_, translate) = PinMotion.EnsureTransforms(container);
+                        translate.Y = 6.0;
+                    }
+                    pending.Enqueue(i);
+                }
+            }
+
+            if (pending.Count == 0) return;
+
+            var timer = new DispatcherTimer { Interval = PinMotion.StaggerStep };
+            timer.Tick += (_, _) =>
+            {
+                if (pending.Count == 0)
+                {
+                    timer.Stop();
+                    // Recycling containers can inherit a hidden state from an
+                    // interrupted entrance animation — restore every row.
+                    ResetStaggeredContainers();
+                    return;
+                }
+
+                int index = pending.Dequeue();
+                if (ContainerAt(index) is not { } container) return;
+
+                PinMotion.SlideIn(container, 0, 6, PinMotion.Normal, PinMotion.Gentle());
+            };
+            timer.Start();
+        });
+    }
+
+    private void PlayNewItemArrival(ClipCardItem card)
+    {
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (!IsVisible) return;
+            if (ClipListBox.ItemContainerGenerator.ContainerFromItem(card) is not FrameworkElement container) return;
+
+            PinMotion.SlideIn(container, 0, -14, PinMotion.Normal, PinMotion.Bouncy());
+
+            FlashCardOutline(container, PinMotion.Signature);
+
+            // Safety net: if the container got recycled mid-animation the row
+            // must not stay invisible.
+            var reset = new DispatcherTimer { Interval = PinMotion.Signature.TimeSpan };
+            reset.Tick += (_, _) =>
+            {
+                reset.Stop();
+                ResetStaggeredContainers();
+            };
+            reset.Start();
+        });
+    }
+
+    private void FlashCard(ClipCardItem card)
+    {
+        if (ClipListBox.ItemContainerGenerator.ContainerFromItem(card) is not FrameworkElement container) return;
+
+        FlashCardOutline(container, PinMotion.Fast);
+    }
+
+    /// <summary>
+    /// One-shot flash on the card's own outline. The card border already is the
+    /// selection stroke, so the arrival / paste cue reuses that single line
+    /// instead of stacking a second ring on top of it.
+    /// </summary>
+    private static void FlashCardOutline(FrameworkElement container, Duration duration)
+    {
+        if (PinMotion.IsOff) return;
+        if (PinVisualTree.FindByName(container, "ItemBorder") is not Border cardBorder) return;
+
+        var flash = PinBrushes.AuroraAnimatable();
+        cardBorder.BorderBrush = flash;
+
+        var fade = new DoubleAnimation(1.0, 0.0, duration) { FillBehavior = FillBehavior.HoldEnd };
+        fade.Completed += (_, _) =>
+        {
+            // Clear the local override rather than setting a local resource,
+            // so the ControlTemplate's IsSelected trigger stays active on this
+            // (and any future recycled) container.
+            if (ReferenceEquals(cardBorder.BorderBrush, flash))
+            {
+                cardBorder.ClearValue(Border.BorderBrushProperty);
+            }
+        };
+
+        flash.BeginAnimation(Brush.OpacityProperty, fade);
+    }
+
+    /// <summary>
+    /// Restores rows that were left hidden by an interrupted entrance animation.
+    /// The virtualizing ListBox recycles containers, so a container that was
+    /// faded out can be reused for a different row.
+    /// </summary>
+    private void ResetStaggeredContainers()
+    {
+        // The generator's Items collection holds the DATA items, not the
+        // containers — walk the realized containers instead.
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            if (ContainerAt(i) is not { } container) continue;
+            if (container.Opacity >= 1.0) continue;
+
+            // A row that is still animating is fine; only recover rows that
+            // were left hidden by an interrupted entrance animation.
+            if (container.HasAnimatedProperties) continue;
+
+            ResetContainerTransform(container);
+        }
+    }
+
+    private FrameworkElement? ContainerAt(int index)
+    {
+        if (index < 0 || index >= _rows.Count) return null;
+        return ClipListBox.ItemContainerGenerator.ContainerFromIndex(index) as FrameworkElement;
+    }
+
+    private static void ResetContainerTransform(FrameworkElement container)
+    {
+        PinMotion.Stop(container);
+        container.Opacity = 1.0;
+        var (_, translate) = PinMotion.EnsureTransforms(container);
+        translate.X = 0.0;
+        translate.Y = 0.0;
+    }
 
     private void Card_Loaded(object sender, RoutedEventArgs e)
     {
@@ -254,13 +531,27 @@ public partial class ClipboardWindow : Window
     private void PasteCard(ClipCardItem? card, bool autoPaste = true)
     {
         if (card is null) return;
-        HidePanel();
+
         long id = card.Id;
-        _ = Task.Run(() =>
+        if (PinMotion.IsOff)
         {
-            try { _core.CopyClipboardItem(id, autoPaste); }
-            catch { /* ignore transient clipboard lock */ }
-        });
+            _pasteHideTimer.Stop();
+            _pendingPaste = null;
+            HidePanel();
+            _ = Task.Run(() =>
+            {
+                try { _core.CopyClipboardItem(id, autoPaste); }
+                catch { /* ignore transient clipboard lock */ }
+            });
+            return;
+        }
+
+        // 120ms highlight flash first, then collapse + paste so restoring the
+        // previous app's focus does not cut off the highlight via Deactivated.
+        FlashCard(card);
+        _pendingPaste = (id, autoPaste);
+        _pasteHideTimer.Stop();
+        _pasteHideTimer.Start();
     }
 
     private void PasteAtIndex(int index)
@@ -495,21 +786,50 @@ public partial class ClipboardWindow : Window
     private void CardTogglePin_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        if (CardFromSender(sender) is { } card)
+        if (CardFromSender(sender) is not { } card) return;
+
+        // Star bounce (motion.normal + bouncy).
+        if (sender is FrameworkElement button)
         {
-            _core.ToggleClipboardPin(card.Id);
-            ReloadItems();
+            PinMotion.Pop(button, 1.24, PinMotion.Normal, PinMotion.Bouncy());
         }
+
+        bool wasPinned = card.IsPinned;
+        _core.ToggleClipboardPin(card.Id);
+        ReloadItems();
+        HudLayer.Show(wasPinned ? L10n.ClipboardUnpinned : L10n.ClipboardPinned, "\uE718");
     }
 
     private void CardDelete_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        if (CardFromSender(sender) is { } card)
+        if (CardFromSender(sender) is { } card) AnimateDelete(card);
+    }
+
+    /// <summary>Fade + slide left, then really delete the item.</summary>
+    private void AnimateDelete(ClipCardItem card)
+    {
+        if (!_deletingIds.Add(card.Id)) return;
+
+        if (ClipListBox.ItemContainerGenerator.ContainerFromItem(card) is not FrameworkElement container)
         {
-            _core.DeleteClipboardItem(card.Id);
-            ReloadItems();
+            CommitDelete(card);
+            return;
         }
+
+        PinMotion.SlideOut(container, -28, 0, PinMotion.Fast, PinMotion.Exit(), () =>
+        {
+            ResetContainerTransform(container);
+            CommitDelete(card);
+        });
+    }
+
+    private void CommitDelete(ClipCardItem card)
+    {
+        _deletingIds.Remove(card.Id);
+        _core.DeleteClipboardItem(card.Id);
+        ReloadItems();
+        HudLayer.Show(L10n.ClipboardDeleted, "\uE74D");
     }
 
     // MARK: - Quick Look Button Handlers
@@ -600,14 +920,15 @@ public partial class ClipboardWindow : Window
             else if (e.Key == Key.Back && SelectedCard is { } delCard)
             {
                 e.Handled = true;
-                _core.DeleteClipboardItem(delCard.Id);
-                ReloadItems();
+                AnimateDelete(delCard);
             }
             else if (e.Key == Key.P && SelectedCard is { } pinCard)
             {
                 e.Handled = true;
+                bool wasPinned = pinCard.IsPinned;
                 _core.ToggleClipboardPin(pinCard.Id);
                 ReloadItems();
+                HudLayer.Show(wasPinned ? L10n.ClipboardUnpinned : L10n.ClipboardPinned, "\uE718");
             }
             else if (e.Key == Key.T && SelectedCard is { } trCard)
             {
@@ -636,22 +957,14 @@ public partial class ClipboardWindow : Window
         int idx = Array.IndexOf(order, _activeFilter);
         if (idx < 0) idx = 0;
         int nextIdx = reverse ? (idx - 1 + order.Length) % order.Length : (idx + 1) % order.Length;
-        switch (order[nextIdx])
-        {
-            case "text": FilterTextBtn.IsChecked = true; break;
-            case "image": FilterImageBtn.IsChecked = true; break;
-            case "pinned": FilterPinnedBtn.IsChecked = true; break;
-            default: FilterAllBtn.IsChecked = true; break;
-        }
-    }
 
-    private void FilterBtn_Checked(object sender, RoutedEventArgs e)
-    {
-        if (sender is System.Windows.Controls.RadioButton rb && rb.Tag is string tag)
-        {
-            _activeFilter = tag;
-            if (IsLoaded) ReloadItems();
-        }
+        _suppressFilterEvents = true;
+        FilterSegment.SelectedKey = order[nextIdx];
+        _suppressFilterEvents = false;
+
+        _activeFilter = order[nextIdx];
+        _suppressArrivalCue = true;
+        if (IsLoaded) ReloadItems();
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)

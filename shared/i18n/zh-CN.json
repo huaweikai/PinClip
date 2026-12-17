@@ -233,5 +233,13 @@
   "capture_action_cancel": "取消",
   "capture_text_placeholder": "输入文字，回车确认",
   "capture_permission_title": "需要录屏权限",
-  "capture_permission_desc": "请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中开启 PinClip 权限后重试。"
+  "capture_permission_desc": "请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中开启 PinClip 权限后重试。",
+
+  "clipboard_copied": "已复制",
+  "clipboard_pinned": "已置顶",
+  "clipboard_unpinned": "已取消置顶",
+  "clipboard_deleted": "已删除",
+  "clipboard_empty_hint": "复制任意内容，历史记录会出现在这里",
+  "clipboard_no_result": "没有匹配的记录",
+  "clipboard_no_result_hint": "没有匹配的记录，换个关键词试试"
 }

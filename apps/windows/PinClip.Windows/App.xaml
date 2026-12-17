@@ -6,10 +6,18 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <!-- Note: ThemeService sets Application.ThemeMode which loads PresentationFramework.Fluent once natively. -->
-                <ResourceDictionary Source="Styles/DesignSystem.xaml" />
+                <!-- Theme: fonts + window chrome -->
+                <ResourceDictionary Source="Styles/Theme.xaml" />
                 <!-- AUTO-GENERATED from shared/design/tokens.json. Holds theme.light defaults for both the
                      legacy Pin*Brush keys and the new semantic keys; ThemeService overrides them at runtime. -->
                 <ResourceDictionary Source="Generated/ThemeBrushes.xaml" />
+                <!-- AUTO-GENERATED from shared/design/tokens.json. Motion durations/easings, radii, spacing
+                     and type scale so XAML never hardcodes those values. -->
+                <ResourceDictionary Source="Generated/Tokens.xaml" />
+                <!-- Shared storyboards (durations + easings come from Generated/Tokens.xaml) -->
+                <ResourceDictionary Source="Styles/Motion.xaml" />
+                <!-- Control styles -->
+                <ResourceDictionary Source="Styles/Controls.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>

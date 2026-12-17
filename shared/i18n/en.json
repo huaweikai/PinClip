@@ -233,5 +233,13 @@
   "capture_action_cancel": "Cancel",
   "capture_text_placeholder": "Type text, Enter to confirm",
   "capture_permission_title": "Screen Recording Permission Required",
-  "capture_permission_desc": "Please enable PinClip in System Settings → Privacy & Security → Screen & System Audio Recording."
+  "capture_permission_desc": "Please enable PinClip in System Settings → Privacy & Security → Screen & System Audio Recording.",
+
+  "clipboard_copied": "Copied",
+  "clipboard_pinned": "Pinned",
+  "clipboard_unpinned": "Unpinned",
+  "clipboard_deleted": "Deleted",
+  "clipboard_empty_hint": "Copy anything — your history shows up here",
+  "clipboard_no_result": "No matching items",
+  "clipboard_no_result_hint": "No matching items — try another keyword"
 }
