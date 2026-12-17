@@ -238,6 +238,16 @@ public static class L10n
     public static string ClipboardEmptyHint => I18n.T("复制任意内容，历史记录会出现在这里", "Copy anything — your history shows up here");
     public static string ClipboardNoResult => I18n.T("没有匹配的记录", "No matching items");
     public static string ClipboardNoResultHint => I18n.T("没有匹配的记录，换个关键词试试", "No matching items — try another keyword");
+    public static string SettingsMotionTitle => I18n.T("动效强度", "Motion Intensity");
+    public static string SettingsMotionDesc => I18n.T("调节窗口弹出、指示器滑动与微动效强度", "Adjust window springs, indicator slides, and micro-interactions");
+    public static string SettingsMotionFull => I18n.T("完整", "Full");
+    public static string SettingsMotionSimplified => I18n.T("简化", "Simplified");
+    public static string SettingsMotionOff => I18n.T("关闭", "Off");
+    public static string SettingsStatusMotionUpdated => I18n.T("动效强度已更新", "Motion intensity updated");
+    public static string SettingsPinGlowTitle => I18n.T("贴图聚焦极光边", "Pin Focus Aurora Glow");
+    public static string SettingsPinGlowDesc => I18n.T("贴图窗口聚焦或悬停时显示极光细光边", "Show an aurora glow border when a pinned image is focused or hovered");
+    public static string SettingsStatusPinGlowUpdated => I18n.T("贴图光边设置已更新", "Pin glow preference updated");
+    public static string SettingsScConflict => I18n.T("快捷键冲突，请使用不同的组合键", "Shortcut conflict — choose a distinct combination");
 }
 
 public static class DesignTokens

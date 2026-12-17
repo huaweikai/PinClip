@@ -74,7 +74,7 @@
             <Setter Property="Width" Value="9" />
             <Setter Property="Height" Value="9" />
             <Setter Property="Fill" Value="White" />
-            <Setter Property="Stroke" Value="#38BDF8" />
+            <Setter Property="Stroke" Value="#4F66F2" />
             <Setter Property="StrokeThickness" Value="1.8" />
             <Setter Property="Visibility" Value="Collapsed" />
             <Setter Property="IsHitTestVisible" Value="False" />
@@ -107,9 +107,16 @@
         <Canvas x:Name="HudCanvas" IsHitTestVisible="False">
             <Border x:Name="SelectionBorder"
                     Visibility="Collapsed"
-                    BorderBrush="#38BDF8"
+                    BorderBrush="#4F66F2"
                     BorderThickness="2"
                     Background="Transparent" />
+
+            <!-- 60ms white confirmation flash clipped to active selection -->
+            <Rectangle x:Name="FlashOverlay"
+                       Visibility="Collapsed"
+                       Fill="White"
+                       Opacity="0"
+                       IsHitTestVisible="False" />
 
             <!-- 8 Resize Handles -->
             <Ellipse x:Name="HandleTL" Style="{StaticResource ResizeHandleStyle}" />

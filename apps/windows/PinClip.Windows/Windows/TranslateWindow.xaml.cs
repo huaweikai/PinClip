@@ -3,7 +3,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using PinClip.Windows.Controls;
 using PinClip.Windows.Core;
 using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
@@ -50,13 +52,24 @@ public partial class TranslateWindow : Window
     private string? _resolvedTargetLang;
     private Func<string>? _statusNoticeProvider;
     private bool _isBusy;
+    private string _activeImageView = "overlay";
+    private bool _suppressSegmentEvents;
+    private readonly WindowAnimator _animator;
 
     public TranslateWindow(PinClipClient core)
     {
         InitializeComponent();
         Win32Interop.ConfigureCustomChrome(this, Win32Interop.DWMSBT_MAINWINDOW);
         _core = core;
+        _animator = new WindowAnimator(this);
         _core.PluginsChanged += RefreshProviders;
+
+        ImageViewSegment.SelectionChanged += key =>
+        {
+            if (_suppressSegmentEvents) return;
+            _activeImageView = key;
+            if (IsLoaded) UpdateImageViewVisibility();
+        };
 
         PopulateTargetLanguages();
         RefreshProviders();
@@ -71,6 +84,8 @@ public partial class TranslateWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _core.PluginsChanged -= RefreshProviders;
+        ImageScanBeam.Stop();
+        HudLayer.Teardown();
         ReleaseOwnedTempImage();
         PreviewImage.Source = null;
         base.OnClosed(e);
@@ -98,9 +113,14 @@ public partial class TranslateWindow : Window
         ClearSourceBtn.Content = L10n.TranslateClear;
         CopyResultLabel.Text = L10n.TranslateCopyAll;
         RetranslateBtnLabel.Text = L10n.TranslateAction;
-        ViewOverlayBtn.Content = L10n.TranslateModeOverlay;
-        ViewOriginalBtn.Content = L10n.TranslateModeLivetext;
-        ViewBilingualBtn.Content = L10n.TranslateModeBilingual;
+        _suppressSegmentEvents = true;
+        ImageViewSegment.SetItems([
+            new PinSegmentItem("overlay", L10n.TranslateModeOverlay),
+            new PinSegmentItem("original", L10n.TranslateModeLivetext),
+            new PinSegmentItem("bilingual", L10n.TranslateModeBilingual),
+        ]);
+        ImageViewSegment.SelectedKey = _activeImageView;
+        _suppressSegmentEvents = false;
         CopyOrigImageTextBtn.Content = L10n.TranslateCopyOrig;
         CopyAllImageTextBtn.Content = L10n.TranslateCopyAll;
         ImageLoadingText.Text = L10n.TranslateLoadingOcr;
@@ -218,7 +238,10 @@ public partial class TranslateWindow : Window
         BilingualListPanel.Children.Clear();
 
         LoadPreviewImage(pngPath);
-        ViewOverlayBtn.IsChecked = true;
+        _activeImageView = "overlay";
+        _suppressSegmentEvents = true;
+        ImageViewSegment.SelectedKey = "overlay";
+        _suppressSegmentEvents = false;
         UpdateImageViewVisibility();
 
         // Size comfortably for image viewing
@@ -238,9 +261,14 @@ public partial class TranslateWindow : Window
 
     private void ShowAndActivate()
     {
+        bool wasVisible = IsVisible;
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
+        if (!wasVisible)
+        {
+            _animator.AnimateIn(RootGrid);
+        }
     }
 
     private string? SelectedProviderId => (ProviderCombo.SelectedItem as ProviderOption)?.Id;
@@ -308,6 +336,8 @@ public partial class TranslateWindow : Window
         ClearError();
         _statusNoticeProvider = null;
         _isBusy = true;
+        ResultTextBox.Visibility = Visibility.Collapsed;
+        ResultSkeletonPanel.Visibility = Visibility.Visible;
         StatusLabel.Text = L10n.TranslateLoadingText;
 
         try
@@ -322,7 +352,10 @@ public partial class TranslateWindow : Window
 
             if (jobId != _activeJobId) return;
             _isBusy = false;
+            ResultSkeletonPanel.Visibility = Visibility.Collapsed;
+            ResultTextBox.Visibility = Visibility.Visible;
             ResultTextBox.Text = resp.TranslatedText;
+            PinMotion.SlideIn(ResultTextBox, 0, 4, PinMotion.Normal, PinMotion.Gentle());
             _lastProviderId = resp.ProviderId;
             _detectedSourceLang = resp.DetectedSourceLang;
             _resolvedTargetLang = resp.ResolvedTargetLang;
@@ -332,6 +365,8 @@ public partial class TranslateWindow : Window
         {
             if (jobId != _activeJobId) return;
             _isBusy = false;
+            ResultSkeletonPanel.Visibility = Visibility.Collapsed;
+            ResultTextBox.Visibility = Visibility.Visible;
             StatusLabel.Text = string.Empty;
             ShowError(ex.Message);
         }
@@ -343,6 +378,7 @@ public partial class TranslateWindow : Window
         ClearError();
         _statusNoticeProvider = null;
         _isBusy = true;
+        ImageScanBeam.Start();
         ImageLoadingOverlay.Visibility = Visibility.Visible;
         StatusLabel.Text = L10n.TranslateLoadingOcrShort;
 
@@ -358,16 +394,18 @@ public partial class TranslateWindow : Window
             _lastProviderId = result.ProviderId;
             _detectedSourceLang = result.DetectedSourceLang;
             _resolvedTargetLang = result.ResolvedTargetLang;
+            ImageScanBeam.Stop();
             ImageLoadingOverlay.Visibility = Visibility.Collapsed;
             UpdateDetectionAndStatusUi();
 
-            RenderOverlayBlocks();
+            RenderOverlayBlocks(animate: true);
             RenderBilingualList();
         }
         catch (Exception ex)
         {
             if (jobId != _activeJobId) return;
             _isBusy = false;
+            ImageScanBeam.Stop();
             ImageLoadingOverlay.Visibility = Visibility.Collapsed;
             StatusLabel.Text = string.Empty;
             ShowError(ex.Message);
@@ -389,6 +427,7 @@ public partial class TranslateWindow : Window
         ClearError();
         _statusNoticeProvider = null;
         _isBusy = true;
+        ImageScanBeam.Start();
         ImageLoadingOverlay.Visibility = Visibility.Visible;
         StatusLabel.Text = L10n.TranslateRetranslating;
 
@@ -402,16 +441,18 @@ public partial class TranslateWindow : Window
             _lastProviderId = res.ProviderId;
             _detectedSourceLang = res.DetectedSourceLang;
             _resolvedTargetLang = res.ResolvedTargetLang;
+            ImageScanBeam.Stop();
             ImageLoadingOverlay.Visibility = Visibility.Collapsed;
             UpdateDetectionAndStatusUi();
 
-            RenderOverlayBlocks();
+            RenderOverlayBlocks(animate: true);
             RenderBilingualList();
         }
         catch (Exception ex)
         {
             if (jobId != _activeJobId) return;
             _isBusy = false;
+            ImageScanBeam.Stop();
             ImageLoadingOverlay.Visibility = Visibility.Collapsed;
             ShowError(ex.Message);
         }
@@ -444,24 +485,26 @@ public partial class TranslateWindow : Window
         ImageCanvasContainer.Height = dispH;
         OverlayCanvas.Width = dispW;
         OverlayCanvas.Height = dispH;
-        RenderOverlayBlocks();
+        RenderOverlayBlocks(animate: false);
     }
 
-    private void RenderOverlayBlocks()
+    private void RenderOverlayBlocks(bool animate = false)
     {
         OverlayCanvas.Children.Clear();
         if (_currentBlocks.Count == 0 || OverlayCanvas.Width <= 0 || OverlayCanvas.Height <= 0) return;
 
-        bool isOriginalLiveText = ViewOriginalBtn.IsChecked == true;
+        bool isOriginalLiveText = _activeImageView == "original";
         double cw = OverlayCanvas.Width;
         double ch = OverlayCanvas.Height;
 
-        foreach (var blk in _currentBlocks)
+        for (int i = 0; i < _currentBlocks.Count; i++)
         {
+            var blk = _currentBlocks[i];
             double bx = blk.X * cw;
             double by = blk.Y * ch;
             double bw = Math.Max(18, blk.Width * cw);
             double bh = Math.Max(14, blk.Height * ch);
+            FrameworkElement blockVisual;
 
             if (isOriginalLiveText)
             {
@@ -483,6 +526,7 @@ public partial class TranslateWindow : Window
                 Canvas.SetLeft(tb, bx);
                 Canvas.SetTop(tb, by);
                 OverlayCanvas.Children.Add(tb);
+                blockVisual = tb;
             }
             else
             {
@@ -511,6 +555,12 @@ public partial class TranslateWindow : Window
                 Canvas.SetLeft(border, Math.Max(0, bx - 2));
                 Canvas.SetTop(border, Math.Max(0, by - 1));
                 OverlayCanvas.Children.Add(border);
+                blockVisual = border;
+            }
+
+            if (animate && i < 20)
+            {
+                PinMotion.FadeInDelayed(blockVisual, TimeSpan.FromMilliseconds(i * DesignTokens.Motion.StaggerMs), PinMotion.Fast);
             }
         }
     }
@@ -559,18 +609,13 @@ public partial class TranslateWindow : Window
     private void UpdateImageViewVisibility()
     {
         if (BilingualScroll is null || ImageStageBorder is null) return;
-        bool bilingual = ViewBilingualBtn.IsChecked == true;
+        bool bilingual = _activeImageView == "bilingual";
         BilingualScroll.Visibility = bilingual ? Visibility.Visible : Visibility.Collapsed;
         ImageStageBorder.Visibility = bilingual ? Visibility.Collapsed : Visibility.Visible;
         if (!bilingual)
         {
-            RenderOverlayBlocks();
+            RenderOverlayBlocks(animate: false);
         }
-    }
-
-    private void ImgViewMode_Checked(object sender, RoutedEventArgs e)
-    {
-        if (IsLoaded) UpdateImageViewVisibility();
     }
 
     private void ImageStageBorder_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -626,6 +671,8 @@ public partial class TranslateWindow : Window
         if (!string.IsNullOrEmpty(ResultTextBox.Text))
         {
             System.Windows.Clipboard.SetText(ResultTextBox.Text);
+            CheckMorph.Play(CopyResultBtn, CopyResultIcon, "\uE8C8", CopyResultLabel, L10n.TranslateCopyAll, L10n.ClipboardCopied);
+            HudLayer.Show(L10n.TranslateCopiedSingle, "\uE73E");
             _statusNoticeProvider = () => L10n.TranslateCopiedSingle;
             UpdateDetectionAndStatusUi();
         }
@@ -636,6 +683,8 @@ public partial class TranslateWindow : Window
         if (_currentBlocks.Count == 0) return;
         var all = string.Join(Environment.NewLine, _currentBlocks.Select(b => b.Original));
         System.Windows.Clipboard.SetText(all);
+        PinMotion.Pop(CopyOrigImageTextBtn, 1.08, PinMotion.Instant, PinMotion.Snappy());
+        HudLayer.Show(L10n.TranslateCopiedOrig, "\uE73E");
         _statusNoticeProvider = () => L10n.TranslateCopiedOrig;
         UpdateDetectionAndStatusUi();
     }
@@ -645,6 +694,8 @@ public partial class TranslateWindow : Window
         if (_currentBlocks.Count == 0) return;
         var all = string.Join(Environment.NewLine, _currentBlocks.Select(b => b.Translated));
         System.Windows.Clipboard.SetText(all);
+        PinMotion.Pop(CopyAllImageTextBtn, 1.08, PinMotion.Instant, PinMotion.Snappy());
+        HudLayer.Show(L10n.TranslateCopiedTrans, "\uE73E");
         _statusNoticeProvider = () => L10n.TranslateCopiedTrans;
         UpdateDetectionAndStatusUi();
     }
@@ -667,6 +718,8 @@ public partial class TranslateWindow : Window
     {
         ErrorBanner.Text = msg;
         ErrorBannerBorder.Visibility = Visibility.Visible;
+        PinMotion.FadeTo(ErrorBannerBorder, 1.0, PinMotion.Fast, PinMotion.Gentle(), from: 0.0);
+        PinMotion.Shake(ErrorBannerBorder, 5.0);
     }
 
     private void ClearError()

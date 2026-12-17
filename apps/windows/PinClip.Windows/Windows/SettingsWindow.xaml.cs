@@ -2,6 +2,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using PinClip.Windows.Controls;
 using PinClip.Windows.Core;
 using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
@@ -19,9 +21,12 @@ public partial class SettingsWindow : Window
 
     private readonly PinClipClient _core;
     private readonly GlobalHotkeyService _hotkeys;
+    private readonly WindowAnimator _animator;
     private bool _suppressEvents;
+    private bool _hasPlayedEntrance;
     private string? _expandedPluginId;
     private List<TranslatorPluginView> _lastPlugins = [];
+    private System.Windows.Controls.TextBox? _pulsingRecorder;
 
     public SettingsWindow(PinClipClient core, GlobalHotkeyService hotkeys)
     {
@@ -29,7 +34,21 @@ public partial class SettingsWindow : Window
         Win32Interop.ConfigureCustomChrome(this, Win32Interop.DWMSBT_TABBEDWINDOW);
         _core = core;
         _hotkeys = hotkeys;
+        _animator = new WindowAnimator(this);
 
+        MotionSegment.SelectionChanged += key =>
+        {
+            if (_suppressEvents) return;
+            try
+            {
+                var saved = _core.SetMotionLevel(key);
+                PinMotion.ApplyLevel(saved);
+                ShowStatus(L10n.SettingsStatusMotionUpdated);
+            }
+            catch (Exception ex) { ShowError(ex.Message); }
+        };
+
+        RefreshNavBadges();
         BuildPresetButtons();
         LoadAllState();
         RefreshLocalizedText();
@@ -38,6 +57,27 @@ public partial class SettingsWindow : Window
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         Win32Interop.ApplyWin11Chrome(this, ThemeService.IsDark, Win32Interop.DWMSBT_TABBEDWINDOW);
+        ThemeService.ThemeChanged += RefreshNavBadges;
+        if (!_hasPlayedEntrance)
+        {
+            _hasPlayedEntrance = true;
+            _animator.AnimateIn(RootGrid);
+        }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        ThemeService.ThemeChanged -= RefreshNavBadges;
+        StopRecorderPulse();
+        base.OnClosed(e);
+    }
+
+    private void RefreshNavBadges()
+    {
+        NavGeneralBadge.Background = PinBrushes.Aurora();
+        NavClipboardBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.Image, 1.0);
+        NavShortcutsBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.Code, 1.0);
+        NavPluginsBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.Link, 1.0);
     }
 
     private void MinimizeBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -72,6 +112,10 @@ public partial class SettingsWindow : Window
         LangDesc.Text = L10n.SettingsLangDesc;
         ThemeTitle.Text = L10n.SettingsThemeTitle;
         ThemeDesc.Text = L10n.SettingsThemeDesc;
+        MotionTitle.Text = L10n.SettingsMotionTitle;
+        MotionDesc.Text = L10n.SettingsMotionDesc;
+        PinGlowTitle.Text = L10n.SettingsPinGlowTitle;
+        PinGlowDesc.Text = L10n.SettingsPinGlowDesc;
 
         ClipboardHeading.Text = L10n.SettingsHeadingClipboard;
         ConcealedTitle.Text = L10n.SettingsClipConcealedTitle;
@@ -109,6 +153,7 @@ public partial class SettingsWindow : Window
         _suppressEvents = true;
         var appSettings = _core.GetAppSettings();
         AutostartCheck.IsChecked = Win32Interop.GetAutostartEnabled();
+        PinGlowCheck.IsChecked = appSettings.PinFocusGlow;
         PopulateCombos(appSettings);
 
         IgnoreConcealedCheck.IsChecked = appSettings.Clipboard.IgnoreConcealed;
@@ -149,6 +194,13 @@ public partial class SettingsWindow : Window
         ThemeCombo.Items.Add(new ChoiceItem("dark", L10n.SettingsThemeDark));
         SelectComboByValue(ThemeCombo, settings.Theme);
 
+        MotionSegment.SetItems([
+            new PinSegmentItem("full", L10n.SettingsMotionFull),
+            new PinSegmentItem("simplified", L10n.SettingsMotionSimplified),
+            new PinSegmentItem("off", L10n.SettingsMotionOff),
+        ]);
+        MotionSegment.SelectedKey = settings.MotionLevel;
+
         _suppressEvents = prev;
     }
 
@@ -173,6 +225,18 @@ public partial class SettingsWindow : Window
         TabClipboard.Visibility = tag == "clipboard" ? Visibility.Visible : Visibility.Collapsed;
         TabShortcuts.Visibility = tag == "shortcuts" ? Visibility.Visible : Visibility.Collapsed;
         TabPlugins.Visibility = tag == "plugins" ? Visibility.Visible : Visibility.Collapsed;
+
+        FrameworkElement? active = tag switch
+        {
+            "clipboard" => TabClipboard,
+            "shortcuts" => TabShortcuts,
+            "plugins" => TabPlugins,
+            _ => TabGeneral
+        };
+        if (active is not null && IsLoaded)
+        {
+            PinMotion.SlideIn(active, 8, 0, PinMotion.Normal, PinMotion.Gentle());
+        }
     }
 
     private void AutostartCheck_Changed(object sender, RoutedEventArgs e)
@@ -202,6 +266,18 @@ public partial class SettingsWindow : Window
             var saved = _core.SetTheme(item.Value);
             ThemeService.Apply(saved);
             ShowStatus(L10n.SettingsStatusThemeUpdated);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private void PinGlowCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEvents) return;
+        try
+        {
+            bool saved = _core.SetPinFocusGlow(PinGlowCheck.IsChecked == true);
+            PinWindow.FocusGlowEnabled = saved;
+            ShowStatus(L10n.SettingsStatusPinGlowUpdated);
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
@@ -240,8 +316,38 @@ public partial class SettingsWindow : Window
         catch (Exception ex) { ShowError(ex.Message); }
     }
 
-    private void ShortcutBox_GotFocus(object sender, RoutedEventArgs e) => _hotkeys.SetPaused(true);
-    private void ShortcutBox_LostFocus(object sender, RoutedEventArgs e) => _hotkeys.SetPaused(false);
+    private void ShortcutBox_GotFocus(object sender, RoutedEventArgs e)
+    {
+        _hotkeys.SetPaused(true);
+        StopRecorderPulse();
+        if (sender is System.Windows.Controls.TextBox tb && PinMotion.AllowsLoops)
+        {
+            _pulsingRecorder = tb;
+            var anim = new DoubleAnimationUsingKeyFrames
+            {
+                Duration = PinMotion.Skeleton,
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            anim.KeyFrames.Add(new EasingDoubleKeyFrame(0.62, KeyTime.FromPercent(0.0)));
+            anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromPercent(0.5)));
+            anim.KeyFrames.Add(new EasingDoubleKeyFrame(0.62, KeyTime.FromPercent(1.0)));
+            tb.BeginAnimation(OpacityProperty, anim);
+        }
+    }
+
+    private void ShortcutBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        _hotkeys.SetPaused(false);
+        StopRecorderPulse();
+    }
+
+    private void StopRecorderPulse()
+    {
+        if (_pulsingRecorder is null) return;
+        _pulsingRecorder.BeginAnimation(OpacityProperty, null);
+        _pulsingRecorder.Opacity = 1.0;
+        _pulsingRecorder = null;
+    }
 
     private void ShortcutBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -267,7 +373,22 @@ public partial class SettingsWindow : Window
         var keyStr = FormatWpfKey(key);
         if (string.IsNullOrEmpty(keyStr)) return;
         parts.Add(keyStr);
-        tb.Text = string.Join("+", parts);
+
+        string candidate = string.Join("+", parts);
+        var others = new[] { ScClipboardBox, ScTranslateBox, ScShotAnnotateBox };
+        foreach (var other in others)
+        {
+            if (!ReferenceEquals(other, tb)
+                && string.Equals(other.Text.Trim(), candidate, StringComparison.OrdinalIgnoreCase))
+            {
+                PinMotion.Shake(tb, 5.0);
+                ShowError(L10n.SettingsScConflict);
+                return;
+            }
+        }
+
+        tb.Text = candidate;
+        PinMotion.Pop(tb, 1.06, PinMotion.Normal, PinMotion.Bouncy());
     }
 
     private static string FormatWpfKey(Key key)
@@ -381,11 +502,30 @@ public partial class SettingsWindow : Window
         {
             Style = (Style)FindResource("SettingsCardStyle"),
             BorderBrush = plugin.IsDefault
-                ? (System.Windows.Media.Brush)FindResource("PinAccentBrush")
+                ? PinBrushes.Aurora()
                 : (System.Windows.Media.Brush)FindResource("PinBorderBrush")
         };
 
+        var cardLayout = new Grid();
+        cardLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        cardLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var accentBar = new Border
+        {
+            Width = 3,
+            CornerRadius = new CornerRadius(1.5),
+            Margin = new Thickness(0, 2, 12, 2),
+            Background = plugin.IsDefault
+                ? PinBrushes.Aurora()
+                : plugin.Enabled
+                    ? (System.Windows.Media.Brush)FindResource("PinAccentBrush")
+                    : (System.Windows.Media.Brush)FindResource("PinBorderBrush"),
+            Opacity = plugin.Enabled ? 1.0 : 0.45
+        };
+        cardLayout.Children.Add(accentBar);
+
         var root = new StackPanel();
+        Grid.SetColumn(root, 1);
         var header = new DockPanel();
 
         var controls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -615,7 +755,8 @@ public partial class SettingsWindow : Window
             root.Children.Add(formStack);
         }
 
-        card.Child = root;
+        cardLayout.Children.Add(root);
+        card.Child = cardLayout;
         return card;
     }
 
@@ -685,6 +826,7 @@ public partial class SettingsWindow : Window
         FeedbackPill.Background = (System.Windows.Media.Brush)FindResource("PinSuccessSoftBrush");
         FeedbackBanner.Foreground = (System.Windows.Media.Brush)FindResource("PinSuccessBrush");
         FeedbackBanner.Text = message;
+        PinMotion.FadeTo(FeedbackPill, 1.0, PinMotion.Fast, PinMotion.Gentle(), from: 0.0);
     }
 
     private void ShowError(string message)
@@ -693,5 +835,7 @@ public partial class SettingsWindow : Window
         FeedbackPill.Background = (System.Windows.Media.Brush)FindResource("PinDangerSoftBrush");
         FeedbackBanner.Foreground = (System.Windows.Media.Brush)FindResource("PinDangerBrush");
         FeedbackBanner.Text = message;
+        PinMotion.FadeTo(FeedbackPill, 1.0, PinMotion.Fast, PinMotion.Gentle(), from: 0.0);
+        PinMotion.Shake(FeedbackPill, 4.0);
     }
 }

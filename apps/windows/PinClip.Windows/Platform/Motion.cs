@@ -23,6 +23,17 @@ public static class PinMotion
 {
     public static PinMotionLevel Level { get; set; } = PinMotionLevel.Full;
 
+    /// <summary>Parses a persisted setting ("full" | "simplified" | "off") into <see cref="Level"/>.</summary>
+    public static void ApplyLevel(string? setting)
+    {
+        Level = setting?.Trim().ToLowerInvariant() switch
+        {
+            "simplified" or "reduced" => PinMotionLevel.Simplified,
+            "off" or "none" => PinMotionLevel.Off,
+            _ => PinMotionLevel.Full
+        };
+    }
+
     /// <summary>Windows "Show animations in Windows" accessibility switch.</summary>
     public static bool SystemReduceMotion => !SystemParameters.ClientAreaAnimation;
 
@@ -132,6 +143,27 @@ public static class PinMotion
 
     public static void FadeIn(FrameworkElement element, Duration? duration = null, IEasingFunction? easing = null)
         => FadeTo(element, 1.0, duration ?? Normal, easing ?? Gentle());
+
+    /// <summary>Holds opacity at 0 during <paramref name="delay"/>, then fades 0 -> 1 cleanly (no pre-delay blink).</summary>
+    public static void FadeInDelayed(FrameworkElement element, TimeSpan delay, Duration? duration = null, IEasingFunction? easing = null)
+    {
+        element.Opacity = 1.0;
+        if (IsOff)
+        {
+            element.BeginAnimation(UIElement.OpacityProperty, null);
+            return;
+        }
+
+        var dur = (duration ?? Fast).TimeSpan;
+        var kf = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
+        kf.KeyFrames.Add(new DiscreteDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        if (delay > TimeSpan.Zero)
+        {
+            kf.KeyFrames.Add(new DiscreteDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(delay)));
+        }
+        kf.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(delay + dur), easing ?? Gentle()));
+        element.BeginAnimation(UIElement.OpacityProperty, kf);
+    }
 
     public static void FadeOut(FrameworkElement element, Duration? duration = null, IEasingFunction? easing = null, Action? completed = null)
         => FadeTo(element, 0.0, duration ?? Fast, easing ?? Exit(), completed);

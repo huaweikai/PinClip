@@ -241,5 +241,16 @@
   "clipboard_deleted": "已删除",
   "clipboard_empty_hint": "复制任意内容，历史记录会出现在这里",
   "clipboard_no_result": "没有匹配的记录",
-  "clipboard_no_result_hint": "没有匹配的记录，换个关键词试试"
+  "clipboard_no_result_hint": "没有匹配的记录，换个关键词试试",
+
+  "settings_motion_title": "动效强度",
+  "settings_motion_desc": "调节窗口弹出、指示器滑动与微动效强度",
+  "settings_motion_full": "完整",
+  "settings_motion_simplified": "简化",
+  "settings_motion_off": "关闭",
+  "settings_status_motion_updated": "动效强度已更新",
+  "settings_pin_glow_title": "贴图聚焦极光边",
+  "settings_pin_glow_desc": "贴图窗口聚焦或悬停时显示极光细光边",
+  "settings_status_pin_glow_updated": "贴图光边设置已更新",
+  "settings_sc_conflict": "快捷键冲突，请使用不同的组合键"
 }

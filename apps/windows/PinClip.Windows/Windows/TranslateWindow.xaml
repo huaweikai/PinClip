@@ -1,6 +1,7 @@
 <Window x:Class="PinClip.Windows.Windows.TranslateWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:PinClip.Windows.Controls"
         Title="PinClip Translate"
         Width="620"
         Height="540"
@@ -19,7 +20,7 @@
                       UseAeroCaptionButtons="False" />
     </WindowChrome.WindowChrome>
 
-    <Grid Background="{DynamicResource PinWindowBackdropTint}">
+    <Grid x:Name="RootGrid" Background="{DynamicResource PinWindowBackdropTint}">
         <Grid.RowDefinitions>
             <RowDefinition Height="38" />
             <RowDefinition Height="Auto" />
@@ -176,17 +177,28 @@
                                 Padding="9,3"
                                 Click="CopyResultBtn_Click">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE8C8;" FontFamily="{StaticResource PinIconFont}" FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0" />
+                                <TextBlock x:Name="CopyResultIcon" Text="&#xE8C8;" FontFamily="{StaticResource PinIconFont}" FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0" />
                                 <TextBlock x:Name="CopyResultLabel" Text="复制译文" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                     </DockPanel>
-                    <TextBox x:Name="ResultTextBox"
-                             Style="{StaticResource SeamlessTextBoxStyle}"
-                             IsReadOnly="True"
-                             TextWrapping="Wrap"
-                             VerticalScrollBarVisibility="Auto"
-                             FontSize="14.5" />
+                    <Grid>
+                        <TextBox x:Name="ResultTextBox"
+                                 Style="{StaticResource SeamlessTextBoxStyle}"
+                                 IsReadOnly="True"
+                                 TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto"
+                                 FontSize="14.5" />
+                        <StackPanel x:Name="ResultSkeletonPanel"
+                                    Visibility="Collapsed"
+                                    VerticalAlignment="Top"
+                                    Margin="0,4,0,0"
+                                    IsHitTestVisible="False">
+                            <controls:PinSkeleton BarHeight="12" Margin="0,0,0,10" />
+                            <controls:PinSkeleton BarHeight="12" Margin="0,0,56,10" />
+                            <controls:PinSkeleton BarHeight="12" Margin="0,0,140,0" />
+                        </StackPanel>
+                    </Grid>
                 </DockPanel>
             </Border>
         </Grid>
@@ -199,13 +211,7 @@
             </Grid.RowDefinitions>
 
             <DockPanel Grid.Row="0" Margin="0,0,0,10">
-                <Border CornerRadius="9" Background="{DynamicResource PinPillTrackBrush}" Padding="3">
-                    <StackPanel Orientation="Horizontal">
-                        <RadioButton x:Name="ViewOverlayBtn" GroupName="ImgView" IsChecked="True" Style="{StaticResource SegmentedPillStyle}" Content="原位覆盖" Checked="ImgViewMode_Checked" />
-                        <RadioButton x:Name="ViewOriginalBtn" GroupName="ImgView" Style="{StaticResource SegmentedPillStyle}" Content="原图选字" Checked="ImgViewMode_Checked" />
-                        <RadioButton x:Name="ViewBilingualBtn" GroupName="ImgView" Style="{StaticResource SegmentedPillStyle}" Content="双语对照" Checked="ImgViewMode_Checked" />
-                    </StackPanel>
-                </Border>
+                <controls:PinSegmented x:Name="ImageViewSegment" VerticalAlignment="Center" />
                 <StackPanel DockPanel.Dock="Right" HorizontalAlignment="Right" Orientation="Horizontal">
                     <Button x:Name="CopyOrigImageTextBtn"
                             Style="{StaticResource SecondaryButtonStyle}"
@@ -235,13 +241,21 @@
                     <Grid x:Name="ImageCanvasContainer" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <Image x:Name="PreviewImage" Stretch="Fill" />
                         <Canvas x:Name="OverlayCanvas" />
+                        <controls:PinScanBeam x:Name="ImageScanBeam" Panel.ZIndex="8" />
                     </Grid>
 
-                    <Border x:Name="ImageLoadingOverlay" Visibility="Collapsed" Background="#90000000" CornerRadius="11">
-                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <ProgressBar IsIndeterminate="True" Width="170" Height="4" Margin="0,0,0,12" />
-                            <TextBlock x:Name="ImageLoadingText" Text="正在本地 OCR 识别并翻译..." Foreground="White" FontSize="13" HorizontalAlignment="Center" />
-                        </StackPanel>
+                    <Border x:Name="ImageLoadingOverlay"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,0,16"
+                            Padding="14,7"
+                            CornerRadius="{StaticResource PinRadiusChip}"
+                            Background="#CC121620"
+                            BorderBrush="#33FFFFFF"
+                            BorderThickness="1"
+                            IsHitTestVisible="False">
+                        <TextBlock x:Name="ImageLoadingText" Text="正在本地 OCR 识别并翻译..." Foreground="White" FontSize="12" FontWeight="Medium" HorizontalAlignment="Center" />
                     </Border>
                 </Grid>
             </Border>
@@ -261,5 +275,9 @@
                 Background="{DynamicResource PinDangerSoftBrush}">
             <TextBlock x:Name="ErrorBanner" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource PinDangerBrush}" />
         </Border>
+
+        <controls:PinHUD x:Name="HudLayer"
+                         Grid.RowSpan="4"
+                         Panel.ZIndex="30" />
     </Grid>
 </Window>

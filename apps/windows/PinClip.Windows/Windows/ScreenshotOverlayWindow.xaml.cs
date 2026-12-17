@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using PinClip.Windows.Core;
@@ -102,11 +103,14 @@ public partial class ScreenshotOverlayWindow : Window
     private Canvas? _activeMosaicGroup;
     private System.Windows.Controls.TextBox? _inlineTextBox;
     private bool _isCancellingInlineText;
+    private bool _actionBarShown;
+    private bool _styleBarShown;
+    private bool _isClosing;
 
     // Output events (all PNG paths passed out are owned temp files)
     public event Action<string>? CopyCompleted;
     public event Action<string>? SaveCompleted;
-    public event Action<string, double, double, bool>? PinRequested;
+    public event Action<string, double, double, bool, Rect?>? PinRequested;
     public event Action<string, uint, uint, bool>? TranslateRequested;
     public event Action<string>? ColorCopied;
 
@@ -135,6 +139,8 @@ public partial class ScreenshotOverlayWindow : Window
         BackdropImage.Source = _sourceBitmap;
 
         ApplyLocalizedLabels();
+        SelectionBorder.BorderBrush = PinBrushes.Aurora();
+        CopyBtn.Background = PinBrushes.Aurora();
         BuildStyleBar();
 
         Loaded += (_, _) =>
@@ -147,6 +153,8 @@ public partial class ScreenshotOverlayWindow : Window
                 _capHeight);
 
             SeedInitialHoverState();
+            // Frozen screen appears immediately; dark scrim fades in cleanly.
+            PinMotion.FadeTo(ScrimPath, 1.0, PinMotion.Fast, PinMotion.Gentle(), from: 0.0);
             Activate();
         };
 
@@ -236,6 +244,14 @@ public partial class ScreenshotOverlayWindow : Window
                 e.Handled = true;
                 _activeColor = color;
                 BuildStyleBar();
+                foreach (UIElement child in ColorSwatchesPanel.Children)
+                {
+                    if (child is Border b && b.Background is SolidColorBrush scb && scb.Color == color)
+                    {
+                        PinMotion.Pop(b, 1.18, PinMotion.Instant, PinMotion.Snappy());
+                        break;
+                    }
+                }
             };
             ColorSwatchesPanel.Children.Add(swatch);
         }
@@ -459,19 +475,25 @@ public partial class ScreenshotOverlayWindow : Window
         {
             ActionBar.Visibility = Visibility.Collapsed;
             StyleBar.Visibility = Visibility.Collapsed;
+            _actionBarShown = false;
+            _styleBarShown = false;
             return;
         }
 
         double fullW = Math.Max(1, ActualWidth);
         double fullH = Math.Max(1, ActualHeight);
 
+        bool actionBarAppearing = !_actionBarShown;
         ActionBar.Visibility = Visibility.Visible;
+        _actionBarShown = true;
         ActionBar.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
         double barW = ActionBar.DesiredSize.Width;
         double barH = ActionBar.DesiredSize.Height;
 
         bool showStyle = !string.IsNullOrEmpty(_activeTool);
+        bool styleBarAppearing = showStyle && !_styleBarShown;
         StyleBar.Visibility = showStyle ? Visibility.Visible : Visibility.Collapsed;
+        _styleBarShown = showStyle;
         double styleW = 0;
         double styleH = 0;
         if (showStyle)
@@ -506,12 +528,22 @@ public partial class ScreenshotOverlayWindow : Window
         Canvas.SetLeft(ActionBar, barX);
         Canvas.SetTop(ActionBar, barY);
 
+        if (actionBarAppearing)
+        {
+            PinMotion.SlideIn(ActionBar, 0, placeStyleAbove ? -6 : 8, PinMotion.Normal, PinMotion.Bouncy());
+        }
+
         if (showStyle)
         {
             double styleX = Math.Clamp(barX, 8, Math.Max(8, fullW - styleW - 8));
             double styleY = placeStyleAbove ? (barY - styleH - 6) : (barY + barH + 6);
             Canvas.SetLeft(StyleBar, styleX);
             Canvas.SetTop(StyleBar, styleY);
+
+            if (styleBarAppearing)
+            {
+                PinMotion.SlideIn(StyleBar, 0, placeStyleAbove ? -5 : 6, PinMotion.Fast, PinMotion.Snappy());
+            }
         }
     }
 
@@ -842,6 +874,8 @@ public partial class ScreenshotOverlayWindow : Window
         }
         _phase = OverlayPhase.Selected;
         RenderOverlayState();
+        // Subtle breathing confirmation on the aurora selection border.
+        PinMotion.Pulse(SelectionBorder, 0.55, PinMotion.Fast);
     }
 
     private void CanvasHitLayer_MouseRightButtonDown(object sender, MouseButtonEventArgs e)
@@ -869,7 +903,7 @@ public partial class ScreenshotOverlayWindow : Window
             return;
         }
 
-        Close();
+        CloseWithFade();
     }
 
     private Point ClampToBounds(Point pt) =>
@@ -1243,61 +1277,124 @@ public partial class ScreenshotOverlayWindow : Window
         return (outPath, res.PixelW, res.PixelH);
     }
 
+    private void PlayConfirmFlashThen(Action finishAction)
+    {
+        if (_isClosing) return;
+        _isClosing = true;
+
+        if (PinMotion.IsOff || _selectionRect.IsEmpty)
+        {
+            finishAction();
+            return;
+        }
+
+        Canvas.SetLeft(FlashOverlay, _selectionRect.X);
+        Canvas.SetTop(FlashOverlay, _selectionRect.Y);
+        FlashOverlay.Width = _selectionRect.Width;
+        FlashOverlay.Height = _selectionRect.Height;
+        FlashOverlay.Visibility = Visibility.Visible;
+        FlashOverlay.Opacity = 0.0;
+
+        var flash = new DoubleAnimation(0.45, 0.0, new Duration(TimeSpan.FromMilliseconds(60)))
+        {
+            FillBehavior = FillBehavior.Stop
+        };
+        flash.Completed += (_, _) =>
+        {
+            FlashOverlay.Visibility = Visibility.Collapsed;
+            finishAction();
+        };
+        FlashOverlay.BeginAnimation(OpacityProperty, flash);
+    }
+
+    private void CloseWithFade()
+    {
+        if (_isClosing) return;
+        _isClosing = true;
+
+        if (PinMotion.IsOff)
+        {
+            Close();
+            return;
+        }
+
+        PinMotion.FadeOut(HudCanvas, PinMotion.Fast, PinMotion.Exit());
+        PinMotion.FadeOut(InteractiveCanvas, PinMotion.Fast, PinMotion.Exit());
+        PinMotion.FadeOut(ScrimPath, PinMotion.Fast, PinMotion.Exit(), Close);
+    }
+
     private void PerformCopy()
     {
+        if (_isClosing) return;
         var rendered = RenderSelectionBitmap();
-        Close();
-        if (rendered is { } res)
+        PlayConfirmFlashThen(() =>
         {
-            if (Win32Interop.TrySetClipboardImage(res.Bitmap))
+            Close();
+            if (rendered is { } res)
             {
-                CopyCompleted?.Invoke(string.Empty);
+                if (Win32Interop.TrySetClipboardImage(res.Bitmap))
+                {
+                    CopyCompleted?.Invoke(string.Empty);
+                }
             }
-        }
+        });
     }
 
     private void PerformSave()
     {
+        if (_isClosing) return;
         var exported = ExportSelectionPng();
-        Close();
-        if (exported is { } res)
+        PlayConfirmFlashThen(() =>
         {
-            try
+            Close();
+            if (exported is { } res)
             {
-                var savedPath = _core.SaveImageFileToDesktop(res.Path);
-                SaveCompleted?.Invoke(savedPath);
+                try
+                {
+                    var savedPath = _core.SaveImageFileToDesktop(res.Path);
+                    SaveCompleted?.Invoke(savedPath);
+                }
+                catch
+                {
+                    // Avoid unhandled UI crash on disk write failure.
+                }
+                finally
+                {
+                    Win32Interop.TryDeleteFile(res.Path);
+                }
             }
-            catch
-            {
-                // Avoid unhandled UI crash on disk write failure.
-            }
-            finally
-            {
-                Win32Interop.TryDeleteFile(res.Path);
-            }
-        }
+        });
     }
 
     private void PerformPin()
     {
+        if (_isClosing) return;
         var exported = ExportSelectionPng();
         double dispW = _selectionRect.Width;
         double dispH = _selectionRect.Height;
-        Close();
-        if (exported is { } res)
+        var originScreenRect = new Rect(Left + _selectionRect.X, Top + _selectionRect.Y, dispW, dispH);
+        PlayConfirmFlashThen(() =>
         {
-            PinRequested?.Invoke(res.Path, dispW, dispH, true);
-        }
+            Close();
+            if (exported is { } res)
+            {
+                PinRequested?.Invoke(res.Path, dispW, dispH, true, originScreenRect);
+            }
+        });
     }
 
     private void PerformTranslate()
     {
+        if (_isClosing) return;
         var exported = ExportSelectionPng();
-        Close();
-        if (exported is { } res)
+        PlayConfirmFlashThen(() =>
         {
-            TranslateRequested?.Invoke(res.Path, res.PixelW, res.PixelH, true);
-        }
+            Close();
+            if (exported is { } res)
+            {
+                TranslateRequested?.Invoke(res.Path, res.PixelW, res.PixelH, true);
+            }
+        });
     }
 
     // MARK: - Toolbar Button Handlers
@@ -1319,7 +1416,11 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void UndoBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_undoStack.Count == 0) return;
+        if (_undoStack.Count == 0)
+        {
+            PinMotion.Shake(UndoBtn, 4.0);
+            return;
+        }
         var el = _undoStack.Pop();
         AnnotationCanvas.Children.Remove(el);
         _redoStack.Push(el);
@@ -1328,7 +1429,11 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void RedoBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_redoStack.Count == 0) return;
+        if (_redoStack.Count == 0)
+        {
+            PinMotion.Shake(RedoBtn, 4.0);
+            return;
+        }
         var el = _redoStack.Pop();
         AnnotationCanvas.Children.Add(el);
         _undoStack.Push(el);
@@ -1338,7 +1443,7 @@ public partial class ScreenshotOverlayWindow : Window
     private void PinBtn_Click(object sender, RoutedEventArgs e) => PerformPin();
     private void TranslateBtn_Click(object sender, RoutedEventArgs e) => PerformTranslate();
     private void SaveBtn_Click(object sender, RoutedEventArgs e) => PerformSave();
-    private void CancelBtn_Click(object sender, RoutedEventArgs e) => Close();
+    private void CancelBtn_Click(object sender, RoutedEventArgs e) => CloseWithFade();
     private void CopyBtn_Click(object sender, RoutedEventArgs e) => PerformCopy();
 
     // MARK: - Keyboard Shortcuts
@@ -1359,7 +1464,7 @@ public partial class ScreenshotOverlayWindow : Window
             }
             else
             {
-                Close();
+                CloseWithFade();
             }
             return;
         }

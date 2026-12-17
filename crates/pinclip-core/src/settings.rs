@@ -8,6 +8,10 @@ fn default_auto() -> String {
     "auto".to_string()
 }
 
+fn default_full() -> String {
+    "full".to_string()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -51,6 +55,12 @@ pub struct AppSettings {
     /// "auto" | "light" | "dark"
     #[serde(default = "default_auto")]
     pub theme: String,
+    /// "full" | "simplified" | "off"
+    #[serde(default = "default_full")]
+    pub motion_level: String,
+    /// Show aurora glow border on focused/hovered Pin windows.
+    #[serde(default = "default_true")]
+    pub pin_focus_glow: bool,
     #[serde(default)]
     pub clipboard: ClipboardSettings,
 }
@@ -60,6 +70,8 @@ impl Default for AppSettings {
         Self {
             language: "auto".to_string(),
             theme: "auto".to_string(),
+            motion_level: "full".to_string(),
+            pin_focus_glow: true,
             clipboard: ClipboardSettings::default(),
         }
     }
@@ -89,6 +101,9 @@ impl AppSettingsManager {
         }
         if !is_supported_theme(&settings.theme) {
             settings.theme = "auto".to_string();
+        }
+        if !is_supported_motion_level(&settings.motion_level) {
+            settings.motion_level = "full".to_string();
         }
 
         Ok(Arc::new(Self {
@@ -138,6 +153,21 @@ impl AppSettingsManager {
         Ok(normalized.to_string())
     }
 
+    pub fn set_motion_level(&self, motion_level: &str) -> Result<String, String> {
+        let normalized = normalize_motion_level(motion_level)?;
+        let mut next = self.get_all();
+        next.motion_level = normalized.to_string();
+        self.persist(next)?;
+        Ok(normalized.to_string())
+    }
+
+    pub fn set_pin_focus_glow(&self, enabled: bool) -> Result<bool, String> {
+        let mut next = self.get_all();
+        next.pin_focus_glow = enabled;
+        self.persist(next)?;
+        Ok(enabled)
+    }
+
     pub fn get_clipboard_settings(&self) -> ClipboardSettings {
         self.settings
             .read()
@@ -177,6 +207,10 @@ fn is_supported_theme(theme: &str) -> bool {
     matches!(theme, "auto" | "light" | "dark")
 }
 
+fn is_supported_motion_level(level: &str) -> bool {
+    matches!(level, "full" | "simplified" | "off")
+}
+
 pub fn normalize_language(lang: &str) -> Result<&'static str, String> {
     match lang.trim() {
         "auto" => Ok("auto"),
@@ -192,6 +226,15 @@ pub fn normalize_theme(theme: &str) -> Result<&'static str, String> {
         "light" => Ok("light"),
         "dark" => Ok("dark"),
         other => Err(format!("Unsupported theme: {other}")),
+    }
+}
+
+pub fn normalize_motion_level(level: &str) -> Result<&'static str, String> {
+    match level.trim().to_ascii_lowercase().as_str() {
+        "full" => Ok("full"),
+        "simplified" | "reduced" => Ok("simplified"),
+        "off" | "none" => Ok("off"),
+        other => Err(format!("Unsupported motion level: {other}")),
     }
 }
 
@@ -273,5 +316,10 @@ mod tests {
         assert_eq!(normalize_theme("light").unwrap(), "light");
         assert_eq!(normalize_theme("dark").unwrap(), "dark");
         assert!(normalize_theme("neon").is_err());
+
+        assert_eq!(normalize_motion_level("full").unwrap(), "full");
+        assert_eq!(normalize_motion_level("simplified").unwrap(), "simplified");
+        assert_eq!(normalize_motion_level("off").unwrap(), "off");
+        assert!(normalize_motion_level("warp").is_err());
     }
 }

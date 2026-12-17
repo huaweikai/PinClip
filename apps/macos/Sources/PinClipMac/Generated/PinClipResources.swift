@@ -129,6 +129,16 @@ enum L10n {
         static let pluginConfigSaved = L10nText(zh: "配置已保存", en: "Config saved")
         static let pluginInstalled = L10nText(zh: "自定义插件已安装", en: "Custom plugin installed")
         static let pluginReloaded = L10nText(zh: "已重新加载插件目录", en: "Plugins reloaded")
+        static let motionTitle = L10nText(zh: "动效强度", en: "Motion Intensity")
+        static let motionDesc = L10nText(zh: "调节窗口弹出、指示器滑动与微动效强度", en: "Adjust window springs, indicator slides, and micro-interactions")
+        static let motionFull = L10nText(zh: "完整", en: "Full")
+        static let motionSimplified = L10nText(zh: "简化", en: "Simplified")
+        static let motionOff = L10nText(zh: "关闭", en: "Off")
+        static let statusMotionUpdated = L10nText(zh: "动效强度已更新", en: "Motion intensity updated")
+        static let pinGlowTitle = L10nText(zh: "贴图聚焦极光边", en: "Pin Focus Aurora Glow")
+        static let pinGlowDesc = L10nText(zh: "贴图窗口聚焦或悬停时显示极光细光边", en: "Show an aurora glow border when a pinned image is focused or hovered")
+        static let statusPinGlowUpdated = L10nText(zh: "贴图光边设置已更新", en: "Pin glow preference updated")
+        static let scConflict = L10nText(zh: "快捷键冲突，请使用不同的组合键", en: "Shortcut conflict — choose a distinct combination")
     }
 
     enum Clipboard {

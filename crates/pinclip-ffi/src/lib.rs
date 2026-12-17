@@ -282,6 +282,28 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             Ok(json!(saved))
         }
 
+        "set_motion_level" => {
+            #[derive(Deserialize)]
+            struct Req {
+                motion_level: String,
+            }
+            let req: Req = parse_payload(payload)?;
+            let saved = core.settings.set_motion_level(&req.motion_level)?;
+            handle.emit_event("app:motion-changed");
+            Ok(json!(saved))
+        }
+
+        "set_pin_focus_glow" => {
+            #[derive(Deserialize)]
+            struct Req {
+                enabled: bool,
+            }
+            let req: Req = parse_payload(payload)?;
+            let saved = core.settings.set_pin_focus_glow(req.enabled)?;
+            handle.emit_event("app:pin-glow-changed");
+            Ok(json!(saved))
+        }
+
         "save_clipboard_settings" => {
             let req: ClipboardSettings = parse_payload(payload)?;
             let saved = core.settings.set_clipboard_settings(req)?;

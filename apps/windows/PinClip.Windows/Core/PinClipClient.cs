@@ -20,6 +20,8 @@ public sealed class PinClipClient : IDisposable
     public event Action? PluginsChanged;
     public event Action? LanguageChanged;
     public event Action? ThemeChanged;
+    public event Action? MotionChanged;
+    public event Action? PinGlowChanged;
     public event Action? ShortcutsChanged;
 
     private sealed class FfiEnvelope<T>
@@ -84,6 +86,12 @@ public sealed class PinClipClient : IDisposable
                 case "app:theme-changed":
                     ThemeChanged?.Invoke();
                     break;
+                case "app:motion-changed":
+                    MotionChanged?.Invoke();
+                    break;
+                case "app:pin-glow-changed":
+                    PinGlowChanged?.Invoke();
+                    break;
                 case "shortcuts:changed":
                     ShortcutsChanged?.Invoke();
                     break;
@@ -131,6 +139,8 @@ public sealed class PinClipClient : IDisposable
     public AppSettingsSnapshot GetAppSettings() => Invoke<AppSettingsSnapshot>("get_app_settings");
     public LanguageUpdateResult SetLanguage(string language) => Invoke<LanguageUpdateResult>("set_language", new { language });
     public string SetTheme(string theme) => Invoke<string>("set_theme", new { theme });
+    public string SetMotionLevel(string motionLevel) => Invoke<string>("set_motion_level", new { motion_level = motionLevel });
+    public bool SetPinFocusGlow(bool enabled) => Invoke<bool>("set_pin_focus_glow", new { enabled });
     public ClipboardSettings SaveClipboardSettings(ClipboardSettings settings) => Invoke<ClipboardSettings>("save_clipboard_settings", settings);
 
     public ShortcutConfig GetShortcuts() => Invoke<ShortcutConfig>("get_shortcuts");

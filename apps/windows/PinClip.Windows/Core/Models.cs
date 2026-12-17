@@ -22,6 +22,12 @@ public sealed class AppSettingsSnapshot
     [JsonPropertyName("theme")]
     public string Theme { get; set; } = "auto";
 
+    [JsonPropertyName("motion_level")]
+    public string MotionLevel { get; set; } = "full";
+
+    [JsonPropertyName("pin_focus_glow")]
+    public bool PinFocusGlow { get; set; } = true;
+
     [JsonPropertyName("clipboard")]
     public ClipboardSettings Clipboard { get; set; } = new();
 

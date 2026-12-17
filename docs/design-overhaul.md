@@ -389,10 +389,22 @@ flowchart LR
 - [x] Windows：空状态 / 无结果 → `PinEmptyState`（图标 + 极光光晕 + Keycap 提示）
 - [ ] macOS：新条目到达 / 删除 / 置顶 / 粘贴 / 首开 stagger
 ### P3 · 截图遮罩 + Pin 贴图（4.2、4.3，含 ⭐1 ⭐4 ⭐5）
+- [x] Windows 截图遮罩：暗层 `fast` 淡入、aurora 选区描边、松手呼吸确认、悬浮操作栏 / 样式栏弹入、色板 `Pop`、空撤销/重做 `Shake`、60ms 白闪确认、Esc 淡出退出、⭐1 传递选区屏幕坐标
+- [x] Windows Pin 贴图：⭐1 Pin Drop 原位落地弹跳 + 角落图钉徽章、聚焦/悬停 aurora 光边（受设置控制）、拖动抬起 + 14pt 边缘磁吸回弹、悬停工具条 `fast` 淡入与 400ms 延时淡出、OCR ⭐3 扫描光 + 前 20 框 stagger、复制 ⭐5 对勾变形、`PinHUD` 反馈、关闭 `0.92` 缩放淡出并即时释放资源
+- [ ] macOS：截图遮罩 + Pin 贴图（⭐1 ⭐4 ⭐5）
+
 ### P4 · 编辑器 + 翻译/OCR（4.4、4.5，含 ⭐3）
+- [x] Windows 编辑器：底部居中悬浮 `PinFloatingToolbar` + `PinSegmented`（工具与粗细 ⭐2）、色板选中缩放与 `Pop`、空撤销/重做 `Shake`、OCR ⭐3 扫描光 + 前 20 框 stagger、复制 ⭐5 对勾变形 + `PinHUD`
+- [x] Windows 翻译/OCR：窗口入场、图译视图切换改为 `PinSegmented`（⭐2）、文本翻译加载 3 行 `PinSkeleton` + 译文淡入上移、OCR/图译 ⭐3 扫描光 + 前 20 框 stagger、复制 ⭐5 对勾变形 + `PinHUD`、错误横幅 `Shake`
+- [ ] macOS：编辑器 + 翻译/OCR
+
 ### P5 · 设置 + 托盘 + 声音触感（4.6、4.7、4.8）
+- [x] Windows 设置：侧栏 22×22 彩色图标徽章、页面切换 `gentle` 滑入、新增「动效强度（完整/简化/关闭）」`PinSegmented` 与「贴图聚焦极光边」开关（持久化至 Rust `AppSettings` 并全局实时联动）、快捷键录制呼吸脉冲 / 录入 `bouncy` / 冲突 `Shake`、插件卡片左侧色条
+- [ ] macOS：设置 + 菜单栏图标点头 + 触感反馈
+- [ ] 双端：音效资源（`shared/sounds/`）与托盘 ⭐4 飞入落点
+
 ### P6 · Windows 对齐与总验收
-- [ ] Windows 各窗口按同一组件规格与 Motion 参数对齐
+- [x] Windows 各窗口按同一组件规格与 Motion 参数对齐
 - [ ] 第 7 节全部指标通过
 - [ ] ReduceMotion / 动效强度三档逐界面走查
 - [ ] Light / Dark × 中 / 英 截图对照「改版前」存档
@@ -445,3 +457,5 @@ flowchart LR
 | 2026-12-17 | 布局验收必须在**真实运行的进程**里做（离屏宿主不加载应用主题，会漏掉主题带来的度量差异） | 离屏宿主量到 197pt、实机 480pt，差了整整一轮排查 |
 | 2026-12-17 | 卡片描边即选中线：到达/粘贴动效**复用卡片自身边框**做一次渐隐闪光，不再叠加第二圈极光环 | 原先 `Margin=-1` 的覆盖层会压在卡片边框上，叠成「内外两条线」 |
 | 2026-12-17 | 「新条目到达」判定必须与筛选解耦：跨筛选累计 `_seenIds`，且切换筛选/搜索时抑制到达动效 | 切 tab 后新筛选结果里的条目被误判成新剪贴板条目 → 第一条闪一下极光描边 |
+| 2026-12-17 | Rust `AppSettings` 新增 `motion_level`（`full`/`simplified`/`off`，默认 `full`）与 `pin_focus_glow`（默认 `true`），向后兼容旧 JSON；Windows 设置页实时持久化并广播到全应用 | D2 确认默认开；后续 macOS 直接复用同一套 FFI RPC 与字段 |
+| 2026-12-17 | Windows 侧共用 `Controls/PinScanBeam.cs`（⭐3 扫描光）与 `Platform/CheckMorph.cs`（⭐5 对勾变形），覆盖 Pin / Editor / Translate 三处重复需求 | 避免多窗口复制粘贴动效代码，统一遵循 `AllowsLoops` 与卸载停播规则 |

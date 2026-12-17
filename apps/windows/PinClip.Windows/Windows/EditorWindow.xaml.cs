@@ -3,8 +3,11 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Threading;
+using PinClip.Windows.Controls;
 using PinClip.Windows.Core;
 using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
@@ -41,6 +44,9 @@ public partial class EditorWindow : Window
     private Polyline? _activePolyline;
     private Canvas? _activeMosaicGroup;
     private List<OcrBlock>? _cachedOcr;
+    private readonly WindowAnimator _animator;
+    private readonly DispatcherTimer _copyCloseTimer;
+    private bool _suppressSegmentEvents;
 
     public event Action<string, double, double, bool>? PinRequested;
     public event Action<string, uint, uint, bool>? TranslateRequested;
@@ -54,6 +60,13 @@ public partial class EditorWindow : Window
         _ownsSourceFile = ownsTempFile;
         _imageWidth = width;
         _imageHeight = height;
+        _animator = new WindowAnimator(this);
+        _copyCloseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+        _copyCloseTimer.Tick += (_, _) =>
+        {
+            _copyCloseTimer.Stop();
+            Close();
+        };
 
         if (File.Exists(pngPath))
         {
@@ -70,17 +83,45 @@ public partial class EditorWindow : Window
             _sourceBitmap = bgra;
         }
 
+        InitSegments();
         BuildColorPalette();
         RefreshLocalizedText();
 
         double scaleGuess = width > 1600 || height > 1000 ? 2.0 : 1.0;
-        Width = Math.Clamp(width / scaleGuess + 96, 680, 1220);
+        Width = Math.Clamp(width / scaleGuess + 96, 720, 1220);
         Height = Math.Clamp(height / scaleGuess + 170, 480, 860);
         StatusText.Text = $"{width} × {height} px";
     }
 
+    private void InitSegments()
+    {
+        ToolSegment.SelectionChanged += key =>
+        {
+            if (_suppressSegmentEvents) return;
+            _activeTool = key;
+        };
+
+        StrokeSegment.SetItems([
+            new PinSegmentItem("2.5", "S"),
+            new PinSegmentItem("4.5", "M"),
+            new PinSegmentItem("8.0", "L"),
+        ]);
+        StrokeSegment.SelectedKey = "4.5";
+        StrokeSegment.SelectionChanged += key =>
+        {
+            if (_suppressSegmentEvents) return;
+            if (double.TryParse(key, System.Globalization.CultureInfo.InvariantCulture, out var val))
+            {
+                _strokeSize = val;
+            }
+        };
+    }
+
     protected override void OnClosed(EventArgs e)
     {
+        _copyCloseTimer.Stop();
+        OcrScanBeam.Stop();
+        HudLayer.Teardown();
         _sourceBitmap = null;
         BaseImage.Source = null;
         AnnotationCanvas.Children.Clear();
@@ -95,6 +136,8 @@ public partial class EditorWindow : Window
     {
         Win32Interop.ApplyWin11Chrome(this, ThemeService.IsDark, Win32Interop.DWMSBT_MAINWINDOW);
         LayoutStage();
+        _animator.AnimateIn(RootGrid);
+        PinMotion.SlideIn(FloatingToolbar, 0, 8, PinMotion.Normal, PinMotion.Bouncy());
     }
 
     private void MinimizeBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -104,11 +147,18 @@ public partial class EditorWindow : Window
     {
         Title = L10n.EditorWindowTitle;
         TitleHeaderText.Text = Title;
-        ToolRectLabel.Text = L10n.EditorToolRectShort;
-        ToolArrowLabel.Text = L10n.EditorToolArrowShort;
-        ToolPenLabel.Text = L10n.EditorToolPenShort;
-        ToolMosaicLabel.Text = L10n.EditorToolMosaicShort;
-        ToolTextLabel.Text = L10n.EditorToolTextShort;
+
+        _suppressSegmentEvents = true;
+        ToolSegment.SetItems([
+            new PinSegmentItem("rect", L10n.EditorToolRectShort),
+            new PinSegmentItem("arrow", L10n.EditorToolArrowShort),
+            new PinSegmentItem("pen", L10n.EditorToolPenShort),
+            new PinSegmentItem("mosaic", L10n.EditorToolMosaicShort),
+            new PinSegmentItem("text", L10n.EditorToolTextShort),
+        ]);
+        ToolSegment.SelectedKey = _activeTool;
+        _suppressSegmentEvents = false;
+
         UndoBtn.ToolTip = L10n.EditorUndoWin;
         RedoBtn.ToolTip = L10n.EditorRedoWin;
         ResetBtn.Content = L10n.CommonReset;
@@ -124,15 +174,16 @@ public partial class EditorWindow : Window
         ColorPalettePanel.Children.Clear();
         foreach (var color in PaletteColors)
         {
+            bool active = color == _activeColor;
             var swatch = new Border
             {
-                Width = 20,
-                Height = 20,
-                CornerRadius = new CornerRadius(10),
+                Width = 18,
+                Height = 18,
+                CornerRadius = new CornerRadius(9),
                 Margin = new Thickness(0, 0, 5, 0),
                 Background = new SolidColorBrush(color),
-                BorderThickness = new Thickness(color == _activeColor ? 2.5 : 1),
-                BorderBrush = color == _activeColor
+                BorderThickness = new Thickness(active ? 2.5 : 1),
+                BorderBrush = active
                     ? (System.Windows.Media.Brush)FindResource("PinTextPrimaryBrush")
                     : (System.Windows.Media.Brush)FindResource("PinBorderBrush"),
                 Cursor = System.Windows.Input.Cursors.Hand,
@@ -142,6 +193,14 @@ public partial class EditorWindow : Window
             {
                 _activeColor = color;
                 BuildColorPalette();
+                foreach (UIElement child in ColorPalettePanel.Children)
+                {
+                    if (child is Border b && b.Tag is MediaColor c && c == color)
+                    {
+                        PinMotion.Pop(b, 1.22, PinMotion.Instant, PinMotion.Snappy());
+                        break;
+                    }
+                }
             };
             ColorPalettePanel.Children.Add(swatch);
         }
@@ -152,8 +211,8 @@ public partial class EditorWindow : Window
     private void LayoutStage()
     {
         if (_imageWidth == 0 || _imageHeight == 0) return;
-        double availW = Math.Max(120, StageBorder.ActualWidth - 20);
-        double availH = Math.Max(100, StageBorder.ActualHeight - 20);
+        double availW = Math.Max(120, StageBorder.ActualWidth - 24);
+        double availH = Math.Max(100, StageBorder.ActualHeight - 72);
         double scale = Math.Min(availW / _imageWidth, availH / _imageHeight);
         scale = Math.Min(scale, 1.5);
 
@@ -168,23 +227,7 @@ public partial class EditorWindow : Window
 
         if (OcrToggleBtn.IsChecked == true)
         {
-            RenderOcrOverlay();
-        }
-    }
-
-    private void Tool_Checked(object sender, RoutedEventArgs e)
-    {
-        if (sender is System.Windows.Controls.RadioButton rb && rb.Tag is string tool)
-        {
-            _activeTool = tool;
-        }
-    }
-
-    private void Size_Checked(object sender, RoutedEventArgs e)
-    {
-        if (sender is System.Windows.Controls.RadioButton rb && rb.Tag is string s && double.TryParse(s, out var val))
-        {
-            _strokeSize = val;
+            RenderOcrOverlay(animate: false);
         }
     }
 
@@ -410,7 +453,11 @@ public partial class EditorWindow : Window
 
     private void UndoBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_undoStack.Count == 0) return;
+        if (_undoStack.Count == 0)
+        {
+            PinMotion.Shake(UndoBtn, 4.0);
+            return;
+        }
         var el = _undoStack.Pop();
         AnnotationCanvas.Children.Remove(el);
         _redoStack.Push(el);
@@ -418,7 +465,11 @@ public partial class EditorWindow : Window
 
     private void RedoBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_redoStack.Count == 0) return;
+        if (_redoStack.Count == 0)
+        {
+            PinMotion.Shake(RedoBtn, 4.0);
+            return;
+        }
         var el = _redoStack.Pop();
         AnnotationCanvas.Children.Add(el);
         _undoStack.Push(el);
@@ -436,11 +487,13 @@ public partial class EditorWindow : Window
         if (OcrToggleBtn.IsChecked == true)
         {
             StatusText.Text = L10n.EditorOcrRunning;
+            bool needsScan = _cachedOcr is null;
+            if (needsScan) OcrScanBeam.Start();
             try
             {
                 _cachedOcr ??= await _core.OcrImageFileAsync(_sourcePngPath);
                 OcrCanvas.Visibility = Visibility.Visible;
-                RenderOcrOverlay();
+                RenderOcrOverlay(animate: needsScan);
                 StatusText.Text = $"{L10n.EditorOcrDonePrefix}{_cachedOcr.Count}{L10n.EditorOcrDoneSuffix}";
             }
             catch (Exception ex)
@@ -448,21 +501,27 @@ public partial class EditorWindow : Window
                 OcrToggleBtn.IsChecked = false;
                 StatusText.Text = ex.Message;
             }
+            finally
+            {
+                OcrScanBeam.Stop();
+            }
         }
         else
         {
+            OcrScanBeam.Stop();
             OcrCanvas.Visibility = Visibility.Collapsed;
             StatusText.Text = $"{_imageWidth} × {_imageHeight} px";
         }
     }
 
-    private void RenderOcrOverlay()
+    private void RenderOcrOverlay(bool animate)
     {
         OcrCanvas.Children.Clear();
         if (_cachedOcr is null || OcrCanvas.Width <= 0 || OcrCanvas.Height <= 0) return;
 
-        foreach (var blk in _cachedOcr)
+        for (int i = 0; i < _cachedOcr.Count; i++)
         {
+            var blk = _cachedOcr[i];
             var tb = new System.Windows.Controls.TextBox
             {
                 Text = blk.Text,
@@ -481,6 +540,11 @@ public partial class EditorWindow : Window
             Canvas.SetLeft(tb, blk.X * OcrCanvas.Width);
             Canvas.SetTop(tb, blk.Y * OcrCanvas.Height);
             OcrCanvas.Children.Add(tb);
+
+            if (animate && i < 20)
+            {
+                PinMotion.FadeInDelayed(tb, TimeSpan.FromMilliseconds(i * DesignTokens.Motion.StaggerMs), PinMotion.Fast);
+            }
         }
     }
 
@@ -491,9 +555,11 @@ public partial class EditorWindow : Window
             return (_sourcePngPath, false);
         }
 
-        // Hide OCR overlay during export
+        // Hide OCR overlay and scan beam during export
         var prevOcrVis = OcrCanvas.Visibility;
+        var prevBeamVis = OcrScanBeam.Visibility;
         OcrCanvas.Visibility = Visibility.Collapsed;
+        OcrScanBeam.Visibility = Visibility.Collapsed;
 
         int outW = Math.Max(1, (int)_imageWidth);
         int outH = Math.Max(1, (int)_imageHeight);
@@ -504,6 +570,7 @@ public partial class EditorWindow : Window
         rtb.Render(ExportContainer);
 
         OcrCanvas.Visibility = prevOcrVis;
+        OcrScanBeam.Visibility = prevBeamVis;
 
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(rtb));
@@ -535,7 +602,18 @@ public partial class EditorWindow : Window
             {
                 _core.CopyImageFileToClipboard(path);
             }
-            Close();
+
+            if (PinMotion.IsOff)
+            {
+                Close();
+            }
+            else
+            {
+                CheckMorph.Play(CopyBtn, CopyBtnIcon, "\uE8C8");
+                HudLayer.Show(L10n.PinToastCopied, "\uE73E");
+                _copyCloseTimer.Stop();
+                _copyCloseTimer.Start();
+            }
         }
         catch (Exception ex)
         {
@@ -556,6 +634,7 @@ public partial class EditorWindow : Window
             if (isNew) tempExport = path;
             var saved = _core.SaveImageFileToDesktop(path);
             StatusText.Text = $"{L10n.EditorSavedPrefix}{saved}";
+            HudLayer.Show(L10n.PinToastSaved, "\uE74E");
         }
         catch (Exception ex)
         {

@@ -241,5 +241,16 @@
   "clipboard_deleted": "Deleted",
   "clipboard_empty_hint": "Copy anything — your history shows up here",
   "clipboard_no_result": "No matching items",
-  "clipboard_no_result_hint": "No matching items — try another keyword"
+  "clipboard_no_result_hint": "No matching items — try another keyword",
+
+  "settings_motion_title": "Motion Intensity",
+  "settings_motion_desc": "Adjust window springs, indicator slides, and micro-interactions",
+  "settings_motion_full": "Full",
+  "settings_motion_simplified": "Simplified",
+  "settings_motion_off": "Off",
+  "settings_status_motion_updated": "Motion intensity updated",
+  "settings_pin_glow_title": "Pin Focus Aurora Glow",
+  "settings_pin_glow_desc": "Show an aurora glow border when a pinned image is focused or hovered",
+  "settings_status_pin_glow_updated": "Pin glow preference updated",
+  "settings_sc_conflict": "Shortcut conflict — choose a distinct combination"
 }

@@ -69,6 +69,8 @@ public partial class App : System.Windows.Application
         var settings = Core.GetAppSettings();
         I18n.SetLocale(settings.ResolvedLocale);
         ThemeService.Apply(settings.Theme);
+        PinMotion.ApplyLevel(settings.MotionLevel);
+        PinWindow.FocusGlowEnabled = settings.PinFocusGlow;
 
         Hotkeys = new GlobalHotkeyService();
         Hotkeys.HotkeyPressed += OnHotkeyPressed;
@@ -104,6 +106,22 @@ public partial class App : System.Windows.Application
         {
             var latest = Core.GetAppSettings();
             ThemeService.Apply(latest.Theme);
+        };
+
+        Core.MotionChanged += () =>
+        {
+            var latest = Core.GetAppSettings();
+            PinMotion.ApplyLevel(latest.MotionLevel);
+        };
+
+        Core.PinGlowChanged += () =>
+        {
+            var latest = Core.GetAppSettings();
+            PinWindow.FocusGlowEnabled = latest.PinFocusGlow;
+            foreach (var pin in _pinWindows)
+            {
+                pin.RefreshFocusGlow();
+            }
         };
 
         Core.ShortcutsChanged += () =>
@@ -195,7 +213,7 @@ public partial class App : System.Windows.Application
             _clipboardWindow = new ClipboardWindow(Core);
             _clipboardWindow.TranslateTextRequested += OpenTranslateWithText;
             _clipboardWindow.TranslateImageRequested += OpenTranslateWithImageFile;
-            _clipboardWindow.PinImageRequested += OpenPinWindow;
+            _clipboardWindow.PinImageRequested += (p, w, h, owns) => OpenPinWindow(p, w, h, owns);
         }
 
         _clipboardWindow.ShowAndFocus();
@@ -333,15 +351,20 @@ public partial class App : System.Windows.Application
             _editorWindow = null;
             ScheduleMemoryTrim();
         };
-        _editorWindow.PinRequested += OpenPinWindow;
+        _editorWindow.PinRequested += (p, w, h, owns) => OpenPinWindow(p, w, h, owns);
         _editorWindow.TranslateRequested += OpenTranslateWithImageFile;
         _editorWindow.Show();
         _editorWindow.Activate();
     }
 
-    public void OpenPinWindow(string pngPath, double displayWidth, double displayHeight, bool ownsTempFile = true)
+    public void OpenPinWindow(
+        string pngPath,
+        double displayWidth,
+        double displayHeight,
+        bool ownsTempFile = true,
+        Rect? sourceScreenRect = null)
     {
-        var pin = new PinWindow(Core, pngPath, displayWidth, displayHeight, ownsTempFile);
+        var pin = new PinWindow(Core, pngPath, displayWidth, displayHeight, ownsTempFile, sourceScreenRect);
         pin.TranslateRequested += OpenTranslateWithImageFile;
         pin.Closed += (_, _) =>
         {

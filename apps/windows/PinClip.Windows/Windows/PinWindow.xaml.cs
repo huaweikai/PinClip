@@ -3,12 +3,14 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using PinClip.Windows.Core;
 using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
+using MediaColor = System.Windows.Media.Color;
 using MouseEventArgs = System.Windows.Input.MouseEventArgs;
 
 namespace PinClip.Windows.Windows;
@@ -18,6 +20,19 @@ public partial class PinWindow : Window
     private const double HaloPadding = 24.0;
     private const double HaloPadTotal = HaloPadding * 2.0;
     private const double MaxZoom = 3.0;
+    private const double EdgeSnapThreshold = 14.0;
+
+    /// <summary>Global preference synced from Rust settings (settings.pin_focus_glow).</summary>
+    public static bool FocusGlowEnabled { get; set; } = true;
+
+    private static readonly SolidColorBrush CalmBorderBrush = CreateFrozenBrush(MediaColor.FromArgb(0x44, 0xFF, 0xFF, 0xFF));
+
+    private static SolidColorBrush CreateFrozenBrush(MediaColor c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
 
     private readonly PinClipClient _core;
     private readonly string _pngPath;
@@ -27,11 +42,14 @@ public partial class PinWindow : Window
     private readonly double _minZoom;
     private readonly uint _imageWidth;
     private readonly uint _imageHeight;
-    private readonly DispatcherTimer _toastTimer;
+    private readonly DispatcherTimer _hoverLeaveTimer;
+    private readonly DispatcherTimer _pinBadgeTimer;
 
     private double _zoom = 1.0;
     private bool _semiTransparent;
     private bool _ocrActive;
+    private bool _isHovered;
+    private bool _isClosing;
     private List<OcrBlock>? _cachedOcr;
 
     public event Action<string, uint, uint, bool>? TranslateRequested;
@@ -41,18 +59,36 @@ public partial class PinWindow : Window
         string pngPath,
         double fallbackDisplayWidth = 0,
         double fallbackDisplayHeight = 0,
-        bool ownsTempFile = true)
+        bool ownsTempFile = true,
+        Rect? sourceScreenRect = null)
     {
         InitializeComponent();
         _core = core;
         _pngPath = pngPath;
         _ownsTempFile = ownsTempFile;
 
-        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
-        _toastTimer.Tick += (_, _) =>
+        // 400ms grace period on mouse leave so moving across hover buttons never flickers (§4.3).
+        _hoverLeaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _hoverLeaveTimer.Tick += (_, _) =>
         {
-            _toastTimer.Stop();
-            ToastBadge.Visibility = Visibility.Collapsed;
+            _hoverLeaveTimer.Stop();
+            if (!_isHovered && !_isClosing)
+            {
+                PinMotion.FadeOut(HoverToolbar, PinMotion.Fast, PinMotion.Exit(), () =>
+                {
+                    if (!_isHovered) HoverToolbar.Visibility = Visibility.Collapsed;
+                });
+            }
+        };
+
+        _pinBadgeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };
+        _pinBadgeTimer.Tick += (_, _) =>
+        {
+            _pinBadgeTimer.Stop();
+            PinMotion.FadeOut(PinDropBadge, PinMotion.Fast, PinMotion.Exit(), () =>
+            {
+                PinDropBadge.Visibility = Visibility.Collapsed;
+            });
         };
 
         if (File.Exists(pngPath))
@@ -89,14 +125,43 @@ public partial class PinWindow : Window
         RefreshLocalizedText();
         ApplySize();
 
-        // Center cleanly on the monitor under the cursor
-        Left = Math.Round(workArea.Left + (workArea.Width - Width) / 2.0);
-        Top = Math.Round(workArea.Top + (workArea.Height - Height) / 2.0);
+        // Spatial continuity (§2.2): spawn directly at the screenshot selection rect when available.
+        if (sourceScreenRect is { IsEmpty: false } src)
+        {
+            double targetLeft = src.X - HaloPadding;
+            double targetTop = src.Y - HaloPadding;
+            double minLeft = workArea.Left - HaloPadding;
+            double maxLeft = Math.Max(minLeft, workArea.Right - Width + HaloPadding);
+            double minTop = workArea.Top - HaloPadding;
+            double maxTop = Math.Max(minTop, workArea.Bottom - Height + HaloPadding);
+            Left = Math.Round(Math.Clamp(targetLeft, minLeft, maxLeft));
+            Top = Math.Round(Math.Clamp(targetTop, minTop, maxTop));
+        }
+        else
+        {
+            Left = Math.Round(workArea.Left + (workArea.Width - Width) / 2.0);
+            Top = Math.Round(workArea.Top + (workArea.Height - Height) / 2.0);
+        }
+
+        Loaded += (_, _) =>
+        {
+            ThemeService.ThemeChanged += RefreshFocusGlow;
+            RefreshFocusGlow();
+            PlayPinDropEntrance();
+        };
+
+        Activated += (_, _) => RefreshFocusGlow();
+        Deactivated += (_, _) => RefreshFocusGlow();
     }
 
     protected override void OnClosed(EventArgs e)
     {
-        _toastTimer.Stop();
+        ThemeService.ThemeChanged -= RefreshFocusGlow;
+        _hoverLeaveTimer.Stop();
+        _pinBadgeTimer.Stop();
+        OcrScanBeam.Stop();
+        HudToast.Teardown();
+        PinMotion.Stop(RootGrid);
         PinImage.Source = null;
         if (_ownsTempFile)
         {
@@ -113,6 +178,94 @@ public partial class PinWindow : Window
         CopyBtn.ToolTip = L10n.PinCopyWin;
         SaveBtn.ToolTip = L10n.PinSaveWin;
         CloseBtn.ToolTip = L10n.PinClose;
+    }
+
+    /// <summary>Updates the aurora focus/hover border and luminous halo per user preference.</summary>
+    public void RefreshFocusGlow()
+    {
+        bool auroraActive = FocusGlowEnabled && (IsActive || _isHovered);
+        if (auroraActive)
+        {
+            FrameBorder.BorderBrush = PinBrushes.Aurora();
+            FrameBorder.BorderThickness = new Thickness(1.5);
+            HaloEffect.Color = ThemeService.IsDark ? DesignTokens.Aurora.GlowDark : DesignTokens.Aurora.GlowLight;
+            HaloEffect.BlurRadius = _isHovered ? 16 : 14;
+            HaloEffect.Opacity = _isHovered ? 0.58 : 0.45;
+        }
+        else
+        {
+            FrameBorder.BorderBrush = CalmBorderBrush;
+            FrameBorder.BorderThickness = new Thickness(1.0);
+            HaloEffect.Color = Colors.Black;
+            HaloEffect.BlurRadius = 11;
+            HaloEffect.Opacity = 0.28;
+        }
+    }
+
+    /// <summary>⭐1 Pin Drop: lifted landing settle (scale 1.04 -> 1 + bouncy) and corner pin pop.</summary>
+    private void PlayPinDropEntrance()
+    {
+        if (PinMotion.IsOff) return;
+
+        RootGrid.RenderTransformOrigin = new Point(0.5, 0.5);
+        var (scale, translate) = PinMotion.EnsureTransforms(RootGrid);
+        scale.ScaleX = 1.0;
+        scale.ScaleY = 1.0;
+        translate.X = 0.0;
+        translate.Y = 0.0;
+
+        if (PinMotion.AllowsTransform)
+        {
+            var curve = PinMotion.Bouncy();
+            var sx = new DoubleAnimation(1.045, 1.0, PinMotion.Normal) { EasingFunction = curve, FillBehavior = FillBehavior.Stop };
+            var sy = new DoubleAnimation(1.045, 1.0, PinMotion.Normal) { EasingFunction = curve, FillBehavior = FillBehavior.Stop };
+            var dropY = new DoubleAnimation(-6.0, 0.0, PinMotion.Normal) { EasingFunction = curve, FillBehavior = FillBehavior.Stop };
+
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+            translate.BeginAnimation(TranslateTransform.YProperty, dropY);
+        }
+
+        PinMotion.FadeTo(RootGrid, 1.0, PinMotion.Fast, PinMotion.Gentle(), from: 0.0);
+
+        // Corner pin icon pops in briefly to reinforce the signature "pinned" feel.
+        PinDropGlyph.Foreground = PinBrushes.Aurora();
+        PinDropBadge.Visibility = Visibility.Visible;
+        PinDropBadge.Opacity = 1.0;
+        PinMotion.Pop(PinDropBadge, 1.22, PinMotion.Normal, PinMotion.Bouncy());
+        _pinBadgeTimer.Stop();
+        _pinBadgeTimer.Start();
+    }
+
+    /// <summary>Scale 0.92 + fast fade out, then close and release image/temp file immediately.</summary>
+    private void CloseAnimated()
+    {
+        if (_isClosing) return;
+        _isClosing = true;
+        _hoverLeaveTimer.Stop();
+        _pinBadgeTimer.Stop();
+        OcrScanBeam.Stop();
+
+        if (PinMotion.IsOff)
+        {
+            Close();
+            return;
+        }
+
+        if (PinMotion.AllowsTransform)
+        {
+            RootGrid.RenderTransformOrigin = new Point(0.5, 0.5);
+            var (scale, _) = PinMotion.EnsureTransforms(RootGrid);
+            scale.ScaleX = 0.92;
+            scale.ScaleY = 0.92;
+            var curve = PinMotion.Exit();
+            var sx = new DoubleAnimation(1.0, 0.92, PinMotion.Fast) { EasingFunction = curve, FillBehavior = FillBehavior.Stop };
+            var sy = new DoubleAnimation(1.0, 0.92, PinMotion.Fast) { EasingFunction = curve, FillBehavior = FillBehavior.Stop };
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+        }
+
+        PinMotion.FadeOut(RootGrid, PinMotion.Fast, PinMotion.Exit(), Close);
     }
 
     private void ApplySize()
@@ -132,16 +285,13 @@ public partial class PinWindow : Window
 
         if (_ocrActive)
         {
-            RenderOcrBlocks();
+            RenderOcrBlocks(animate: false);
         }
     }
 
-    private void ShowToast(string message)
+    private void ShowToast(string message, string glyph = "")
     {
-        ToastText.Text = message;
-        ToastBadge.Visibility = Visibility.Visible;
-        _toastTimer.Stop();
-        _toastTimer.Start();
+        HudToast.Show(message, glyph);
     }
 
     private void FrameBorder_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -152,12 +302,71 @@ public partial class PinWindow : Window
         }
         if (e.ClickCount == 2)
         {
-            Close();
+            CloseAnimated();
             return;
         }
         if (e.LeftButton == MouseButtonState.Pressed)
         {
-            DragMove();
+            // Lift slightly while dragging (§4.3), then snap magnetically to edges & bounce down.
+            if (PinMotion.AllowsTransform)
+            {
+                RootGrid.RenderTransformOrigin = new Point(0.5, 0.5);
+                var (scale, _) = PinMotion.EnsureTransforms(RootGrid);
+                scale.ScaleX = 1.012;
+                scale.ScaleY = 1.012;
+                HaloEffect.BlurRadius = 20;
+                HaloEffect.Opacity = Math.Min(0.68, HaloEffect.Opacity + 0.12);
+            }
+
+            try
+            {
+                DragMove();
+            }
+            catch
+            {
+                // Ignore if mouse button released before modal drag started.
+            }
+
+            SnapToMonitorEdges();
+            RefreshFocusGlow();
+
+            if (PinMotion.AllowsTransform)
+            {
+                var (scale, _) = PinMotion.EnsureTransforms(RootGrid);
+                scale.ScaleX = 1.0;
+                scale.ScaleY = 1.0;
+                var curve = PinMotion.Bouncy();
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.012, 1.0, PinMotion.Fast) { EasingFunction = curve, FillBehavior = FillBehavior.Stop });
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.012, 1.0, PinMotion.Fast) { EasingFunction = curve, FillBehavior = FillBehavior.Stop });
+            }
+        }
+    }
+
+    /// <summary>Soft magnetic snap when released within 14pt of the current monitor's work area edges.</summary>
+    private void SnapToMonitorEdges()
+    {
+        var (workArea, _, _) = Win32Interop.GetMonitorInfoAtCursor(this);
+        double imgLeft = Left + HaloPadding;
+        double imgTop = Top + HaloPadding;
+        double imgRight = Left + Width - HaloPadding;
+        double imgBottom = Top + Height - HaloPadding;
+
+        if (Math.Abs(imgLeft - workArea.Left) <= EdgeSnapThreshold)
+        {
+            Left = workArea.Left - HaloPadding;
+        }
+        else if (Math.Abs(imgRight - workArea.Right) <= EdgeSnapThreshold)
+        {
+            Left = workArea.Right - Width + HaloPadding;
+        }
+
+        if (Math.Abs(imgTop - workArea.Top) <= EdgeSnapThreshold)
+        {
+            Top = workArea.Top - HaloPadding;
+        }
+        else if (Math.Abs(imgBottom - workArea.Bottom) <= EdgeSnapThreshold)
+        {
+            Top = workArea.Bottom - Height + HaloPadding;
         }
     }
 
@@ -173,21 +382,24 @@ public partial class PinWindow : Window
         ApplySize();
         Left = Math.Round(Left - (Width - oldW) / 2.0);
         Top = Math.Round(Top - (Height - oldH) / 2.0);
-        ShowToast($"{(int)Math.Round(_zoom * 100)}%");
+        ShowToast($"{(int)Math.Round(_zoom * 100)}%", "\uE8A3");
     }
 
     private void Window_MouseEnter(object sender, MouseEventArgs e)
     {
+        _isHovered = true;
+        _hoverLeaveTimer.Stop();
         HoverToolbar.Visibility = Visibility.Visible;
-        HaloEffect.Opacity = 0.58;
-        HaloEffect.BlurRadius = 16;
+        PinMotion.FadeIn(HoverToolbar, PinMotion.Fast, PinMotion.Gentle());
+        RefreshFocusGlow();
     }
 
     private void Window_MouseLeave(object sender, MouseEventArgs e)
     {
-        HoverToolbar.Visibility = Visibility.Collapsed;
-        HaloEffect.Opacity = 0.42;
-        HaloEffect.BlurRadius = 13;
+        _isHovered = false;
+        _hoverLeaveTimer.Stop();
+        _hoverLeaveTimer.Start();
+        RefreshFocusGlow();
     }
 
     private void OpacityBtn_Click(object sender, RoutedEventArgs e)
@@ -197,6 +409,7 @@ public partial class PinWindow : Window
         OpacityBtn.Foreground = _semiTransparent
             ? (System.Windows.Media.Brush)FindResource("PinAccentBrush")
             : System.Windows.Media.Brushes.White;
+        ShowToast(_semiTransparent ? "62%" : "100%", "\uE793");
     }
 
     private async void OcrBtn_Click(object sender, RoutedEventArgs e)
@@ -214,31 +427,40 @@ public partial class PinWindow : Window
             return;
         }
 
+        bool needsScan = _cachedOcr is null;
+        if (needsScan) OcrScanBeam.Start();
+
         try
         {
             _cachedOcr ??= await _core.OcrImageFileAsync(_pngPath);
+            if (_isClosing) return;
             _ocrActive = true;
             OcrOverlayCanvas.Visibility = Visibility.Visible;
             OcrBtn.Foreground = (System.Windows.Media.Brush)FindResource("PinAccentBrush");
-            RenderOcrBlocks();
+            RenderOcrBlocks(animate: needsScan);
         }
         catch
         {
             _ocrActive = false;
             OcrBtn.Foreground = System.Windows.Media.Brushes.White;
-            ShowToast(L10n.PinToastOcrFailed);
+            ShowToast(L10n.PinToastOcrFailed, "\uE783");
+        }
+        finally
+        {
+            OcrScanBeam.Stop();
         }
     }
 
-    private void RenderOcrBlocks()
+    private void RenderOcrBlocks(bool animate)
     {
         OcrOverlayCanvas.Children.Clear();
         if (_cachedOcr is null) return;
         double cw = Math.Max(1, Width - HaloPadTotal);
         double ch = Math.Max(1, Height - HaloPadTotal);
 
-        foreach (var blk in _cachedOcr)
+        for (int i = 0; i < _cachedOcr.Count; i++)
         {
+            var blk = _cachedOcr[i];
             double bx = blk.X * cw;
             double by = blk.Y * ch;
             double bw = Math.Max(16, blk.Width * cw);
@@ -248,10 +470,10 @@ public partial class PinWindow : Window
             {
                 Text = blk.Text,
                 IsReadOnly = true,
-                Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x28, 0x3B, 0x82, 0xF6)),
+                Background = new SolidColorBrush(MediaColor.FromArgb(0x28, 0x3B, 0x82, 0xF6)),
                 Foreground = System.Windows.Media.Brushes.Transparent,
-                SelectionBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x70, 0x25, 0x63, 0xEB)),
-                BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x66, 0x60, 0xA5, 0xFA)),
+                SelectionBrush = new SolidColorBrush(MediaColor.FromArgb(0x70, 0x25, 0x63, 0xEB)),
+                BorderBrush = new SolidColorBrush(MediaColor.FromArgb(0x66, 0x60, 0xA5, 0xFA)),
                 BorderThickness = new Thickness(0.8),
                 Padding = new Thickness(1, 0, 1, 0),
                 FontSize = Math.Clamp(bh * 0.72, 9, 26),
@@ -262,6 +484,12 @@ public partial class PinWindow : Window
             Canvas.SetLeft(tb, bx);
             Canvas.SetTop(tb, by);
             OcrOverlayCanvas.Children.Add(tb);
+
+            // Stagger-fade first 20 recognized boxes in reading order (§4.5).
+            if (animate && i < 20)
+            {
+                PinMotion.FadeInDelayed(tb, TimeSpan.FromMilliseconds(i * DesignTokens.Motion.StaggerMs), PinMotion.Fast);
+            }
         }
     }
 
@@ -271,15 +499,17 @@ public partial class PinWindow : Window
         {
             if (PinImage.Source is BitmapSource bmp && Win32Interop.TrySetClipboardImage(bmp))
             {
-                ShowToast(L10n.PinToastCopied);
+                CheckMorph.Play(CopyBtn, CopyBtnIcon, "\uE8C8");
+                ShowToast(L10n.PinToastCopied, "\uE73E");
                 return;
             }
             _core.CopyImageFileToClipboard(_pngPath);
-            ShowToast(L10n.PinToastCopied);
+            CheckMorph.Play(CopyBtn, CopyBtnIcon, "\uE8C8");
+            ShowToast(L10n.PinToastCopied, "\uE73E");
         }
         catch
         {
-            ShowToast(L10n.PinToastCopyFailed);
+            ShowToast(L10n.PinToastCopyFailed, "\uE783");
         }
     }
 
@@ -288,11 +518,11 @@ public partial class PinWindow : Window
         try
         {
             _ = _core.SaveImageFileToDesktop(_pngPath);
-            ShowToast(L10n.PinToastSaved);
+            ShowToast(L10n.PinToastSaved, "\uE74E");
         }
         catch
         {
-            ShowToast(L10n.PinToastSaveFailed);
+            ShowToast(L10n.PinToastSaveFailed, "\uE783");
         }
     }
 
@@ -309,18 +539,18 @@ public partial class PinWindow : Window
         }
         catch
         {
-            ShowToast(L10n.PinToastTranslateFailed);
+            ShowToast(L10n.PinToastTranslateFailed, "\uE783");
         }
     }
 
-    private void CloseBtn_Click(object sender, RoutedEventArgs e) => Close();
+    private void CloseBtn_Click(object sender, RoutedEventArgs e) => CloseAnimated();
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            Close();
+            CloseAnimated();
         }
         else if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.None)
         {
