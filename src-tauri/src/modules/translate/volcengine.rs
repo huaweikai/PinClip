@@ -8,7 +8,7 @@ use super::{BatchTranslateOutput, VolcengineConfig};
 
 type HmacSha256 = Hmac<Sha256>;
 
-const VOLC_HOST: &str = "open.volcengineapi.com";
+const VOLC_HOST: &str = "translate.volcengineapi.com";
 const VOLC_SERVICE: &str = "translate";
 const VOLC_ACTION: &str = "TranslateText";
 
