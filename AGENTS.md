@@ -32,6 +32,7 @@ All cross-platform text, colors, palettes, icon mappings, and plugin templates *
    - `apps/macos/Sources/PinClipMac/Generated/PinClipResources.swift`
    - `apps/windows/PinClip.Windows/Generated/PinClipResources.cs`
    - Keep `gen-resources.py` idempotent (write only when content changes so mtimes stay intact for 0ms incremental rebuilds) and keep Swift `L10n` as grouped `static let` structs (never a giant `switch` body).
+4. **UI / Motion Overhaul ("Vivid Glass")**: Any visual, theming, component, or animation work **MUST** follow [`docs/design-overhaul.md`](docs/design-overhaul.md) — read it first, tick completed `[ ]` items, and append new decisions to its Decision Log. All colors, spacing, radii, shadows, and motion durations/springs come from `shared/design/tokens.json` (never hardcoded in Swift/C#).
 
 ---
 

@@ -1,0 +1,411 @@
+# PinClip 视觉与动效改版方案 · “Vivid Glass 灵动玻璃”
+
+> [!IMPORTANT]
+> 这是整个改版的**唯一参照文档**。写代码时每完成一项就勾选对应 `[ ]`，新决策追加到文末「决策记录」。所有颜色、尺寸、动效参数必须先进 `shared/design/tokens.json`，再通过 `gen-resources.py` 生成，**禁止在 Swift/C# 中硬编码**（遵守 AGENTS.md）。
+
+---
+
+## 0. 设计定位
+
+**一句话**：通透的毛玻璃底子 + 一道会发光、会流动的品牌极光色 + 有弹性、有手感的动效，外加一个记得住的招牌动作「钉住」。
+
+| 关键词 | 含义 | 反面（避免） |
+|---|---|---|
+| **灵动** | 弹簧动效、轻微回弹、元素“从哪来回哪去” | 拖沓、为动而动、超过 400ms 的常规动画 |
+| **通透** | 分层毛玻璃、细描边、顶部内高光 | 大面积纯色块、厚重投影 |
+| **有电感** | 品牌极光渐变只出现在“焦点”上：选中、主按钮、扫描线、成功反馈 | 满屏渐变、彩虹化 |
+| **利落** | 键盘优先、反馈即时（≤16ms 响应，动画可打断） | 动画期间阻塞输入 |
+
+**参考气质**：Raycast（键盘流 + 选中指示）、CleanShot X（截图后的飞行反馈）、Arc（品牌渐变的克制使用）、Linear（细描边 + 内高光）。
+
+---
+
+## 1. 视觉语言
+
+### 1.1 色彩系统
+
+**品牌极光渐变（Aurora）** —— 在现有蓝→靛基础上加一个紫色尾巴，增加个性：
+
+| Token | Light | Dark | 用途 |
+|---|---|---|---|
+| `aurora.start` | `#2973FC` | `#3B82F6` | 渐变起点 |
+| `aurora.mid` | `#4F66F2` | `#6366F1` | 渐变中段 |
+| `aurora.end` | `#8B5CF6` | `#A78BFA` | 渐变终点（新增） |
+| `aurora.glow` | `#4F66F2 @ 35%` | `#818CF8 @ 45%` | 焦点光晕、选中外发光 |
+
+**语义色**：macOS 补齐与 Windows `windows_theme` 同一套命名，tokens 结构改为平台无关的 `theme.light / theme.dark`，两端都从这里生成（Windows 现有 Brush 名称保留映射）。
+
+| 语义组 | Token |
+|---|---|
+| 表面 | `surface.base` `surface.raised` `surface.overlay` `surface.solid` |
+| 卡片 | `card.rest` `card.hover` `card.selected` `card.pressed` |
+| 描边 | `border.hairline` `border.strong` `border.highlight`（顶部内高光） `divider` |
+| 文字 | `text.primary` `text.secondary` `text.tertiary` `text.onAccent` |
+| 强调 | `accent.fg` `accent.fill` `accent.hover` `accent.soft` |
+| 状态 | `success` `warning` `danger` + 各自 `.soft` |
+| 控件 | `input.rest` `input.hover` `input.focusRing` `keycap` `toggle.off` `scrollThumb` |
+
+**内容类型色（个性来源之一）** —— 剪贴板条目按类型着色的小徽章：
+
+| 类型 | 颜色 | 图标语义 |
+|---|---|---|
+| 纯文本 | Slate `#64748B` | `text` |
+| 链接 | Sky `#0EA5E9` | `link` |
+| 代码 | Violet `#8B5CF6` | `code` |
+| 图片 | Emerald `#10B981` | `image` |
+| 颜色值 | 直接显示该颜色色块 | — |
+| 文件 | Amber `#F59E0B` | `file` |
+
+### 1.2 表面与层级（Glass Elevation）
+
+| 层级 | 场景 | 材质 | 描边 | 阴影 |
+|---|---|---|---|---|
+| **L0** | 窗口底 | macOS `.hudWindow`/`.popover`；Win Mica/Acrylic | — | — |
+| **L1** | 卡片、输入框 | `card.rest` 半透明叠加 | `border.hairline` 1px + 顶部 `border.highlight` 1px | 无 |
+| **L2** | 浮动工具栏、Popover | 更强毛玻璃 + `surface.overlay` | `border.strong` | `shadow.float` |
+| **L3** | Pin 贴图、HUD | 内容本体 / `surface.overlay` | `border.strong` | `shadow.lifted`（拖动时 → `shadow.dragging`） |
+
+**阴影 tokens**：`shadow.float (y4 blur16 12%)`、`shadow.lifted (y10 blur30 22%)`、`shadow.dragging (y18 blur44 30%)`。
+> [!WARNING]
+> 遵守 AGENTS.md：列表行**禁止**逐行 `.shadow()`。阴影只用于窗口级/浮层级元素；macOS 用 `NSWindow.hasShadow` 或单个 `CALayer.shadowPath`（必须设 `shadowPath` 避免离屏渲染）。
+
+### 1.3 圆角（同心原则）
+
+外圆角 = 内圆角 + 内边距。
+
+| Token | 值 | 用途 |
+|---|---|---|
+| `radius.window` | 16 | 剪贴板面板、翻译窗、编辑器外框 |
+| `radius.card` | 11（保留） | 列表行、卡片 |
+| `radius.control` | 8（保留） | 按钮、输入框 |
+| `radius.chip` | 999 | 胶囊筛选、HUD、浮动工具栏 |
+| `radius.pin_window` | 8（保留） | Pin 贴图 |
+
+### 1.4 间距与字号
+
+- **间距刻度**：`space.1=4  2=8  3=12  4=16  5=20  6=24  8=32`，所有 padding/gap 只从这里取。
+- **字号层级**（macOS SF Pro / Windows Segoe UI Variable）：
+
+| Token | 尺寸/字重 | 用途 |
+|---|---|---|
+| `type.display` | 22 / semibold | 设置页标题、空状态标题 |
+| `type.title` | 15 / semibold | 窗口标题、分组标题 |
+| `type.body` | 13 / regular | 正文、列表主文本 |
+| `type.caption` | 11 / medium | 时间、来源 App、辅助信息 |
+| `type.mono` | 12 / SF Mono · Cascadia Mono | 代码、颜色值、尺寸标签 |
+
+### 1.5 图标
+
+- 统一字重：SF Symbols `.medium`，Segoe Fluent 对应 Regular；尺寸档 `13 / 15 / 18`。
+- 选中态图标可用 aurora 渐变填充（macOS `foregroundStyle(LinearGradient)`；Windows `OpacityMask`）。
+- 继续通过 `shared/icons/icons.json` 维护映射，新增：`link`、`code`、`file`、`sparkles`（AI/翻译）、`scan`（OCR）。
+
+### 1.6 空状态与插画
+
+- 剪贴板空、搜索无结果、插件为空：一个大号线性图标 + aurora 渐变光晕 + 一行 `type.title` + 一行快捷键提示（Keycap 组件）。
+- 不引入位图插画，全部代码绘制，保持包体与内存最小。
+
+---
+
+## 2. 动效语言
+
+### 2.1 动效 Tokens（双端共用）
+
+**时长**
+
+| Token | 值 | 用途 |
+|---|---|---|
+| `motion.instant` | 90ms | 悬停、按下、颜色变化 |
+| `motion.fast` | 140ms | 关闭/消失、Tooltip |
+| `motion.normal` | 220ms | 出现、页面切换、指示器移动 |
+| `motion.slow` | 340ms | 大面积布局变化 |
+| `motion.signature` | 480ms | 招牌动作（飞行、钉住） |
+| `motion.stagger` | 18ms/项，最多 6 项 | 依次入场 |
+
+**弹簧**
+
+| Token | macOS `spring(response:dampingFraction:)` | Windows 近似曲线 | 性格 |
+|---|---|---|---|
+| `spring.snappy` | 0.28 / 0.86 | `cubic-bezier(0.2, 0.9, 0.25, 1)` | 指示器、键盘导航 |
+| `spring.bouncy` | 0.38 / 0.68 | `BackEase(EaseOut, Amplitude 0.35)` | 窗口弹出、钉住、成功反馈 |
+| `spring.gentle` | 0.50 / 0.92 | `cubic-bezier(0.25, 0.8, 0.3, 1)` | 页面切换、大块内容 |
+| `ease.exit` | `easeIn` 0.4,0,1,1 | 同 | 所有消失 |
+
+### 2.2 编排规则
+
+1. **出现慢、消失快**：入场 `normal + bouncy`，退场 `fast + ease.exit`。
+2. **空间连续性**：元素从触发点出现（面板从光标位置、工具栏从选区底边、Pin 从截图选区），消失时回到/飞向目的地。
+3. **只动 `opacity` / `transform`**：不动画 frame/layout（列表、窗口尺寸除外的特定场景需单独评审）。
+4. **永远可打断**：新动画从当前呈现值继续（macOS `CASpringAnimation` + `presentation()`；SwiftUI 天然支持；WPF 用 `HandoffBehavior.SnapshotAndReplace`）。
+5. **尊重系统设置**：macOS `NSWorkspace.shared.accessibilityDisplayShouldReduceMotion`、Windows `SystemParameters.ClientAreaAnimation`。开启时：位移/缩放→纯淡入淡出，扫描线/流光→静态。设置页另提供「动效强度：完整 / 简化 / 关闭」。
+6. **空闲零开销**：窗口隐藏时停止所有循环动画（流光、扫描线、渐变流动），CPU 必须回到 0%。
+
+### 2.3 招牌动效（个性核心，优先保证质量）
+
+| # | 名称 | 描述 |
+|---|---|---|
+| ⭐1 | **钉住 Pin Drop** | 截图选区 → 选区“抬起”(scale 1.02 + 阴影加深) → 沿弧线飞到贴图位置 → 落下时 scale 1.04→1 回弹 + 阴影收紧 + 角落图钉图标 pop。`signature + bouncy` |
+| ⭐2 | **极光选中条 Aurora Indicator** | 列表/工具栏/分段控件中唯一一块渐变指示器，在选项间用 `snappy` 弹簧滑动，带柔和外发光 |
+| ⭐3 | **扫描光 Scan Beam** | OCR/翻译时一道 aurora 渐变光带自上而下扫过图片，识别出的文字框随光带依次浮现 |
+| ⭐4 | **飞入去处 Fly-to-Destination** | 复制 → 缩略图缩小飞向菜单栏图标；保存 → 飞向右下并淡出，同时 HUD 显示文件名 |
+| ⭐5 | **对勾变形 Check Morph** | 所有“复制”按钮点击后图标 morph 成对勾（scale 0.6→1.1→1 + 绿色），1.2s 后还原 |
+
+---
+
+## 3. 组件库（双端同名、同规格）
+
+| 组件 | 规格要点 | 动效 |
+|---|---|---|
+| `PinButton.primary` | aurora 渐变填充 + 内高光 + `text.onAccent` | 悬停亮度 +6%、按下 scale 0.97 (`instant`) |
+| `PinButton.secondary / ghost / icon` | L1 卡片底 / 透明 | 悬停 `card.hover` 渐变过渡 |
+| `PinCard` | L1：hairline + 顶部 highlight，`radius.card` | 悬停背景渐变；选中交给 Aurora Indicator |
+| `PinSegmented` | 胶囊轨道 + 滑动指示块 | ⭐2 |
+| `PinChip` | 筛选标签，类型色点 + 文本 | 选中时背景淡入类型色 soft |
+| `PinSearchField` | 胶囊，聚焦时 `input.focusRing` aurora 光晕 | 光晕 opacity 0→1 `fast` |
+| `PinFloatingToolbar` | L2，`radius.chip`，按钮 30×30 | 入场 scale 0.92→1 + 按钮 stagger |
+| `PinHUD`（Toast） | 屏幕居中下方胶囊，图标 + 文本 | 自下 8px 弹入 `bouncy`，1.4s 后 `fast` 淡出 |
+| `PinKeycap` | 快捷键显示 | 录制快捷键时呼吸脉冲 |
+| `PinSkeleton` | 占位条 + 流光 | 流光 1.2s 循环，窗口隐藏即停 |
+| `PinEmptyState` | 图标 + 光晕 + 标题 + Keycap 提示 | 入场 gentle 淡入 + 上移 6px |
+| `PinTypeBadge` | 18×18 圆角徽章，类型色 soft 底 + 类型色图标 | — |
+
+**落地位置**
+- macOS：`apps/macos/Sources/PinClipMac/DesignSystem/`（新建）→ `Theme.swift`（语义色/阴影/字号解析）、`Motion.swift`（时长/弹簧 + ReduceMotion 判断）、`Components/*.swift`、`AppKit/WindowAnimator.swift`、`AppKit/AuroraIndicatorLayer.swift`。
+- Windows：`Styles/DesignSystem.xaml` 拆分为 `Theme.xaml`、`Motion.xaml`（Storyboard 资源）、`Controls.xaml`；`Platform/WindowAnimator.cs`。
+
+---
+
+## 4. 逐界面方案
+
+### 4.1 剪贴板面板（最高频，第一优先）
+
+**视觉**
+- 窗口 `radius.window`，L0 材质 + 1px `border.strong` 外描边 + 顶部内高光。
+- 顶部：`PinSearchField` + 类型筛选 `PinChip` 行（全部/文本/链接/图片/代码/文件），筛选切换用 ⭐2 指示器。
+- 行：左 `PinTypeBadge`，主文本 `type.body` 两行截断，副信息（来源 App 图标 + 时间）`type.caption`；图片行显示圆角缩略图；颜色行显示色块 + hex（`type.mono`）。
+- 右侧 `⌘1–9` Keycap 只在按住 ⌘ 时淡入。
+- 选中：**单个** `AuroraIndicatorLayer` 覆盖在 NSTableView 上（左侧 3px 渐变条 + `card.selected` 底 + 外发光），不进入 cell，符合“单一 tracking area / 无逐行效果”规则。
+- 空状态 / 无结果：`PinEmptyState`。
+
+**动效**
+- [ ] 呼出：从光标位置为锚点 scale 0.96→1 + opacity + y 6px，`normal + bouncy`；关闭 `fast` 反向。0ms 复开路径保持不变（隐藏不销毁）。
+- [ ] 键盘 ↑↓：指示器 `snappy` 滑动；长按连续滚动时指示器直接跟随，不排队。
+- [ ] 鼠标悬停：行背景 `instant` 渐变（table 级 tracking area 驱动）。
+- [ ] 新条目到达（面板打开时）：`insertRows(withAnimation: .slideDown)` + 该行一次 aurora 光晕脉冲。
+- [ ] 删除：行 `effectFade + slideLeft`。
+- [ ] 收藏/置顶：星标 `bouncy` 弹跳 + 粒子感微光（可选）。
+- [ ] 粘贴：选中行 120ms 高亮闪烁 → 面板 `fast` 收起 → 触控板 haptic。
+- [ ] 首次打开（ViewModel 冷启动）：前 6 行 `stagger` 入场；热启动不播放，保证 0ms 体感。
+
+### 4.2 截图遮罩
+
+**视觉**
+- 遮罩暗度 45%（Dark）/ 35%（Light）。
+- 选区描边：1.5px aurora 渐变描边（静态），8 个控制点为白色圆点 + 细阴影。
+- 尺寸标签：选区左上角外侧 `PinHUD` 迷你胶囊，`type.mono`。
+- 放大镜 Loupe：圆形 L2，像素网格 + 中心十字 + 底部 hex 色值，可直接复制颜色（已有 `copyColor`）。
+- 工具栏：`PinFloatingToolbar`，吸附选区下方，空间不足时翻到上方。
+
+**动效**
+- [ ] 进入：遮罩 opacity 0→1 `fast`（定格画面瞬间出现，暗层渐入）。
+- [ ] 选区拖动：零延迟跟手；松手时描边一次轻微“呼吸”确认。
+- [ ] 工具栏：从选区底边 `bouncy` 弹出 + 按钮 stagger；选区移动时工具栏 `snappy` 跟随。
+- [ ] 工具切换：⭐2 指示器。
+- [ ] 确认动作：60ms 白闪 → 根据动作播放 ⭐1 钉住 / ⭐4 飞入去处 / ⭐3 扫描（翻译）。
+- [ ] 取消（Esc）：遮罩 + 选区 `fast` 淡出。
+
+### 4.3 Pin 贴图窗口（招牌所在）
+
+**视觉**
+- `radius.pin_window` + 1px `border.strong` + `shadow.lifted`；聚焦时描边改为 aurora 细光边（可设置关闭）。
+- 悬停时右上角出现迷你 L2 工具条（缩放%、透明度、OCR、翻译、复制、关闭）。
+
+**动效**
+- [ ] 出现：⭐1 钉住。
+- [ ] 拖动：抬起（scale 1.01 + `shadow.dragging`），松手 `bouncy` 落下；靠近屏幕边缘/其他 Pin 时磁吸 + haptic。
+- [ ] 滚轮缩放：平滑插值，HUD 显示百分比；透明度调整同理。
+- [ ] 悬停工具条：`fast` 淡入，离开延迟 400ms 淡出。
+- [ ] 关闭：scale 0.92 + opacity `fast`，然后立即释放图片与临时 PNG（保持 AGENTS 生命周期规则）。
+- [ ] 双击折叠为小缩略图（可选，P2）：`gentle` 缩放。
+
+### 4.4 编辑器
+
+- [ ] 工具栏改为底部居中悬浮 `PinFloatingToolbar`（L2 胶囊），工具切换 ⭐2。
+- [ ] 颜色色板：选中色 scale 1.15 + 白色外环 `snappy`；描边粗细预设用 `PinSegmented`。
+- [ ] 撤销/重做：无可撤销时按钮轻微左右摇晃（`instant` ×3）。
+- [ ] 导出/复制成功：⭐5 + `PinHUD`。
+- [ ] 画布本身保持 AppKit `NSView` + 离屏 `CGImage` 合成，不加任何 SwiftUI 动画（性能规则）。
+
+### 4.5 翻译 / OCR
+
+- [ ] OCR 进行中：⭐3 扫描光；识别结果框按阅读顺序 stagger 浮现（最多前 20 个做动画，其余直接显示）。
+- [ ] 翻译加载：`PinSkeleton` 3 行流光。
+- [ ] 译文到达：按段落淡入 + 上移 4px；若插件为流式输出，逐段追加淡入。
+- [ ] 语言互换按钮：点击旋转 180° `bouncy`，两侧语言标签交叉淡入。
+- [ ] 复制按钮：⭐5。
+- [ ] 错误态：`danger.soft` 卡片 + 重试按钮，卡片入场轻微左右摇晃一次。
+
+### 4.6 设置
+
+- 保留原生 `NavigationSplitView` + `.listStyle(.sidebar)`（AGENTS 规则）。
+- 侧栏每项前加 22×22 圆角彩色图标徽章（类似系统设置），颜色取类型色/aurora，形成个性。
+- [ ] 页面切换：内容区 opacity + x 8px `gentle`。
+- [ ] 页面头部：大号渐变图标徽章 + `type.display` 标题。
+- [ ] 快捷键录制：`PinKeycap` 呼吸脉冲；录制成功 `bouncy` 定格；冲突 `danger` 摇晃。
+- [ ] 插件卡片：`PinCard`，启用切换时左侧色条淡入。
+- [ ] 关于页：App 图标 + aurora 渐变缓慢流动背景（仅该页可见时运行）。
+- [ ] 新增设置项：「动效强度」「Pin 聚焦光边」「音效」——文案走 `shared/i18n`。
+
+### 4.7 菜单栏 / 托盘图标
+
+- [ ] 新剪贴条目捕获：图标一次极轻微的“点头”动画（可在设置中关闭，默认开）。
+- [ ] ⭐4 飞入去处的目的地。
+
+### 4.8 声音与触感（个性加分项）
+
+| 事件 | 触感（macOS 触控板） | 音效（默认关，可开启） |
+|---|---|---|
+| 截图确认 | `.generic` | 轻快门声 |
+| Pin 落下 / 磁吸 | `.alignment` | 轻“嗒” |
+| 粘贴 | `.levelChange` | — |
+| 错误 | — | 系统 `NSSound.beep` 替代为柔和提示音 |
+
+音效文件放 `shared/sounds/`（新建，需在生成器/README 中登记），体积每个 < 30KB。
+
+---
+
+## 5. Tokens 结构调整（`shared/design/tokens.json`）
+
+```jsonc
+{
+  "brand":   { "aurora": { "start": "...", "mid": "...", "end": "...", "glow": "..." } },
+  "theme": {
+    "light": { "surface.base": "...", "card.rest": "...", "text.primary": "...", /* ... */ },
+    "dark":  { /* 同名 key，生成器校验 light/dark key 一致 */ }
+  },
+  "content_types": { "text": "#64748B", "link": "#0EA5E9", "code": "#8B5CF6",
+                     "image": "#10B981", "file": "#F59E0B" },
+  "radii":   { "window": 16, "card": 11, "control": 8, "chip": 999, "pin_window": 8 },
+  "spacing": [4, 8, 12, 16, 20, 24, 32],
+  "type":    { "display": [22, "semibold"], "title": [15, "semibold"], "body": [13, "regular"],
+               "caption": [11, "medium"], "mono": [12, "regular"] },
+  "shadow":  { "float": { "y": 4, "blur": 16, "opacity": 0.12 }, "lifted": {...}, "dragging": {...} },
+  "motion": {
+    "duration": { "instant": 90, "fast": 140, "normal": 220, "slow": 340, "signature": 480, "stagger": 18 },
+    "spring":   { "snappy": { "response": 0.28, "damping": 0.86, "bezier": [0.2, 0.9, 0.25, 1] },
+                  "bouncy": { "response": 0.38, "damping": 0.68, "back_amplitude": 0.35 },
+                  "gentle": { "response": 0.50, "damping": 0.92, "bezier": [0.25, 0.8, 0.3, 1] } }
+  },
+  "annotation_palette": [ /* 保留 */ ], "stroke_presets": [ /* 保留 */ ]
+}
+```
+
+**生成器改动**
+- [ ] `gen-resources.py` 生成 Swift `DesignTokens.Theme / Aurora / ContentType / Radius / Space / TypeScale / Shadow / Motion`（分组 `static let`，不用巨型 switch）。
+- [ ] 生成 C# 对应常量 + 一份 `Generated/ThemeBrushes.xaml`（ResourceDictionary），替代手写 Brush。
+- [ ] 保持 `windows_theme` 旧 key → 新语义 key 的映射期，迁移完成后删除。
+- [ ] 校验：light/dark key 一致；保持幂等（内容不变不写文件）。
+
+---
+
+## 6. 技术实现要点
+
+### macOS（13.0+ 约束）
+
+> [!CAUTION]
+> 不可用（macOS 14+）：`PhaseAnimator`、`keyframeAnimator`、`.spring(duration:bounce:)` 新签名、`@Observable`、双参数 `onChange`、`symbolEffect`。需要时一律 `#available(macOS 14.0, *)` 包裹并提供 13 的降级。
+
+- **窗口出现/消失**：`WindowAnimator` 对 `contentView.layer` 做 `CASpringAnimation`（transform scale/translation）+ `NSAnimationContext` 动画 `window.alphaValue`；**不要**动画 `window.setFrame`（开销大、易掉帧）。锚点设为光标/选区相对位置。
+- **Aurora Indicator**：`CAGradientLayer` + `CAShapeLayer` mask，作为 `NSTableView` 的 overlay 子层，位置用 `CASpringAnimation` 驱动；行高从已有 O(1) 高度缓存取。
+- **扫描光**：单个 `CAGradientLayer` 做 `position.y` 动画，`speed` 由 ReduceMotion 控制；结束 `removeAllAnimations` + 移除图层。
+- **飞行动画（钉住/飞入去处）**：使用一个临时透明无边框 `NSPanel` 承载快照 `CALayer`（直接复用 `CGImage`，不复制位图），动画结束即关闭释放。
+- **SwiftUI 部分**：`withAnimation(.spring(response:dampingFraction:))`、`matchedGeometryEffect`、`.transition(.asymmetric(...))`，全部从 `Motion` 取参数。
+- **触感**：`NSHapticFeedbackManager.defaultPerformer`。
+- **内存**：所有动画闭包 `[weak self]`；`CAAnimationDelegate` 用弱代理包装避免循环引用。
+
+### Windows（.NET 10 WPF）
+
+- 动画只作用于 `RenderTransform` / `Opacity`，禁止 `LayoutTransform`；动画元素开启 `CacheMode=BitmapCache`。
+- 弹簧用 `BackEase` / 自定义 `IEasingFunction`（实现阻尼弹簧公式，参数来自生成的 Motion 常量），双端手感一致。
+- 窗口入场：`Window.Opacity` + 根 Grid `ScaleTransform`；Mica 窗口注意 `AllowsTransparency` 兼容性（保持现有 DWM 方案，只动内容层）。
+- ReduceMotion：`SystemParameters.ClientAreaAnimation == false` 时切换到纯淡入淡出 Storyboard。
+
+### 不引入 Lottie
+
+`shared/animations/` 保留，但本期全部代码驱动：零新依赖、静态链接不受影响、可被参数化和打断。只在未来的引导页考虑 Lottie。
+
+---
+
+## 7. 性能与内存预算（验收硬指标）
+
+| 指标 | 预算 |
+|---|---|
+| 剪贴板面板滚动 / 指示器移动 | ProMotion 下稳定 120fps（Instruments Animation Hitches：0 hitch） |
+| 面板呼出首帧 | 热启动 ≤ 16ms 开始动画 |
+| 空闲 CPU（所有窗口隐藏） | 0.0%，无活动 `CADisplayLink` / Timer |
+| 动画引入的额外常驻内存 | ≤ 2MB |
+| 飞行动画 | 不复制位图，结束后临时窗口与图层立即释放 |
+| 包体增量（含音效） | ≤ 200KB |
+| `otool -L` | 仍只引用系统库 |
+
+---
+
+## 8. 实施路线图
+
+```mermaid
+flowchart LR
+  P0["P0 规范与生成器"] --> P1["P1 组件库与动效基建"]
+  P1 --> P2["P2 剪贴板面板"]
+  P2 --> P3["P3 截图 + Pin 招牌动效"]
+  P3 --> P4["P4 编辑器 + 翻译/OCR"]
+  P4 --> P5["P5 设置 + 托盘 + 声音触感"]
+  P5 --> P6["P6 Windows 对齐与总验收"]
+```
+
+### P0 · 规范与生成器
+- [ ] 按第 5 节重构 `tokens.json`
+- [ ] 扩展 `gen-resources.py`（Swift + C# + ThemeBrushes.xaml），通过幂等与 key 一致性校验
+- [ ] 更新 `shared/README.md` 与 AGENTS.md 中的 token 说明
+- [ ] 给每个界面截图存档作为「改版前」对照
+
+### P1 · 组件库与动效基建
+- [ ] macOS `DesignSystem/`：Theme、Motion（含 ReduceMotion）、WindowAnimator、AuroraIndicatorLayer
+- [ ] 组件：PinButton / PinCard / PinSegmented / PinChip / PinSearchField / PinFloatingToolbar / PinHUD / PinKeycap / PinSkeleton / PinEmptyState / PinTypeBadge
+- [ ] 一个 Debug 专用组件预览窗口（仅 Debug 构建）用于调参
+- [ ] 清理各 View 中硬编码的 `Color(...)` / `.opacity(...)`，改用语义 token
+
+### P2 · 剪贴板面板（4.1 全部条目）
+### P3 · 截图遮罩 + Pin 贴图（4.2、4.3，含 ⭐1 ⭐4 ⭐5）
+### P4 · 编辑器 + 翻译/OCR（4.4、4.5，含 ⭐3）
+### P5 · 设置 + 托盘 + 声音触感（4.6、4.7、4.8）
+### P6 · Windows 对齐与总验收
+- [ ] Windows 各窗口按同一组件规格与 Motion 参数对齐
+- [ ] 第 7 节全部指标通过
+- [ ] ReduceMotion / 动效强度三档逐界面走查
+- [ ] Light / Dark × 中 / 英 截图对照「改版前」存档
+
+**每个阶段的完成定义**：功能无回归 · `cargo clippy` 与构建通过 · 新文案已进 i18n 双语 · 无硬编码颜色/时长 · Instruments 无 hitch、无泄漏。
+
+---
+
+## 9. 待定决策
+
+| # | 问题 | 默认建议 |
+|---|---|---|
+| ~~D1~~ | ~~aurora 是否加入紫色尾巴 `#8B5CF6`~~ | ✅ 已定：加入（见决策记录） |
+| D2 | Pin 聚焦时 aurora 光边默认开还是关 | 默认开，可关闭 |
+| D3 | 音效默认开关 | 默认关，触感默认开 |
+| D4 | 菜单栏图标“点头”动画默认开关 | 默认开 |
+| D5 | 剪贴板面板是否新增类型筛选行 | 新增 |
+| D6 | 编辑器工具栏移到底部悬浮 | 是 |
+
+---
+
+## 10. 决策记录
+
+| 日期 | 决策 | 备注 |
+|---|---|---|
+| 2026-12-17 | 风格方向选「更有个性」 → Vivid Glass 灵动玻璃 | 用户确认 |
+| 2026-12-17 | 先出完整方案，再分阶段实施 | 用户要求 |
+| 2026-12-17 | D1：aurora 渐变加入紫色尾巴（蓝 `#2973FC` → 靛 `#4F66F2` → 紫 `#8B5CF6`） | 用户确认 |
+| 2026-12-17 | 方案文档迁入仓库 `docs/design-overhaul.md`，AGENTS.md 引用 | 用户确认 |
