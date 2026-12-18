@@ -14,61 +14,18 @@ permissions:
   contents: write
 
 jobs:
-  check:
-    name: Test & Lint (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "13.0"
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Verify shared resources are up to date
-        shell: bash
-        run: |
-          if command -v python3 >/dev/null 2>&1; then
-            python3 shared/gen-resources.py --check
-          else
-            python shared/gen-resources.py --check
-          fi
-
-      - name: Setup Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-
-      - name: Run Rust unit tests
-        run: cargo test --workspace
-
-      - name: Run Rust clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Setup .NET 10 (Windows)
-        if: matrix.os == 'windows-latest'
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "10.0.x"
-
-      - name: Verify Windows WPF Release build
-        if: matrix.os == 'windows-latest'
-        run: dotnet build apps/windows/PinClip.Windows/PinClip.Windows.csproj -c Release -p:Platform=x64 --nologo
-
   build-macos:
-    name: Package macOS Universal (.dmg)
-    needs: check
+    name: Test & Package macOS Universal (.dmg)
     runs-on: macos-latest
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Verify shared resources & version sync
+        shell: bash
+        run: python3 shared/gen-resources.py --check
 
       - name: Resolve release version
         id: ver
@@ -88,10 +45,16 @@ jobs:
       - name: Setup Rust stable (arm64 + x86_64)
         uses: dtolnay/rust-toolchain@stable
         with:
+          components: clippy
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
+
+      - name: Run Rust unit tests & strict Clippy
+        run: |
+          cargo test --workspace
+          cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Import macOS signing certificate (optional)
         id: signing
@@ -153,12 +116,20 @@ jobs:
           if-no-files-found: error
 
   build-windows:
-    name: Package Windows x64 (.exe & .zip)
-    needs: check
+    name: Test & Package Windows x64 (.exe & .zip)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Verify shared resources & version sync
+        shell: bash
+        run: |
+          if command -v python3 >/dev/null 2>&1; then
+            python3 shared/gen-resources.py --check
+          else
+            python shared/gen-resources.py --check
+          fi
 
       - name: Resolve release version
         id: ver
@@ -176,9 +147,16 @@ jobs:
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
+
+      - name: Run Rust unit tests & strict Clippy
+        run: |
+          cargo test --workspace
+          cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
@@ -206,6 +184,19 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository with full git history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate structured Release Notes
+        run: |
+          python3 scripts/gen-release-notes.py \
+            --tag "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --output release-notes.md
+          cat release-notes.md
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -226,7 +217,8 @@ jobs:
           name: "PinClip ${{ github.ref_name }}"
           draft: true
           prerelease: false
-          generate_release_notes: true
+          body_path: release-notes.md
+          generate_release_notes: false
           files: |
             release-assets/*.dmg
             release-assets/*.exe
