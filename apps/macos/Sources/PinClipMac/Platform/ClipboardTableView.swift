@@ -162,6 +162,68 @@ final class ClipboardListContainerView: NSView {
         updateSelectionIndicator(animated: outcome == .selectionChanged)
     }
 
+    // MARK: - Vivid Glass Row Animations
+
+    /// Cold-start stagger entrance for the first 6 visible rows (skipped on warm reopens).
+    func animateColdStagger() {
+        guard PinMotion.allowsFade else { return }
+        let maxAnimated = min(DesignTokens.Motion.Duration.staggerMax, coordinator.rows.count)
+        guard maxAnimated > 0 else { return }
+
+        table.layoutSubtreeIfNeeded()
+        for rowIdx in 0..<maxAnimated {
+            guard let cell = table.view(atColumn: 0, row: rowIdx, makeIfNecessary: false) as? ClipboardCardCellView else {
+                continue
+            }
+            let delay = PinMotion.staggerDelay(index: rowIdx, maxAnimated: maxAnimated)
+            cell.playEntrance(delay: delay, slideDistance: 8, flashAurora: false)
+        }
+    }
+
+    /// Slides newly captured clipboard items in and flashes their card border once with aurora color.
+    func animateArrival(ids: Set<Int64>) {
+        guard PinMotion.allowsFade, !ids.isEmpty else { return }
+        table.layoutSubtreeIfNeeded()
+        for (idx, row) in coordinator.rows.enumerated() where ids.contains(row.id) {
+            guard let cell = table.view(atColumn: 0, row: idx, makeIfNecessary: false) as? ClipboardCardCellView else {
+                continue
+            }
+            cell.playEntrance(delay: 0, slideDistance: -10, flashAurora: true)
+        }
+    }
+
+    /// Fade + slide-left delete animation before removing the item from core.
+    func animateDelete(itemId: Int64, completion: @escaping () -> Void) {
+        guard PinMotion.allowsFade,
+              let idx = coordinator.rows.firstIndex(where: { $0.id == itemId }),
+              let cell = table.view(atColumn: 0, row: idx, makeIfNecessary: false) as? ClipboardCardCellView else {
+            completion()
+            return
+        }
+        cell.playDeleteExit(completion: completion)
+    }
+
+    /// Bouncy pop on the pinned star badge after pinning/unpinning.
+    func animatePinPop(itemId: Int64) {
+        guard PinMotion.allowsTransform,
+              let idx = coordinator.rows.firstIndex(where: { $0.id == itemId }),
+              let cell = table.view(atColumn: 0, row: idx, makeIfNecessary: false) as? ClipboardCardCellView else {
+            return
+        }
+        cell.playPinPop()
+    }
+
+    /// Brief 110ms aurora highlight flash on the pasted row before hiding the panel.
+    func animatePasteFlash(itemId: Int64, completion: @escaping () -> Void) {
+        guard PinMotion.allowsFade,
+              let idx = coordinator.rows.firstIndex(where: { $0.id == itemId }),
+              let cell = table.view(atColumn: 0, row: idx, makeIfNecessary: false) as? ClipboardCardCellView else {
+            completion()
+            return
+        }
+        cell.playPasteFlash(completion: completion)
+    }
+
     func teardown() {
         if let boundsObserver {
             NotificationCenter.default.removeObserver(boundsObserver)
@@ -461,6 +523,7 @@ private final class ClipboardCardCellView: NSTableCellView {
         typePill.addSubview(typeLabel)
         cardView.addSubview(typePill)
 
+        pinBadge.wantsLayer = true
         pinBadge.image = NSImage(systemSymbolName: PinClipIcons.pinFilled, accessibilityDescription: nil)
         pinBadge.contentTintColor = DesignTokens.Theme.Status.warning.dynamic
         pinBadge.imageScaling = .scaleProportionallyDown
@@ -489,6 +552,7 @@ private final class ClipboardCardCellView: NSTableCellView {
         deleteBtn.action = #selector(tapDelete)
 
         for btn in [previewBtn, openUrlBtn, translateBtn, pinBtn, deleteBtn] {
+            btn.wantsLayer = true
             cardView.addSubview(btn)
         }
 
@@ -538,6 +602,127 @@ private final class ClipboardCardCellView: NSTableCellView {
         cardView.addSubview(urlPathLabel)
     }
 
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        resetTransientAnimations()
+    }
+
+    func resetTransientAnimations() {
+        cardView.layer?.removeAllAnimations()
+        cardView.layer?.transform = CATransform3DIdentity
+        cardView.layer?.opacity = 1.0
+        pinBadge.layer?.removeAllAnimations()
+        pinBtn.layer?.removeAllAnimations()
+    }
+
+    func playEntrance(delay: TimeInterval, slideDistance: CGFloat, flashAurora: Bool) {
+        guard let layer = cardView.layer else { return }
+        layer.removeAnimation(forKey: "cell.enter.opacity")
+        layer.removeAnimation(forKey: "cell.enter.y")
+
+        let now = CACurrentMediaTime() + delay
+        let opacityAnim = CABasicAnimation(keyPath: "opacity")
+        opacityAnim.fromValue = 0.0
+        opacityAnim.toValue = 1.0
+        opacityAnim.duration = DesignTokens.Motion.Duration.normal
+        opacityAnim.beginTime = now
+        opacityAnim.fillMode = .backwards
+        opacityAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.opacity = 1.0
+        layer.add(opacityAnim, forKey: "cell.enter.opacity")
+
+        if PinMotion.allowsTransform && abs(slideDistance) > 0.5 {
+            var from = CATransform3DIdentity
+            from = CATransform3DTranslate(from, 0, slideDistance, 0)
+            let spring = PinMotion.springAnimation(
+                DesignTokens.Motion.Spring.gentle,
+                keyPath: "transform",
+                from: NSValue(caTransform3D: from),
+                to: NSValue(caTransform3D: CATransform3DIdentity)
+            )
+            spring.beginTime = now
+            spring.fillMode = .backwards
+            layer.transform = CATransform3DIdentity
+            layer.add(spring, forKey: "cell.enter.y")
+        }
+
+        if flashAurora {
+            let isDark = ThemeColor.isDark(effectiveAppearance)
+            let resting = (isHoveredState ? DesignTokens.Theme.Border.strong : DesignTokens.Theme.Border.hairline)
+                .cgColor(isDark: isDark)
+            let flash = DesignTokens.Aurora.mid.cgColor(isDark: isDark)
+            PinMotion.flashBorder(layer: layer, flashColor: flash, restingColor: resting, restingWidth: 0.75)
+        }
+    }
+
+    func playDeleteExit(completion: @escaping () -> Void) {
+        guard let layer = cardView.layer else {
+            completion()
+            return
+        }
+        let duration = DesignTokens.Motion.Duration.fast
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = layer.presentation()?.opacity ?? 1.0
+        fade.toValue = 0.0
+        fade.duration = duration
+        fade.timingFunction = PinMotion.exitTimingFunction
+        layer.opacity = 0.0
+        layer.add(fade, forKey: "cell.delete.opacity")
+
+        if PinMotion.allowsTransform {
+            let slide = CABasicAnimation(keyPath: "transform.translation.x")
+            slide.fromValue = 0.0
+            slide.toValue = -26.0
+            slide.duration = duration
+            slide.timingFunction = PinMotion.exitTimingFunction
+            layer.transform = CATransform3DMakeTranslation(-26, 0, 0)
+            layer.add(slide, forKey: "cell.delete.x")
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+            self?.resetTransientAnimations()
+            completion()
+        }
+    }
+
+    func playPinPop() {
+        if !pinBadge.isHidden {
+            PinMotion.pop(layer: pinBadge.layer, peakScale: 1.35)
+        }
+        if !pinBtn.isHidden {
+            PinMotion.pop(layer: pinBtn.layer, peakScale: 1.24)
+        }
+    }
+
+    func playPasteFlash(completion: @escaping () -> Void) {
+        guard let layer = cardView.layer else {
+            completion()
+            return
+        }
+        let isDark = ThemeColor.isDark(effectiveAppearance)
+        let resting = (isHoveredState ? DesignTokens.Theme.Border.strong : DesignTokens.Theme.Border.hairline)
+            .cgColor(isDark: isDark)
+        let flash = DesignTokens.Aurora.start.cgColor(isDark: isDark)
+        let highlightBg = DesignTokens.Theme.Accent.soft.cgColor(isDark: isDark)
+        let restingBg = (isHoveredState ? DesignTokens.Theme.Card.hover : DesignTokens.Theme.Card.rest)
+            .cgColor(isDark: isDark)
+
+        let duration: TimeInterval = 0.115
+        let bgAnim = CAKeyframeAnimation(keyPath: "backgroundColor")
+        bgAnim.values = [restingBg, highlightBg, restingBg]
+        bgAnim.duration = duration
+        layer.add(bgAnim, forKey: "cell.paste.bg")
+
+        let borderAnim = CAKeyframeAnimation(keyPath: "borderColor")
+        borderAnim.values = [resting, flash, resting]
+        borderAnim.duration = duration
+        layer.add(borderAnim, forKey: "cell.paste.border")
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+            completion()
+        }
+    }
+
     func configure(
         row: ClipRowPresentation,
         isSelected: Bool,
@@ -545,6 +730,7 @@ private final class ClipboardCardCellView: NSTableCellView {
         isChinese: Bool,
         actions: ClipboardTableActions
     ) {
+        resetTransientAnimations()
         self.currentRow = row
         self.actions = actions
         self.isSelectedState = isSelected

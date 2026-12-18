@@ -7,11 +7,12 @@ struct OcrTextOverlayView: View {
     let blocks: [OcrBlock]
     let imageRect: CGRect
     var showSelectionHighlight: Bool = true
+    var isChinese: Bool = true
     var onCopyBlock: ((String) -> Void)? = nil
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(blocks) { blk in
+            ForEach(Array(blocks.enumerated()), id: \.element.id) { idx, blk in
                 let w = max(20, blk.width * imageRect.width)
                 let h = max(14, blk.height * imageRect.height)
                 let cx = imageRect.minX + (blk.x + blk.width / 2) * imageRect.width
@@ -24,10 +25,12 @@ struct OcrTextOverlayView: View {
                 )
                 .frame(width: w, height: h)
                 .position(x: cx, y: cy)
+                .pinStaggerReveal(index: idx, maxAnimated: 20, yOffset: 3)
                 .contextMenu {
-                    Button("复制此行") {
+                    Button(L10n.Common.copy.resolve(isChinese: isChinese)) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(blk.text, forType: .string)
+                        PinMotion.haptic(.generic)
                         onCopyBlock?(blk.text)
                     }
                 }

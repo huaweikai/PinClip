@@ -13,6 +13,9 @@ final class TranslateViewModel: ObservableObject {
     @Published private(set) var lastProviderId: String?
     @Published private(set) var noticeL10n: L10nText?
     @Published private(set) var errorMessage: String?
+    @Published private(set) var errorCounter: Int = 0
+    @Published private(set) var resultRevision: Int = 0
+    @Published private(set) var hudL10n: L10nText?
 
     @Published private(set) var imagePath: String?
     @Published private(set) var loadedImage: NSImage?
@@ -22,6 +25,7 @@ final class TranslateViewModel: ObservableObject {
     private let client: PinClipClient
     private var ownedTempImagePath: String?
     private var requestGeneration: UInt64 = 0
+    private var hudClearWorkItem: DispatchWorkItem?
 
     init(client: PinClipClient) {
         self.client = client
@@ -29,7 +33,18 @@ final class TranslateViewModel: ObservableObject {
     }
 
     deinit {
+        hudClearWorkItem?.cancel()
         cleanupOwnedTempImage()
+    }
+
+    private func showHud(_ entry: L10nText) {
+        hudClearWorkItem?.cancel()
+        hudL10n = entry
+        let work = DispatchWorkItem { [weak self] in
+            self?.hudL10n = nil
+        }
+        hudClearWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
     }
 
     func refreshPlugins() {
@@ -106,6 +121,7 @@ final class TranslateViewModel: ObservableObject {
                     guard let self, self.requestGeneration == gen else { return }
                     self.isLoading = false
                     self.translatedText = res.translated_text
+                    self.resultRevision &+= 1
                     self.lastProviderId = res.provider_id
                     self.detectedSourceLang = res.detected_source_lang
                     self.resolvedTargetLang = res.resolved_target_lang
@@ -115,6 +131,7 @@ final class TranslateViewModel: ObservableObject {
                     guard let self, self.requestGeneration == gen else { return }
                     self.isLoading = false
                     self.errorMessage = error.localizedDescription
+                    self.errorCounter &+= 1
                 }
             }
         }
@@ -137,6 +154,7 @@ final class TranslateViewModel: ObservableObject {
                     guard let self, self.requestGeneration == gen else { return }
                     self.isLoading = false
                     self.imageResult = res
+                    self.resultRevision &+= 1
                     self.lastProviderId = res.provider_id
                     self.detectedSourceLang = res.detected_source_lang
                     self.resolvedTargetLang = res.resolved_target_lang
@@ -146,6 +164,7 @@ final class TranslateViewModel: ObservableObject {
                     guard let self, self.requestGeneration == gen else { return }
                     self.isLoading = false
                     self.errorMessage = error.localizedDescription
+                    self.errorCounter &+= 1
                 }
             }
         }
@@ -183,6 +202,7 @@ final class TranslateViewModel: ObservableObject {
                         resolved_target_lang: res.resolved_target_lang,
                         blocks: res.blocks
                     )
+                    self.resultRevision &+= 1
                     self.lastProviderId = res.provider_id
                     self.detectedSourceLang = res.detected_source_lang
                     self.resolvedTargetLang = res.resolved_target_lang
@@ -192,6 +212,7 @@ final class TranslateViewModel: ObservableObject {
                     guard let self, self.requestGeneration == gen else { return }
                     self.isLoading = false
                     self.errorMessage = error.localizedDescription
+                    self.errorCounter &+= 1
                 }
             }
         }
@@ -201,6 +222,8 @@ final class TranslateViewModel: ObservableObject {
         guard !translatedText.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(translatedText, forType: .string)
+        noticeL10n = L10n.Translate.copiedSingle
+        showHud(L10n.Translate.copiedSingle)
     }
 
     func copyAllImageText(translated: Bool) {
@@ -208,7 +231,9 @@ final class TranslateViewModel: ObservableObject {
         let joined = blocks.map { translated ? $0.translated : $0.original }.joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(joined, forType: .string)
-        noticeL10n = translated ? L10n.Translate.copiedTrans : L10n.Translate.copiedOrig
+        let entry = translated ? L10n.Translate.copiedTrans : L10n.Translate.copiedOrig
+        noticeL10n = entry
+        showHud(entry)
     }
 
     static func localizedLangName(_ rawCode: String, locale: ThemeLocaleService) -> String {

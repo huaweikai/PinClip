@@ -1,10 +1,13 @@
 import AppKit
 import Foundation
 
-/// Centralizes macOS appearance (`NSApp.appearance`) and zh-CN / en UI copy resolution.
+/// Centralizes macOS appearance (`NSApp.appearance`), zh-CN / en UI copy resolution,
+/// and live Vivid Glass motion / Pin glow preferences.
 final class ThemeLocaleService: ObservableObject {
     @Published private(set) var resolvedLocale: String = "zh-CN"
     @Published private(set) var theme: String = "auto"
+    @Published private(set) var motionLevel: PinMotion.Level = .full
+    @Published private(set) var pinFocusGlow: Bool = true
 
     var isChinese: Bool { resolvedLocale.hasPrefix("zh") }
 
@@ -12,6 +15,22 @@ final class ThemeLocaleService: ObservableObject {
         resolvedLocale = settings.resolved_locale
         theme = settings.theme
         applyAppearance(settings.theme)
+        applyMotionLevel(settings.resolvedMotionLevel)
+        applyPinFocusGlow(settings.resolvedPinFocusGlow)
+    }
+
+    func applyMotionLevel(_ raw: String) {
+        let parsed = PinMotion.Level(rawValue: raw.lowercased()) ?? .full
+        PinMotion.level = parsed
+        if motionLevel != parsed {
+            motionLevel = parsed
+        }
+    }
+
+    func applyPinFocusGlow(_ enabled: Bool) {
+        if pinFocusGlow != enabled {
+            pinFocusGlow = enabled
+        }
     }
 
     func applyAppearance(_ theme: String) {

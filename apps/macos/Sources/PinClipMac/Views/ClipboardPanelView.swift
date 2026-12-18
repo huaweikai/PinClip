@@ -16,6 +16,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     private let backdropView = NSVisualEffectView()
     private let borderOverlayView = PassThroughBorderView()
     private let searchContainer = NSView()
+    private let searchFocusLine = NSView()
     private let searchIconView = NSImageView()
     private let searchField = NSTextField()
     private let clearQueryButton = NSButton()
@@ -36,9 +37,8 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
 
     private let contentHost = NSView()
     private var listView: ClipboardListContainerView!
-    private let emptyStateView = NSView()
-    private let emptyIconView = NSImageView()
-    private let emptyLabel = NSTextField(labelWithString: "")
+    private let emptyStateView = PinEmptyStateView()
+    private let hudToast = PinHUDAppKitView()
 
     private let footerContainer = NSView()
     private let footerPasteHint = FooterHintView(key: "↵")
@@ -88,8 +88,14 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
 
     func teardown() {
         cancellables.removeAll()
+        vm?.onColdStartLoaded = nil
+        vm?.onNewItemsArrived = nil
+        vm?.onAnimateDelete = nil
+        vm?.onAnimatePaste = nil
+        vm?.onFeedback = nil
         searchField.delegate = nil
         listView?.teardown()
+        hudToast.dismiss()
         previewOverlay.clear()
     }
 
@@ -140,10 +146,15 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
 
         escHintPill.translatesAutoresizingMaskIntoConstraints = false
 
+        searchFocusLine.wantsLayer = true
+        searchFocusLine.alphaValue = 0
+        searchFocusLine.translatesAutoresizingMaskIntoConstraints = false
+
         searchContainer.addSubview(searchIconView)
         searchContainer.addSubview(searchField)
         searchContainer.addSubview(clearQueryButton)
         searchContainer.addSubview(escHintPill)
+        searchContainer.addSubview(searchFocusLine)
         addSubview(searchContainer)
     }
 
@@ -203,20 +214,10 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
 
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
         emptyStateView.isHidden = true
-
-        emptyIconView.image = NSImage(systemSymbolName: PinClipIcons.clipboard, accessibilityDescription: nil)
-        emptyIconView.contentTintColor = DesignTokens.Theme.Text.tertiary.dynamic
-        emptyIconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 28, weight: .light)
-        emptyIconView.translatesAutoresizingMaskIntoConstraints = false
-
-        emptyLabel.font = .systemFont(ofSize: 13)
-        emptyLabel.textColor = DesignTokens.Theme.Text.secondary.dynamic
-        emptyLabel.alignment = .center
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        emptyStateView.addSubview(emptyIconView)
-        emptyStateView.addSubview(emptyLabel)
         contentHost.addSubview(emptyStateView)
+
+        hudToast.translatesAutoresizingMaskIntoConstraints = false
+        contentHost.addSubview(hudToast)
 
         NSLayoutConstraint.activate([
             listView.topAnchor.constraint(equalTo: contentHost.topAnchor),
@@ -229,10 +230,8 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             emptyStateView.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
             emptyStateView.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor),
 
-            emptyIconView.centerXAnchor.constraint(equalTo: emptyStateView.centerXAnchor),
-            emptyIconView.centerYAnchor.constraint(equalTo: emptyStateView.centerYAnchor, constant: -14),
-            emptyLabel.topAnchor.constraint(equalTo: emptyIconView.bottomAnchor, constant: 10),
-            emptyLabel.centerXAnchor.constraint(equalTo: emptyStateView.centerXAnchor)
+            hudToast.centerXAnchor.constraint(equalTo: contentHost.centerXAnchor),
+            hudToast.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor, constant: -10)
         ])
 
         bottomDivider.wantsLayer = true
@@ -325,6 +324,11 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
 
             escHintPill.trailingAnchor.constraint(equalTo: searchContainer.trailingAnchor, constant: -14),
             escHintPill.centerYAnchor.constraint(equalTo: searchContainer.centerYAnchor),
+
+            searchFocusLine.leadingAnchor.constraint(equalTo: searchContainer.leadingAnchor, constant: 12),
+            searchFocusLine.trailingAnchor.constraint(equalTo: searchContainer.trailingAnchor, constant: -12),
+            searchFocusLine.bottomAnchor.constraint(equalTo: searchContainer.bottomAnchor),
+            searchFocusLine.heightAnchor.constraint(equalToConstant: 1.5),
 
             // Filter bar
             filterContainer.topAnchor.constraint(equalTo: searchContainer.bottomAnchor),
@@ -437,6 +441,54 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
                 self?.syncAll()
             }
             .store(in: &cancellables)
+
+        vm.onColdStartLoaded = { [weak self] in
+            DispatchQueue.main.async {
+                self?.listView.animateColdStagger()
+            }
+        }
+        vm.onNewItemsArrived = { [weak self] newIds in
+            DispatchQueue.main.async {
+                self?.listView.animateArrival(ids: newIds)
+            }
+        }
+        vm.onAnimateDelete = { [weak self] itemId, commit in
+            guard let self else { commit(); return }
+            self.listView.animateDelete(itemId: itemId, completion: commit)
+        }
+        vm.onAnimatePaste = { [weak self] itemId, commit in
+            guard let self else { commit(); return }
+            self.listView.animatePasteFlash(itemId: itemId, completion: commit)
+        }
+        vm.onFeedback = { [weak self] event in
+            self?.handleFeedback(event)
+        }
+    }
+
+    private func handleFeedback(_ event: ClipboardFeedbackEvent) {
+        switch event {
+        case .pinned(let id, let nowPinned):
+            DispatchQueue.main.async { [weak self] in
+                self?.listView.animatePinPop(itemId: id)
+            }
+            hudToast.show(
+                text: locale.str(nowPinned ? L10n.Clipboard.pinned : L10n.Clipboard.unpinned),
+                symbol: nowPinned ? PinClipIcons.pinFilled : PinClipIcons.pin,
+                tint: nowPinned ? DesignTokens.Theme.Status.warning.dynamic : DesignTokens.Theme.Text.secondary.dynamic
+            )
+        case .deleted:
+            hudToast.show(
+                text: locale.str(L10n.Clipboard.deleted),
+                symbol: PinClipIcons.trash,
+                tint: DesignTokens.Theme.Status.danger.dynamic
+            )
+        case .cleared:
+            hudToast.show(
+                text: locale.str(L10n.Settings.statusClipboardCleared),
+                symbol: "checkmark.circle.fill",
+                tint: DesignTokens.Theme.Status.success.dynamic
+            )
+        }
     }
 
     private func syncAll() {
@@ -495,7 +547,10 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         let rows = vm.rows
         countPill.setCount(rows.count)
         let isEmpty = rows.isEmpty
-        emptyStateView.isHidden = !isEmpty
+        if isEmpty {
+            updateEmptyStateCopy()
+        }
+        emptyStateView.setVisible(isEmpty)
         listView.isHidden = isEmpty
         listView.sync(
             rows: rows,
@@ -503,6 +558,24 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             isChinese: locale.isChinese,
             actions: makeTableActions()
         )
+    }
+
+    private func updateEmptyStateCopy() {
+        let isSearchingOrFiltering = !(vm?.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || (vm?.filter ?? "all") != "all"
+        if isSearchingOrFiltering {
+            emptyStateView.configure(
+                symbol: PinClipIcons.search,
+                title: locale.str(L10n.Clipboard.noResult),
+                subtitle: locale.str(L10n.Clipboard.noResultHint)
+            )
+        } else {
+            emptyStateView.configure(
+                symbol: PinClipIcons.clipboard,
+                title: locale.str(L10n.Clipboard.empty),
+                subtitle: locale.str(L10n.Clipboard.emptyHint)
+            )
+        }
     }
 
     private func syncPreviewOverlay(row: ClipRowPresentation?, fullImage: NSImage?, fullText: String?) {
@@ -527,7 +600,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             dotColor: DesignTokens.ContentType.image
         )
         filterButtons["pinned"]?.setTitle(locale.str(L10n.Clipboard.filterPinned))
-        emptyLabel.stringValue = locale.str(L10n.Clipboard.empty)
+        updateEmptyStateCopy()
 
         footerPasteHint.setLabel(locale.str(L10n.Clipboard.footerPaste))
         footerQuickHint.setLabel(locale.str(L10n.Clipboard.footerQuick))
@@ -549,12 +622,15 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         let isDark = ThemeColor.isDark(effectiveAppearance)
 
         searchContainer.layer?.backgroundColor = DesignTokens.Theme.Input.rest.cgColor(isDark: isDark)
+        searchFocusLine.layer?.backgroundColor = DesignTokens.Theme.Input.focusRing.cgColor(isDark: isDark)
         filterPillGroup.layer?.backgroundColor = DesignTokens.Theme.Control.track.cgColor(isDark: isDark)
         topDivider.layer?.backgroundColor = DesignTokens.Theme.Border.divider.cgColor(isDark: isDark)
         bottomDivider.layer?.backgroundColor = DesignTokens.Theme.Border.divider.cgColor(isDark: isDark)
         footerContainer.layer?.backgroundColor = DesignTokens.Theme.Surface.raised.cgColor(isDark: isDark)
 
         filterIndicator.applyColors(isDark: isDark)
+        emptyStateView.refreshAppearance()
+        hudToast.refreshAppearance()
         borderOverlayView.refreshAppearance()
         escHintPill.refreshAppearance()
         countPill.refreshAppearance()
@@ -581,6 +657,26 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
 
     @objc private func handleClearUnpinned() {
         vm?.clearUnpinned()
+    }
+
+    func controlTextDidBeginEditing(_ obj: Notification) {
+        setSearchFocusRing(active: true)
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        setSearchFocusRing(active: false)
+    }
+
+    private func setSearchFocusRing(active: Bool) {
+        let target: CGFloat = active ? 1.0 : 0.0
+        if PinMotion.allowsFade {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = DesignTokens.Motion.Duration.fast
+                searchFocusLine.animator().alphaValue = target
+            }
+        } else {
+            searchFocusLine.alphaValue = target
+        }
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -612,6 +708,8 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
 // MARK: - Pure AppKit Micro UI Primitives
 
 private final class PassThroughBorderView: NSView {
+    private let topHighlightLayer = CALayer()
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override init(frame frameRect: NSRect) {
@@ -620,6 +718,7 @@ private final class PassThroughBorderView: NSView {
         layer?.cornerRadius = DesignTokens.Radius.window
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 1
+        layer?.addSublayer(topHighlightLayer)
         refreshAppearance()
     }
 
@@ -628,9 +727,24 @@ private final class PassThroughBorderView: NSView {
         fatalError("init(coder:) not supported")
     }
 
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let inset = DesignTokens.Radius.window * 0.7
+        topHighlightLayer.frame = CGRect(
+            x: inset,
+            y: max(0, bounds.height - 1.5),
+            width: max(0, bounds.width - inset * 2),
+            height: 1
+        )
+        CATransaction.commit()
+    }
+
     func refreshAppearance() {
-        layer?.borderColor = DesignTokens.Theme.Border.strong
-            .cgColor(isDark: ThemeColor.isDark(effectiveAppearance))
+        let isDark = ThemeColor.isDark(effectiveAppearance)
+        layer?.borderColor = DesignTokens.Theme.Border.strong.cgColor(isDark: isDark)
+        topHighlightLayer.backgroundColor = DesignTokens.Theme.Border.highlight.cgColor(isDark: isDark)
     }
 }
 
@@ -844,7 +958,7 @@ private final class QuickPreviewOverlayView: NSView {
     private let footerDivider = NSView()
 
     private let bodyHost = NSView()
-    private let imageView = NSImageView()
+    private let imageView = NonExpandingImageView()
     private let spinner = NSProgressIndicator()
     private let textScrollView = NSScrollView()
     private let textView = NSTextView()
@@ -916,6 +1030,14 @@ private final class QuickPreviewOverlayView: NSView {
         imageView.imageScaling = .scaleProportionallyDown
         imageView.imageAlignment = .alignCenter
         imageView.animates = false
+        imageView.wantsLayer = true
+        imageView.layer?.cornerRadius = DesignTokens.Radius.control
+        imageView.layer?.cornerCurve = .continuous
+        imageView.layer?.masksToBounds = true
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        imageView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        imageView.setContentHuggingPriority(.defaultLow, for: .vertical)
         imageView.translatesAutoresizingMaskIntoConstraints = false
         bodyHost.addSubview(imageView)
 
@@ -1118,5 +1240,13 @@ private final class QuickPreviewOverlayView: NSView {
         if let item = currentRow?.item {
             onPaste?(item)
         }
+    }
+}
+
+/// `NSImageView` whose intrinsic size never pushes AutoLayout to resize its hosting panel
+/// when displaying high-resolution screenshots in Quick Preview.
+private final class NonExpandingImageView: NSImageView {
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
     }
 }

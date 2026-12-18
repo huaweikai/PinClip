@@ -5,12 +5,26 @@ struct SettingsView: View {
     @ObservedObject var vm: SettingsViewModel
     @ObservedObject var locale: ThemeLocaleService
 
+    private var motionOptions: [PinSegmentedOption<String>] {
+        [
+            PinSegmentedOption(value: "full", title: locale.str(L10n.Settings.motionFull)),
+            PinSegmentedOption(value: "simplified", title: locale.str(L10n.Settings.motionSimplified)),
+            PinSegmentedOption(value: "off", title: locale.str(L10n.Settings.motionOff))
+        ]
+    }
+
     private var sidebarSelection: Binding<SettingsSection?> {
         Binding(
             get: { vm.selectedSection },
             set: { next in
                 if let next {
-                    vm.selectedSection = next
+                    if PinMotion.isOff {
+                        vm.selectedSection = next
+                    } else {
+                        withAnimation(PinMotion.resolved(DesignTokens.Motion.Spring.gentle)) {
+                            vm.selectedSection = next
+                        }
+                    }
                 }
             }
         )
@@ -92,17 +106,33 @@ struct SettingsView: View {
     private func sidebarRow(_ section: SettingsSection, title: String, icon: String) -> some View {
         let selected = vm.selectedSection == section
         return HStack(spacing: 9) {
-            Image(systemName: icon)
-                .symbolRenderingMode(.hierarchical)
-                .font(.system(size: 13.5, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? .primary : .secondary)
-                .frame(width: 18, alignment: .center)
+            ZStack {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(sidebarBadgeFill(for: section))
+                    .frame(width: 22, height: 22)
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(.white)
+            }
             Text(title)
                 .font(.system(size: 13, weight: selected ? .medium : .regular))
                 .foregroundStyle(.primary)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
         .tag(section)
+    }
+
+    private func sidebarBadgeFill(for section: SettingsSection) -> AnyShapeStyle {
+        switch section {
+        case .general:
+            return AnyShapeStyle(DesignTokens.Aurora.swiftUIDiagonalGradient)
+        case .clipboard:
+            return AnyShapeStyle(Color(nsColor: DesignTokens.ContentType.image))
+        case .shortcuts:
+            return AnyShapeStyle(Color(nsColor: DesignTokens.ContentType.code))
+        case .plugins:
+            return AnyShapeStyle(Color(nsColor: DesignTokens.ContentType.file))
+        }
     }
 
     private func sectionTitle(for section: SettingsSection) -> String {
@@ -118,7 +148,7 @@ struct SettingsView: View {
 
     private var detailContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: DesignTokens.Space.s5) {
                 switch vm.selectedSection {
                 case .general:
                     generalSection
@@ -130,11 +160,21 @@ struct SettingsView: View {
                     pluginsSection
                 }
             }
+            .id(vm.selectedSection)
+            .transition(
+                PinMotion.allowsTransform
+                    ? .asymmetric(
+                        insertion: .opacity.combined(with: .offset(x: 8)),
+                        removal: .opacity
+                    )
+                    : .opacity
+            )
             .frame(maxWidth: 640, alignment: .leading)
             .padding(.horizontal, 26)
-            .padding(.vertical, 20)
+            .padding(.vertical, DesignTokens.Space.s5)
             .frame(maxWidth: .infinity, alignment: .center)
         }
+        .animation(PinMotion.resolved(DesignTokens.Motion.Spring.gentle), value: vm.selectedSection)
         .background(Color(nsColor: .underPageBackgroundColor).opacity(0.55))
         .overlay(alignment: .bottom) {
             if let err = vm.errorBanner {
@@ -142,13 +182,17 @@ struct SettingsView: View {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 14)
                     .allowsHitTesting(false)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let status = vm.statusBanner {
                 SidebarToast(text: status, isError: false)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 14)
                     .allowsHitTesting(false)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(PinMotion.resolved(DesignTokens.Motion.Spring.bouncy), value: vm.statusBanner)
+        .animation(PinMotion.resolved(DesignTokens.Motion.Spring.bouncy), value: vm.errorBanner)
     }
 
     // MARK: - Section 1: General
@@ -248,22 +292,56 @@ struct SettingsView: View {
                                 vm.updateLaunchAtLogin(val)
                             }
                     }
+
+                    Divider().padding(.leading, 56)
+
+                    IconSettingsRow(
+                        icon: "sparkles",
+                        iconTint: Color(nsColor: DesignTokens.ContentType.code),
+                        title: locale.str(L10n.Settings.motionTitle),
+                        subtitle: locale.str(L10n.Settings.motionDesc)
+                    ) {
+                        PinSegmentedControl(
+                            options: motionOptions,
+                            selection: $vm.motionLevel,
+                            compact: true,
+                            onSelect: { val in
+                                vm.updateMotionLevel(val)
+                            }
+                        )
+                    }
+
+                    Divider().padding(.leading, 56)
+
+                    IconSettingsRow(
+                        icon: PinClipIcons.pinFilled,
+                        iconTint: DesignTokens.Aurora.mid.color,
+                        title: locale.str(L10n.Settings.pinGlowTitle),
+                        subtitle: locale.str(L10n.Settings.pinGlowDesc)
+                    ) {
+                        Toggle("", isOn: $vm.pinFocusGlow)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .onChange(of: vm.pinFocusGlow) { val in
+                                vm.updatePinFocusGlow(val)
+                            }
+                    }
                 }
             }
 
             // Permissions Card
             VStack(alignment: .leading, spacing: 8) {
-                SectionCaption(locale.t("macOS 系统权限", "SYSTEM PERMISSIONS"))
+                SectionCaption(locale.str(L10n.Settings.sectionPermissions))
                 SettingsCard {
                     IconSettingsRow(
-                        icon: "hand.raised.fill",
+                        icon: PinClipIcons.accessibility,
                         iconTint: .indigo,
-                        title: locale.t("辅助功能", "Accessibility"),
-                        subtitle: locale.t("用于划词取词（模拟 ⌘C）与剪贴板自动粘贴（模拟 ⌘V）", "Required for selection capture and auto-paste")
+                        title: locale.str(L10n.Settings.permAccessibilityTitle),
+                        subtitle: locale.str(L10n.Settings.permAccessibilityDesc)
                     ) {
                         HStack(spacing: 8) {
                             PermissionBadge(granted: vm.permissions.accessibility, locale: locale)
-                            Button(locale.t("前往设置", "Open")) {
+                            Button(locale.str(L10n.Common.open)) {
                                 vm.openAccessibilityPrivacySettings()
                             }
                             .controlSize(.small)
@@ -273,14 +351,14 @@ struct SettingsView: View {
                     Divider().padding(.leading, 56)
 
                     IconSettingsRow(
-                        icon: "rectangle.dashed.badge.record",
+                        icon: PinClipIcons.screenRecording,
                         iconTint: .pink,
-                        title: locale.t("录屏与系统录音", "Screen Recording"),
-                        subtitle: locale.t("用于区域截图、贴图与本地 Apple Vision OCR", "Required for screenshot capture and local OCR")
+                        title: locale.str(L10n.Settings.permScreenTitle),
+                        subtitle: locale.str(L10n.Settings.permScreenDesc)
                     ) {
                         HStack(spacing: 8) {
                             PermissionBadge(granted: vm.permissions.screen_recording, locale: locale)
-                            Button(locale.t("前往设置", "Open")) {
+                            Button(locale.str(L10n.Common.open)) {
                                 vm.openScreenRecordingPrivacySettings()
                             }
                             .controlSize(.small)
@@ -290,11 +368,11 @@ struct SettingsView: View {
                     Divider().padding(.leading, 14)
 
                     HStack {
-                        Text(locale.t("授权后如状态未刷新，点击右侧重新检测", "Recheck status after granting permissions in System Settings"))
+                        Text(locale.str(L10n.Settings.permRecheckHint))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button(locale.t("重新检查权限", "Recheck")) {
+                        Button(locale.str(L10n.Settings.permRecheckBtn)) {
                             vm.checkPermissions(prompt: true)
                         }
                         .controlSize(.small)
@@ -431,39 +509,20 @@ struct SettingsView: View {
         subtitle: String
     ) -> some View {
         let isRecording = vm.recordingField == field
+        let isConflict = vm.conflictField == field
         let raw = vm.shortcutValue(for: field)
         let display = HotKeyManager.formatDisplay(raw)
 
         return IconSettingsRow(icon: icon, iconTint: tint, title: title, subtitle: subtitle) {
-            Button {
-                vm.toggleRecording(for: field)
-            } label: {
-                HStack(spacing: 6) {
-                    if isRecording {
-                        Circle()
-                            .fill(Color.accentColor)
-                            .frame(width: 6, height: 6)
-                        Text(locale.t("按下组合键...", "Press keys..."))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(.accentColor)
-                    } else {
-                        Text(display)
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    }
-                }
-                .frame(minWidth: 112)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    isRecording ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.055),
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(isRecording ? Color.accentColor : Color.primary.opacity(0.11), lineWidth: isRecording ? 1.5 : 1)
-                )
-            }
-            .buttonStyle(.plain)
+            ShortcutKeycapButton(
+                display: display,
+                recordingPlaceholder: locale.str(L10n.Settings.scRecording),
+                isRecording: isRecording,
+                isConflict: isConflict,
+                captureCounter: vm.lastCapturedField == field ? vm.capturePopCounter : 0,
+                conflictCounter: isConflict ? vm.conflictShakeCounter : 0,
+                action: { vm.toggleRecording(for: field) }
+            )
         }
     }
 
@@ -551,14 +610,14 @@ struct SettingsView: View {
                             Text(plugin.name)
                                 .font(.system(size: 13.5, weight: .semibold))
                             if plugin.is_default {
-                                BadgePill(text: locale.t("默认", "Default"), tint: .accentColor)
+                                BadgePill(text: locale.str(L10n.Common.default), tint: DesignTokens.Aurora.mid.color)
                             }
                             BadgePill(
-                                text: plugin.builtin ? locale.t("内置", "Built-in") : locale.t("自定义", "Custom"),
+                                text: plugin.builtin ? locale.str(L10n.Common.builtin) : locale.str(L10n.Common.custom),
                                 tint: .secondary
                             )
                             if !plugin.configured {
-                                BadgePill(text: locale.t("待配置", "Setup Required"), tint: .orange)
+                                BadgePill(text: locale.str(L10n.Common.setupRequired), tint: DesignTokens.Theme.Status.warning.color)
                             }
                         }
                         Text(plugin.description)
@@ -574,24 +633,24 @@ struct SettingsView: View {
                             Image(systemName: "chevron.up")
                         }
                         .buttonStyle(.borderless)
-                        .help(locale.t("提高优先级", "Move Up"))
+                        .help(locale.str(L10n.Settings.pluginMoveUp))
 
                         Button { vm.movePlugin(plugin, direction: "down") } label: {
                             Image(systemName: "chevron.down")
                         }
                         .buttonStyle(.borderless)
-                        .help(locale.t("降低优先级", "Move Down"))
+                        .help(locale.str(L10n.Settings.pluginMoveDown))
 
                         if plugin.enabled && !plugin.is_default {
-                            Button(locale.t("设为默认", "Default")) {
+                            Button(locale.str(L10n.Settings.pluginSetDefault)) {
                                 vm.setDefaultPlugin(plugin)
                             }
                             .controlSize(.small)
                         }
 
                         if !plugin.config_schema.isEmpty {
-                            Button(isExpanded ? locale.t("收起", "Hide") : locale.t("配置", "Config")) {
-                                withAnimation(.easeInOut(duration: 0.16)) {
+                            Button(isExpanded ? locale.str(L10n.Settings.pluginHide) : locale.str(L10n.Settings.pluginConfig)) {
+                                withAnimation(PinMotion.resolvedFade) {
                                     vm.expandedPluginId = isExpanded ? nil : plugin.id
                                 }
                             }
@@ -604,7 +663,7 @@ struct SettingsView: View {
                             if isTesting {
                                 ProgressView().controlSize(.mini)
                             } else {
-                                Text(locale.t("测试", "Test"))
+                                Text(locale.str(L10n.Settings.pluginTest))
                             }
                         }
                         .controlSize(.small)
@@ -619,7 +678,8 @@ struct SettingsView: View {
                         .controlSize(.small)
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.leading, 17)
+                .padding(.trailing, 14)
                 .padding(.vertical, 12)
 
                 if isExpanded && !plugin.config_schema.isEmpty {
@@ -631,13 +691,13 @@ struct SettingsView: View {
 
                         HStack {
                             if !plugin.builtin {
-                                Button(locale.t("删除插件", "Delete"), role: .destructive) {
+                                Button(locale.str(L10n.Settings.pluginDelete), role: .destructive) {
                                     vm.deleteCustomPlugin(plugin)
                                 }
                                 .controlSize(.small)
                             }
                             Spacer()
-                            Button(locale.t("保存配置", "Save Config")) {
+                            Button(locale.str(L10n.Settings.pluginSaveConfig)) {
                                 vm.savePluginConfig(plugin)
                             }
                             .buttonStyle(.borderedProminent)
@@ -651,7 +711,7 @@ struct SettingsView: View {
                     Divider()
                     HStack {
                         Spacer()
-                        Button(locale.t("删除插件", "Delete"), role: .destructive) {
+                        Button(locale.str(L10n.Settings.pluginDelete), role: .destructive) {
                             vm.deleteCustomPlugin(plugin)
                         }
                         .controlSize(.small)
@@ -659,6 +719,21 @@ struct SettingsView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                 }
+            }
+            .overlay(alignment: .leading) {
+                // Left 3pt accent bar fades in when plugin is enabled / default
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(
+                        plugin.is_default
+                            ? AnyShapeStyle(DesignTokens.Aurora.swiftUIDiagonalGradient)
+                            : AnyShapeStyle(DesignTokens.Theme.Status.success.color)
+                    )
+                    .frame(width: 3)
+                    .padding(.vertical, 8)
+                    .padding(.leading, 3)
+                    .opacity(plugin.enabled ? 1.0 : 0.0)
+                    .animation(PinMotion.resolvedFade, value: plugin.enabled)
+                    .animation(PinMotion.resolvedFade, value: plugin.is_default)
             }
         }
     }
@@ -726,16 +801,7 @@ private struct PinClipBrandMark: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            DesignTokens.brandGradientStart,
-                            DesignTokens.brandGradientEnd
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+                .fill(DesignTokens.Aurora.swiftUIDiagonalGradient)
                 .overlay(
                     RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
                         .stroke(
@@ -931,5 +997,101 @@ private struct BadgePill: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(tint.opacity(0.14), in: Capsule())
+    }
+}
+
+/// Interactive shortcut keycap with recording breathing pulse, capture bouncy pop, and conflict shake.
+private struct ShortcutKeycapButton: View {
+    let display: String
+    let recordingPlaceholder: String
+    let isRecording: Bool
+    let isConflict: Bool
+    let captureCounter: Int
+    let conflictCounter: Int
+    let action: () -> Void
+
+    @State private var pulseActive: Bool = false
+    @State private var popScale: CGFloat = 1.0
+    @State private var shakeValue: CGFloat = 0
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if isRecording {
+                    Circle()
+                        .fill(DesignTokens.Aurora.mid.color)
+                        .frame(width: 6, height: 6)
+                        .opacity(pulseActive ? 0.35 : 1.0)
+                    Text(recordingPlaceholder)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(DesignTokens.Aurora.mid.color)
+                } else {
+                    Text(display)
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .foregroundColor(isConflict ? DesignTokens.Theme.Status.danger.color : DesignTokens.Theme.Text.primary.color)
+                }
+            }
+            .frame(minWidth: 118)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(
+                backgroundFill,
+                in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control - 1, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DesignTokens.Radius.control - 1, style: .continuous)
+                    .stroke(borderStroke, lineWidth: (isRecording || isConflict) ? 1.5 : 1)
+            )
+            .scaleEffect(popScale)
+            .modifier(PinShakeEffect(amplitude: 5, shakesPerUnit: 3, animatableData: shakeValue))
+        }
+        .buttonStyle(.plain)
+        .onChange(of: isRecording) { recording in
+            if recording && PinMotion.allowsLoops {
+                withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
+                    pulseActive = true
+                }
+            } else {
+                withAnimation(.easeOut(duration: DesignTokens.Motion.Duration.instant)) {
+                    pulseActive = false
+                }
+            }
+        }
+        .onChange(of: captureCounter) { count in
+            guard count > 0, PinMotion.allowsTransform else { return }
+            popScale = 1.12
+            withAnimation(PinMotion.animation(DesignTokens.Motion.Spring.bouncy)) {
+                popScale = 1.0
+            }
+        }
+        .onChange(of: conflictCounter) { count in
+            guard count > 0, PinMotion.allowsTransform else { return }
+            withAnimation(.easeOut(duration: DesignTokens.Motion.Duration.instant * 3)) {
+                shakeValue += 1
+            }
+        }
+        .onDisappear {
+            pulseActive = false
+        }
+    }
+
+    private var backgroundFill: Color {
+        if isConflict {
+            return DesignTokens.Theme.Status.dangerSoft.color
+        }
+        if isRecording {
+            return DesignTokens.Theme.Accent.soft.color
+        }
+        return DesignTokens.Theme.Control.keycap.color
+    }
+
+    private var borderStroke: Color {
+        if isConflict {
+            return DesignTokens.Theme.Status.danger.color
+        }
+        if isRecording {
+            return DesignTokens.Aurora.mid.color.opacity(pulseActive ? 0.45 : 1.0)
+        }
+        return DesignTokens.Theme.Border.hairline.color
     }
 }

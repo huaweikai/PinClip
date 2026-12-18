@@ -113,8 +113,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private let annotationView = PassThroughAnnotationView()
     private let chromeHostView = PassThroughFlippedView()
     private let dimLayer = CAShapeLayer()
+    private let selectionGradientLayer = CAGradientLayer()
     private let selectionBorderLayer = CAShapeLayer()
     private let handlesLayer = CAShapeLayer()
+    private let flashLayer = CALayer()
     private let badgeView = PassThroughBadgeView()
     private let hintBannerView = PassThroughHintBannerView()
     private let loupeView = PassThroughLoupeView()
@@ -122,11 +124,20 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     // Floating frosted HUD toolbars shown in `.selected` phase
     private let actionBar = NSVisualEffectView()
     private let styleBar = NSVisualEffectView()
+    private let toolIndicatorHost = PassThroughUnflippedView()
+    private let strokeIndicatorHost = PassThroughUnflippedView()
+    private let toolIndicator = AuroraIndicatorLayer(style: .pill)
+    private let strokeIndicator = AuroraIndicatorLayer(style: .pill)
     private var toolButtons: [AnnotationTool: NSButton] = [:]
     private var undoButton: NSButton!
     private var redoButton: NSButton!
     private var colorButtons: [NSButton] = []
     private var strokeButtons: [NSButton] = []
+
+    private var didPlayEntrance = false
+    private var isFinishing = false
+    private var wasActionBarVisible = false
+    private var wasStyleBarVisible = false
 
     private var activeColor: NSColor {
         let palette = DesignTokens.annotationPalette
@@ -147,12 +158,36 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil {
             cancelInlineTextInput()
+            dimLayer.removeAllAnimations()
+            selectionBorderLayer.removeAllAnimations()
+            flashLayer.removeAllAnimations()
+            toolIndicator.removeFromSuperlayer()
+            strokeIndicator.removeFromSuperlayer()
             frozenImageView.clearImage()
             annotationView.clear()
             loupeView.clear()
             cachedMosaicImage = nil
             NSCursor.arrow.set()
         }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil && !didPlayEntrance {
+            didPlayEntrance = true
+            playEntranceAnimation()
+        }
+    }
+
+    private func playEntranceAnimation() {
+        guard PinMotion.allowsFade else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.0
+        fade.toValue = 1.0
+        fade.duration = DesignTokens.Motion.Duration.fast
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        dimLayer.opacity = 1.0
+        dimLayer.add(fade, forKey: "scrim.in")
     }
 
     init(
@@ -197,24 +232,40 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         chromeHostView.autoresizingMask = [.width, .height]
         chromeHostView.wantsLayer = true
         addSubview(chromeHostView)
-        let accentCG = NSColor(srgbRed: 0.16, green: 0.45, blue: 0.99, alpha: 1.0).cgColor
+        let isDark = ThemeColor.isDark(effectiveAppearance)
+        let dimAlpha: CGFloat = isDark ? 0.45 : 0.35
 
         dimLayer.frame = bounds
         dimLayer.fillRule = .evenOdd
-        dimLayer.fillColor = NSColor.black.withAlphaComponent(0.42).cgColor
+        dimLayer.fillColor = NSColor.black.withAlphaComponent(dimAlpha).cgColor
         chromeHostView.layer?.addSublayer(dimLayer)
+
+        selectionGradientLayer.frame = bounds
+        selectionGradientLayer.startPoint = CGPoint(x: 0, y: 0)
+        selectionGradientLayer.endPoint = CGPoint(x: 1, y: 1)
+        selectionGradientLayer.colors = DesignTokens.Aurora.gradientCGColors(isDark: true)
 
         selectionBorderLayer.frame = bounds
         selectionBorderLayer.fillColor = nil
-        selectionBorderLayer.strokeColor = accentCG
-        selectionBorderLayer.lineWidth = 2.0
-        chromeHostView.layer?.addSublayer(selectionBorderLayer)
+        selectionBorderLayer.strokeColor = NSColor.white.cgColor
+        selectionBorderLayer.lineWidth = 1.75
+        selectionGradientLayer.mask = selectionBorderLayer
+        chromeHostView.layer?.addSublayer(selectionGradientLayer)
 
         handlesLayer.frame = bounds
         handlesLayer.fillColor = NSColor.white.cgColor
-        handlesLayer.strokeColor = accentCG
+        handlesLayer.strokeColor = DesignTokens.Aurora.mid.cgColor(isDark: true)
         handlesLayer.lineWidth = 1.5
+        handlesLayer.shadowColor = NSColor.black.cgColor
+        handlesLayer.shadowOpacity = 0.35
+        handlesLayer.shadowRadius = 2
+        handlesLayer.shadowOffset = CGSize(width: 0, height: 1)
         chromeHostView.layer?.addSublayer(handlesLayer)
+
+        flashLayer.backgroundColor = NSColor.white.cgColor
+        flashLayer.opacity = 0
+        flashLayer.isHidden = true
+        chromeHostView.layer?.addSublayer(flashLayer)
 
         badgeView.isHidden = true
         addSubview(badgeView)
@@ -231,6 +282,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dimLayer.frame = bounds
+        selectionGradientLayer.frame = bounds
         selectionBorderLayer.frame = bounds
         handlesLayer.frame = bounds
         CATransaction.commit()
@@ -304,6 +356,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     private func setupActionBar() {
         configureHudBar(actionBar, cornerRadius: 10)
+        toolIndicatorHost.wantsLayer = true
+        toolIndicatorHost.autoresizingMask = [.width, .height]
+        actionBar.addSubview(toolIndicatorHost)
         var xCursor: CGFloat = 6
 
         // 1. Inline annotation tools: Rect, Arrow, Pen, Mosaic, Text
@@ -391,12 +446,20 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         xCursor += 30
 
         actionBar.frame = NSRect(x: 0, y: 0, width: xCursor + 2, height: 38)
+        toolIndicatorHost.frame = actionBar.bounds
+        if let hostLayer = toolIndicatorHost.layer {
+            toolIndicator.applyColors(isDark: true)
+            toolIndicator.install(into: hostLayer)
+        }
         addSubview(actionBar)
         refreshToolbarState()
     }
 
     private func setupStyleBar() {
         configureHudBar(styleBar, cornerRadius: 9)
+        strokeIndicatorHost.wantsLayer = true
+        strokeIndicatorHost.autoresizingMask = [.width, .height]
+        styleBar.addSubview(strokeIndicatorHost)
         var xCursor: CGFloat = 8
 
         // Color swatches from unified DesignTokens.annotationPalette
@@ -442,24 +505,35 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         }
 
         styleBar.frame = NSRect(x: 0, y: 0, width: xCursor + 5, height: 34)
+        strokeIndicatorHost.frame = styleBar.bounds
+        if let hostLayer = strokeIndicatorHost.layer {
+            strokeIndicator.applyColors(isDark: true)
+            strokeIndicator.install(into: hostLayer)
+        }
         addSubview(styleBar)
         refreshStyleBarState()
     }
 
     private func refreshToolbarState() {
-        let activeBg = NSColor.controlAccentColor.cgColor
         for (tool, btn) in toolButtons {
             let isSelected = (tool == activeTool)
-            btn.layer?.backgroundColor = isSelected ? activeBg : NSColor.clear.cgColor
+            btn.layer?.backgroundColor = NSColor.clear.cgColor
             btn.contentTintColor = isSelected ? .white : NSColor.white.withAlphaComponent(0.9)
+        }
+
+        if let tool = activeTool, let activeBtn = toolButtons[tool] {
+            toolIndicator.setFrame(activeBtn.frame, animated: !actionBar.isHidden)
+        } else {
+            toolIndicator.setVisible(false, animated: !actionBar.isHidden)
         }
 
         let canUndo = !committedAnnotations.isEmpty
         let canRedo = !redoAnnotations.isEmpty
-        undoButton.isEnabled = canUndo
-        undoButton.alphaValue = canUndo ? 1.0 : 0.32
-        redoButton.isEnabled = canRedo
-        redoButton.alphaValue = canRedo ? 1.0 : 0.32
+        // Keep undo/redo clickable so empty taps trigger shake feedback
+        undoButton.isEnabled = true
+        undoButton.alphaValue = canUndo ? 1.0 : 0.34
+        redoButton.isEnabled = true
+        redoButton.alphaValue = canRedo ? 1.0 : 0.34
 
         refreshStyleBarState()
     }
@@ -470,30 +544,91 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             let selected = (idx == activeColorIndex) && !isMosaic
             btn.isEnabled = !isMosaic
             btn.alphaValue = isMosaic ? 0.25 : 1.0
-            btn.layer?.borderWidth = selected ? 2.2 : 0.75
+            btn.layer?.borderWidth = selected ? 2.4 : 0.75
             btn.layer?.borderColor = selected
                 ? NSColor.white.cgColor
                 : NSColor.white.withAlphaComponent(0.35).cgColor
+            if let layer = btn.layer {
+                let scale: CGFloat = selected ? 1.15 : 1.0
+                let cx = layer.bounds.midX
+                let cy = layer.bounds.midY
+                var t = CATransform3DIdentity
+                t = CATransform3DTranslate(t, cx, cy, 0)
+                t = CATransform3DScale(t, scale, scale, 1)
+                t = CATransform3DTranslate(t, -cx, -cy, 0)
+                layer.transform = t
+            }
         }
 
         for (idx, btn) in strokeButtons.enumerated() {
             let selected = (idx == activeStrokeIndex)
             btn.layer?.backgroundColor = selected
-                ? NSColor.controlAccentColor.cgColor
+                ? NSColor.clear.cgColor
                 : NSColor.white.withAlphaComponent(0.08).cgColor
         }
+        if activeStrokeIndex >= 0, activeStrokeIndex < strokeButtons.count {
+            strokeIndicator.setFrame(strokeButtons[activeStrokeIndex].frame, animated: !styleBar.isHidden)
+        }
+    }
+
+    private func animateToolbarPopIn(_ bar: NSView) {
+        guard PinMotion.allowsFade, let layer = bar.layer else { return }
+        layer.removeAnimation(forKey: "hud.pop")
+        layer.removeAnimation(forKey: "hud.fade")
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.0
+        fade.toValue = 1.0
+        fade.duration = DesignTokens.Motion.Duration.fast
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.opacity = 1.0
+        layer.add(fade, forKey: "hud.fade")
+
+        if PinMotion.allowsTransform {
+            let cx = layer.bounds.midX
+            let cy = layer.bounds.midY
+            var from = CATransform3DIdentity
+            from = CATransform3DTranslate(from, cx, cy, 0)
+            from = CATransform3DScale(from, 0.92, 0.92, 1)
+            from = CATransform3DTranslate(from, -cx, -cy + 6, 0)
+            layer.transform = CATransform3DIdentity
+            let spring = PinMotion.springAnimation(
+                DesignTokens.Motion.Spring.bouncy,
+                keyPath: "transform",
+                from: NSValue(caTransform3D: from),
+                to: NSValue(caTransform3D: CATransform3DIdentity)
+            )
+            layer.add(spring, forKey: "hud.pop")
+        }
+    }
+
+    private func playSelectionBreathingConfirmation() {
+        guard PinMotion.allowsTransform else { return }
+        let pulse = CAKeyframeAnimation(keyPath: "lineWidth")
+        pulse.values = [1.75, 3.6, 1.75]
+        pulse.keyTimes = [0.0, 0.38, 1.0]
+        pulse.duration = DesignTokens.Motion.Duration.normal
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        selectionBorderLayer.add(pulse, forKey: "selection.breath")
     }
 
     private func updateToolbarsVisibility() {
         guard case .selected(let rect) = phase else {
             actionBar.isHidden = true
             styleBar.isHidden = true
+            wasActionBarVisible = false
+            wasStyleBarVisible = false
             return
         }
 
+        let becomingVisibleAction = !wasActionBarVisible
         actionBar.isHidden = false
+        wasActionBarVisible = true
+
         let showStyle = (activeTool != nil)
+        let becomingVisibleStyle = showStyle && !wasStyleBarVisible
         styleBar.isHidden = !showStyle
+        wasStyleBarVisible = showStyle
 
         let barW = actionBar.frame.width
         let barH = actionBar.frame.height
@@ -523,9 +658,15 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         }
 
         actionBar.frame = NSRect(x: round(barX), y: round(barY), width: barW, height: barH)
+        if becomingVisibleAction {
+            animateToolbarPopIn(actionBar)
+        }
         if showStyle {
             let styleX = min(max(margin, barX), bounds.width - styleW - margin)
             styleBar.frame = NSRect(x: round(styleX), y: round(styleY), width: styleW, height: styleH)
+            if becomingVisibleStyle {
+                animateToolbarPopIn(styleBar)
+            }
         }
     }
 
@@ -926,11 +1067,12 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 refreshOverlayLayers()
             }
         default:
-            onAction(.cancel)
+            cancelWithAnimation()
         }
     }
 
     override func keyDown(with event: NSEvent) {
+        guard !isFinishing else { return }
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
         switch Int(event.keyCode) {
@@ -938,7 +1080,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             if inlineTextField != nil {
                 cancelInlineTextInput()
             } else {
-                onAction(.cancel)
+                cancelWithAnimation()
             }
 
         // Undo / Redo
@@ -997,12 +1139,15 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private func finalizeSelection(_ rect: CGRect) {
         if autoTranslateMode {
             let payload = ScreenshotCapturePayload(rect: rect, annotations: [], mosaicImage: nil)
-            onAction(.translate(payload))
+            confirmWithFlash(rect: rect) { [weak self] in
+                self?.onAction(.translate(payload))
+            }
             return
         }
         phase = .selected(rect)
         updateToolbarsVisibility()
         refreshOverlayLayers()
+        playSelectionBreathingConfirmation()
     }
 
     // MARK: - Inline Annotation State & Text Input
@@ -1036,7 +1181,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     private func undoAnnotation() {
         commitInlineTextIfNeeded()
-        guard let last = committedAnnotations.popLast() else { return }
+        guard let last = committedAnnotations.popLast() else {
+            PinMotion.shake(layer: undoButton.layer, amplitude: 4)
+            return
+        }
         redoAnnotations.append(last)
         refreshToolbarState()
         refreshOverlayLayers()
@@ -1044,7 +1192,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     private func redoAnnotation() {
         commitInlineTextIfNeeded()
-        guard let next = redoAnnotations.popLast() else { return }
+        guard let next = redoAnnotations.popLast() else {
+            PinMotion.shake(layer: redoButton.layer, amplitude: 4)
+            return
+        }
         committedAnnotations.append(next)
         refreshToolbarState()
         refreshOverlayLayers()
@@ -1127,7 +1278,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         window?.makeFirstResponder(self)
     }
 
-    private func emitSelectedAction(_ builder: (ScreenshotCapturePayload) -> ScreenshotOverlayAction) {
+    private func emitSelectedAction(_ builder: @escaping (ScreenshotCapturePayload) -> ScreenshotOverlayAction) {
+        guard !isFinishing else { return }
         commitInlineTextIfNeeded()
         guard case .selected(let rect) = phase else { return }
         let payload = ScreenshotCapturePayload(
@@ -1135,7 +1287,62 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             annotations: committedAnnotations,
             mosaicImage: cachedMosaicImage
         )
-        onAction(builder(payload))
+        let action = builder(payload)
+        confirmWithFlash(rect: rect) { [weak self] in
+            self?.onAction(action)
+        }
+    }
+
+    /// 60ms white confirmation flash inside the selection rect, guarded against duplicate exports.
+    private func confirmWithFlash(rect: CGRect, completion: @escaping () -> Void) {
+        guard !isFinishing else { return }
+        isFinishing = true
+        PinMotion.haptic(.generic)
+
+        guard PinMotion.allowsFade else {
+            completion()
+            return
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        flashLayer.frame = rect
+        flashLayer.isHidden = false
+        flashLayer.opacity = 0
+        CATransaction.commit()
+
+        let anim = CAKeyframeAnimation(keyPath: "opacity")
+        anim.values = [0.62, 0.0]
+        anim.duration = 0.065
+        anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        flashLayer.add(anim, forKey: "capture.flash")
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.065) {
+            completion()
+        }
+    }
+
+    /// Fast fade-out of dim scrim & chrome before cancelling overlay.
+    private func cancelWithAnimation() {
+        guard !isFinishing else { return }
+        isFinishing = true
+        guard PinMotion.allowsFade else {
+            onAction(.cancel)
+            return
+        }
+        let duration = DesignTokens.Motion.Duration.fast
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = duration
+            ctx.timingFunction = PinMotion.exitTimingFunction
+            chromeHostView.animator().alphaValue = 0
+            badgeView.animator().alphaValue = 0
+            hintBannerView.animator().alphaValue = 0
+            loupeView.animator().alphaValue = 0
+            actionBar.animator().alphaValue = 0
+            styleBar.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            self?.onAction(.cancel)
+        })
     }
 
     // MARK: - Action & Style Bar Handlers
@@ -1149,6 +1356,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     @objc private func tapColorSwatch(_ sender: NSButton) {
         activeColorIndex = sender.tag
         refreshStyleBarState()
+        PinMotion.pop(layer: sender.layer, peakScale: 1.26)
         if let field = inlineTextField {
             field.textColor = activeColor
             field.layer?.borderColor = activeColor.cgColor
@@ -1166,7 +1374,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     @objc private func tapTranslate() { emitSelectedAction { .translate($0) } }
     @objc private func tapSave() { emitSelectedAction { .save($0) } }
     @objc private func tapCopy() { emitSelectedAction { .copy($0) } }
-    @objc private func tapCancel() { onAction(.cancel) }
+    @objc private func tapCancel() { cancelWithAnimation() }
 
     // Standard macOS Edit menu responder targets (routed by NSApp.mainMenu for ⌘Z / ⇧⌘Z / ⌘C)
     @objc func undo(_ sender: Any?) { undoAnnotation() }
@@ -1387,12 +1595,18 @@ private final class HudPillButton: NSButton {
     override func draw(_ dirtyRect: NSRect) {
         let bgPath = NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6)
         if isPrimaryAccent {
-            let baseColor = NSColor.controlAccentColor
-            let fillColor = isHighlighted
-                ? (baseColor.shadow(withLevel: 0.18) ?? baseColor)
-                : (isHovered ? (baseColor.highlight(withLevel: 0.12) ?? baseColor) : baseColor)
-            fillColor.setFill()
-            bgPath.fill()
+            let start = DesignTokens.Aurora.start.resolved(isDark: true)
+            let mid = DesignTokens.Aurora.mid.resolved(isDark: true)
+            let end = DesignTokens.Aurora.end.resolved(isDark: true)
+            let gradient = NSGradient(colors: [start, mid, end])
+            gradient?.draw(in: bgPath, angle: 0)
+            if isHighlighted {
+                NSColor.black.withAlphaComponent(0.16).setFill()
+                bgPath.fill()
+            } else if isHovered {
+                NSColor.white.withAlphaComponent(0.10).setFill()
+                bgPath.fill()
+            }
         } else if isHighlighted || isHovered {
             NSColor.white.withAlphaComponent(isHighlighted ? 0.20 : 0.12).setFill()
             bgPath.fill()
@@ -1451,6 +1665,11 @@ private final class PassThroughFrozenImageView: NSView {
 /// Flipped transparent container for vector `CAShapeLayer` overlays (zero backing store).
 private final class PassThroughFlippedView: NSView {
     override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// Non-flipped transparent container matching standard `NSVisualEffectView` subview coordinates.
+private final class PassThroughUnflippedView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 

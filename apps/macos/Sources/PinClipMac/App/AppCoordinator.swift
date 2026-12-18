@@ -116,6 +116,7 @@ final class AppCoordinator: NSObject {
     private func handleCoreEvent(_ event: PinClipCoreEvent) {
         switch event {
         case .clipboardChanged:
+            nodStatusBarIcon()
             if clipboardController?.isVisible == true {
                 clipboardController?.notifyClipboardChanged()
             } else {
@@ -135,11 +136,25 @@ final class AppCoordinator: NSObject {
                 themeLocale.apply(settings: settings)
             }
             refreshStatusMenu()
-        case .themeChanged:
+        case .themeChanged, .motionChanged, .pinGlowChanged:
             if let settings = try? client.getAppSettings() {
                 themeLocale.apply(settings: settings)
             }
         }
+    }
+
+    /// Subtle 1-beat nod animation on the menu bar icon when a new clipboard item is captured.
+    private func nodStatusBarIcon() {
+        guard PinMotion.allowsTransform, let button = statusItem?.button else { return }
+        button.wantsLayer = true
+        guard let layer = button.layer else { return }
+
+        let anim = CAKeyframeAnimation(keyPath: "transform.translation.y")
+        anim.values = [0, -2.5, 0.8, 0]
+        anim.keyTimes = [0, 0.35, 0.72, 1.0]
+        anim.duration = DesignTokens.Motion.Duration.normal
+        anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(anim, forKey: "statusbar.nod")
     }
 
     // MARK: - Main Menu (Enables standard macOS ⌘W / ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z / ⌘Q routing)
@@ -693,12 +708,14 @@ private final class ClipboardPanelController {
 private final class TranslatePanelController: NSObject, NSWindowDelegate {
     let viewModel: TranslateViewModel
     private let panel: FloatingPanel
+    private let animator: WindowAnimator
     private let onClose: () -> Void
     private var didClose = false
 
     init(client: PinClipClient, locale: ThemeLocaleService, onClose: @escaping () -> Void) {
         self.viewModel = TranslateViewModel(client: client)
         self.panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 480))
+        self.animator = WindowAnimator(window: self.panel)
         self.onClose = onClose
         super.init()
 
@@ -711,24 +728,35 @@ private final class TranslatePanelController: NSObject, NSWindowDelegate {
     }
 
     func show(text: String) {
+        let wasVisible = panel.isVisible
         viewModel.openForText(text)
-        panel.makeKeyAndOrderFront(nil)
-        ThemeLocaleService.activateApp()
+        presentPanel(animateEntrance: !wasVisible)
     }
 
     func show(imagePath: String, isOwnedTempFile: Bool) {
+        let wasVisible = panel.isVisible
         viewModel.openForImage(at: imagePath, isOwnedTempFile: isOwnedTempFile)
-        panel.makeKeyAndOrderFront(nil)
+        presentPanel(animateEntrance: !wasVisible)
+    }
+
+    private func presentPanel(animateEntrance: Bool) {
+        if animateEntrance {
+            animator.animateIn(anchor: nil)
+        } else {
+            panel.makeKeyAndOrderFront(nil)
+        }
         ThemeLocaleService.activateApp()
     }
 
     func closeAndCleanup() {
+        animator.cancelPendingHide()
         panel.close()
     }
 
     func windowWillClose(_ notification: Notification) {
         guard !didClose else { return }
         didClose = true
+        animator.cancelPendingHide()
         panel.delegate = nil
         panel.contentView = nil
         onClose()
@@ -747,7 +775,7 @@ private final class SettingsWindowController: NSObject, NSWindowDelegate {
         actions: SettingsQuickActions,
         onClose: @escaping () -> Void
     ) {
-        self.viewModel = SettingsViewModel(client: client, actions: actions)
+        self.viewModel = SettingsViewModel(client: client, locale: locale, actions: actions)
         self.window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 860, height: 600),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -797,6 +825,7 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
     private let onClose: (UUID) -> Void
     private var keyMonitor: Any?
     private var didClose = false
+    private var isClosing = false
 
     init?(
         id: UUID,
@@ -876,7 +905,11 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
             },
             onTranslate: onTranslate,
             onClose: { [weak floatingPanel] in
-                floatingPanel?.close()
+                if let escape = floatingPanel?.onEscape {
+                    escape()
+                } else {
+                    floatingPanel?.close()
+                }
             }
         )
 
@@ -897,7 +930,7 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         panel.delegate = self
         panel.contentView = NSHostingView(rootView: PinImageView(vm: vm, locale: locale))
         panel.onEscape = { [weak self] in
-            self?.panel.close()
+            self?.closeAnimated()
         }
         panel.onScrollWheel = { [weak self] deltaY in
             self?.viewModel.adjustZoom(deltaY: deltaY)
@@ -919,11 +952,60 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
 
     func show() {
         panel.makeKeyAndOrderFront(nil)
+        viewModel.isFocused = panel.isKeyWindow
         installKeyMonitor()
+    }
+
+    func closeAnimated() {
+        guard !isClosing && !didClose else { return }
+        isClosing = true
+        removeKeyMonitor()
+
+        guard PinMotion.allowsFade, let contentView = panel.contentView else {
+            panel.close()
+            return
+        }
+
+        if contentView.wantsLayer != true {
+            contentView.wantsLayer = true
+        }
+        let duration = DesignTokens.Motion.Duration.fast
+        if PinMotion.allowsTransform, let layer = contentView.layer {
+            let cx = layer.bounds.midX
+            let cy = layer.bounds.midY
+            var to = CATransform3DIdentity
+            to = CATransform3DTranslate(to, cx, cy, 0)
+            to = CATransform3DScale(to, 0.92, 0.92, 1)
+            to = CATransform3DTranslate(to, -cx, -cy, 0)
+
+            layer.transform = to
+            let scaleAnim = CABasicAnimation(keyPath: "transform")
+            scaleAnim.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
+            scaleAnim.toValue = NSValue(caTransform3D: to)
+            scaleAnim.duration = duration
+            scaleAnim.timingFunction = PinMotion.exitTimingFunction
+            layer.add(scaleAnim, forKey: "pin.close.scale")
+        }
+
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = duration
+            ctx.timingFunction = PinMotion.exitTimingFunction
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            self?.panel.close()
+        })
     }
 
     func closeAndCleanup() {
         panel.close()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        viewModel.isFocused = true
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        viewModel.isFocused = false
     }
 
     private func installKeyMonitor() {
@@ -934,7 +1016,7 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
 
             switch Int(event.keyCode) {
             case kVK_Escape:
-                self.panel.close()
+                self.closeAnimated()
                 return nil
             case kVK_ANSI_O where mods.isEmpty:
                 self.viewModel.toggleOcr()

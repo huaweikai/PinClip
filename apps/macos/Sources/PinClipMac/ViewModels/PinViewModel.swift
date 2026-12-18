@@ -15,6 +15,11 @@ final class PinViewModel: ObservableObject {
     @Published private(set) var isOcrLoading: Bool = false
     @Published private(set) var ocrBlocks: [OcrBlock] = []
     @Published private(set) var toastText: String?
+    @Published private(set) var toastIcon: String?
+    @Published private(set) var toastIsError: Bool = false
+    @Published private(set) var copySuccessCounter: Int = 0
+    @Published var isFocused: Bool = true
+    @Published var isDragging: Bool = false
 
     let image: NSImage
     let imagePath: String
@@ -88,7 +93,7 @@ final class PinViewModel: ObservableObject {
         }
         guard !isOcrLoading else { return }
         isOcrLoading = true
-        showToast("OCR...")
+        showToast(locale.str(L10n.Translate.loadingOcrShort), icon: PinClipIcons.ocrTranslate)
         let clientRef = client
         let path = imagePath
 
@@ -101,13 +106,13 @@ final class PinViewModel: ObservableObject {
                     self.cachedOcrBlocks = blocks
                     self.ocrBlocks = blocks
                     self.isOcrActive = true
-                    self.showToast("OCR: \(blocks.count)")
+                    self.showToast("OCR: \(blocks.count)", icon: "checkmark.circle.fill")
                 }
             } catch {
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.isOcrLoading = false
-                    self.showToast(self.locale.str(L10n.Pin.toastOcrFailed))
+                    self.showToast(self.locale.str(L10n.Pin.toastOcrFailed), icon: "exclamationmark.triangle.fill", isError: true)
                 }
             }
         }
@@ -116,18 +121,20 @@ final class PinViewModel: ObservableObject {
     func copyImage() {
         do {
             try client.copyImageFileToClipboard(imagePath)
-            showToast(locale.str(L10n.Pin.toastCopied))
+            copySuccessCounter &+= 1
+            showToast(locale.str(L10n.Pin.toastCopied), icon: "checkmark.circle.fill")
         } catch {
-            showToast(locale.str(L10n.Pin.toastCopyFailed))
+            showToast(locale.str(L10n.Pin.toastCopyFailed), icon: "exclamationmark.triangle.fill", isError: true)
         }
     }
 
     func saveToDesktop() {
         do {
             _ = try client.saveImageFileToDesktop(imagePath)
-            showToast(locale.str(L10n.Pin.toastSaved))
+            PinMotion.haptic(.generic)
+            showToast(locale.str(L10n.Pin.toastSaved), icon: "checkmark.circle.fill")
         } catch {
-            showToast(locale.str(L10n.Pin.toastSaveFailed))
+            showToast(locale.str(L10n.Pin.toastSaveFailed), icon: "exclamationmark.triangle.fill", isError: true)
         }
     }
 
@@ -138,7 +145,7 @@ final class PinViewModel: ObservableObject {
             try FileManager.default.copyItem(at: URL(fileURLWithPath: imagePath), to: copyURL)
             callbacks.onTranslate(copyURL.path, true)
         } catch {
-            showToast(locale.str(L10n.Pin.toastTranslateFailed))
+            showToast(locale.str(L10n.Pin.toastTranslateFailed), icon: "exclamationmark.triangle.fill", isError: true)
         }
     }
 
@@ -146,13 +153,17 @@ final class PinViewModel: ObservableObject {
         callbacks.onClose()
     }
 
-    private func showToast(_ text: String) {
+    private func showToast(_ text: String, icon: String? = nil, isError: Bool = false) {
         toastClearWorkItem?.cancel()
         toastText = text
+        toastIcon = icon
+        toastIsError = isError
         let work = DispatchWorkItem { [weak self] in
             self?.toastText = nil
+            self?.toastIcon = nil
+            self?.toastIsError = false
         }
         toastClearWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
     }
 }

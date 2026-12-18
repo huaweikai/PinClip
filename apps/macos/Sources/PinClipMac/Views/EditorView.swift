@@ -4,142 +4,49 @@ import SwiftUI
 struct EditorView: View {
     @ObservedObject var vm: EditorViewModel
     @ObservedObject var locale: ThemeLocaleService
+    @StateObject private var copyMorph = PinCheckMorphState()
+
+    @State private var undoShake: CGFloat = 0
+    @State private var redoShake: CGFloat = 0
 
     private let stageTopPad: CGFloat = 14
     private let stageSidePad: CGFloat = 18
-    private let stageBottomPad: CGFloat = 56
+    private let stageBottomPad: CGFloat = 68
+
+    private var toolOptions: [PinSegmentedOption<AnnotationTool>] {
+        [
+            PinSegmentedOption(value: .rect, icon: PinClipIcons.toolRect, help: locale.str(L10n.Editor.toolRect)),
+            PinSegmentedOption(value: .arrow, icon: PinClipIcons.toolArrow, help: locale.str(L10n.Editor.toolArrow)),
+            PinSegmentedOption(value: .pen, icon: PinClipIcons.toolPen, help: locale.str(L10n.Editor.toolPen)),
+            PinSegmentedOption(value: .mosaic, icon: PinClipIcons.toolMosaic, help: locale.str(L10n.Editor.toolMosaic)),
+            PinSegmentedOption(value: .text, icon: PinClipIcons.toolText, help: locale.str(L10n.Editor.toolText))
+        ]
+    }
+
+    private var strokeOptions: [PinSegmentedOption<Int>] {
+        EditorViewModel.strokePresets.enumerated().map { idx, preset in
+            PinSegmentedOption(value: idx, title: preset.label, help: preset.label)
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            topToolbar
-            Divider()
             canvasStage
             Divider()
             bottomActionBar
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .frame(minWidth: 660, minHeight: 440)
-    }
-
-    // MARK: - Dedicated Full-Width Toolbar Row (below native titlebar)
-
-    private var topToolbar: some View {
-        HStack(spacing: 8) {
-            // Balance right history group so tool capsule stays centered without ZStack overlap
-            Color.clear
-                .frame(width: 90, height: 1)
-
-            Spacer(minLength: 8)
-
-            // Centered Floating Tool Capsule
-            HStack(spacing: 3) {
-                toolIconButton(.rect, icon: PinClipIcons.toolRect, shortcut: "1", help: locale.str(L10n.Editor.toolRect))
-                toolIconButton(.arrow, icon: PinClipIcons.toolArrow, shortcut: "2", help: locale.str(L10n.Editor.toolArrow))
-                toolIconButton(.pen, icon: PinClipIcons.toolPen, shortcut: "3", help: locale.str(L10n.Editor.toolPen))
-                toolIconButton(.mosaic, icon: PinClipIcons.toolMosaic, shortcut: "4", help: locale.str(L10n.Editor.toolMosaic))
-                toolIconButton(.text, icon: PinClipIcons.toolText, shortcut: "5", help: locale.str(L10n.Editor.toolText))
-
-                Divider()
-                    .frame(height: 16)
-                    .padding(.horizontal, 3)
-
-                Button {
-                    vm.toggleOcr()
-                } label: {
-                    HStack(spacing: 4) {
-                        if vm.isOcrLoading {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "text.viewfinder")
-                                .font(.system(size: 13, weight: .medium))
-                        }
-                        Text("OCR")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .fixedSize()
-                    }
-                    .foregroundColor(vm.isOcrActive ? .white : .primary.opacity(0.85))
-                    .padding(.horizontal, 9)
-                    .frame(height: 26)
-                    .background(
-                        vm.isOcrActive ? Color.accentColor : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("o", modifiers: [])
-                .help(locale.t("本地 OCR 选字模式 (O)", "Live-Text OCR Selection (O)"))
-            }
-            .padding(3)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
-            )
-            .fixedSize()
-
-            Spacer(minLength: 8)
-
-            // Right-aligned Compact History Controls
-            HStack(spacing: 2) {
-                ToolbarIconButton(
-                    icon: PinClipIcons.undo,
-                    help: locale.str(L10n.Editor.undo),
-                    disabled: !vm.canUndo
-                ) { vm.undo() }
-                .keyboardShortcut("z", modifiers: .command)
-
-                ToolbarIconButton(
-                    icon: PinClipIcons.redo,
-                    help: locale.str(L10n.Editor.redo),
-                    disabled: !vm.canRedo
-                ) { vm.redo() }
-                .keyboardShortcut("z", modifiers: [.command, .shift])
-
-                ToolbarIconButton(
-                    icon: PinClipIcons.reset,
-                    help: locale.str(L10n.Editor.reset),
-                    disabled: !vm.canUndo
-                ) { vm.resetAnnotations() }
-            }
-            .padding(3)
-            .frame(width: 90)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .fixedSize()
+        .background(DesignTokens.Theme.Surface.solid.color)
+        .frame(minWidth: 680, minHeight: 460)
+        .onChange(of: vm.copySuccessCounter) { _ in
+            copyMorph.trigger()
+            vm.showHud(locale.str(L10n.Pin.toastCopied))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        .background(VisualEffectView(material: .headerView, blendingMode: .withinWindow))
-    }
-
-    private func toolIconButton(
-        _ tool: AnnotationTool,
-        icon: String,
-        shortcut: KeyEquivalent,
-        help: String
-    ) -> some View {
-        let isSelected = vm.activeTool == tool && !vm.isOcrActive
-        return Button {
-            if vm.isOcrActive { vm.toggleOcr() }
-            vm.activeTool = tool
-        } label: {
-            Image(systemName: icon)
-                .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
-                .foregroundColor(isSelected ? .accentColor : .primary.opacity(0.82))
-                .frame(width: 30, height: 26)
-                .background(
-                    isSelected ? Color(nsColor: .controlBackgroundColor) : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                )
-                .shadow(color: isSelected ? Color.black.opacity(0.12) : .clear, radius: 1.5, y: 0.5)
-                .contentShape(Rectangle())
+        .onDisappear {
+            copyMorph.reset()
         }
-        .buttonStyle(.plain)
-        .keyboardShortcut(shortcut, modifiers: [])
-        .help(help)
     }
 
-    // MARK: - Center Canvas Stage + Floating Frosted Style Pill
+    // MARK: - Center Canvas Stage + Bottom-Centered Floating L2 Capsule Toolbar
 
     private var canvasStage: some View {
         GeometryReader { geo in
@@ -157,116 +64,260 @@ struct EditorView: View {
             )
 
             ZStack(alignment: .topLeading) {
-                Color.black.opacity(0.13)
+                DesignTokens.Theme.Surface.base.color
 
+                // AppKit NSView canvas stays completely free of SwiftUI animations (AGENTS.md 120fps rule)
                 AnnotationCanvasView(vm: vm)
                     .padding(EdgeInsets(top: stageTopPad, leading: stageSidePad, bottom: stageBottomPad, trailing: stageSidePad))
+
+                if vm.isOcrLoading {
+                    PinScanBeamView(isActive: vm.isOcrLoading)
+                        .frame(width: shiftedRect.width, height: shiftedRect.height)
+                        .position(x: shiftedRect.midX, y: shiftedRect.midY)
+                        .allowsHitTesting(false)
+                }
 
                 if vm.isOcrActive {
                     OcrTextOverlayView(
                         blocks: vm.ocrBlocks,
                         imageRect: shiftedRect,
-                        showSelectionHighlight: true
+                        showSelectionHighlight: true,
+                        isChinese: locale.isChinese
                     )
                 }
 
-                // Floating Frosted Color & Stroke Pill (Bottom-Center)
-                VStack {
+                // Bottom-centered L2 floating capsule (PinFloatingToolbar)
+                VStack(spacing: DesignTokens.Space.s2) {
                     Spacer()
+                    if let hud = vm.hudText {
+                        PinHUDView(
+                            text: hud,
+                            icon: vm.hudIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+                            isError: vm.hudIsError
+                        )
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                     HStack {
                         Spacer()
-                        if !vm.isOcrActive {
-                            floatingStylePill
-                                .transition(.opacity.combined(with: .move(edge: .bottom)))
-                        }
+                        floatingToolbarCapsule
                         Spacer()
                     }
-                    .padding(.bottom, 12)
+                    .padding(.bottom, DesignTokens.Space.s3)
                 }
+                .animation(PinMotion.resolved(DesignTokens.Motion.Spring.bouncy), value: vm.hudText)
             }
         }
     }
 
-    private var floatingStylePill: some View {
-        HStack(spacing: 10) {
-            // Color Palette Dots
-            if vm.activeTool != .mosaic {
-                HStack(spacing: 7) {
-                    ForEach(0..<EditorViewModel.palette.count, id: \.self) { idx in
-                        let nsColor = EditorViewModel.palette[idx]
-                        let isSelected = vm.activeColorIndex == idx
-                        Button {
-                            vm.activeColorIndex = idx
-                        } label: {
-                            Circle()
-                                .fill(Color(nsColor: nsColor))
-                                .frame(width: 15, height: 15)
-                                .overlay(
-                                    Circle()
-                                        .stroke(Color.primary.opacity(0.25), lineWidth: 0.75)
-                                )
-                                .padding(2.5)
-                                .overlay(
-                                    Circle()
-                                        .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.8)
-                                )
+    private var floatingToolbarCapsule: some View {
+        HStack(spacing: DesignTokens.Space.s2) {
+            // ⭐2 Segmented tool picker
+            PinSegmentedControl(
+                options: toolOptions,
+                selection: Binding(
+                    get: { vm.activeTool },
+                    set: { next in
+                        if vm.isOcrActive { vm.toggleOcr() }
+                        vm.activeTool = next
+                    }
+                ),
+                compact: true
+            )
+
+            // Hidden keyboard shortcuts 1-5 for tools
+            Group {
+                Button("") { selectTool(.rect) }.keyboardShortcut("1", modifiers: [])
+                Button("") { selectTool(.arrow) }.keyboardShortcut("2", modifiers: [])
+                Button("") { selectTool(.pen) }.keyboardShortcut("3", modifiers: [])
+                Button("") { selectTool(.mosaic) }.keyboardShortcut("4", modifiers: [])
+                Button("") { selectTool(.text) }.keyboardShortcut("5", modifiers: [])
+            }
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .allowsHitTesting(false)
+
+            if !vm.isOcrActive {
+                Divider().frame(height: 18)
+
+                // Color swatches (scale 1.15 + white ring + snappy)
+                if vm.activeTool != .mosaic {
+                    HStack(spacing: 6) {
+                        ForEach(0..<EditorViewModel.palette.count, id: \.self) { idx in
+                            let nsColor = EditorViewModel.palette[idx]
+                            let isSelected = vm.activeColorIndex == idx
+                            Button {
+                                if PinMotion.isOff {
+                                    vm.activeColorIndex = idx
+                                } else {
+                                    withAnimation(PinMotion.resolved(DesignTokens.Motion.Spring.bouncy)) {
+                                        vm.activeColorIndex = idx
+                                    }
+                                }
+                            } label: {
+                                Circle()
+                                    .fill(Color(nsColor: nsColor))
+                                    .frame(width: 15, height: 15)
+                                    .overlay(
+                                        Circle()
+                                            .stroke(
+                                                isSelected ? Color.white : DesignTokens.Theme.Border.strong.color,
+                                                lineWidth: isSelected ? 2.0 : 0.75
+                                            )
+                                    )
+                                    .scaleEffect(isSelected ? 1.15 : 1.0)
+                                    .padding(2)
+                                    .overlay(
+                                        Circle()
+                                            .stroke(isSelected ? DesignTokens.Aurora.mid.color : Color.clear, lineWidth: 1.5)
+                                    )
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
 
-                Divider().frame(height: 16)
+                // ⭐2 Stroke preset segmented picker
+                PinSegmentedControl(
+                    options: strokeOptions,
+                    selection: $vm.strokePresetIndex,
+                    compact: true
+                )
             }
 
-            // Visual Stroke-Size Dots (Small / Medium / Large)
-            HStack(spacing: 4) {
-                let dotSizes: [CGFloat] = [5, 8.5, 12]
-                ForEach(0..<EditorViewModel.strokePresets.count, id: \.self) { idx in
-                    let isSelected = vm.strokePresetIndex == idx
-                    Button {
-                        vm.strokePresetIndex = idx
-                    } label: {
-                        Circle()
-                            .fill(isSelected ? Color.accentColor : Color.primary.opacity(0.55))
-                            .frame(width: dotSizes[idx], height: dotSizes[idx])
-                            .frame(width: 24, height: 24)
-                            .background(
-                                isSelected ? Color.accentColor.opacity(0.16) : Color.clear,
-                                in: Circle()
-                            )
-                            .contentShape(Circle())
+            Divider().frame(height: 18)
+
+            // OCR toggle button
+            Button {
+                vm.toggleOcr()
+            } label: {
+                HStack(spacing: 4) {
+                    if vm.isOcrLoading {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: PinClipIcons.ocrTranslate)
+                            .font(.system(size: 12.5, weight: .medium))
                     }
-                    .buttonStyle(.plain)
-                    .help(EditorViewModel.strokePresets[idx].label)
+                    Text("OCR")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .fixedSize()
                 }
+                .foregroundColor(vm.isOcrActive ? DesignTokens.Theme.Text.onAccent.color : DesignTokens.Theme.Text.primary.color)
+                .padding(.horizontal, 8)
+                .frame(height: 26)
+                .background {
+                    if vm.isOcrActive {
+                        RoundedRectangle(cornerRadius: DesignTokens.Radius.control - 1, style: .continuous)
+                            .fill(DesignTokens.Aurora.swiftUIGradient)
+                    } else {
+                        RoundedRectangle(cornerRadius: DesignTokens.Radius.control - 1, style: .continuous)
+                            .fill(Color.clear)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("o", modifiers: [])
+            .help(locale.str(L10n.Editor.toolOcr))
+
+            Divider().frame(height: 18)
+
+            // Undo / Redo (empty triggers shake) / Reset
+            HStack(spacing: 2) {
+                Button {
+                    if vm.canUndo {
+                        vm.undo()
+                    } else {
+                        withAnimation(.easeOut(duration: DesignTokens.Motion.Duration.instant * 3)) {
+                            undoShake += 1
+                        }
+                    }
+                } label: {
+                    Image(systemName: PinClipIcons.undo)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(vm.canUndo ? DesignTokens.Theme.Text.primary.color : DesignTokens.Theme.Text.tertiary.color)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .modifier(PinShakeEffect(amplitude: 4, shakesPerUnit: 3, animatableData: undoShake))
+                .keyboardShortcut("z", modifiers: .command)
+                .help(locale.str(L10n.Editor.undo))
+
+                Button {
+                    if vm.canRedo {
+                        vm.redo()
+                    } else {
+                        withAnimation(.easeOut(duration: DesignTokens.Motion.Duration.instant * 3)) {
+                            redoShake += 1
+                        }
+                    }
+                } label: {
+                    Image(systemName: PinClipIcons.redo)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(vm.canRedo ? DesignTokens.Theme.Text.primary.color : DesignTokens.Theme.Text.tertiary.color)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .modifier(PinShakeEffect(amplitude: 4, shakesPerUnit: 3, animatableData: redoShake))
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .help(locale.str(L10n.Editor.redo))
+
+                Button {
+                    vm.resetAnnotations()
+                } label: {
+                    Image(systemName: PinClipIcons.reset)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(vm.canUndo ? DesignTokens.Theme.Text.primary.color : DesignTokens.Theme.Text.tertiary.color)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!vm.canUndo)
+                .help(locale.str(L10n.Editor.reset))
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, DesignTokens.Space.s3)
         .padding(.vertical, 6)
         .background(.regularMaterial, in: Capsule())
         .overlay(
             Capsule()
-                .stroke(Color.primary.opacity(0.12), lineWidth: 0.75)
+                .stroke(DesignTokens.Theme.Border.strong.color, lineWidth: 0.75)
         )
-        .shadow(color: Color.black.opacity(0.14), radius: 8, y: 3)
+        .shadow(
+            color: Color.black.opacity(DesignTokens.Shadow.float.opacity),
+            radius: DesignTokens.Shadow.float.blur / 2,
+            y: DesignTokens.Shadow.float.y
+        )
+    }
+
+    private func selectTool(_ tool: AnnotationTool) {
+        if vm.isOcrActive { vm.toggleOcr() }
+        if PinMotion.isOff {
+            vm.activeTool = tool
+        } else {
+            withAnimation(PinMotion.resolved(DesignTokens.Motion.Spring.snappy)) {
+                vm.activeTool = tool
+            }
+        }
     }
 
     // MARK: - Bottom Action Bar
 
     private var bottomActionBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: DesignTokens.Space.s2) {
             Text(vm.statusText)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
+                .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                .foregroundColor(DesignTokens.Theme.Text.secondary.color)
                 .lineLimit(1)
                 .truncationMode(.tail)
 
-            Spacer(minLength: 12)
+            Spacer(minLength: DesignTokens.Space.s3)
 
             Button {
                 vm.sendToTranslate()
             } label: {
-                Label(locale.t("翻译", "Translate"), systemImage: "character.book.closed")
+                Label(locale.str(L10n.Editor.btnTranslate), systemImage: PinClipIcons.translate)
                     .fixedSize()
             }
             .controlSize(.regular)
@@ -274,56 +325,49 @@ struct EditorView: View {
             Button {
                 vm.sendToPin()
             } label: {
-                Label(locale.t("贴图", "Pin"), systemImage: "pin")
+                Label(locale.str(L10n.Editor.btnPin), systemImage: PinClipIcons.pin)
                     .fixedSize()
             }
             .controlSize(.regular)
             .keyboardShortcut("p", modifiers: [])
-            .help(locale.t("置顶贴图 (P)", "Pin to Screen (P)"))
+            .help(locale.str(L10n.Editor.btnPin))
 
             Button {
                 vm.saveToDesktop()
             } label: {
-                Label(locale.t("保存", "Save"), systemImage: "square.and.arrow.down")
+                Label(locale.str(L10n.Editor.btnSave), systemImage: PinClipIcons.save)
                     .fixedSize()
             }
             .controlSize(.regular)
             .keyboardShortcut("s", modifiers: .command)
-            .help(locale.t("保存 PNG 到桌面 (⌘S)", "Save PNG to Desktop (⌘S)"))
+            .help(locale.str(L10n.Editor.btnSaveDesktop))
 
             Button {
                 vm.copyAndClose()
             } label: {
-                Label(locale.t("复制完成", "Copy & Done"), systemImage: "doc.on.doc")
-                    .fixedSize()
+                HStack(spacing: 5) {
+                    PinCheckMorphIcon(
+                        icon: PinClipIcons.copy,
+                        isChecked: copyMorph.isChecked,
+                        size: 12,
+                        weight: .semibold,
+                        normalColor: DesignTokens.Theme.Text.onAccent.color
+                    )
+                    Text(locale.str(L10n.Editor.btnCopyDone))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(DesignTokens.Theme.Text.onAccent.color)
+                        .fixedSize()
+                }
+                .padding(.horizontal, DesignTokens.Space.s3)
+                .frame(height: 26)
+                .background(DesignTokens.Aurora.swiftUIGradient, in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous))
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.regular)
+            .buttonStyle(.plain)
             .keyboardShortcut(.return, modifiers: [])
-            .help(locale.t("复制到剪贴板并关闭 (↵)", "Copy to Clipboard & Close (↵)"))
+            .help(locale.str(L10n.Editor.btnCopyDone))
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, DesignTokens.Space.s4)
         .padding(.vertical, 10)
         .background(VisualEffectView(material: .headerView, blendingMode: .withinWindow))
-    }
-}
-
-private struct ToolbarIconButton: View {
-    let icon: String
-    let help: String
-    let disabled: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundColor(disabled ? .secondary.opacity(0.45) : .primary.opacity(0.85))
-                .frame(width: 26, height: 24)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .help(help)
     }
 }

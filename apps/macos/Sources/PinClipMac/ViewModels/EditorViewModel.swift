@@ -42,6 +42,9 @@ final class EditorViewModel: ObservableObject {
     @Published private(set) var isOcrLoading: Bool = false
     @Published private(set) var ocrBlocks: [OcrBlock] = []
     @Published private(set) var statusText: String = ""
+    @Published private(set) var hudText: String?
+    @Published private(set) var hudIsError: Bool = false
+    @Published private(set) var copySuccessCounter: Int = 0
 
     let sourcePngPath: String
     let baseCGImage: CGImage
@@ -56,6 +59,7 @@ final class EditorViewModel: ObservableObject {
     private let ownsSourceTempFile: Bool
     private let client: PinClipClient
     private let callbacks: EditorCallbacks
+    private var hudClearWorkItem: DispatchWorkItem?
 
     var activeColor: NSColor {
         Self.palette[min(max(activeColorIndex, 0), Self.palette.count - 1)]
@@ -92,9 +96,22 @@ final class EditorViewModel: ObservableObject {
     }
 
     deinit {
+        hudClearWorkItem?.cancel()
         if ownsSourceTempFile {
             try? FileManager.default.removeItem(atPath: sourcePngPath)
         }
+    }
+
+    func showHud(_ text: String, isError: Bool = false) {
+        hudClearWorkItem?.cancel()
+        hudText = text
+        hudIsError = isError
+        let work = DispatchWorkItem { [weak self] in
+            self?.hudText = nil
+            self?.hudIsError = false
+        }
+        hudClearWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
     }
 
     // MARK: - Annotation History & Offscreen Compositing
@@ -316,7 +333,8 @@ final class EditorViewModel: ObservableObject {
 
     func copyAndClose() {
         guard let exported = exportFlattenedTempPNG() else {
-            statusText = "导出图片失败"
+            statusText = "Export failed"
+            showHud("Export failed", isError: true)
             return
         }
         do {
@@ -324,18 +342,27 @@ final class EditorViewModel: ObservableObject {
             if exported.isTemp {
                 try? FileManager.default.removeItem(atPath: exported.path)
             }
-            callbacks.onClose()
+            copySuccessCounter &+= 1
+            if PinMotion.isOff {
+                callbacks.onClose()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
+                    self?.callbacks.onClose()
+                }
+            }
         } catch {
             if exported.isTemp {
                 try? FileManager.default.removeItem(atPath: exported.path)
             }
-            statusText = "复制失败：\(error.localizedDescription)"
+            statusText = error.localizedDescription
+            showHud(error.localizedDescription, isError: true)
         }
     }
 
     func saveToDesktop() {
         guard let exported = exportFlattenedTempPNG() else {
-            statusText = "导出图片失败"
+            statusText = "Export failed"
+            showHud("Export failed", isError: true)
             return
         }
         defer {
@@ -345,9 +372,13 @@ final class EditorViewModel: ObservableObject {
         }
         do {
             let savedPath = try client.saveImageFileToDesktop(exported.path)
-            statusText = "已保存到 \(URL(fileURLWithPath: savedPath).lastPathComponent)"
+            let name = URL(fileURLWithPath: savedPath).lastPathComponent
+            statusText = name
+            PinMotion.haptic(.generic)
+            showHud(name)
         } catch {
-            statusText = "保存失败：\(error.localizedDescription)"
+            statusText = error.localizedDescription
+            showHud(error.localizedDescription, isError: true)
         }
     }
 

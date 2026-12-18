@@ -11,8 +11,13 @@ struct ClipboardSettings: Codable, Equatable {
 struct AppSettingsSnapshot: Codable, Equatable {
     var language: String
     var theme: String
+    var motion_level: String?
+    var pin_focus_glow: Bool?
     var clipboard: ClipboardSettings
     var resolved_locale: String
+
+    var resolvedMotionLevel: String { motion_level ?? "full" }
+    var resolvedPinFocusGlow: Bool { pin_focus_glow ?? true }
 }
 
 struct ShortcutConfig: Codable, Equatable {
@@ -166,6 +171,8 @@ enum PinClipCoreEvent: String {
     case shortcutsChanged = "shortcuts:changed"
     case languageChanged = "app:language-changed"
     case themeChanged = "app:theme-changed"
+    case motionChanged = "app:motion-changed"
+    case pinGlowChanged = "app:pin-glow-changed"
 }
 
 /// Thread-safe Swift wrapper around the statically linked Rust `pinclip_ffi` core.
@@ -178,6 +185,8 @@ final class PinClipClient: ObservableObject {
     @Published private(set) var shortcutsVersion: Int = 0
     @Published private(set) var languageVersion: Int = 0
     @Published private(set) var themeVersion: Int = 0
+    @Published private(set) var motionVersion: Int = 0
+    @Published private(set) var pinGlowVersion: Int = 0
 
     var onEvent: ((PinClipCoreEvent) -> Void)?
 
@@ -234,6 +243,10 @@ final class PinClipClient: ObservableObject {
             languageVersion &+= 1
         case .themeChanged:
             themeVersion &+= 1
+        case .motionChanged:
+            motionVersion &+= 1
+        case .pinGlowChanged:
+            pinGlowVersion &+= 1
         }
         onEvent?(event)
     }
@@ -309,6 +322,16 @@ final class PinClipClient: ObservableObject {
     @discardableResult
     func setTheme(_ theme: String) throws -> String {
         try invoke("set_theme", payload: ["theme": theme])
+    }
+
+    @discardableResult
+    func setMotionLevel(_ level: String) throws -> String {
+        try invoke("set_motion_level", payload: ["motion_level": level])
+    }
+
+    @discardableResult
+    func setPinFocusGlow(_ enabled: Bool) throws -> Bool {
+        try invoke("set_pin_focus_glow", payload: ["enabled": enabled])
     }
 
     @discardableResult

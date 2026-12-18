@@ -30,12 +30,19 @@ struct ClipRowPresentation: Identifiable, Equatable {
     }
 }
 
+enum ClipboardFeedbackEvent {
+    case pinned(id: Int64, nowPinned: Bool)
+    case deleted
+    case cleared
+}
+
 final class ClipboardViewModel: ObservableObject {
     static let filterOrder = ["all", "text", "image", "pinned"]
 
     @Published var query: String = "" {
         didSet {
             if query != oldValue {
+                pendingArrivalCheck = false
                 scheduleReload(debounced: true)
             }
         }
@@ -43,6 +50,7 @@ final class ClipboardViewModel: ObservableObject {
     @Published var filter: String = "all" {
         didSet {
             if filter != oldValue {
+                pendingArrivalCheck = false
                 reloadNow()
             }
         }
@@ -56,11 +64,24 @@ final class ClipboardViewModel: ObservableObject {
     @Published private(set) var previewFullImage: NSImage?
     @Published private(set) var previewFullText: String?
 
+    // UI animation hooks (pure AppKit panel subscribes without SwiftUI overhead)
+    var onColdStartLoaded: (() -> Void)?
+    var onNewItemsArrived: ((Set<Int64>) -> Void)?
+    var onAnimateDelete: ((_ itemId: Int64, _ commit: @escaping () -> Void) -> Void)?
+    var onAnimatePaste: ((_ itemId: Int64, _ commit: @escaping () -> Void) -> Void)?
+    var onFeedback: ((ClipboardFeedbackEvent) -> Void)?
+
     private let client: PinClipClient
     private let onDismiss: (_ restoreFocus: Bool) -> Void
     private let onTranslateText: (String) -> Void
     private var debounceWorkItem: DispatchWorkItem?
     private var reloadGeneration: UInt64 = 0
+    private var seenIds: Set<Int64> = []
+    private var hasCompletedInitialLoad = false
+    private var pendingColdStagger = false
+    private var pendingArrivalCheck = false
+    private var isPasting = false
+    private var deletingIds: Set<Int64> = []
 
     init(
         client: PinClipClient,
@@ -79,6 +100,11 @@ final class ClipboardViewModel: ObservableObject {
     func prepareForOpen() {
         debounceWorkItem?.cancel()
         closePreview()
+        isPasting = false
+        pendingArrivalCheck = false
+        if !hasCompletedInitialLoad {
+            pendingColdStagger = true
+        }
         query = ""
         filter = "all"
         reloadNow()
@@ -87,9 +113,11 @@ final class ClipboardViewModel: ObservableObject {
 
     func handleWillHide() {
         closePreview()
+        isPasting = false
     }
 
     func handleExternalClipboardChange() {
+        pendingArrivalCheck = true
         reloadNow()
     }
 
@@ -122,6 +150,16 @@ final class ClipboardViewModel: ObservableObject {
             }
             DispatchQueue.main.async {
                 guard let self, self.reloadGeneration == gen else { return }
+                let incomingIds = Set(built.map(\.id))
+                let shouldCheckArrival = self.pendingArrivalCheck && self.hasCompletedInitialLoad
+                let newIds: Set<Int64> = shouldCheckArrival ? incomingIds.subtracting(self.seenIds) : []
+                self.seenIds.formUnion(incomingIds)
+                self.pendingArrivalCheck = false
+
+                let shouldColdStagger = self.pendingColdStagger && !built.isEmpty
+                self.pendingColdStagger = false
+                self.hasCompletedInitialLoad = true
+
                 self.rows = built
                 if self.selectedId == nil || !built.contains(where: { $0.id == self.selectedId }) {
                     self.selectedId = built.first?.id
@@ -132,6 +170,12 @@ final class ClipboardViewModel: ObservableObject {
                     } else {
                         self.closePreview()
                     }
+                }
+
+                if shouldColdStagger {
+                    self.onColdStartLoaded?()
+                } else if !newIds.isEmpty {
+                    self.onNewItemsArrived?(newIds)
                 }
             }
         }
@@ -172,10 +216,24 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func paste(item: ClipItem) {
+        guard !isPasting else { return }
+        isPasting = true
         closePreview()
-        onDismiss(false)
-        DispatchQueue.global(qos: .userInitiated).async { [weak client] in
-            _ = try? client?.copyClipboardItem(id: item.id, autoPaste: true)
+        PinMotion.haptic(.levelChange)
+
+        let finishPaste: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.isPasting = false
+            self.onDismiss(false)
+            DispatchQueue.global(qos: .userInitiated).async { [weak client = self.client] in
+                _ = try? client?.copyClipboardItem(id: item.id, autoPaste: true)
+            }
+        }
+
+        if let animatePaste = onAnimatePaste {
+            animatePaste(item.id, finishPaste)
+        } else {
+            finishPaste()
         }
     }
 
@@ -231,7 +289,9 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func togglePin(item: ClipItem) {
-        _ = try? client.togglePin(id: item.id)
+        let nowPinned = (try? client.togglePin(id: item.id)) ?? !item.pinned
+        PinMotion.haptic(.alignment)
+        onFeedback?(.pinned(id: item.id, nowPinned: nowPinned))
         reloadNow()
     }
 
@@ -241,8 +301,22 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func delete(item: ClipItem) {
-        try? client.deleteItem(id: item.id)
-        reloadNow()
+        guard !deletingIds.contains(item.id) else { return }
+        deletingIds.insert(item.id)
+
+        let commitDelete: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.deletingIds.remove(item.id)
+            try? self.client.deleteItem(id: item.id)
+            self.onFeedback?(.deleted)
+            self.reloadNow()
+        }
+
+        if let animateDelete = onAnimateDelete {
+            animateDelete(item.id, commitDelete)
+        } else {
+            commitDelete()
+        }
     }
 
     func translate(item: ClipItem) {
@@ -267,6 +341,7 @@ final class ClipboardViewModel: ObservableObject {
     func clearUnpinned() {
         closePreview()
         try? client.clearUnpinned()
+        onFeedback?(.cleared)
         reloadNow()
     }
 

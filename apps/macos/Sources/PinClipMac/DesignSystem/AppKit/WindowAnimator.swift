@@ -39,6 +39,15 @@ final class WindowAnimator {
         cancelPendingHide()
         guard let window else { return }
 
+        if PinMotion.isOff {
+            window.alphaValue = 1
+            window.makeKeyAndOrderFront(nil)
+            contentLayer?.removeAnimation(forKey: "window.in")
+            contentLayer?.removeAnimation(forKey: "window.out")
+            contentLayer?.transform = CATransform3DIdentity
+            return
+        }
+
         window.alphaValue = 0
         window.makeKeyAndOrderFront(nil)
 
@@ -88,7 +97,7 @@ final class WindowAnimator {
             return
         }
 
-        guard PinMotion.allowsTransform, let layer = contentLayer else {
+        guard PinMotion.allowsFade, let layer = contentLayer else {
             window.orderOut(nil)
             completion()
             return
@@ -96,25 +105,22 @@ final class WindowAnimator {
 
         layer.removeAnimation(forKey: "window.in")
 
-        let bounds = layer.bounds
-        let pivot = CGPoint(x: bounds.midX, y: bounds.midY)
-        var to = CATransform3DIdentity
-        to = CATransform3DTranslate(to, pivot.x, pivot.y, 0)
-        to = CATransform3DScale(to, 0.96, 0.96, 1)
-        to = CATransform3DTranslate(to, -pivot.x, -pivot.y + 6, 0)
+        if PinMotion.allowsTransform {
+            let bounds = layer.bounds
+            let pivot = CGPoint(x: bounds.midX, y: bounds.midY)
+            var to = CATransform3DIdentity
+            to = CATransform3DTranslate(to, pivot.x, pivot.y, 0)
+            to = CATransform3DScale(to, 0.96, 0.96, 1)
+            to = CATransform3DTranslate(to, -pivot.x, -pivot.y + 6, 0)
 
-        layer.transform = to
-        let anim = CABasicAnimation(keyPath: "transform")
-        anim.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
-        anim.toValue = NSValue(caTransform3D: to)
-        anim.duration = DesignTokens.Motion.Duration.fast
-        anim.timingFunction = PinMotion.timingFunction(
-            (DesignTokens.Motion.easeExit.x1,
-             DesignTokens.Motion.easeExit.y1,
-             DesignTokens.Motion.easeExit.x2,
-             DesignTokens.Motion.easeExit.y2)
-        )
-        layer.add(anim, forKey: "window.out")
+            layer.transform = to
+            let anim = CABasicAnimation(keyPath: "transform")
+            anim.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
+            anim.toValue = NSValue(caTransform3D: to)
+            anim.duration = DesignTokens.Motion.Duration.fast
+            anim.timingFunction = PinMotion.exitTimingFunction
+            layer.add(anim, forKey: "window.out")
+        }
 
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = DesignTokens.Motion.Duration.fast

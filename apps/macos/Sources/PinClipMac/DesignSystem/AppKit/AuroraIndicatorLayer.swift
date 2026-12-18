@@ -89,10 +89,18 @@ final class AuroraIndicatorLayer {
         switch style {
         case .pill:
             (fill as? CAGradientLayer)?.colors = DesignTokens.Aurora.gradientCGColors(isDark: isDark)
+            fill.borderWidth = 0
         case .row:
             fill.backgroundColor = DesignTokens.Theme.Card.selected.cgColor(isDark: isDark)
+            fill.borderWidth = 1.0
+            fill.borderColor = DesignTokens.Aurora.mid
+                .resolved(isDark: isDark)
+                .withAlphaComponent(isDark ? 0.50 : 0.36)
+                .cgColor
             bar?.colors = DesignTokens.Aurora.gradientCGColors(isDark: isDark)
             bar?.cornerRadius = 1.5
+            glow.shadowRadius = 7
+            glow.shadowOpacity = Float(isDark ? 0.42 : 0.28)
         }
     }
 
@@ -113,7 +121,23 @@ final class AuroraIndicatorLayer {
         if let bar {
             animateLayer(bar, to: rects.bar, previous: previous, animated: animated, spring: spring)
         }
-        glow.shadowPath = ShadowSpec.roundedPath(rects.glow, radius: fill.cornerRadius)
+        // `shadowPath` MUST be in `glow`'s local bounds coordinates (origin .zero),
+        // never superlayer `rects.glow` (which would double-offset the shadow).
+        let localRect = CGRect(origin: .zero, size: rects.glow.size)
+        let localRounded = ShadowSpec.roundedPath(localRect, radius: fill.cornerRadius)
+        switch style {
+        case .pill:
+            glow.shadowPath = localRounded
+        case .row:
+            // Row overlay sits above table cells: stroke-only shadow path produces a crisp
+            // perimeter halo without painting a muddy shadow film over the card text.
+            glow.shadowPath = localRounded.copy(
+                strokingWithWidth: 2.0,
+                lineCap: .round,
+                lineJoin: .round,
+                miterLimit: 4
+            )
+        }
     }
 
     func setVisible(_ visible: Bool, animated: Bool = false) {
@@ -142,7 +166,16 @@ final class AuroraIndicatorLayer {
         case .pill:
             return (target, target, .zero)
         case .row:
-            let barRect = CGRect(x: target.minX, y: target.minY, width: 3, height: target.height)
+            // Keep the left aurora accent pill neatly inside the card's straight left edge,
+            // clear of the 11pt top/bottom rounded corners.
+            let insetY = max(12, target.height * 0.22)
+            let barH = max(14, target.height - insetY * 2)
+            let barRect = CGRect(
+                x: target.minX + 1.5,
+                y: target.minY + (target.height - barH) / 2,
+                width: 3,
+                height: barH
+            )
             return (target, target, barRect)
         }
     }

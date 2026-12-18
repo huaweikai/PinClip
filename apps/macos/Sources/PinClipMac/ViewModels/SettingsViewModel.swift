@@ -30,10 +30,18 @@ struct SettingsQuickActions {
 }
 
 final class SettingsViewModel: ObservableObject {
-    @Published var selectedSection: SettingsSection = .general
+    @Published var selectedSection: SettingsSection = .general {
+        didSet {
+            if selectedSection != .shortcuts {
+                stopRecordingShortcut()
+            }
+        }
+    }
 
     @Published var language: String = "auto"
     @Published var theme: String = "auto"
+    @Published var motionLevel: String = "full"
+    @Published var pinFocusGlow: Bool = true
     @Published var launchAtLogin: Bool = false
     @Published var ignoreConcealed: Bool = true
     @Published var maxItems: Int = 500
@@ -45,6 +53,10 @@ final class SettingsViewModel: ObservableObject {
     )
 
     @Published private(set) var recordingField: ShortcutField?
+    @Published private(set) var lastCapturedField: ShortcutField?
+    @Published private(set) var capturePopCounter: Int = 0
+    @Published private(set) var conflictField: ShortcutField?
+    @Published private(set) var conflictShakeCounter: Int = 0
     @Published private(set) var plugins: [TranslatorPluginView] = []
     @Published var expandedPluginId: String?
     @Published var pluginConfigDrafts: [String: [String: String]] = [:]
@@ -60,17 +72,21 @@ final class SettingsViewModel: ObservableObject {
     @Published var errorBanner: String?
 
     private let client: PinClipClient
+    private let locale: ThemeLocaleService
     let actions: SettingsQuickActions
     private var suppressSync = false
     private var recordMonitor: Any?
+    private var bannerClearWorkItem: DispatchWorkItem?
 
-    init(client: PinClipClient, actions: SettingsQuickActions) {
+    init(client: PinClipClient, locale: ThemeLocaleService, actions: SettingsQuickActions) {
         self.client = client
+        self.locale = locale
         self.actions = actions
         loadAll()
     }
 
     deinit {
+        bannerClearWorkItem?.cancel()
         stopRecordingShortcut()
     }
 
@@ -81,6 +97,8 @@ final class SettingsViewModel: ObservableObject {
         if let snapshot = try? client.getAppSettings() {
             language = snapshot.language
             theme = snapshot.theme
+            motionLevel = snapshot.resolvedMotionLevel
+            pinFocusGlow = snapshot.resolvedPinFocusGlow
             ignoreConcealed = snapshot.clipboard.ignore_concealed
             maxItems = Int(snapshot.clipboard.max_items)
             retentionDays = Int(snapshot.clipboard.retention_days)
@@ -115,13 +133,26 @@ final class SettingsViewModel: ObservableObject {
     }
 
     private func showSuccess(_ msg: String) {
+        bannerClearWorkItem?.cancel()
         errorBanner = nil
         statusBanner = msg
+        scheduleBannerClear()
     }
 
     private func showError(_ msg: String) {
+        bannerClearWorkItem?.cancel()
         statusBanner = nil
         errorBanner = msg
+        scheduleBannerClear(delay: 3.5)
+    }
+
+    private func scheduleBannerClear(delay: TimeInterval = 2.4) {
+        let work = DispatchWorkItem { [weak self] in
+            self?.statusBanner = nil
+            self?.errorBanner = nil
+        }
+        bannerClearWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     // MARK: - General
@@ -130,7 +161,7 @@ final class SettingsViewModel: ObservableObject {
         guard !suppressSync else { return }
         do {
             _ = try client.setLanguage(value)
-            errorBanner = nil
+            showSuccess(locale.str(L10n.Settings.statusLanguageUpdated))
         } catch {
             showError(error.localizedDescription)
         }
@@ -140,7 +171,31 @@ final class SettingsViewModel: ObservableObject {
         guard !suppressSync else { return }
         do {
             _ = try client.setTheme(value)
-            errorBanner = nil
+            showSuccess(locale.str(L10n.Settings.statusThemeUpdated))
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func updateMotionLevel(_ value: String) {
+        guard !suppressSync else { return }
+        do {
+            let saved = try client.setMotionLevel(value)
+            motionLevel = saved
+            locale.applyMotionLevel(saved)
+            showSuccess(locale.str(L10n.Settings.statusMotionUpdated))
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func updatePinFocusGlow(_ enabled: Bool) {
+        guard !suppressSync else { return }
+        do {
+            let saved = try client.setPinFocusGlow(enabled)
+            pinFocusGlow = saved
+            locale.applyPinFocusGlow(saved)
+            showSuccess(locale.str(L10n.Settings.statusPinGlowUpdated))
         } catch {
             showError(error.localizedDescription)
         }
@@ -239,13 +294,34 @@ final class SettingsViewModel: ObservableObject {
                 return nil
             }
             if let recorded = Self.canonicalShortcut(from: event) {
+                if self.hasConflict(recorded, excluding: activeField) {
+                    self.conflictField = activeField
+                    self.conflictShakeCounter &+= 1
+                    self.stopRecordingShortcut()
+                    self.showError(self.locale.str(L10n.Settings.scConflict))
+                    return nil
+                }
+                self.conflictField = nil
                 self.setShortcutValue(recorded, for: activeField)
+                self.lastCapturedField = activeField
+                self.capturePopCounter &+= 1
+                PinMotion.haptic(.alignment)
                 self.stopRecordingShortcut()
-                self.showSuccess("已录制 \(HotKeyManager.formatDisplay(recorded))，点击「保存快捷键」生效")
+                self.showSuccess("\(HotKeyManager.formatDisplay(recorded)) · \(self.locale.str(L10n.Settings.scSave))")
                 return nil
             }
             return nil
         }
+    }
+
+    private func hasConflict(_ candidate: String, excluding field: ShortcutField) -> Bool {
+        let normalized = candidate.lowercased()
+        for other in ShortcutField.allCases where other != field {
+            if shortcutValue(for: other).lowercased() == normalized {
+                return true
+            }
+        }
+        return false
     }
 
     func stopRecordingShortcut() {
@@ -261,9 +337,18 @@ final class SettingsViewModel: ObservableObject {
 
     func saveShortcuts() {
         stopRecordingShortcut()
+        for field in ShortcutField.allCases {
+            if hasConflict(shortcutValue(for: field), excluding: field) {
+                conflictField = field
+                conflictShakeCounter &+= 1
+                showError(locale.str(L10n.Settings.scConflict))
+                return
+            }
+        }
+        conflictField = nil
         do {
             shortcuts = try client.saveShortcuts(shortcuts)
-            showSuccess("全局快捷键已保存并生效")
+            showSuccess(locale.str(L10n.Settings.statusShortcutsSaved))
         } catch {
             showError(error.localizedDescription)
         }
@@ -271,9 +356,10 @@ final class SettingsViewModel: ObservableObject {
 
     func resetShortcuts() {
         stopRecordingShortcut()
+        conflictField = nil
         do {
             shortcuts = try client.resetShortcuts()
-            showSuccess("已恢复默认快捷键")
+            showSuccess(locale.str(L10n.Settings.statusShortcutsReset))
         } catch {
             showError(error.localizedDescription)
         }

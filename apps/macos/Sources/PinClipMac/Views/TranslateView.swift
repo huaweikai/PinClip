@@ -4,69 +4,26 @@ import SwiftUI
 struct TranslateView: View {
     @ObservedObject var vm: TranslateViewModel
     @ObservedObject var locale: ThemeLocaleService
+    @StateObject private var textCopyMorph = PinCheckMorphState()
+    @StateObject private var imageCopyMorph = PinCheckMorphState()
+
+    @State private var errorShake: CGFloat = 0
+
+    private var imageViewModeOptions: [PinSegmentedOption<Int>] {
+        [
+            PinSegmentedOption(value: 0, title: locale.str(L10n.Translate.modeOverlay)),
+            PinSegmentedOption(value: 1, title: locale.str(L10n.Translate.modeLivetext)),
+            PinSegmentedOption(value: 2, title: locale.str(L10n.Translate.modeBilingual))
+        ]
+    }
 
     var body: some View {
         ZStack {
             VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
                 .ignoresSafeArea()
 
-            VStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Picker(locale.str(L10n.Translate.engine), selection: $vm.selectedProviderId) {
-                        ForEach(vm.plugins) { plugin in
-                            Text(plugin.name).tag(Optional(plugin.id))
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 145)
-                    .onChange(of: vm.selectedProviderId) { _ in
-                        if vm.imageResult != nil || !vm.translatedText.isEmpty {
-                            vm.runPrimaryAction()
-                        }
-                    }
-
-                    // Explicit Auto-Detect source badge -> Target Language picker
-                    HStack(spacing: 5) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(Color.accentColor)
-                            Text(sourceDetectLabel)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(.quaternary.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                        Image(systemName: "arrow.right")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
-
-                        Picker(locale.str(L10n.Translate.targetLang), selection: $vm.targetLang) {
-                            Text(locale.str(L10n.Translate.targetAuto)).tag("auto")
-                            Text("简体中文").tag("zh-CN")
-                            Text("English").tag("en")
-                            Text("日本語").tag("ja")
-                            Text("한국어").tag("ko")
-                        }
-                        .labelsHidden()
-                        .frame(width: 118)
-                        .onChange(of: vm.targetLang) { _ in
-                            if vm.imageResult != nil || !vm.translatedText.isEmpty {
-                                vm.runPrimaryAction()
-                            }
-                        }
-                    }
-
-                    Spacer()
-                    if vm.isLoading { ProgressView().controlSize(.small) }
-                    Button(locale.str(L10n.Translate.action)) {
-                        vm.runPrimaryAction()
-                    }
-                    .keyboardShortcut(.return, modifiers: .command)
-                }
+            VStack(spacing: DesignTokens.Space.s3) {
+                headerBar
 
                 if vm.imagePath != nil {
                     imageModeView
@@ -74,18 +31,145 @@ struct TranslateView: View {
                     textModeView
                 }
 
-                HStack {
-                    if let err = vm.errorMessage {
-                        Text(err).font(.caption).foregroundStyle(.red)
-                    } else {
-                        Text(footerStatusText).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
+                footerBar
+            }
+            .padding(DesignTokens.Space.s4)
+        }
+        .overlay(alignment: .bottom) {
+            if let hud = vm.hudL10n {
+                PinHUDView(text: locale.str(hud), icon: "checkmark.circle.fill")
+                    .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(PinMotion.resolved(DesignTokens.Motion.Spring.bouncy), value: vm.hudL10n?.en)
+        .frame(minWidth: 580, minHeight: 460)
+        .onChange(of: vm.errorCounter) { _ in
+            guard PinMotion.allowsTransform else { return }
+            withAnimation(.easeOut(duration: DesignTokens.Motion.Duration.instant * 3)) {
+                errorShake += 1
+            }
+        }
+        .onDisappear {
+            textCopyMorph.reset()
+            imageCopyMorph.reset()
+        }
+    }
+
+    // MARK: - Header Bar
+
+    private var headerBar: some View {
+        HStack(spacing: DesignTokens.Space.s2) {
+            Picker(locale.str(L10n.Translate.engine), selection: $vm.selectedProviderId) {
+                ForEach(vm.plugins) { plugin in
+                    Text(plugin.name).tag(Optional(plugin.id))
                 }
             }
-            .padding(14)
+            .labelsHidden()
+            .frame(width: 145)
+            .onChange(of: vm.selectedProviderId) { _ in
+                if vm.imageResult != nil || !vm.translatedText.isEmpty {
+                    vm.runPrimaryAction()
+                }
+            }
+
+            // Auto-detect source badge -> Target language picker
+            HStack(spacing: 5) {
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(DesignTokens.Aurora.swiftUIGradient)
+                    Text(sourceDetectLabel)
+                        .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                        .foregroundColor(DesignTokens.Theme.Text.primary.color)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, DesignTokens.Space.s2)
+                .padding(.vertical, 4)
+                .background(
+                    DesignTokens.Theme.Control.track.color,
+                    in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control - 2, style: .continuous)
+                )
+
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+
+                Picker(locale.str(L10n.Translate.targetLang), selection: $vm.targetLang) {
+                    Text(locale.str(L10n.Translate.targetAuto)).tag("auto")
+                    Text("简体中文").tag("zh-CN")
+                    Text("English").tag("en")
+                    Text("日本語").tag("ja")
+                    Text("한국어").tag("ko")
+                }
+                .labelsHidden()
+                .frame(width: 118)
+                .onChange(of: vm.targetLang) { _ in
+                    if vm.imageResult != nil || !vm.translatedText.isEmpty {
+                        vm.runPrimaryAction()
+                    }
+                }
+            }
+
+            Spacer()
+
+            if vm.isLoading {
+                ProgressView().controlSize(.small)
+            }
+
+            Button {
+                vm.runPrimaryAction()
+            } label: {
+                Text(locale.str(L10n.Translate.action))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(DesignTokens.Theme.Text.onAccent.color)
+                    .padding(.horizontal, DesignTokens.Space.s3)
+                    .frame(height: 26)
+                    .background(
+                        DesignTokens.Aurora.swiftUIGradient,
+                        in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.return, modifiers: .command)
         }
-        .frame(minWidth: 580, minHeight: 460)
+    }
+
+    // MARK: - Footer / Error Banner
+
+    private var footerBar: some View {
+        HStack {
+            if let err = vm.errorMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(DesignTokens.Theme.Status.danger.color)
+                    Text(err)
+                        .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                        .foregroundColor(DesignTokens.Theme.Status.danger.color)
+                        .lineLimit(2)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    DesignTokens.Theme.Status.dangerSoft.color,
+                    in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                        .stroke(DesignTokens.Theme.Status.danger.color.opacity(0.32), lineWidth: 0.75)
+                )
+                .modifier(PinShakeEffect(amplitude: 5, shakesPerUnit: 3, animatableData: errorShake))
+                .transition(.opacity)
+            } else {
+                Text(footerStatusText)
+                    .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                    .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                Spacer()
+            }
+        }
+        .animation(PinMotion.resolvedFade, value: vm.errorMessage)
     }
 
     private var sourceDetectLabel: String {
@@ -113,72 +197,166 @@ struct TranslateView: View {
         return "\(provider) · \(src) → \(tgt)"
     }
 
+    // MARK: - Text Mode
+
     private var textModeView: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: DesignTokens.Space.s3) {
             TextEditor(text: $vm.sourceText)
                 .font(.system(size: 14))
                 .scrollContentBackground(.hidden)
-                .padding(8)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                .padding(DesignTokens.Space.s2)
+                .background(
+                    DesignTokens.Theme.Card.rest.color,
+                    in: RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
+                        .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 0.75)
+                )
                 .frame(minHeight: 120)
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(locale.str(L10n.Translate.resultLabel)).font(.caption).foregroundStyle(.secondary)
+                    Text(locale.str(L10n.Translate.resultLabel))
+                        .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                        .foregroundColor(DesignTokens.Theme.Text.secondary.color)
                     Spacer()
-                    Button(locale.str(L10n.Common.copy)) {
+                    Button {
+                        guard !vm.translatedText.isEmpty else { return }
                         vm.copyTranslatedText()
+                        textCopyMorph.trigger()
+                    } label: {
+                        HStack(spacing: 4) {
+                            PinCheckMorphIcon(
+                                icon: PinClipIcons.copy,
+                                isChecked: textCopyMorph.isChecked,
+                                size: 11,
+                                weight: .medium,
+                                normalColor: DesignTokens.Theme.Text.secondary.color
+                            )
+                            Text(locale.str(L10n.Common.copy))
+                                .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                                .foregroundColor(
+                                    textCopyMorph.isChecked
+                                        ? DesignTokens.Theme.Status.success.color
+                                        : DesignTokens.Theme.Text.secondary.color
+                                )
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            DesignTokens.Theme.Control.track.color,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
                     }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
+                    .buttonStyle(.plain)
+                    .disabled(vm.translatedText.isEmpty)
                 }
-                ScrollView {
-                    Text(vm.translatedText)
-                        .font(.system(size: 14.5))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                if vm.isLoading {
+                    PinSkeletonView(lineCount: 3)
+                        .padding(.top, 6)
+                    Spacer(minLength: 0)
+                } else {
+                    ScrollView {
+                        Text(vm.translatedText)
+                            .font(.system(size: 14.5))
+                            .foregroundColor(DesignTokens.Theme.Text.primary.color)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id(vm.resultRevision)
+                            .pinStaggerReveal(index: 0, maxAnimated: 1, yOffset: 4)
+                    }
                 }
             }
-            .padding(10)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .padding(DesignTokens.Space.s3)
+            .background(
+                DesignTokens.Theme.Card.rest.color,
+                in: RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
+                    .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 0.75)
+            )
         }
     }
 
+    // MARK: - Image Mode
+
     @ViewBuilder
     private var imageModeView: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Picker(locale.str(L10n.Translate.viewMode), selection: $vm.imageViewMode) {
-                    Text(locale.str(L10n.Translate.modeOverlay)).tag(0)
-                    Text(locale.str(L10n.Translate.modeLivetext)).tag(1)
-                    Text(locale.str(L10n.Translate.modeBilingual)).tag(2)
-                }
-                .pickerStyle(.segmented)
+        VStack(spacing: DesignTokens.Space.s2) {
+            HStack(spacing: DesignTokens.Space.s2) {
+                // ⭐2 Aurora segmented view mode switcher
+                PinSegmentedControl(
+                    options: imageViewModeOptions,
+                    selection: $vm.imageViewMode,
+                    compact: true
+                )
+
+                Spacer()
 
                 if vm.imageResult != nil {
-                    Button(locale.str(L10n.Translate.copyAll)) {
+                    Button {
                         vm.copyAllImageText(translated: true)
+                        imageCopyMorph.trigger()
+                    } label: {
+                        HStack(spacing: 4) {
+                            PinCheckMorphIcon(
+                                icon: PinClipIcons.copy,
+                                isChecked: imageCopyMorph.isChecked,
+                                size: 11.5,
+                                weight: .medium,
+                                normalColor: DesignTokens.Theme.Text.primary.color
+                            )
+                            Text(locale.str(L10n.Translate.copyAll))
+                                .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                                .foregroundColor(
+                                    imageCopyMorph.isChecked
+                                        ? DesignTokens.Theme.Status.success.color
+                                        : DesignTokens.Theme.Text.primary.color
+                                )
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(height: 26)
+                        .background(
+                            DesignTokens.Theme.Card.rest.color,
+                            in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                                .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 0.75)
+                        )
                     }
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
                 }
             }
 
             if vm.imageViewMode == 2, let res = vm.imageResult {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(res.blocks) { blk in
+                    LazyVStack(alignment: .leading, spacing: DesignTokens.Space.s2) {
+                        ForEach(Array(res.blocks.enumerated()), id: \.element.id) { idx, blk in
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(blk.original)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                                    .foregroundColor(DesignTokens.Theme.Text.secondary.color)
                                     .textSelection(.enabled)
                                 Text(blk.translated)
                                     .font(.system(size: 14))
+                                    .foregroundColor(DesignTokens.Theme.Text.primary.color)
                                     .textSelection(.enabled)
                             }
-                            .padding(10)
+                            .padding(DesignTokens.Space.s3)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+                            .background(
+                                DesignTokens.Theme.Card.rest.color,
+                                in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                                    .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 0.75)
+                            )
+                            .pinStaggerReveal(index: idx, maxAnimated: 20, yOffset: 4)
                         }
                     }
                 }
@@ -192,14 +370,23 @@ struct TranslateView: View {
                             .frame(width: fitRect.width, height: fitRect.height)
                             .position(x: fitRect.midX, y: fitRect.midY)
 
+                        // ⭐3 Aurora Scan Beam during image OCR / translation
+                        if vm.isLoading {
+                            PinScanBeamView(isActive: vm.isLoading)
+                                .frame(width: fitRect.width, height: fitRect.height)
+                                .position(x: fitRect.midX, y: fitRect.midY)
+                                .allowsHitTesting(false)
+                        }
+
                         if vm.imageViewMode == 1 {
                             OcrTextOverlayView(
                                 blocks: vm.ocrBlocksForLiveText,
                                 imageRect: fitRect,
-                                showSelectionHighlight: true
+                                showSelectionHighlight: true,
+                                isChinese: locale.isChinese
                             )
                         } else if let res = vm.imageResult {
-                            ForEach(res.blocks) { blk in
+                            ForEach(Array(res.blocks.enumerated()), id: \.element.id) { idx, blk in
                                 let boxW = max(24, blk.width * fitRect.width)
                                 let boxH = max(14, blk.height * fitRect.height)
                                 let cx = fitRect.minX + (blk.x + blk.width / 2) * fitRect.width
@@ -217,11 +404,13 @@ struct TranslateView: View {
                                         in: RoundedRectangle(cornerRadius: 3)
                                     )
                                     .position(x: cx, y: cy)
+                                    .pinStaggerReveal(index: idx, maxAnimated: 20, yOffset: 3)
                             }
+                            .id(vm.resultRevision)
                         }
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous))
             }
         }
     }

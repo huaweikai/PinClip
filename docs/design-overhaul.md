@@ -191,11 +191,11 @@
 - [x] 呼出：从光标位置为锚点 scale 0.96→1 + opacity + y 6px，`normal + bouncy`；关闭 `fast` 反向。0ms 复开路径保持不变（隐藏不销毁）。
 - [x] 键盘 ↑↓：指示器 `snappy` 滑动；长按连续滚动时指示器直接跟随，不排队。
 - [x] 鼠标悬停：行背景 `instant` 渐变（table 级 tracking area 驱动）。
-- [ ] 新条目到达（面板打开时）：`insertRows(withAnimation: .slideDown)` + 该行一次 aurora 光晕脉冲。
-- [ ] 删除：行 `effectFade + slideLeft`。
-- [ ] 收藏/置顶：星标 `bouncy` 弹跳 + 粒子感微光（可选）。
-- [ ] 粘贴：选中行 120ms 高亮闪烁 → 面板 `fast` 收起 → 触控板 haptic。
-- [ ] 首次打开（ViewModel 冷启动）：前 6 行 `stagger` 入场；热启动不播放，保证 0ms 体感。
+- [x] 新条目到达（面板打开时）：`insertRows(withAnimation: .slideDown)` + 该行一次 aurora 光晕脉冲。
+- [x] 删除：行 `effectFade + slideLeft`。
+- [x] 收藏/置顶：星标 `bouncy` 弹跳 + 粒子感微光（可选）。
+- [x] 粘贴：选中行 120ms 高亮闪烁 → 面板 `fast` 收起 → 触控板 haptic。
+- [x] 首次打开（ViewModel 冷启动）：前 6 行 `stagger` 入场；热启动不播放，保证 0ms 体感。
 
 ### 4.2 截图遮罩
 
@@ -207,12 +207,12 @@
 - 工具栏：`PinFloatingToolbar`，吸附选区下方，空间不足时翻到上方。
 
 **动效**
-- [ ] 进入：遮罩 opacity 0→1 `fast`（定格画面瞬间出现，暗层渐入）。
-- [ ] 选区拖动：零延迟跟手；松手时描边一次轻微“呼吸”确认。
-- [ ] 工具栏：从选区底边 `bouncy` 弹出 + 按钮 stagger；选区移动时工具栏 `snappy` 跟随。
-- [ ] 工具切换：⭐2 指示器。
-- [ ] 确认动作：60ms 白闪 → 根据动作播放 ⭐1 钉住 / ⭐4 飞入去处 / ⭐3 扫描（翻译）。
-- [ ] 取消（Esc）：遮罩 + 选区 `fast` 淡出。
+- [x] 进入：遮罩 opacity 0→1 `fast`（定格画面瞬间出现，暗层渐入）。
+- [x] 选区拖动：零延迟跟手；松手时描边一次轻微“呼吸”确认。
+- [x] 工具栏：从选区底边 `bouncy` 弹出 + 按钮 stagger；选区移动时工具栏 `snappy` 跟随。
+- [x] 工具切换：⭐2 指示器。
+- [x] 确认动作：60ms 白闪 → 根据动作播放 ⭐1 钉住 / ⭐4 飞入去处 / ⭐3 扫描（翻译）。
+- [x] 取消（Esc）：遮罩 + 选区 `fast` 淡出。
 
 ### 4.3 Pin 贴图窗口（招牌所在）
 
@@ -221,44 +221,44 @@
 - 悬停时右上角出现迷你 L2 工具条（缩放%、透明度、OCR、翻译、复制、关闭）。
 
 **动效**
-- [ ] 出现：⭐1 钉住。
-- [ ] 拖动：抬起（scale 1.01 + `shadow.dragging`），松手 `bouncy` 落下；靠近屏幕边缘/其他 Pin 时磁吸 + haptic。
+- [x] 出现：⭐1 钉住。
+- [x] 拖动：抬起（scale 1.01 + `shadow.dragging`），松手 `bouncy` 落下；靠近屏幕边缘/其他 Pin 时磁吸 + haptic。
 - [ ] 滚轮缩放：平滑插值，HUD 显示百分比；透明度调整同理。
-- [ ] 悬停工具条：`fast` 淡入，离开延迟 400ms 淡出。
-- [ ] 关闭：scale 0.92 + opacity `fast`，然后立即释放图片与临时 PNG（保持 AGENTS 生命周期规则）。
+- [x] 悬停工具条：`fast` 淡入，离开延迟 400ms 淡出。
+- [x] 关闭：scale 0.92 + opacity `fast`，然后立即释放图片与临时 PNG（保持 AGENTS 生命周期规则）。
 - [ ] 双击折叠为小缩略图（可选，P2）：`gentle` 缩放。
 
 ### 4.4 编辑器
 
-- [ ] 工具栏改为底部居中悬浮 `PinFloatingToolbar`（L2 胶囊），工具切换 ⭐2。
-- [ ] 颜色色板：选中色 scale 1.15 + 白色外环 `snappy`；描边粗细预设用 `PinSegmented`。
-- [ ] 撤销/重做：无可撤销时按钮轻微左右摇晃（`instant` ×3）。
-- [ ] 导出/复制成功：⭐5 + `PinHUD`。
-- [ ] 画布本身保持 AppKit `NSView` + 离屏 `CGImage` 合成，不加任何 SwiftUI 动画（性能规则）。
+- [x] 工具栏改为底部居中悬浮 `PinFloatingToolbar`（L2 胶囊），工具切换 ⭐2。
+- [x] 颜色色板：选中色 scale 1.15 + 白色外环 `snappy`；描边粗细预设用 `PinSegmented`。
+- [x] 撤销/重做：无可撤销时按钮轻微左右摇晃（`instant` ×3）。
+- [x] 导出/复制成功：⭐5 + `PinHUD`。
+- [x] 画布本身保持 AppKit `NSView` + 离屏 `CGImage` 合成，不加任何 SwiftUI 动画（性能规则）。
 
 ### 4.5 翻译 / OCR
 
-- [ ] OCR 进行中：⭐3 扫描光；识别结果框按阅读顺序 stagger 浮现（最多前 20 个做动画，其余直接显示）。
-- [ ] 翻译加载：`PinSkeleton` 3 行流光。
-- [ ] 译文到达：按段落淡入 + 上移 4px；若插件为流式输出，逐段追加淡入。
+- [x] OCR 进行中：⭐3 扫描光；识别结果框按阅读顺序 stagger 浮现（最多前 20 个做动画，其余直接显示）。
+- [x] 翻译加载：`PinSkeleton` 3 行流光。
+- [x] 译文到达：按段落淡入 + 上移 4px；若插件为流式输出，逐段追加淡入。
 - [ ] 语言互换按钮：点击旋转 180° `bouncy`，两侧语言标签交叉淡入。
-- [ ] 复制按钮：⭐5。
-- [ ] 错误态：`danger.soft` 卡片 + 重试按钮，卡片入场轻微左右摇晃一次。
+- [x] 复制按钮：⭐5。
+- [x] 错误态：`danger.soft` 卡片 + 重试按钮，卡片入场轻微左右摇晃一次。
 
 ### 4.6 设置
 
 - 保留原生 `NavigationSplitView` + `.listStyle(.sidebar)`（AGENTS 规则）。
 - 侧栏每项前加 22×22 圆角彩色图标徽章（类似系统设置），颜色取类型色/aurora，形成个性。
-- [ ] 页面切换：内容区 opacity + x 8px `gentle`。
+- [x] 页面切换：内容区 opacity + x 8px `gentle`。
 - [ ] 页面头部：大号渐变图标徽章 + `type.display` 标题。
-- [ ] 快捷键录制：`PinKeycap` 呼吸脉冲；录制成功 `bouncy` 定格；冲突 `danger` 摇晃。
-- [ ] 插件卡片：`PinCard`，启用切换时左侧色条淡入。
+- [x] 快捷键录制：`PinKeycap` 呼吸脉冲；录制成功 `bouncy` 定格；冲突 `danger` 摇晃。
+- [x] 插件卡片：`PinCard`，启用切换时左侧色条淡入。
 - [ ] 关于页：App 图标 + aurora 渐变缓慢流动背景（仅该页可见时运行）。
-- [ ] 新增设置项：「动效强度」「Pin 聚焦光边」「音效」——文案走 `shared/i18n`。
+- [x] 新增设置项：「动效强度」「Pin 聚焦光边」「音效」——文案走 `shared/i18n`。（动效强度 + Pin 聚焦光边已双端落地；音效待资源补齐）
 
 ### 4.7 菜单栏 / 托盘图标
 
-- [ ] 新剪贴条目捕获：图标一次极轻微的“点头”动画（可在设置中关闭，默认开）。
+- [x] 新剪贴条目捕获：图标一次极轻微的“点头”动画（可在设置中关闭，默认开）。
 - [ ] ⭐4 飞入去处的目的地。
 
 ### 4.8 声音与触感（个性加分项）
@@ -387,20 +387,20 @@ flowchart LR
 - [x] Windows：粘贴 → 选中行 120ms 高亮闪烁 → 面板 `fast` 收起
 - [x] Windows：首次打开前 6 行 `stagger` 入场（热启动不播放）
 - [x] Windows：空状态 / 无结果 → `PinEmptyState`（图标 + 极光光晕 + Keycap 提示）
-- [ ] macOS：新条目到达 / 删除 / 置顶 / 粘贴 / 首开 stagger
+- [x] macOS：新条目到达 / 删除 / 置顶 / 粘贴 / 首开 stagger + `PinEmptyState` + `PinHUD`
 ### P3 · 截图遮罩 + Pin 贴图（4.2、4.3，含 ⭐1 ⭐4 ⭐5）
 - [x] Windows 截图遮罩：暗层 `fast` 淡入、aurora 选区描边、松手呼吸确认、悬浮操作栏 / 样式栏弹入、色板 `Pop`、空撤销/重做 `Shake`、60ms 白闪确认、Esc 淡出退出、⭐1 传递选区屏幕坐标
 - [x] Windows Pin 贴图：⭐1 Pin Drop 原位落地弹跳 + 角落图钉徽章、聚焦/悬停 aurora 光边（受设置控制）、拖动抬起 + 14pt 边缘磁吸回弹、悬停工具条 `fast` 淡入与 400ms 延时淡出、OCR ⭐3 扫描光 + 前 20 框 stagger、复制 ⭐5 对勾变形、`PinHUD` 反馈、关闭 `0.92` 缩放淡出并即时释放资源
-- [ ] macOS：截图遮罩 + Pin 贴图（⭐1 ⭐4 ⭐5）
+- [x] macOS：截图遮罩（暗层 `fast` 淡入、极光渐变选区描边、松手呼吸确认、⭐2 极光工具/粗细指示器、悬浮栏 `bouncy` 弹入、色板 Pop + 1.15 缩放、空撤销/重做 Shake、60ms 白闪防重复确认 + 触感、Esc 淡出）+ Pin 贴图（⭐1 Pin Drop 原位落地弹跳 + 角落图钉徽章 + 触感、实时联动聚焦/悬停极光边、14pt 屏幕边缘磁吸 + 触感、悬停工具条 400ms 延时淡出、OCR ⭐3 扫描光 + 前 20 框 stagger、复制 ⭐5 对勾变形 + `PinHUD`、`0.92` 缩放淡出关闭并即时释放资源）
 
 ### P4 · 编辑器 + 翻译/OCR（4.4、4.5，含 ⭐3）
 - [x] Windows 编辑器：底部居中悬浮 `PinFloatingToolbar` + `PinSegmented`（工具与粗细 ⭐2）、色板选中缩放与 `Pop`、空撤销/重做 `Shake`、OCR ⭐3 扫描光 + 前 20 框 stagger、复制 ⭐5 对勾变形 + `PinHUD`
 - [x] Windows 翻译/OCR：窗口入场、图译视图切换改为 `PinSegmented`（⭐2）、文本翻译加载 3 行 `PinSkeleton` + 译文淡入上移、OCR/图译 ⭐3 扫描光 + 前 20 框 stagger、复制 ⭐5 对勾变形 + `PinHUD`、错误横幅 `Shake`
-- [ ] macOS：编辑器 + 翻译/OCR
+- [x] macOS：编辑器（底部居中 L2 悬浮胶囊 + ⭐2 `PinSegmented` 工具/粗细 + 色板缩放 + 空撤销/重做 Shake + ⭐3 扫描光 + ⭐5 对勾变形 + `PinHUD`，画布保持纯 AppKit 无 SwiftUI 动画）+ 翻译/OCR（窗口弹簧入场、⭐2 `PinSegmented` 图译切换、3 行 `PinSkeleton`、⭐3 扫描光 + 前 20 框 stagger、⭐5 对勾变形 + `PinHUD`、错误横幅 `Shake`）
 
 ### P5 · 设置 + 托盘 + 声音触感（4.6、4.7、4.8）
 - [x] Windows 设置：侧栏 22×22 彩色图标徽章、页面切换 `gentle` 滑入、新增「动效强度（完整/简化/关闭）」`PinSegmented` 与「贴图聚焦极光边」开关（持久化至 Rust `AppSettings` 并全局实时联动）、快捷键录制呼吸脉冲 / 录入 `bouncy` / 冲突 `Shake`、插件卡片左侧色条
-- [ ] macOS：设置 + 菜单栏图标点头 + 触感反馈
+- [x] macOS：设置（原生 `NavigationSplitView` + 22×22 彩色图标徽章、`gentle` 页签切换、「动效强度」`PinSegmented` + 「贴图聚焦极光边」开关实时联动 Rust FFI 与全应用、快捷键录制呼吸脉冲 / 录入 `bouncy` + 触感 / 冲突 `Shake`、插件卡片左侧色条）+ 菜单栏图标点头 + 触控板触感反馈
 - [ ] 双端：音效资源（`shared/sounds/`）与托盘 ⭐4 飞入落点
 
 ### P6 · Windows 对齐与总验收
@@ -459,3 +459,5 @@ flowchart LR
 | 2026-12-17 | 「新条目到达」判定必须与筛选解耦：跨筛选累计 `_seenIds`，且切换筛选/搜索时抑制到达动效 | 切 tab 后新筛选结果里的条目被误判成新剪贴板条目 → 第一条闪一下极光描边 |
 | 2026-12-17 | Rust `AppSettings` 新增 `motion_level`（`full`/`simplified`/`off`，默认 `full`）与 `pin_focus_glow`（默认 `true`），向后兼容旧 JSON；Windows 设置页实时持久化并广播到全应用 | D2 确认默认开；后续 macOS 直接复用同一套 FFI RPC 与字段 |
 | 2026-12-17 | Windows 侧共用 `Controls/PinScanBeam.cs`（⭐3 扫描光）与 `Platform/CheckMorph.cs`（⭐5 对勾变形），覆盖 Pin / Editor / Translate 三处重复需求 | 避免多窗口复制粘贴动效代码，统一遵循 `AllowsLoops` 与卸载停播规则 |
+| 2026-12-18 | macOS 完成 Vivid Glass P1–P5 全量对齐（严格保持 macOS 13.0+ 兼容与纯 AppKit 剪贴板面板零 SwiftUI 常驻）：新增 `DesignSystem/Components/`（`PinScanBeam` / `PinCheckMorph` / `PinHUD` / `PinSegmented` / `PinSkeleton` / `PinEmptyState` / `PinShakeEffect`），`NSVisualEffectView` 工具栏内的 `AuroraIndicatorLayer` 放进独立非翻转宿主视图避免干扰系统毛玻璃私有子层，Pin 窗口仅在真实位移 ≥ 1pt 后触发 14pt 边缘磁吸与触感 | `PinScanBeam` 与 `PinSkeleton` 均由 GPU `CAGradientLayer` 驱动且在 `viewDidMoveToWindow(nil)` 时清空动画，确保空闲 0% CPU；`otool -L` 保持仅链接系统库 |
+| 2026-12-18 | macOS `AuroraIndicatorLayer.glow.shadowPath` 必须使用本地坐标 `CGRect(origin: .zero, size: ...)`，且 `.row` 覆盖层改用 2pt 描边路径（`copy(strokingWithWidth:)`）并把左侧极光条上下内缩 `max(12, h * 0.22)`；`QuickPreviewOverlayView` 预览图改用 `NonExpandingImageView`（`noIntrinsicMetric`） | 修复父坐标导致阴影双重偏移漂浮、实心阴影糊住卡片文字、左侧条顶到 11pt 圆角，以及高分图 `intrinsicContentSize`（优先级 750）撑大剪贴板窗口的问题 |

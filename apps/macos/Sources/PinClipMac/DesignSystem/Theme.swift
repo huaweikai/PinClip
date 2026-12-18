@@ -53,6 +53,22 @@ extension DesignTokens.Aurora {
     static func glowOpacity(isDark: Bool) -> CGFloat {
         isDark ? glowOpacityDark : glowOpacityLight
     }
+
+    static var swiftUIGradient: LinearGradient {
+        LinearGradient(
+            colors: [start.color, mid.color, end.color],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+    }
+
+    static var swiftUIDiagonalGradient: LinearGradient {
+        LinearGradient(
+            colors: [start.color, mid.color, end.color],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
 }
 
 // MARK: - Specs referenced by generated tokens
