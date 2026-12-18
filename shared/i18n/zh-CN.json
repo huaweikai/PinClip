@@ -26,16 +26,18 @@
   "menu_screenshot_pin": "截图 & 贴图",
   "menu_screenshot_translate": "截图翻译",
   "menu_settings": "设置...",
+  "menu_about": "关于 PinClip",
   "menu_quit": "退出 PinClip",
 
   "settings_window_title": "PinClip 设置",
-  "settings_windows_subtitle": "Windows 原生版 · v0.2",
+  "settings_windows_subtitle": "Windows 原生版",
   "settings_heading_general": "常规与外观",
   "settings_heading_clipboard": "剪贴板隐私与保留策略",
   "settings_tab_general": "常规与外观",
   "settings_tab_clipboard": "剪贴板策略",
   "settings_tab_shortcuts": "全局快捷键",
   "settings_tab_plugins": "翻译插件",
+  "settings_tab_about": "关于软件",
 
   "settings_quick_launch": "快速体验",
   "settings_quick_clipboard": "剪贴板",
@@ -252,5 +254,22 @@
   "settings_pin_glow_title": "贴图聚焦极光边",
   "settings_pin_glow_desc": "贴图窗口聚焦或悬停时显示极光细光边",
   "settings_status_pin_glow_updated": "贴图光边设置已更新",
-  "settings_sc_conflict": "快捷键冲突，请使用不同的组合键"
+  "settings_sc_conflict": "快捷键冲突，请使用不同的组合键",
+
+  "about_tagline": "轻量、高速、低内存的原生剪贴板 · 截图贴图 · 本地 OCR 翻译工具",
+  "about_section_info": "软件信息",
+  "about_version": "版本号",
+  "about_core_engine": "核心引擎",
+  "about_core_value": "Rust 原生核心 (pinclip-core)",
+  "about_platform": "运行环境",
+  "about_license": "开源协议",
+  "about_license_value": "MIT License",
+  "about_copy_version": "复制版本信息",
+  "about_version_copied": "已复制版本信息",
+  "about_open_repo": "GitHub 仓库",
+  "about_open_data": "打开数据目录",
+  "about_hl_clipboard": "毫秒级剪贴板历史",
+  "about_hl_screenshot": "丝滑截图与置顶贴图",
+  "about_hl_translate": "本地 OCR 与插件翻译",
+  "about_copyright": "用 Rust · Swift · WPF 匠心打造"
 }

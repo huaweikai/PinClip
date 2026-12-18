@@ -38,6 +38,7 @@ All cross-platform text, colors, palettes, icon mappings, and plugin templates *
    - Keep `gen-resources.py` idempotent (write only when content changes so mtimes stay intact for 0ms incremental rebuilds) and keep Swift `L10n` as grouped `static let` structs (never a giant `switch` body).
    - `python3 shared/gen-resources.py --check` fails (exit 1) when any generated file is stale or tokens are inconsistent — use it in CI.
 4. **UI / Motion Overhaul ("Vivid Glass")**: Any visual, theming, component, or animation work **MUST** follow [`docs/design-overhaul.md`](docs/design-overhaul.md) — read it first, tick completed `[ ]` items, and append new decisions to its Decision Log. All colors, spacing, radii, shadows, and motion durations/springs come from `shared/design/tokens.json` (never hardcoded in Swift/C#).
+5. **Single Source of Truth for App Version (`VERSION`)**: Never hardcode app version strings (`0.2.0`, `v0.2`, etc.) in Swift, C#, Rust crates, build scripts, or CI workflows. Edit only root `VERSION` and run `python3 shared/gen-resources.py` (which syncs `Cargo.toml` `[workspace.package]` and generates `AppInfo.version` / `AppInfo.Version`). Build scripts (`build-macos.sh`, `build-windows.ps1`, `PinClip.Windows.csproj`, `installer.iss`) and `.github/workflows/build.yml` read `VERSION` automatically.
 
 ---
 

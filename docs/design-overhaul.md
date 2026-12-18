@@ -253,7 +253,7 @@
 - [ ] 页面头部：大号渐变图标徽章 + `type.display` 标题。
 - [x] 快捷键录制：`PinKeycap` 呼吸脉冲；录制成功 `bouncy` 定格；冲突 `danger` 摇晃。
 - [x] 插件卡片：`PinCard`，启用切换时左侧色条淡入。
-- [ ] 关于页：App 图标 + aurora 渐变缓慢流动背景（仅该页可见时运行）。
+- [x] 关于页：App 图标 + aurora 渐变缓慢流动背景（仅该页可见时运行）。
 - [x] 新增设置项：「动效强度」「Pin 聚焦光边」「音效」——文案走 `shared/i18n`。（动效强度 + Pin 聚焦光边已双端落地；音效待资源补齐）
 
 ### 4.7 菜单栏 / 托盘图标
@@ -461,3 +461,4 @@ flowchart LR
 | 2026-12-17 | Windows 侧共用 `Controls/PinScanBeam.cs`（⭐3 扫描光）与 `Platform/CheckMorph.cs`（⭐5 对勾变形），覆盖 Pin / Editor / Translate 三处重复需求 | 避免多窗口复制粘贴动效代码，统一遵循 `AllowsLoops` 与卸载停播规则 |
 | 2026-12-18 | macOS 完成 Vivid Glass P1–P5 全量对齐（严格保持 macOS 13.0+ 兼容与纯 AppKit 剪贴板面板零 SwiftUI 常驻）：新增 `DesignSystem/Components/`（`PinScanBeam` / `PinCheckMorph` / `PinHUD` / `PinSegmented` / `PinSkeleton` / `PinEmptyState` / `PinShakeEffect`），`NSVisualEffectView` 工具栏内的 `AuroraIndicatorLayer` 放进独立非翻转宿主视图避免干扰系统毛玻璃私有子层，Pin 窗口仅在真实位移 ≥ 1pt 后触发 14pt 边缘磁吸与触感 | `PinScanBeam` 与 `PinSkeleton` 均由 GPU `CAGradientLayer` 驱动且在 `viewDidMoveToWindow(nil)` 时清空动画，确保空闲 0% CPU；`otool -L` 保持仅链接系统库 |
 | 2026-12-18 | macOS `AuroraIndicatorLayer.glow.shadowPath` 必须使用本地坐标 `CGRect(origin: .zero, size: ...)`，且 `.row` 覆盖层改用 2pt 描边路径（`copy(strokingWithWidth:)`）并把左侧极光条上下内缩 `max(12, h * 0.22)`；`QuickPreviewOverlayView` 预览图改用 `NonExpandingImageView`（`noIntrinsicMetric`） | 修复父坐标导致阴影双重偏移漂浮、实心阴影糊住卡片文字、左侧条顶到 11pt 圆角，以及高分图 `intrinsicContentSize`（优先级 750）撑大剪贴板窗口的问题 |
+| 2026-12-18 | 统一版本号管理：仓库根目录 `VERSION` 为唯一版本号来源；`shared/gen-resources.py` 同步/校验根 `Cargo.toml` `[workspace.package] version`（两个 Rust crate 改为 `version.workspace = true`），并产出 Swift `AppInfo` / C# `AppInfo`；`build-macos.sh`、`build-windows.ps1`、`PinClip.Windows.csproj`、`installer.iss` 与 `.github/workflows/build.yml` 全部改为读取 `VERSION`；双端设置页新增「关于软件」页签（App 图标 + 仅该页可见时运行的极光流动背景 + 版本号复制 + 系统信息） | 升级版本只需修改 `VERSION` 并执行一次 `gen-resources.py`，CI `--check` 自动拦截任何漂移 |

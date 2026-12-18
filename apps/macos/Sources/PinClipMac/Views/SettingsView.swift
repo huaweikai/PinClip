@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var vm: SettingsViewModel
     @ObservedObject var locale: ThemeLocaleService
+    @StateObject private var versionCopyMorph = PinCheckMorphState()
 
     private var motionOptions: [PinSegmentedOption<String>] {
         [
@@ -51,13 +52,25 @@ struct SettingsView: View {
                 sidebarRow(.clipboard, title: locale.str(L10n.Settings.tabClipboard), icon: PinClipIcons.navClipboard)
                 sidebarRow(.shortcuts, title: locale.str(L10n.Settings.tabShortcuts), icon: PinClipIcons.navShortcuts)
                 sidebarRow(.plugins, title: locale.str(L10n.Settings.tabPlugins), icon: PinClipIcons.navPlugins)
+                sidebarRow(.about, title: locale.str(L10n.Settings.tabAbout), icon: PinClipIcons.navAbout)
             } header: {
                 HStack(spacing: 9) {
                     PinClipBrandMark(size: 26)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(locale.str(L10n.App.name))
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.primary)
+                        HStack(spacing: 5) {
+                            Text(locale.str(L10n.App.name))
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                            Text(vm.displayVersion)
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    DesignTokens.Theme.Control.keycap.color,
+                                    in: Capsule()
+                                )
+                        }
                         HStack(spacing: 5) {
                             Circle()
                                 .fill(Color.green)
@@ -132,6 +145,8 @@ struct SettingsView: View {
             return AnyShapeStyle(Color(nsColor: DesignTokens.ContentType.code))
         case .plugins:
             return AnyShapeStyle(Color(nsColor: DesignTokens.ContentType.file))
+        case .about:
+            return AnyShapeStyle(Color(nsColor: DesignTokens.ContentType.link))
         }
     }
 
@@ -141,6 +156,7 @@ struct SettingsView: View {
         case .clipboard: return locale.str(L10n.Settings.tabClipboard)
         case .shortcuts: return locale.str(L10n.Settings.tabShortcuts)
         case .plugins: return locale.str(L10n.Settings.tabPlugins)
+        case .about: return locale.str(L10n.Settings.tabAbout)
         }
     }
 
@@ -158,6 +174,8 @@ struct SettingsView: View {
                     shortcutsSection
                 case .plugins:
                     pluginsSection
+                case .about:
+                    aboutSection
                 }
             }
             .id(vm.selectedSection)
@@ -790,6 +808,163 @@ struct SettingsView: View {
             }
         }
     }
+
+    // MARK: - Section 5: About (§4.6 App icon + slowly flowing Aurora background when visible)
+
+    private var aboutSection: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Space.s5) {
+            // Hero Banner with slowly flowing Aurora gradient (runs only while About is visible)
+            ZStack {
+                AuroraFlowingBackdropView()
+                    .allowsHitTesting(false)
+
+                VStack(spacing: DesignTokens.Space.s3) {
+                    PinClipBrandMark(size: 64)
+                        .shadow(color: DesignTokens.Aurora.glow.color.opacity(0.42), radius: 14, y: 5)
+
+                    HStack(spacing: DesignTokens.Space.s2) {
+                        Text(locale.str(L10n.App.name))
+                            .font(DesignTokens.TypeScale.display.swiftUIFont)
+                            .foregroundColor(DesignTokens.Theme.Text.primary.color)
+
+                        Text(vm.displayVersion)
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .foregroundColor(DesignTokens.Theme.Text.onAccent.color)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3)
+                            .background(DesignTokens.Aurora.swiftUIGradient, in: Capsule())
+                    }
+
+                    Text(locale.str(L10n.About.tagline))
+                        .font(DesignTokens.TypeScale.body.swiftUIFont)
+                        .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 440)
+
+                    HStack(spacing: DesignTokens.Space.s2) {
+                        AboutHighlightChip(
+                            icon: PinClipIcons.clipboard,
+                            tint: Color(nsColor: DesignTokens.ContentType.image),
+                            text: locale.str(L10n.About.hlClipboard)
+                        )
+                        AboutHighlightChip(
+                            icon: PinClipIcons.screenshot,
+                            tint: Color(nsColor: DesignTokens.ContentType.code),
+                            text: locale.str(L10n.About.hlScreenshot)
+                        )
+                        AboutHighlightChip(
+                            icon: PinClipIcons.ocrTranslate,
+                            tint: Color(nsColor: DesignTokens.ContentType.link),
+                            text: locale.str(L10n.About.hlTranslate)
+                        )
+                    }
+                    .padding(.top, 2)
+
+                    HStack(spacing: 10) {
+                        Button {
+                            vm.copyVersionInfo()
+                            versionCopyMorph.trigger()
+                        } label: {
+                            HStack(spacing: 6) {
+                                PinCheckMorphIcon(
+                                    icon: PinClipIcons.copy,
+                                    isChecked: versionCopyMorph.isChecked,
+                                    size: 12,
+                                    weight: .semibold,
+                                    normalColor: DesignTokens.Theme.Text.onAccent.color
+                                )
+                                Text(locale.str(L10n.About.copyVersion))
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(DesignTokens.Theme.Text.onAccent.color)
+                            }
+                            .padding(.horizontal, DesignTokens.Space.s3)
+                            .frame(height: 28)
+                            .background(
+                                DesignTokens.Aurora.swiftUIGradient,
+                                in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            vm.openRepository()
+                        } label: {
+                            Label(locale.str(L10n.About.openRepo), systemImage: PinClipIcons.openExternal)
+                                .font(.system(size: 12.5, weight: .medium))
+                        }
+                        .controlSize(.regular)
+
+                        Button {
+                            vm.openDataFolder()
+                        } label: {
+                            Label(locale.str(L10n.About.openData), systemImage: PinClipIcons.folder)
+                                .font(.system(size: 12.5, weight: .medium))
+                        }
+                        .controlSize(.regular)
+                    }
+                    .padding(.top, 4)
+                }
+                .padding(.horizontal, DesignTokens.Space.s5)
+                .padding(.vertical, DesignTokens.Space.s6)
+            }
+            .frame(maxWidth: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.card + 2, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: DesignTokens.Radius.card + 2, style: .continuous)
+                    .stroke(DesignTokens.Theme.Border.strong.color, lineWidth: 0.75)
+            )
+            .onDisappear {
+                versionCopyMorph.reset()
+            }
+
+            // Application Info Card
+            VStack(alignment: .leading, spacing: DesignTokens.Space.s2) {
+                SectionCaption(locale.str(L10n.About.sectionInfo))
+                SettingsCard {
+                    AboutInfoRow(
+                        icon: PinClipIcons.navAbout,
+                        tint: DesignTokens.Aurora.mid.color,
+                        title: locale.str(L10n.About.version),
+                        value: vm.displayVersion,
+                        mono: true
+                    )
+                    Divider().padding(.leading, 56)
+
+                    AboutInfoRow(
+                        icon: PinClipIcons.code,
+                        tint: Color(nsColor: DesignTokens.ContentType.code),
+                        title: locale.str(L10n.About.coreEngine),
+                        value: locale.str(L10n.About.coreValue),
+                        mono: false
+                    )
+                    Divider().padding(.leading, 56)
+
+                    AboutInfoRow(
+                        icon: "desktopcomputer",
+                        tint: Color(nsColor: DesignTokens.ContentType.link),
+                        title: locale.str(L10n.About.platform),
+                        value: vm.runtimePlatformSummary,
+                        mono: true
+                    )
+                    Divider().padding(.leading, 56)
+
+                    AboutInfoRow(
+                        icon: "doc.text",
+                        tint: Color(nsColor: DesignTokens.ContentType.image),
+                        title: locale.str(L10n.About.license),
+                        value: locale.str(L10n.About.licenseValue),
+                        mono: false
+                    )
+                }
+            }
+
+            Text(locale.str(L10n.About.copyright))
+                .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 2)
+        }
+    }
 }
 
 // MARK: - Refined macOS Native UI Components
@@ -1093,5 +1268,158 @@ private struct ShortcutKeycapButton: View {
             return DesignTokens.Aurora.mid.color.opacity(pulseActive ? 0.45 : 1.0)
         }
         return DesignTokens.Theme.Border.hairline.color
+    }
+}
+
+// MARK: - About Section Visual Components
+
+private struct AboutHighlightChip: View {
+    let icon: String
+    let tint: Color
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(tint)
+            Text(text)
+                .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                .foregroundColor(DesignTokens.Theme.Text.primary.color)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(DesignTokens.Theme.Card.rest.color, in: Capsule())
+        .overlay(
+            Capsule()
+                .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 0.75)
+        )
+    }
+}
+
+private struct AboutInfoRow: View {
+    let icon: String
+    let tint: Color
+    let title: String
+    let value: String
+    let mono: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(tint.opacity(0.13))
+                    .frame(width: 30, height: 30)
+                Image(systemName: icon)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(tint)
+            }
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(DesignTokens.Theme.Text.primary.color)
+            Spacer()
+            Text(value)
+                .font(mono ? DesignTokens.TypeScale.mono.swiftUIFont : DesignTokens.TypeScale.body.swiftUIFont)
+                .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                .textSelection(.enabled)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+}
+
+/// GPU-driven slowly flowing Aurora gradient backdrop for the About hero card.
+/// Runs ONLY while mounted in a window and `PinMotion.allowsLoops` is true; removes all animations on detach (0% idle CPU).
+private struct AuroraFlowingBackdropView: NSViewRepresentable {
+    func makeNSView(context: Context) -> AuroraFlowingBackdropNSView {
+        AuroraFlowingBackdropNSView()
+    }
+
+    func updateNSView(_ nsView: AuroraFlowingBackdropNSView, context: Context) {
+        nsView.refreshAnimation()
+    }
+}
+
+private final class AuroraFlowingBackdropNSView: NSView {
+    private let baseLayer = CALayer()
+    private let auroraLayer = CAGradientLayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+
+        auroraLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
+        auroraLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+        auroraLayer.locations = [0.0, 0.5, 1.0]
+
+        layer?.addSublayer(baseLayer)
+        layer?.addSublayer(auroraLayer)
+        applyColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            auroraLayer.removeAllAnimations()
+        } else {
+            refreshAnimation()
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        baseLayer.frame = bounds
+        auroraLayer.frame = bounds
+        CATransaction.commit()
+    }
+
+    private func applyColors() {
+        let isDark = ThemeColor.isDark(effectiveAppearance)
+        baseLayer.backgroundColor = DesignTokens.Theme.Card.rest.cgColor(isDark: isDark)
+        let alpha: CGFloat = isDark ? 0.22 : 0.14
+        auroraLayer.colors = [
+            DesignTokens.Aurora.start.resolved(isDark: isDark).withAlphaComponent(alpha).cgColor,
+            DesignTokens.Aurora.mid.resolved(isDark: isDark).withAlphaComponent(alpha * 0.85).cgColor,
+            DesignTokens.Aurora.end.resolved(isDark: isDark).withAlphaComponent(alpha).cgColor
+        ]
+    }
+
+    func refreshAnimation() {
+        applyColors()
+        auroraLayer.removeAllAnimations()
+        guard window != nil, PinMotion.allowsLoops else { return }
+
+        let startAnim = CABasicAnimation(keyPath: "startPoint")
+        startAnim.fromValue = CGPoint(x: 0.0, y: 0.0)
+        startAnim.toValue = CGPoint(x: 0.35, y: 1.0)
+        startAnim.duration = 7.5
+        startAnim.autoreverses = true
+        startAnim.repeatCount = .infinity
+        startAnim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+
+        let endAnim = CABasicAnimation(keyPath: "endPoint")
+        endAnim.fromValue = CGPoint(x: 1.0, y: 1.0)
+        endAnim.toValue = CGPoint(x: 0.65, y: 0.0)
+        endAnim.duration = 7.5
+        endAnim.autoreverses = true
+        endAnim.repeatCount = .infinity
+        endAnim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+
+        auroraLayer.add(startAnim, forKey: "aurora.flow.start")
+        auroraLayer.add(endAnim, forKey: "aurora.flow.end")
     }
 }

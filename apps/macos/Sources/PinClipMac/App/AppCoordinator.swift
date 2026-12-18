@@ -165,6 +165,10 @@ final class AppCoordinator: NSObject {
         // App Menu
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu(title: "PinClip")
+        let aboutItem = NSMenuItem(title: themeLocale.str(L10n.Menu.about), action: #selector(menuAbout), keyEquivalent: "")
+        aboutItem.target = self
+        appMenu.addItem(aboutItem)
+        appMenu.addItem(.separator())
         let settingsItem = NSMenuItem(title: "Settings", action: #selector(menuSettings), keyEquivalent: ",")
         settingsItem.target = self
         appMenu.addItem(settingsItem)
@@ -225,6 +229,7 @@ final class AppCoordinator: NSObject {
         menu.addItem(withTitle: themeLocale.str(L10n.Menu.screenshotTranslate), action: #selector(menuScreenshotTranslate), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: themeLocale.str(L10n.Menu.settings), action: #selector(menuSettings), keyEquivalent: ",")
+        menu.addItem(withTitle: themeLocale.str(L10n.Menu.about), action: #selector(menuAbout), keyEquivalent: "")
         menu.addItem(withTitle: themeLocale.str(L10n.Menu.quit), action: #selector(menuQuit), keyEquivalent: "q")
         menu.items.forEach { $0.target = self }
         statusItem.menu = menu
@@ -235,6 +240,7 @@ final class AppCoordinator: NSObject {
     @objc private func menuScreenshotTranslate() { triggerNativeMacScreenshot(forTranslate: true) }
     @objc private func menuScreenshotPin() { triggerNativeMacScreenshot(forTranslate: false) }
     @objc private func menuSettings() { openSettings() }
+    @objc private func menuAbout() { openSettings(section: .about) }
     @objc private func menuQuit() { NSApp.terminate(nil) }
 
     // MARK: - Actions
@@ -475,8 +481,11 @@ final class AppCoordinator: NSObject {
         pin.show()
     }
 
-    func openSettings() {
+    func openSettings(section: SettingsSection? = nil) {
         if let existing = settingsController {
+            if let section {
+                existing.viewModel.selectedSection = section
+            }
             existing.show()
             return
         }
@@ -497,6 +506,9 @@ final class AppCoordinator: NSObject {
                 self?.scheduleMemoryTrim()
             }
         )
+        if let section {
+            created.viewModel.selectedSection = section
+        }
         settingsController = created
         created.show()
     }

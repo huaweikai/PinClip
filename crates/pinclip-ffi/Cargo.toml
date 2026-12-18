@@ -1,7 +1,7 @@
 [package]
 name = "pinclip-ffi"
-version = "0.2.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Stable C ABI bridge exposing pinclip-core to Windows (.NET WPF) and macOS (SwiftUI)"
 
 [lib]

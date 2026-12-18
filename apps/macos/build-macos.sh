@@ -4,9 +4,16 @@ set -euo pipefail
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
 
+ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 MODE="universal" # universal | host
 CREATE_DMG=0
-APP_VERSION="${APP_VERSION:-0.2.0}"
+if [[ -z "${APP_VERSION:-}" ]]; then
+    if [[ ! -f "$ROOT_DIR/VERSION" ]]; then
+        echo "Error: missing $ROOT_DIR/VERSION" >&2
+        exit 1
+    fi
+    APP_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")"
+fi
 APP_VERSION="${APP_VERSION#v}"
 if [[ -z "${CODESIGN_IDENTITY:-}" ]]; then
     if security find-identity -p codesigning 2>/dev/null | grep -Fq '"PinClip Self-Signed"'; then
@@ -35,7 +42,6 @@ for arg in "$@"; do
     esac
 done
 
-ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 MACOS_DIR="$ROOT_DIR/apps/macos"
 VENDOR_DIR="$MACOS_DIR/Vendor"
 VENDOR_LIB="$VENDOR_DIR/libpinclip_ffi.a"

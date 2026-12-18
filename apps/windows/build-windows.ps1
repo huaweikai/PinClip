@@ -1,5 +1,5 @@
 param(
-    [string]$Version = $(if ($env:APP_VERSION) { $env:APP_VERSION } else { "0.2.0" }),
+    [string]$Version = "",
     [switch]$FrameworkDependent,
     [switch]$IncludeLite,
     [switch]$SkipRust,
@@ -15,6 +15,19 @@ if ((Test-Path $CargoBin) -and -not ($env:PATH -split ';' | Where-Object { $_ -i
     $env:PATH = "$CargoBin;$env:PATH"
 }
 
+$RootDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:APP_VERSION)) {
+        $Version = $env:APP_VERSION
+    } else {
+        $VersionFile = Join-Path $RootDir "VERSION"
+        if (-not (Test-Path $VersionFile)) {
+            throw "Missing root VERSION file at: $VersionFile"
+        }
+        $Version = (Get-Content -Path $VersionFile -Raw).Trim()
+    }
+}
+
 $CleanVersion = $Version.TrimStart('v', 'V')
 # Normalize semantic version for MSBuild AssemblyVersion/FileVersion (strip any -beta/+meta suffix)
 $NumericVersion = ($CleanVersion -split '[-+]')[0]
@@ -23,10 +36,9 @@ if ($NumericVersion -match '^\d+\.\d+\.\d+$') {
 } elseif ($NumericVersion -match '^\d+\.\d+\.\d+\.\d+$') {
     $FourPartVersion = $NumericVersion
 } else {
-    $FourPartVersion = "0.2.0.0"
+    throw "Invalid semantic version in VERSION / -Version: $CleanVersion"
 }
 
-$RootDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $Csproj = Join-Path $PSScriptRoot "PinClip.Windows\PinClip.Windows.csproj"
 $DistDir = Join-Path $PSScriptRoot "dist"
 $StageSuffix = if ($FrameworkDependent) { "-lite" } else { "" }

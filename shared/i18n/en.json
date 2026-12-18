@@ -26,16 +26,18 @@
   "menu_screenshot_pin": "Screenshot & Pin",
   "menu_screenshot_translate": "Screenshot Translate",
   "menu_settings": "Settings...",
+  "menu_about": "About PinClip",
   "menu_quit": "Quit PinClip",
 
   "settings_window_title": "PinClip Settings",
-  "settings_windows_subtitle": "Windows Native · v0.2",
+  "settings_windows_subtitle": "Windows Native",
   "settings_heading_general": "General & Appearance",
   "settings_heading_clipboard": "Clipboard Privacy & Retention",
   "settings_tab_general": "General",
   "settings_tab_clipboard": "Clipboard",
   "settings_tab_shortcuts": "Shortcuts",
   "settings_tab_plugins": "Plugins",
+  "settings_tab_about": "About",
 
   "settings_quick_launch": "QUICK LAUNCH",
   "settings_quick_clipboard": "Clipboard",
@@ -252,5 +254,22 @@
   "settings_pin_glow_title": "Pin Focus Aurora Glow",
   "settings_pin_glow_desc": "Show an aurora glow border when a pinned image is focused or hovered",
   "settings_status_pin_glow_updated": "Pin glow preference updated",
-  "settings_sc_conflict": "Shortcut conflict — choose a distinct combination"
+  "settings_sc_conflict": "Shortcut conflict — choose a distinct combination",
+
+  "about_tagline": "Fast, low-memory native clipboard, screenshot pinning & local OCR translator",
+  "about_section_info": "APPLICATION INFO",
+  "about_version": "Version",
+  "about_core_engine": "Core Engine",
+  "about_core_value": "Rust Native Core (pinclip-core)",
+  "about_platform": "Platform",
+  "about_license": "License",
+  "about_license_value": "MIT License",
+  "about_copy_version": "Copy Version Info",
+  "about_version_copied": "Version info copied",
+  "about_open_repo": "GitHub Repository",
+  "about_open_data": "Open Data Folder",
+  "about_hl_clipboard": "Instant Clipboard History",
+  "about_hl_screenshot": "Smooth Screenshot & Pin",
+  "about_hl_translate": "Local OCR & Translations",
+  "about_copyright": "Crafted with Rust · Swift · WPF"
 }

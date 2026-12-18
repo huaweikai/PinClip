@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -27,6 +30,7 @@ public partial class SettingsWindow : Window
     private string? _expandedPluginId;
     private List<TranslatorPluginView> _lastPlugins = [];
     private System.Windows.Controls.TextBox? _pulsingRecorder;
+    private LinearGradientBrush? _aboutAuroraBrush;
 
     public SettingsWindow(PinClipClient core, GlobalHotkeyService hotkeys)
     {
@@ -69,6 +73,7 @@ public partial class SettingsWindow : Window
     {
         ThemeService.ThemeChanged -= RefreshNavBadges;
         StopRecorderPulse();
+        StopAboutAuroraFlow();
         base.OnClosed(e);
     }
 
@@ -77,7 +82,74 @@ public partial class SettingsWindow : Window
         NavGeneralBadge.Background = PinBrushes.Aurora();
         NavClipboardBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.Image, 1.0);
         NavShortcutsBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.Code, 1.0);
-        NavPluginsBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.Link, 1.0);
+        NavPluginsBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.File, 1.0);
+        NavAboutBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.Link, 1.0);
+        AboutVersionBadge.Background = PinBrushes.Aurora();
+        UpdateAboutHeroBrush(isVisible: TabAbout.Visibility == Visibility.Visible);
+    }
+
+    private static string GetDisplayVersion()
+    {
+        var asmVer = Assembly.GetExecutingAssembly()
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+            .InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(asmVer))
+        {
+            var clean = asmVer.Split('+')[0].Trim().TrimStart('v', 'V');
+            if (!string.IsNullOrWhiteSpace(clean))
+                return $"v{clean}";
+        }
+        return AppInfo.DisplayVersion;
+    }
+
+    private static string GetPlatformSummary()
+    {
+        var os = Environment.OSVersion.Version;
+        var arch = RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant();
+        return $"Windows {os.Major}.{os.Minor}.{os.Build} ({arch})";
+    }
+
+    private void UpdateAboutHeroBrush(bool isVisible)
+    {
+        StopAboutAuroraFlow();
+        var brush = PinBrushes.AuroraAnimatable();
+        brush.Opacity = ThemeService.IsDark ? 0.22 : 0.14;
+        AboutHeroCard.Background = brush;
+        _aboutAuroraBrush = brush;
+
+        if (isVisible && PinMotion.AllowsLoops)
+        {
+            var startAnim = new PointAnimation(
+                new System.Windows.Point(0, 0),
+                new System.Windows.Point(0.35, 1.0),
+                new Duration(TimeSpan.FromSeconds(7.5)))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+            };
+            var endAnim = new PointAnimation(
+                new System.Windows.Point(1, 1),
+                new System.Windows.Point(0.65, 0.0),
+                new Duration(TimeSpan.FromSeconds(7.5)))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+            };
+            brush.BeginAnimation(LinearGradientBrush.StartPointProperty, startAnim);
+            brush.BeginAnimation(LinearGradientBrush.EndPointProperty, endAnim);
+        }
+    }
+
+    private void StopAboutAuroraFlow()
+    {
+        if (_aboutAuroraBrush is not null)
+        {
+            _aboutAuroraBrush.BeginAnimation(LinearGradientBrush.StartPointProperty, null);
+            _aboutAuroraBrush.BeginAnimation(LinearGradientBrush.EndPointProperty, null);
+            _aboutAuroraBrush = null;
+        }
     }
 
     private void MinimizeBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -90,12 +162,14 @@ public partial class SettingsWindow : Window
 
     public void RefreshLocalizedText()
     {
+        var displayVersion = GetDisplayVersion();
         Title = L10n.SettingsWindowTitle;
-        SubtitleText.Text = L10n.SettingsWindowsSubtitle;
+        SubtitleText.Text = $"{L10n.SettingsWindowsSubtitle} · {displayVersion}";
         NavGeneralLabel.Text = L10n.SettingsTabGeneral;
         NavClipboardLabel.Text = L10n.SettingsTabClipboard;
         NavShortcutsLabel.Text = L10n.SettingsTabShortcuts;
         NavPluginsLabel.Text = L10n.SettingsTabPlugins;
+        NavAboutLabel.Text = L10n.SettingsTabAbout;
         OpenDataDirLabel.Text = L10n.CommonDataFolder;
 
         GeneralHeading.Text = L10n.SettingsHeadingGeneral;
@@ -143,6 +217,23 @@ public partial class SettingsWindow : Window
         OpenPluginsDirLabel.Text = L10n.CommonFolder;
         CustomPluginTitle.Text = L10n.SettingsSectionInstallPlugin;
         InstallPluginBtn.Content = L10n.SettingsPluginInstall;
+
+        AboutHeading.Text = L10n.SettingsTabAbout;
+        AboutVersionBadgeText.Text = displayVersion;
+        AboutTaglineText.Text = L10n.AboutTagline;
+        CopyVersionLabel.Text = L10n.AboutCopyVersion;
+        OpenRepoLabel.Text = L10n.AboutOpenRepo;
+        AboutOpenDataLabel.Text = L10n.AboutOpenData;
+        AboutInfoSectionTitle.Text = L10n.AboutSectionInfo;
+        AboutVersionRowTitle.Text = L10n.AboutVersion;
+        AboutVersionRowValue.Text = displayVersion;
+        AboutCoreRowTitle.Text = L10n.AboutCoreEngine;
+        AboutCoreRowValue.Text = L10n.AboutCoreValue;
+        AboutPlatformRowTitle.Text = L10n.AboutPlatform;
+        AboutPlatformRowValue.Text = GetPlatformSummary();
+        AboutLicenseRowTitle.Text = L10n.AboutLicense;
+        AboutLicenseRowValue.Text = L10n.AboutLicenseValue;
+        AboutCopyrightText.Text = L10n.AboutCopyright;
 
         PopulateCombos(_core.GetAppSettings());
         RenderPlugins(_core.ListTranslatorPlugins());
@@ -225,12 +316,16 @@ public partial class SettingsWindow : Window
         TabClipboard.Visibility = tag == "clipboard" ? Visibility.Visible : Visibility.Collapsed;
         TabShortcuts.Visibility = tag == "shortcuts" ? Visibility.Visible : Visibility.Collapsed;
         TabPlugins.Visibility = tag == "plugins" ? Visibility.Visible : Visibility.Collapsed;
+        TabAbout.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
+
+        UpdateAboutHeroBrush(isVisible: tag == "about");
 
         FrameworkElement? active = tag switch
         {
             "clipboard" => TabClipboard,
             "shortcuts" => TabShortcuts,
             "plugins" => TabPlugins,
+            "about" => TabAbout,
             _ => TabGeneral
         };
         if (active is not null && IsLoaded)
@@ -819,6 +914,26 @@ public partial class SettingsWindow : Window
 
     private void OpenPluginsDirBtn_Click(object sender, RoutedEventArgs e) => Win32Interop.OpenFolderInExplorer(_core.GetPluginsDir());
     private void OpenDataDirBtn_Click(object sender, RoutedEventArgs e) => Win32Interop.OpenFolderInExplorer(_core.Invoke<string>("get_data_dir"));
+
+    private void CopyVersionBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText($"PinClip {GetDisplayVersion()} · {GetPlatformSummary()}");
+            CheckMorph.Play(CopyVersionBtn, CopyVersionIcon, PinClipIcons.Copy, CopyVersionLabel, L10n.AboutCopyVersion, L10n.AboutVersionCopied);
+            ShowStatus(L10n.AboutVersionCopied);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private void OpenRepoBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(AppInfo.RepoUrl) { UseShellExecute = true });
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
 
     private void ShowStatus(string message)
     {

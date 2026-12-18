@@ -3,6 +3,7 @@
   "nav_clipboard": { "macos": "clipboard", "windows": "\uF0E3" },
   "nav_shortcuts": { "macos": "command", "windows": "\uE765" },
   "nav_plugins": { "macos": "square.grid.2x2", "windows": "\uEA86" },
+  "nav_about": { "macos": "info.circle", "windows": "\uE946" },
 
   "clipboard": { "macos": "clipboard", "windows": "\uF0E3" },
   "translate": { "macos": "character.bubble", "windows": "\uE8C1" },

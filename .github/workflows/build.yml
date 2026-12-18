@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading v (e.g. 0.2.0)"
+        description: "Release version override without leading v (defaults to root VERSION file)"
         required: false
-        default: "0.2.0"
+        default: ""
 
 permissions:
   contents: write
@@ -31,11 +31,10 @@ jobs:
         shell: bash
         run: |
           if command -v python3 >/dev/null 2>&1; then
-            python3 shared/gen-resources.py
+            python3 shared/gen-resources.py --check
           else
-            python shared/gen-resources.py
+            python shared/gen-resources.py --check
           fi
-          git diff --exit-code -- apps/macos/Sources/PinClipMac/Generated/PinClipResources.swift apps/windows/PinClip.Windows/Generated/PinClipResources.cs
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -77,9 +76,11 @@ jobs:
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
-          else
-            VERSION="${{ inputs.version || '0.2.0' }}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            VERSION="${{ inputs.version }}"
             VERSION="${VERSION#v}"
+          else
+            VERSION="$(tr -d '[:space:]' < VERSION)"
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "Resolved version: ${VERSION}"
@@ -167,7 +168,7 @@ jobs:
             $version = $env:GITHUB_REF_NAME.TrimStart('v', 'V')
           } else {
             $inputVer = "${{ inputs.version }}"
-            if ([string]::IsNullOrWhiteSpace($inputVer)) { $inputVer = "0.2.0" }
+            if ([string]::IsNullOrWhiteSpace($inputVer)) { $inputVer = (Get-Content -Path "VERSION" -Raw).Trim() }
             $version = $inputVer.TrimStart('v', 'V')
           }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8

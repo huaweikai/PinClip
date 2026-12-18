@@ -1,15 +1,17 @@
 ; PinClip Windows x64 Installer (Inno Setup 6)
+#ifndef RepoRoot
+  #define RepoRoot "..\.."
+#endif
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define private _VerFile FileOpen(RepoRoot + "\VERSION")
+  #define AppVersion Trim(FileRead(_VerFile))
+  #expr FileClose(_VerFile)
 #endif
 #ifndef SourceDir
-  #define SourceDir "dist\PinClip-0.2.0-windows-x64"
+  #define SourceDir "dist\PinClip-" + AppVersion + "-windows-x64"
 #endif
 #ifndef OutputDir
   #define OutputDir "dist"
-#endif
-#ifndef RepoRoot
-  #define RepoRoot "..\.."
 #endif
 
 [Setup]

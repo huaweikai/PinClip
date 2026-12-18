@@ -8,6 +8,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case clipboard
     case shortcuts
     case plugins
+    case about
 
     var id: String { rawValue }
 }
@@ -533,6 +534,46 @@ final class SettingsViewModel: ObservableObject {
     func openPluginsFolder() {
         if let dir = try? client.getPluginsDir() {
             NSWorkspace.shared.open(URL(fileURLWithPath: dir, isDirectory: true))
+        }
+    }
+
+    // MARK: - About & Version
+
+    var resolvedVersion: String {
+        if let bundled = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+           !bundled.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return bundled.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return AppInfo.version
+    }
+
+    var displayVersion: String {
+        "v\(resolvedVersion)"
+    }
+
+    var runtimePlatformSummary: String {
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        #if arch(arm64)
+        let arch = "arm64"
+        #elseif arch(x86_64)
+        let arch = "x86_64"
+        #else
+        let arch = "unknown"
+        #endif
+        return "macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion) (\(arch))"
+    }
+
+    func copyVersionInfo() {
+        let info = "PinClip \(displayVersion) · \(runtimePlatformSummary)"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(info, forType: .string)
+        PinMotion.haptic(.generic)
+        showSuccess(locale.str(L10n.About.versionCopied))
+    }
+
+    func openRepository() {
+        if let url = URL(string: AppInfo.repoUrl) {
+            NSWorkspace.shared.open(url)
         }
     }
 }

@@ -96,6 +96,14 @@
                             <TextBlock x:Name="NavPluginsLabel" Text="翻译插件" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
+                    <RadioButton x:Name="NavAbout" GroupName="SettingsNav" Tag="about" Checked="Nav_Checked" Style="{StaticResource FluentNavItemStyle}">
+                        <StackPanel Orientation="Horizontal">
+                            <Border x:Name="NavAboutBadge" Width="22" Height="22" CornerRadius="6" Margin="0,0,10,0" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE946;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock x:Name="NavAboutLabel" Text="关于软件" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
                 </StackPanel>
 
                 <!-- Sidebar Footer -->
@@ -404,6 +412,133 @@
                             <Button x:Name="InstallPluginBtn" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Content="安装 / 更新插件" Click="InstallPluginBtn_Click" />
                         </StackPanel>
                     </Border>
+                </StackPanel>
+
+                <!-- About Tab -->
+                <StackPanel x:Name="TabAbout" Visibility="Collapsed">
+                    <TextBlock x:Name="AboutHeading"
+                               Text="关于软件"
+                               FontFamily="{StaticResource PinDisplayFont}"
+                               FontSize="22"
+                               FontWeight="SemiBold"
+                               Margin="0,0,0,16"
+                               Foreground="{DynamicResource PinTextPrimaryBrush}" />
+
+                    <!-- Hero Banner with slowly flowing Aurora backdrop (runs only while About tab is active) -->
+                    <Border x:Name="AboutHeroCard"
+                            CornerRadius="13"
+                            BorderBrush="{DynamicResource PinBorderStrongBrush}"
+                            BorderThickness="1"
+                            Padding="24,26"
+                            Margin="0,0,0,18">
+                        <StackPanel HorizontalAlignment="Center">
+                            <Image Source="pack://application:,,,/Assets/app-icon.png"
+                                   Width="64"
+                                   Height="64"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,12"
+                                   RenderOptions.BitmapScalingMode="HighQuality" />
+
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,8">
+                                <TextBlock Text="PinClip"
+                                           FontFamily="{StaticResource PinDisplayFont}"
+                                           FontSize="22"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                <Border x:Name="AboutVersionBadge"
+                                        CornerRadius="10"
+                                        Padding="9,3"
+                                        Margin="9,0,0,0"
+                                        VerticalAlignment="Center">
+                                    <TextBlock x:Name="AboutVersionBadgeText"
+                                               FontFamily="{StaticResource PinMonoFont}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="White" />
+                                </Border>
+                            </StackPanel>
+
+                            <TextBlock x:Name="AboutTaglineText"
+                                       FontSize="13"
+                                       TextAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       MaxWidth="440"
+                                       Margin="0,0,0,16"
+                                       Foreground="{DynamicResource PinTextSecondaryBrush}" />
+
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <Button x:Name="CopyVersionBtn"
+                                        Style="{StaticResource PrimaryButtonStyle}"
+                                        Margin="0,0,8,0"
+                                        Click="CopyVersionBtn_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock x:Name="CopyVersionIcon"
+                                                   Text="&#xE8C8;"
+                                                   FontFamily="{StaticResource PinIconFont}"
+                                                   FontSize="12"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,6,0" />
+                                        <TextBlock x:Name="CopyVersionLabel" Text="复制版本信息" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="OpenRepoBtn"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Margin="0,0,8,0"
+                                        Click="OpenRepoBtn_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE8A7;" FontFamily="{StaticResource PinIconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <TextBlock x:Name="OpenRepoLabel" Text="GitHub 仓库" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="AboutOpenDataBtn"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Click="OpenDataDirBtn_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE8B7;" FontFamily="{StaticResource PinIconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <TextBlock x:Name="AboutOpenDataLabel" Text="打开数据目录" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock x:Name="AboutInfoSectionTitle"
+                               Text="软件信息"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Margin="2,0,0,8"
+                               Foreground="{DynamicResource PinTextSecondaryBrush}" />
+
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock x:Name="AboutVersionRowTitle" Text="版本号" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                <TextBlock x:Name="AboutVersionRowValue" FontFamily="{StaticResource PinMonoFont}" FontSize="12.5" HorizontalAlignment="Right" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                            </Grid>
+                            <Border Height="1" Background="{DynamicResource PinDividerBrush}" Margin="0,0,0,10" />
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock x:Name="AboutCoreRowTitle" Text="核心引擎" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                <TextBlock x:Name="AboutCoreRowValue" FontSize="12.5" HorizontalAlignment="Right" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                            </Grid>
+                            <Border Height="1" Background="{DynamicResource PinDividerBrush}" Margin="0,0,0,10" />
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock x:Name="AboutPlatformRowTitle" Text="运行环境" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                <TextBlock x:Name="AboutPlatformRowValue" FontFamily="{StaticResource PinMonoFont}" FontSize="12.5" HorizontalAlignment="Right" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                            </Grid>
+                            <Border Height="1" Background="{DynamicResource PinDividerBrush}" Margin="0,0,0,10" />
+                            <Grid>
+                                <TextBlock x:Name="AboutLicenseRowTitle" Text="开源协议" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                <TextBlock x:Name="AboutLicenseRowValue" FontSize="12.5" HorizontalAlignment="Right" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock x:Name="AboutCopyrightText"
+                               FontSize="11.5"
+                               HorizontalAlignment="Center"
+                               Margin="0,10,0,0"
+                               Foreground="{DynamicResource PinTextTertiaryBrush}" />
                 </StackPanel>
             </Grid>
         </ScrollViewer>
