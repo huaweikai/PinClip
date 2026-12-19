@@ -172,7 +172,8 @@ codesign -d -r - "$APP_BUNDLE" 2>&1 || true
 echo "==> Linked dynamic libraries (should only be /System or /usr/lib):"
 OTOOL_OUT="$(otool -L "$APP_BUNDLE/Contents/MacOS/PinClip")"
 echo "$OTOOL_OUT"
-NON_APPLE="$(echo "$OTOOL_OUT" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/System/Library/|/usr/lib/)' || true)"
+# Universal binaries can have a header for each architecture. Only dependency rows are indented.
+NON_APPLE="$(awk '/^[[:blank:]]/ && NF && $1 !~ /^(\/System\/Library\/|\/usr\/lib\/)/ { print $1 }' <<< "$OTOOL_OUT")"
 if [[ -n "$NON_APPLE" ]]; then
     echo "Error: found unexpected non-Apple dynamic library dependencies:" >&2
     echo "$NON_APPLE" >&2
