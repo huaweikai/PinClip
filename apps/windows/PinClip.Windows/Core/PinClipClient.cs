@@ -151,6 +151,11 @@ public sealed class PinClipClient : IDisposable
     public ShortcutConfig SaveShortcuts(ShortcutConfig config) => Invoke<ShortcutConfig>("save_shortcuts", config);
     public ShortcutConfig ResetShortcuts() => Invoke<ShortcutConfig>("reset_shortcuts");
 
+    public BackupConfig GetBackupConfig() => Invoke<BackupConfig>("backup_get_config");
+    public BackupConfig SaveBackupConfig(BackupConfig config) => Invoke<BackupConfig>("backup_save_config", config);
+    public Task<BackupRunResult> RunBackupAsync(string? passphrase) => InvokeAsync<BackupRunResult>("backup_run", new { passphrase });
+    public Task<BackupRestoreResult> RestoreBackupAsync(string? passphrase) => InvokeAsync<BackupRestoreResult>("backup_restore", new { passphrase });
+
     public List<ClipItem> ListClipboard(ClipQuery query) => Invoke<List<ClipItem>>("clipboard_list", query);
     public Task<List<ClipItem>> ListClipboardAsync(ClipQuery query) => InvokeAsync<List<ClipItem>>("clipboard_list", query);
     public Task<string> GetClipboardContentAsync(long id) => InvokeAsync<string>("clipboard_get_content", new { id });

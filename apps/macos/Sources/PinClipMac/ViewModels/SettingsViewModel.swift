@@ -9,6 +9,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case shortcuts
     case plugins
     case history
+    case backup
     case about
 
     var id: String { rawValue }
@@ -41,6 +42,9 @@ final class SettingsViewModel: ObservableObject {
             if selectedSection == .history, selectedSection != oldValue {
                 loadTranslateHistory()
             }
+            if selectedSection == .backup, selectedSection != oldValue {
+                loadBackupConfig()
+            }
         }
     }
 
@@ -69,6 +73,16 @@ final class SettingsViewModel: ObservableObject {
     @Published private(set) var testingPluginId: String?
     @Published var customPluginJson: String = PluginTemplates.presets.first?.specJson ?? ""
     @Published private(set) var translateHistory: [TranslateHistoryItem] = []
+
+    // WebDAV backup form state
+    @Published var backupUrl: String = ""
+    @Published var backupUsername: String = ""
+    @Published var backupPassword: String = ""
+    @Published var backupRemoteDir: String = "PinClip"
+    @Published var backupIncludeImages: Bool = false
+    @Published var backupPassphrase: String = ""
+    @Published private(set) var backupBusy: Bool = false
+    @Published private(set) var backupStatus: String?
 
     @Published private(set) var permissions = SystemPermissionsStatus(
         platform: "macos",
@@ -116,6 +130,9 @@ final class SettingsViewModel: ObservableObject {
         syncPlugins((try? client.listPlugins()) ?? [])
         permissions = (try? client.getPermissions()) ?? permissions
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        if selectedSection == .backup {
+            loadBackupConfig()
+        }
     }
 
     private func syncPlugins(_ list: [TranslatorPluginView]) {
@@ -590,6 +607,137 @@ final class SettingsViewModel: ObservableObject {
         } catch {
             showError(error.localizedDescription)
         }
+    }
+
+    // MARK: - WebDAV Backup
+
+    func loadBackupConfig() {
+        guard let cfg = try? client.getBackupConfig() else { return }
+        backupUrl = cfg.url
+        backupUsername = cfg.username
+        backupPassword = cfg.password
+        backupRemoteDir = cfg.remote_dir
+        backupIncludeImages = cfg.include_images
+    }
+
+    @discardableResult
+    private func persistBackupConfig() throws -> BackupConfig {
+        let cfg = BackupConfig(
+            url: backupUrl.trimmingCharacters(in: .whitespacesAndNewlines),
+            username: backupUsername.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: backupPassword,
+            remote_dir: backupRemoteDir.trimmingCharacters(in: .whitespacesAndNewlines),
+            include_images: backupIncludeImages
+        )
+        let saved = try client.saveBackupConfig(cfg)
+        backupUrl = saved.url
+        backupRemoteDir = saved.remote_dir
+        return saved
+    }
+
+    func runBackup() {
+        guard !backupBusy else { return }
+        let saved: BackupConfig
+        do {
+            saved = try persistBackupConfig()
+        } catch {
+            let msg = locale.str(L10n.Settings.backupErrorPrefix) + error.localizedDescription
+            backupStatus = msg
+            showError(msg)
+            return
+        }
+        if saved.url.isEmpty {
+            let msg = locale.str(L10n.Settings.backupErrorNoUrl)
+            backupStatus = msg
+            showError(msg)
+            return
+        }
+        backupBusy = true
+        backupStatus = locale.str(L10n.Settings.backupStatusRunning)
+        let pass = backupPassphrase.isEmpty ? nil : backupPassphrase
+        let clientRef = client
+        let doneText = locale.str(L10n.Settings.backupStatusDone)
+        let encText = locale.str(L10n.Settings.backupEncryptedBadge)
+        let errPrefix = locale.str(L10n.Settings.backupErrorPrefix)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let outcome: Result<BackupRunResult, Error>
+            do {
+                outcome = .success(try clientRef.runBackup(passphrase: pass))
+            } catch {
+                outcome = .failure(error)
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.backupBusy = false
+                switch outcome {
+                case .success(let res):
+                    var msg = "\(doneText) · \(Self.formatBackupBytes(res.bytes))"
+                    if res.encrypted { msg += " · \(encText)" }
+                    self.backupStatus = msg
+                    self.showSuccess(msg)
+                case .failure(let error):
+                    let msg = errPrefix + error.localizedDescription
+                    self.backupStatus = msg
+                    self.showError(msg)
+                }
+            }
+        }
+    }
+
+    func restoreBackup() {
+        guard !backupBusy else { return }
+        let saved: BackupConfig
+        do {
+            saved = try persistBackupConfig()
+        } catch {
+            let msg = locale.str(L10n.Settings.backupRestoreErrorPrefix) + error.localizedDescription
+            backupStatus = msg
+            showError(msg)
+            return
+        }
+        if saved.url.isEmpty {
+            let msg = locale.str(L10n.Settings.backupErrorNoUrl)
+            backupStatus = msg
+            showError(msg)
+            return
+        }
+        backupBusy = true
+        backupStatus = locale.str(L10n.Settings.backupStatusRestoring)
+        let pass = backupPassphrase.isEmpty ? nil : backupPassphrase
+        let clientRef = client
+        let doneText = locale.str(L10n.Settings.backupStatusRestoreDone)
+        let errPrefix = locale.str(L10n.Settings.backupRestoreErrorPrefix)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let outcome: Result<BackupRestoreResult, Error>
+            do {
+                outcome = .success(try clientRef.restoreBackup(passphrase: pass))
+            } catch {
+                outcome = .failure(error)
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.backupBusy = false
+                switch outcome {
+                case .success:
+                    self.backupStatus = doneText
+                    self.showSuccess(doneText)
+                    self.loadAll()
+                case .failure(let error):
+                    let msg = errPrefix + error.localizedDescription
+                    self.backupStatus = msg
+                    self.showError(msg)
+                }
+            }
+        }
+    }
+
+    private static func formatBackupBytes(_ bytes: UInt64) -> String {
+        if bytes < 1024 { return "\(bytes) B" }
+        let kb = Double(bytes) / 1024.0
+        if kb < 1024 { return String(format: "%.1f KB", kb) }
+        let mb = kb / 1024.0
+        if mb < 1024 { return String(format: "%.2f MB", mb) }
+        return String(format: "%.2f GB", mb / 1024.0)
     }
 
     // MARK: - About & Version

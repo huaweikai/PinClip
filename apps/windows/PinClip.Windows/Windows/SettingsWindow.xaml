@@ -104,6 +104,14 @@
                             <TextBlock x:Name="NavHistoryLabel" Text="翻译历史" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
+                    <RadioButton x:Name="NavBackup" GroupName="SettingsNav" Tag="backup" Checked="Nav_Checked" Style="{StaticResource FluentNavItemStyle}">
+                        <StackPanel Orientation="Horizontal">
+                            <Border x:Name="NavBackupBadge" Width="22" Height="22" CornerRadius="6" Margin="0,0,10,0" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE753;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock x:Name="NavBackupLabel" Text="备份" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
                     <RadioButton x:Name="NavAbout" GroupName="SettingsNav" Tag="about" Checked="Nav_Checked" Style="{StaticResource FluentNavItemStyle}">
                         <StackPanel Orientation="Horizontal">
                             <Border x:Name="NavAboutBadge" Width="22" Height="22" CornerRadius="6" Margin="0,0,10,0" VerticalAlignment="Center">
@@ -431,6 +439,91 @@
                     <TextBlock x:Name="HistorySub" Text="仅记录文本翻译，最多保留最近 200 条" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,14" Foreground="{DynamicResource PinTextSecondaryBrush}" />
                     <TextBlock x:Name="HistoryEmptyText" Text="暂无翻译历史记录" FontSize="13" Margin="2,12,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" Visibility="Collapsed" />
                     <StackPanel x:Name="HistoryListPanel" />
+                </StackPanel>
+
+                <!-- WebDAV Backup Tab -->
+                <StackPanel x:Name="TabBackup" Visibility="Collapsed">
+                    <TextBlock x:Name="BackupHeading"
+                               Text="备份"
+                               FontFamily="{StaticResource PinDisplayFont}"
+                               FontSize="22"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                    <TextBlock x:Name="BackupSub"
+                               Text="通过 WebDAV 手动备份与恢复"
+                               FontSize="12.5"
+                               TextWrapping="Wrap"
+                               Margin="0,6,0,16"
+                               Foreground="{DynamicResource PinTextSecondaryBrush}" />
+
+                    <TextBlock x:Name="BackupServerCaption"
+                               Text="WEBDAV 服务器"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               Margin="2,0,0,8"
+                               Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <TextBlock x:Name="BackupUrlTitle" Text="服务器地址" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                            <TextBox x:Name="BackupUrlBox" Style="{StaticResource ModernTextBoxStyle}" Margin="0,6,0,12" />
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock x:Name="BackupUserTitle" Text="用户名" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                    <TextBox x:Name="BackupUserBox" Style="{StaticResource ModernTextBoxStyle}" Margin="0,6,0,0" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock x:Name="BackupPasswordTitle" Text="密码" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                    <PasswordBox x:Name="BackupPasswordBox" Style="{StaticResource ModernPasswordBoxStyle}" Margin="0,6,0,0" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock x:Name="BackupRemoteDirTitle" Text="远端目录" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                            <TextBox x:Name="BackupRemoteDirBox" Style="{StaticResource ModernTextBoxStyle}" Margin="0,6,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock x:Name="BackupOptionsCaption"
+                               Text="备份选项"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               Margin="2,16,0,8"
+                               Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <CheckBox x:Name="BackupImagesCheck"
+                                      Content="同时备份剪贴板图片"
+                                      FontSize="13"
+                                      FontWeight="SemiBold"
+                                      Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                            <TextBlock x:Name="BackupImagesDesc"
+                                       Text="图片体积较大，备份与恢复会更慢"
+                                       FontSize="11.5"
+                                       TextWrapping="Wrap"
+                                       Margin="24,4,0,12"
+                                       Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                            <TextBlock x:Name="BackupPassphraseTitle" Text="备份口令（不保存）" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                            <PasswordBox x:Name="BackupPassphraseBox" Style="{StaticResource ModernPasswordBoxStyle}" Margin="0,6,0,0" />
+                            <TextBlock x:Name="BackupPassphraseDesc"
+                                       FontSize="11.5"
+                                       TextWrapping="Wrap"
+                                       Margin="0,6,0,0"
+                                       Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                        <Button x:Name="BackupRunBtn" Style="{StaticResource PrimaryButtonStyle}" Content="立即备份" Click="BackupRunBtn_Click" />
+                        <Button x:Name="BackupRestoreBtn" Style="{StaticResource SecondaryButtonStyle}" Content="从备份恢复" Margin="8,0,0,0" Click="BackupRestoreBtn_Click" />
+                    </StackPanel>
+                    <TextBlock x:Name="BackupStatusText"
+                               FontSize="12"
+                               TextWrapping="Wrap"
+                               Margin="2,10,0,0"
+                               Foreground="{DynamicResource PinTextSecondaryBrush}" />
                 </StackPanel>
 
                 <!-- About Tab -->

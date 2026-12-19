@@ -134,6 +134,40 @@ impl ClipboardManager {
         Ok(true)
     }
 
+    /// Writes a consistent snapshot of the clipboard database for backups.
+    pub fn snapshot_database_to(&self, dest: &Path) -> Result<(), String> {
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| "Clipboard store lock poisoned")?;
+        store.vacuum_into(dest)
+    }
+
+    /// Replaces clipboard items (and translation history) with a restored database snapshot.
+    /// When `images_source` is provided, `clipboard_images/` is replaced with its files.
+    pub fn restore_database_from(
+        &self,
+        source_db: &Path,
+        images_source: Option<&Path>,
+    ) -> Result<usize, String> {
+        let mut store = self
+            .store
+            .lock()
+            .map_err(|_| "Clipboard store lock poisoned")?;
+        let image_count = match images_source {
+            Some(dir) => store.replace_images_from(dir)?,
+            None => 0,
+        };
+        store.import_from_database(source_db)?;
+        let latest = store.latest_hash()?;
+        drop(store);
+        if let Ok(mut guard) = self.last_hash.lock() {
+            *guard = latest;
+        }
+        self.notify_changed();
+        Ok(image_count)
+    }
+
     pub fn list(&self, query: &ClipQuery) -> Result<Vec<ClipItem>, String> {
         let store = self
             .store

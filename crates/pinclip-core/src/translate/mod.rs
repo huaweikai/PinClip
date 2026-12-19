@@ -317,6 +317,25 @@ impl TranslateManager {
         Ok(self.list_plugins())
     }
 
+    /// Re-reads `plugin_state.json` and `plugins/*.json` from disk (used after restoring a backup).
+    pub fn reload_from_disk(&self) -> Result<Vec<TranslatorPluginView>, String> {
+        let mut state = fs::read_to_string(&self.state_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<PluginStateFile>(&s).ok())
+            .unwrap_or_default();
+        let custom_plugins = load_custom_plugins_from_dir(&self.plugins_dir);
+        sync_order_with_known(&mut state, &custom_plugins);
+        {
+            let mut reg = self
+                .registry
+                .write()
+                .map_err(|_| "Plugin registry lock poisoned")?;
+            reg.state = state;
+            reg.custom_plugins = custom_plugins;
+        }
+        Ok(self.list_plugins())
+    }
+
     pub fn list_plugins(&self) -> Vec<TranslatorPluginView> {
         let reg = match self.registry.read() {
             Ok(g) => g,

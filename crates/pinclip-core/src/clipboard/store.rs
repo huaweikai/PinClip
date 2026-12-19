@@ -339,6 +339,182 @@ impl ClipboardStore {
         Ok((id, hash))
     }
 
+    /// Writes a consistent snapshot of the database to `dest` (must not exist yet).
+    /// Works while the live WAL connection stays open.
+    pub fn vacuum_into(&self, dest: &Path) -> Result<(), String> {
+        if dest.exists() {
+            fs::remove_file(dest).map_err(|e| format!("Failed to replace snapshot file: {e}"))?;
+        }
+        let dest_str = dest.to_string_lossy().to_string();
+        self.conn
+            .execute("VACUUM INTO ?1", params![dest_str])
+            .map_err(|e| format!("Failed to snapshot clipboard database: {e}"))?;
+        Ok(())
+    }
+
+    /// Replaces the contents of `clipboard_images/` with every file from `src_dir`.
+    pub fn replace_images_from(&mut self, src_dir: &Path) -> Result<usize, String> {
+        fs::create_dir_all(&self.images_dir)
+            .map_err(|e| format!("Failed to create images dir: {e}"))?;
+        if let Ok(entries) = fs::read_dir(&self.images_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+        let mut copied = 0usize;
+        let entries = fs::read_dir(src_dir).map_err(|e| format!("Failed to read restored images: {e}"))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let target = self.images_dir.join(entry.file_name());
+            fs::copy(&path, &target).map_err(|e| format!("Failed to restore image file: {e}"))?;
+            copied += 1;
+        }
+        Ok(copied)
+    }
+
+    /// Points every stored image path at this data directory's `clipboard_images/` (basename only),
+    /// so a database restored on another machine or OS still resolves its images.
+    pub fn rewrite_image_paths(&mut self) -> Result<(), String> {
+        let rows = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id, image_path, thumbnail_path FROM clipboard_items WHERE image_path IS NOT NULL OR thumbnail_path IS NOT NULL")
+                .map_err(|e| e.to_string())?;
+            let mapped = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            mapped
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?
+        };
+        for (id, image_path, thumbnail_path) in rows {
+            let new_image = image_path
+                .as_deref()
+                .and_then(path_basename)
+                .map(|name| self.images_dir.join(name).to_string_lossy().to_string());
+            let new_thumb = thumbnail_path
+                .as_deref()
+                .and_then(path_basename)
+                .map(|name| self.images_dir.join(name).to_string_lossy().to_string());
+            self.conn
+                .execute(
+                    "UPDATE clipboard_items SET image_path = ?1, thumbnail_path = ?2 WHERE id = ?3",
+                    params![new_image, new_thumb, id],
+                )
+                .map_err(|e| format!("Failed to rewrite restored image paths: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// Replaces clipboard items (and translation history, when present) with the rows of
+    /// another PinClip `clipboard.db` without closing the live connection.
+    pub fn import_from_database(&mut self, source_db: &Path) -> Result<(), String> {
+        let source = source_db.to_string_lossy().to_string();
+        self.conn
+            .execute("ATTACH DATABASE ?1 AS restored", params![source])
+            .map_err(|e| format!("Failed to open restored database: {e}"))?;
+
+        let result = self.import_attached_rows();
+        let _ = self.conn.execute("DETACH DATABASE restored", []);
+        result?;
+        self.rewrite_image_paths()
+    }
+
+    fn import_attached_rows(&mut self) -> Result<(), String> {
+        let has_items: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM restored.sqlite_master WHERE type = 'table' AND name = 'clipboard_items'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if has_items == 0 {
+            return Err("Restored database has no clipboard_items table".to_string());
+        }
+
+        let source_columns: Vec<String> = {
+            let mut stmt = self
+                .conn
+                .prepare("PRAGMA restored.table_info(clipboard_items)")
+                .map_err(|e| e.to_string())?;
+            let mapped = stmt
+                .query_map([], |r| r.get::<_, String>(1))
+                .map_err(|e| e.to_string())?;
+            mapped
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?
+        };
+        let has_col = |name: &str| source_columns.iter().any(|c| c == name);
+        let source_app = if has_col("source_app") { "source_app" } else { "NULL" };
+        let source_app_name = if has_col("source_app_name") { "source_app_name" } else { "NULL" };
+
+        let has_local_history: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'translate_history'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let has_restored_history: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM restored.sqlite_master WHERE type = 'table' AND name = 'translate_history'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM clipboard_items", [])
+            .map_err(|e| e.to_string())?;
+        tx.execute(
+            &format!(
+                "INSERT INTO clipboard_items (id, kind, content, content_hash, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name) \
+                 SELECT id, kind, content, content_hash, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, {source_app}, {source_app_name} \
+                 FROM restored.clipboard_items"
+            ),
+            [],
+        )
+        .map_err(|e| format!("Failed to restore clipboard items: {e}"))?;
+        tx.execute(
+            "INSERT OR REPLACE INTO sqlite_sequence (name, seq) SELECT 'clipboard_items', COALESCE(MAX(id), 0) FROM clipboard_items",
+            [],
+        )
+        .map_err(|e| format!("Failed to reset clipboard id sequence: {e}"))?;
+
+        if has_local_history > 0 && has_restored_history > 0 {
+            tx.execute("DELETE FROM translate_history", [])
+                .map_err(|e| e.to_string())?;
+            tx.execute(
+                "INSERT INTO translate_history (id, source_text, translated_text, source_lang, target_lang, provider_id, created_at) \
+                 SELECT id, source_text, translated_text, source_lang, target_lang, provider_id, created_at FROM restored.translate_history",
+                [],
+            )
+            .map_err(|e| format!("Failed to restore translation history: {e}"))?;
+            tx.execute(
+                "INSERT OR REPLACE INTO sqlite_sequence (name, seq) SELECT 'translate_history', COALESCE(MAX(id), 0) FROM translate_history",
+                [],
+            )
+            .map_err(|e| format!("Failed to reset translation history id sequence: {e}"))?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn list(&self, req: &ClipQuery) -> Result<Vec<ClipItem>, String> {
         let limit = req.limit.unwrap_or(60).clamp(1, 200) as usize;
         let filter = req.filter.as_deref().unwrap_or("all");
@@ -787,6 +963,13 @@ fn hex_encode(bytes: &[u8]) -> String {
         let _ = write!(&mut out, "{b:02x}");
     }
     out
+}
+
+fn path_basename(path: &str) -> Option<String> {
+    path.rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
 }
 
 fn escape_like(input: &str) -> String {
@@ -1330,5 +1513,58 @@ mod tests {
         assert_eq!(hits[0].content, "fresh row");
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn imports_database_replaces_rows_rewrites_image_paths_and_resets_sequence() {
+        let (mut dst, dst_dir) = temp_store("import_dst");
+        let (mut src, src_dir) = temp_store("import_src");
+        let (img_id, _) = src.upsert_image(4, 4, &[9u8; 64], None).unwrap();
+        src.upsert_text(
+            "from backup",
+            Some(&SourceApp {
+                id: "app.exe".to_string(),
+                name: "App".to_string(),
+            }),
+        )
+        .unwrap();
+        // Simulate foreign absolute paths from another machine / OS.
+        src.conn
+            .execute(
+                "UPDATE clipboard_items SET image_path = '/Users/other/Library/Clip/abc.png', \
+                 thumbnail_path = 'C:\\Users\\other\\abc_thumb.png' WHERE id = ?1",
+                params![img_id],
+            )
+            .unwrap();
+        let snapshot = src_dir.join("snapshot.db");
+        src.vacuum_into(&snapshot).unwrap();
+
+        dst.upsert_text("local only", None).unwrap();
+        dst.import_from_database(&snapshot).unwrap();
+
+        let items = dst.list(&ClipQuery::default()).unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().any(|i| i.content == "from backup"
+            && i.source_app_name.as_deref() == Some("App")));
+        assert!(items.iter().all(|i| i.content != "local only"));
+
+        let image = items.iter().find(|i| i.kind == ClipKind::Image).unwrap();
+        let dst_images = dst.images_dir.to_string_lossy().to_string();
+        let image_path = image.image_path.as_deref().unwrap();
+        assert!(image_path.starts_with(&dst_images));
+        assert!(image_path.ends_with("abc.png"));
+        assert!(image
+            .thumbnail_path
+            .as_deref()
+            .unwrap()
+            .ends_with("abc_thumb.png"));
+
+        // New inserts continue after the highest restored id.
+        let (new_id, _) = dst.upsert_text("after restore", None).unwrap();
+        let max_restored = items.iter().map(|i| i.id).max().unwrap();
+        assert!(new_id > max_restored);
+
+        let _ = fs::remove_dir_all(dst_dir);
+        let _ = fs::remove_dir_all(src_dir);
     }
 }

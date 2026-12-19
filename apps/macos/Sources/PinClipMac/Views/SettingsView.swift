@@ -6,6 +6,7 @@ struct SettingsView: View {
     @ObservedObject var locale: ThemeLocaleService
     @StateObject private var versionCopyMorph = PinCheckMorphState()
     @State private var confirmClearHistory = false
+    @State private var confirmRestoreBackup = false
 
     private var motionOptions: [PinSegmentedOption<String>] {
         [
@@ -54,6 +55,7 @@ struct SettingsView: View {
                 sidebarRow(.shortcuts, title: locale.str(L10n.Settings.tabShortcuts), icon: PinClipIcons.navShortcuts)
                 sidebarRow(.plugins, title: locale.str(L10n.Settings.tabPlugins), icon: PinClipIcons.navPlugins)
                 sidebarRow(.history, title: locale.str(L10n.Settings.tabHistory), icon: PinClipIcons.navHistory)
+                sidebarRow(.backup, title: locale.str(L10n.Settings.tabBackup), icon: "icloud")
                 sidebarRow(.about, title: locale.str(L10n.Settings.tabAbout), icon: PinClipIcons.navAbout)
             } header: {
                 HStack(spacing: 9) {
@@ -149,6 +151,8 @@ struct SettingsView: View {
             return AnyShapeStyle(Color(nsColor: DesignTokens.ContentType.file))
         case .history:
             return AnyShapeStyle(Color(nsColor: DesignTokens.ContentType.text))
+        case .backup:
+            return AnyShapeStyle(DesignTokens.Aurora.mid.color)
         case .about:
             return AnyShapeStyle(Color(nsColor: DesignTokens.ContentType.link))
         }
@@ -161,6 +165,7 @@ struct SettingsView: View {
         case .shortcuts: return locale.str(L10n.Settings.tabShortcuts)
         case .plugins: return locale.str(L10n.Settings.tabPlugins)
         case .history: return locale.str(L10n.Settings.tabHistory)
+        case .backup: return locale.str(L10n.Settings.tabBackup)
         case .about: return locale.str(L10n.Settings.tabAbout)
         }
     }
@@ -181,6 +186,8 @@ struct SettingsView: View {
                     pluginsSection
                 case .history:
                     historySection
+                case .backup:
+                    backupSection
                 case .about:
                     aboutSection
                 }
@@ -618,6 +625,123 @@ struct SettingsView: View {
         } message: {
             Text(locale.str(L10n.Settings.historyConfirmMessage))
         }
+    }
+
+    // MARK: - Section: WebDAV Backup
+
+    private var backupSection: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            SectionCaption(locale.str(L10n.Settings.backupSubtitle))
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionCaption(locale.str(L10n.Settings.backupSectionServer))
+                SettingsCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        backupField(title: locale.str(L10n.Settings.backupUrlTitle)) {
+                            TextField(locale.str(L10n.Settings.backupUrlPlaceholder), text: $vm.backupUrl)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        HStack(alignment: .top, spacing: 12) {
+                            backupField(title: locale.str(L10n.Settings.backupUserTitle)) {
+                                TextField("", text: $vm.backupUsername)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                            backupField(title: locale.str(L10n.Settings.backupPasswordTitle)) {
+                                SecureField("", text: $vm.backupPassword)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                        }
+                        backupField(title: locale.str(L10n.Settings.backupRemoteDirTitle)) {
+                            TextField(locale.str(L10n.Settings.backupRemoteDirPlaceholder), text: $vm.backupRemoteDir)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                    }
+                    .padding(14)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionCaption(locale.str(L10n.Settings.backupSectionOptions))
+                SettingsCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle(isOn: $vm.backupIncludeImages) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(locale.str(L10n.Settings.backupImagesTitle))
+                                    .font(.system(size: 13, weight: .medium))
+                                Text(locale.str(L10n.Settings.backupImagesDesc))
+                                    .font(.system(size: 11))
+                                    .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                            }
+                        }
+                        .toggleStyle(.switch)
+
+                        Divider()
+
+                        backupField(title: locale.str(L10n.Settings.backupPassphraseTitle)) {
+                            SecureField(locale.str(L10n.Settings.backupPassphrasePlaceholder), text: $vm.backupPassphrase)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        Text(locale.str(L10n.Settings.backupPassphraseDesc))
+                            .font(.system(size: 11))
+                            .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(14)
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    vm.runBackup()
+                } label: {
+                    Label(locale.str(L10n.Settings.backupRun), systemImage: "arrow.up.circle.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(vm.backupBusy)
+
+                Button {
+                    confirmRestoreBackup = true
+                } label: {
+                    Label(locale.str(L10n.Settings.backupRestore), systemImage: "arrow.down.circle")
+                }
+                .disabled(vm.backupBusy)
+
+                if vm.backupBusy {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Spacer()
+            }
+
+            if let status = vm.backupStatus, !status.isEmpty {
+                Text(status)
+                    .font(.system(size: 12))
+                    .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .confirmationDialog(
+            locale.str(L10n.Settings.backupRestoreConfirmTitle),
+            isPresented: $confirmRestoreBackup,
+            titleVisibility: .visible
+        ) {
+            Button(locale.str(L10n.Settings.backupRestoreConfirmBtn), role: .destructive) {
+                vm.restoreBackup()
+            }
+            Button(locale.str(L10n.Settings.backupRestoreCancel), role: .cancel) {}
+        } message: {
+            Text(locale.str(L10n.Settings.backupRestoreConfirmMessage))
+        }
+    }
+
+    private func backupField<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Section 4: Plugins

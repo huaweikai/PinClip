@@ -408,3 +408,57 @@ public sealed class CropResult
     [JsonPropertyName("height")]
     public uint Height { get; set; }
 }
+
+public sealed class BackupConfig
+{
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("username")]
+    public string Username { get; set; } = string.Empty;
+
+    [JsonPropertyName("password")]
+    public string Password { get; set; } = string.Empty;
+
+    [JsonPropertyName("remote_dir")]
+    public string RemoteDir { get; set; } = "PinClip";
+
+    [JsonPropertyName("include_images")]
+    public bool IncludeImages { get; set; }
+}
+
+public sealed class BackupRunResult
+{
+    [JsonPropertyName("bytes")]
+    public ulong Bytes { get; set; }
+
+    [JsonPropertyName("encrypted")]
+    public bool Encrypted { get; set; }
+
+    [JsonPropertyName("include_images")]
+    public bool IncludeImages { get; set; }
+
+    [JsonPropertyName("image_count")]
+    public int ImageCount { get; set; }
+}
+
+public sealed class BackupRestoreResult
+{
+    [JsonPropertyName("restored_settings")]
+    public bool RestoredSettings { get; set; }
+
+    [JsonPropertyName("restored_shortcuts")]
+    public bool RestoredShortcuts { get; set; }
+
+    [JsonPropertyName("restored_plugins")]
+    public bool RestoredPlugins { get; set; }
+
+    [JsonPropertyName("restored_clipboard")]
+    public bool RestoredClipboard { get; set; }
+
+    [JsonPropertyName("restored_images")]
+    public int RestoredImages { get; set; }
+
+    [JsonPropertyName("safety_path")]
+    public string? SafetyPath { get; set; }
+}

@@ -226,6 +226,19 @@ impl ShortcutStore {
     pub fn reset(&self) -> Result<ShortcutConfig, String> {
         self.update(ShortcutConfig::default())
     }
+
+    /// Reloads shortcuts from `shortcuts.json` (used after restoring a backup).
+    pub fn reload_from_disk(&self) -> Result<ShortcutConfig, String> {
+        let raw = fs::read_to_string(&self.config_path)
+            .map_err(|e| format!("Failed to read shortcuts: {e}"))?;
+        let parsed: ShortcutConfig = serde_json::from_str(&raw)
+            .map_err(|e| format!("Invalid shortcuts file: {e}"))?;
+        let canonical = validate_shortcut_config(&parsed)?;
+        if let Ok(mut guard) = self.config.write() {
+            *guard = canonical.clone();
+        }
+        Ok(canonical)
+    }
 }
 
 #[cfg(test)]

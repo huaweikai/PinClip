@@ -31,6 +31,7 @@ public partial class SettingsWindow : Window
     private List<TranslatorPluginView> _lastPlugins = [];
     private System.Windows.Controls.TextBox? _pulsingRecorder;
     private LinearGradientBrush? _aboutAuroraBrush;
+    private bool _backupBusy;
 
     public SettingsWindow(PinClipClient core, GlobalHotkeyService hotkeys)
     {
@@ -57,6 +58,7 @@ public partial class SettingsWindow : Window
         BuildPresetButtons();
         LoadAllState();
         RefreshLocalizedText();
+        LoadBackupConfigIntoUi();
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -87,6 +89,7 @@ public partial class SettingsWindow : Window
         NavPluginsBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.File, 1.0);
         NavHistoryBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.Text, 1.0);
         NavAboutBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.Link, 1.0);
+        NavBackupBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.Image, 1.0);
         AboutVersionBadge.Background = PinBrushes.Aurora();
         UpdateAboutHeroBrush(isVisible: TabAbout.Visibility == Visibility.Visible);
     }
@@ -174,6 +177,7 @@ public partial class SettingsWindow : Window
         NavPluginsLabel.Text = L10n.SettingsTabPlugins;
         NavHistoryLabel.Text = L10n.SettingsTabHistory;
         NavAboutLabel.Text = L10n.SettingsTabAbout;
+        NavBackupLabel.Text = L10n.SettingsTabBackup;
         OpenDataDirLabel.Text = L10n.CommonDataFolder;
 
         GeneralHeading.Text = L10n.SettingsHeadingGeneral;
@@ -222,8 +226,25 @@ public partial class SettingsWindow : Window
         CustomPluginTitle.Text = L10n.SettingsSectionInstallPlugin;
         InstallPluginBtn.Content = L10n.SettingsPluginInstall;
 
-        AboutHeading.Text = L10n.SettingsTabAbout;
-        AboutVersionBadgeText.Text = displayVersion;
+        BackupHeading.Text = L10n.SettingsTabBackup;
+        BackupSub.Text = L10n.SettingsBackupSubtitle;
+        BackupServerCaption.Text = L10n.SettingsBackupSectionServer;
+        BackupUrlTitle.Text = L10n.SettingsBackupUrlTitle;
+        BackupUrlBox.ToolTip = L10n.SettingsBackupUrlPlaceholder;
+        BackupUserTitle.Text = L10n.SettingsBackupUserTitle;
+        BackupPasswordTitle.Text = L10n.SettingsBackupPasswordTitle;
+        BackupRemoteDirTitle.Text = L10n.SettingsBackupRemoteDirTitle;
+        BackupRemoteDirBox.ToolTip = L10n.SettingsBackupRemoteDirPlaceholder;
+        BackupOptionsCaption.Text = L10n.SettingsBackupSectionOptions;
+        BackupImagesCheck.Content = L10n.SettingsBackupImagesTitle;
+        BackupImagesDesc.Text = L10n.SettingsBackupImagesDesc;
+        BackupPassphraseTitle.Text = L10n.SettingsBackupPassphraseTitle;
+        BackupPassphraseBox.ToolTip = L10n.SettingsBackupPassphrasePlaceholder;
+        BackupPassphraseDesc.Text = L10n.SettingsBackupPassphraseDesc;
+        BackupRunBtn.Content = L10n.SettingsBackupRun;
+        BackupRestoreBtn.Content = L10n.SettingsBackupRestore;
+
+        AboutHeading.Text = L10n.SettingsTabAbout;        AboutVersionBadgeText.Text = displayVersion;
         AboutTaglineText.Text = L10n.AboutTagline;
         CopyVersionLabel.Text = L10n.AboutCopyVersion;
         OpenRepoLabel.Text = L10n.AboutOpenRepo;
@@ -327,12 +348,17 @@ public partial class SettingsWindow : Window
         TabShortcuts.Visibility = tag == "shortcuts" ? Visibility.Visible : Visibility.Collapsed;
         TabPlugins.Visibility = tag == "plugins" ? Visibility.Visible : Visibility.Collapsed;
         TabHistory.Visibility = tag == "history" ? Visibility.Visible : Visibility.Collapsed;
+        TabBackup.Visibility = tag == "backup" ? Visibility.Visible : Visibility.Collapsed;
         TabAbout.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
 
         if (tag == "history")
         {
             try { RenderHistory(_core.ListTranslateHistory()); }
             catch (Exception ex) { ShowError(ex.Message); }
+        }
+        if (tag == "backup")
+        {
+            LoadBackupConfigIntoUi();
         }
 
         UpdateAboutHeroBrush(isVisible: tag == "about");
@@ -343,6 +369,7 @@ public partial class SettingsWindow : Window
             "shortcuts" => TabShortcuts,
             "plugins" => TabPlugins,
             "history" => TabHistory,
+            "backup" => TabBackup,
             "about" => TabAbout,
             _ => TabGeneral
         };
@@ -906,6 +933,144 @@ public partial class SettingsWindow : Window
         };
         btn.Click += (_, _) => onClick();
         return btn;
+    }
+
+    // MARK: - WebDAV Backup
+
+    private void LoadBackupConfigIntoUi()
+    {
+        try
+        {
+            var cfg = _core.GetBackupConfig();
+            BackupUrlBox.Text = cfg.Url;
+            BackupUserBox.Text = cfg.Username;
+            BackupPasswordBox.Password = cfg.Password;
+            BackupRemoteDirBox.Text = cfg.RemoteDir;
+            BackupImagesCheck.IsChecked = cfg.IncludeImages;
+        }
+        catch { /* backup config is best-effort UI state */ }
+    }
+
+    private BackupConfig SaveBackupConfigFromUi()
+    {
+        var cfg = new BackupConfig
+        {
+            Url = BackupUrlBox.Text.Trim(),
+            Username = BackupUserBox.Text.Trim(),
+            Password = BackupPasswordBox.Password,
+            RemoteDir = BackupRemoteDirBox.Text.Trim(),
+            IncludeImages = BackupImagesCheck.IsChecked == true,
+        };
+        var saved = _core.SaveBackupConfig(cfg);
+        BackupUrlBox.Text = saved.Url;
+        BackupUserBox.Text = saved.Username;
+        BackupRemoteDirBox.Text = saved.RemoteDir;
+        BackupImagesCheck.IsChecked = saved.IncludeImages;
+        return saved;
+    }
+
+    private static string FormatBackupBytes(ulong bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        double kb = bytes / 1024.0;
+        if (kb < 1024) return $"{kb:0.#} KB";
+        double mb = kb / 1024.0;
+        if (mb < 1024) return $"{mb:0.##} MB";
+        return $"{mb / 1024.0:0.##} GB";
+    }
+
+    private async void BackupRunBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_backupBusy) return;
+        BackupConfig cfg;
+        try { cfg = SaveBackupConfigFromUi(); }
+        catch (Exception ex)
+        {
+            BackupStatusText.Text = L10n.SettingsBackupErrorPrefix + ex.Message;
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(cfg.Url))
+        {
+            BackupStatusText.Text = L10n.SettingsBackupErrorNoUrl;
+            return;
+        }
+
+        _backupBusy = true;
+        BackupRunBtn.IsEnabled = false;
+        BackupRestoreBtn.IsEnabled = false;
+        BackupStatusText.Text = L10n.SettingsBackupStatusRunning;
+        try
+        {
+            string? pass = string.IsNullOrEmpty(BackupPassphraseBox.Password) ? null : BackupPassphraseBox.Password;
+            var res = await _core.RunBackupAsync(pass);
+            string msg = $"{L10n.SettingsBackupStatusDone} · {FormatBackupBytes(res.Bytes)}";
+            if (res.Encrypted) msg += $" · {L10n.SettingsBackupEncryptedBadge}";
+            BackupStatusText.Text = msg;
+            ShowStatus(msg);
+        }
+        catch (Exception ex)
+        {
+            BackupStatusText.Text = L10n.SettingsBackupErrorPrefix + ex.Message;
+        }
+        finally
+        {
+            _backupBusy = false;
+            BackupRunBtn.IsEnabled = true;
+            BackupRestoreBtn.IsEnabled = true;
+        }
+    }
+
+    private async void BackupRestoreBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_backupBusy) return;
+        BackupConfig cfg;
+        try { cfg = SaveBackupConfigFromUi(); }
+        catch (Exception ex)
+        {
+            BackupStatusText.Text = L10n.SettingsBackupRestoreErrorPrefix + ex.Message;
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(cfg.Url))
+        {
+            BackupStatusText.Text = L10n.SettingsBackupErrorNoUrl;
+            return;
+        }
+
+        var confirm = System.Windows.MessageBox.Show(
+            this,
+            L10n.SettingsBackupRestoreConfirmMessage,
+            L10n.SettingsBackupRestoreConfirmTitle,
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        _backupBusy = true;
+        BackupRunBtn.IsEnabled = false;
+        BackupRestoreBtn.IsEnabled = false;
+        BackupStatusText.Text = L10n.SettingsBackupStatusRestoring;
+        try
+        {
+            string? pass = string.IsNullOrEmpty(BackupPassphraseBox.Password) ? null : BackupPassphraseBox.Password;
+            await _core.RestoreBackupAsync(pass);
+            try { LoadAllState(); } catch { /* refresh is best-effort */ }
+            RefreshLocalizedText();
+            if (TabHistory.Visibility == Visibility.Visible)
+            {
+                try { RenderHistory(_core.ListTranslateHistory()); } catch { }
+            }
+            BackupStatusText.Text = L10n.SettingsBackupStatusRestoreDone;
+            ShowStatus(L10n.SettingsBackupStatusRestoreDone);
+        }
+        catch (Exception ex)
+        {
+            BackupStatusText.Text = L10n.SettingsBackupRestoreErrorPrefix + ex.Message;
+        }
+        finally
+        {
+            _backupBusy = false;
+            BackupRunBtn.IsEnabled = true;
+            BackupRestoreBtn.IsEnabled = true;
+        }
     }
 
     // MARK: - Translation History

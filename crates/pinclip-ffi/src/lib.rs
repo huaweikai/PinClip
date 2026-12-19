@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use pinclip_core::backup::BackupConfig;
 use pinclip_core::clipboard::{paste, ClipQuery};
 use pinclip_core::imaging::{self, CropRect};
 use pinclip_core::settings::{AppSettings, ClipboardSettings};
@@ -571,6 +572,47 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
                 "detected_source_lang": detected_source_lang,
                 "resolved_target_lang": resolved_target_lang,
             }))
+        }
+
+        "backup_get_config" => {
+            serde_json::to_value(core.backup.get_config()).map_err(|e| e.to_string())
+        }
+
+        "backup_save_config" => {
+            let cfg: BackupConfig = parse_payload(payload)?;
+            let saved = core.backup.save_config(cfg)?;
+            serde_json::to_value(saved).map_err(|e| e.to_string())
+        }
+
+        "backup_run" => {
+            #[derive(Deserialize, Default)]
+            struct Req {
+                #[serde(default)]
+                passphrase: Option<String>,
+            }
+            let req: Req = parse_payload(payload).unwrap_or_default();
+            let res = core.run_webdav_backup(req.passphrase.as_deref())?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+
+        "backup_restore" => {
+            #[derive(Deserialize, Default)]
+            struct Req {
+                #[serde(default)]
+                passphrase: Option<String>,
+            }
+            let req: Req = parse_payload(payload).unwrap_or_default();
+            let res = core.restore_webdav_backup(req.passphrase.as_deref())?;
+            // Clipboard manager already fires clipboard:changed; push the rest so both
+            // clients refresh restored preferences, shortcuts and translator plugins.
+            handle.emit_event("translate:plugins-changed");
+            handle.emit_event("translate:history-changed");
+            handle.emit_event("shortcuts:changed");
+            handle.emit_event("app:language-changed");
+            handle.emit_event("app:theme-changed");
+            handle.emit_event("app:motion-changed");
+            handle.emit_event("app:pin-glow-changed");
+            serde_json::to_value(res).map_err(|e| e.to_string())
         }
 
         "capture_monitor" => {

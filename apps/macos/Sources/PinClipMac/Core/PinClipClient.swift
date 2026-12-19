@@ -55,6 +55,30 @@ struct PasteResult: Codable {
     let needs_permission: Bool
 }
 
+struct BackupConfig: Codable, Equatable {
+    var url: String
+    var username: String
+    var password: String
+    var remote_dir: String
+    var include_images: Bool
+}
+
+struct BackupRunResult: Codable {
+    let bytes: UInt64
+    let encrypted: Bool
+    let include_images: Bool
+    let image_count: Int
+}
+
+struct BackupRestoreResult: Codable {
+    let restored_settings: Bool
+    let restored_shortcuts: Bool
+    let restored_plugins: Bool
+    let restored_clipboard: Bool
+    let restored_images: Int
+    let safety_path: String?
+}
+
 struct PluginSelectOption: Codable, Equatable {
     let label: String
     let value: String
@@ -381,6 +405,33 @@ final class PinClipClient: ObservableObject {
 
     @discardableResult
     func resetShortcuts() throws -> ShortcutConfig { try invoke("reset_shortcuts") }
+
+    // MARK: - WebDAV Backup
+
+    func getBackupConfig() throws -> BackupConfig { try invoke("backup_get_config") }
+
+    @discardableResult
+    func saveBackupConfig(_ config: BackupConfig) throws -> BackupConfig {
+        try invoke("backup_save_config", payload: [
+            "url": config.url,
+            "username": config.username,
+            "password": config.password,
+            "remote_dir": config.remote_dir,
+            "include_images": config.include_images
+        ])
+    }
+
+    func runBackup(passphrase: String?) throws -> BackupRunResult {
+        var payload: [String: Any] = [:]
+        if let passphrase, !passphrase.isEmpty { payload["passphrase"] = passphrase }
+        return try invoke("backup_run", payload: payload)
+    }
+
+    func restoreBackup(passphrase: String?) throws -> BackupRestoreResult {
+        var payload: [String: Any] = [:]
+        if let passphrase, !passphrase.isEmpty { payload["passphrase"] = passphrase }
+        return try invoke("backup_restore", payload: payload)
+    }
 
     // MARK: - Clipboard
 

@@ -187,6 +187,27 @@ impl AppSettingsManager {
         Ok(clipboard)
     }
 
+    /// Reloads settings from `app_settings.json` (used after restoring a backup).
+    pub fn reload_from_disk(&self) -> Result<AppSettings, String> {
+        let raw = fs::read_to_string(&self.config_path)
+            .map_err(|e| format!("Failed to read app settings: {e}"))?;
+        let mut settings: AppSettings = serde_json::from_str(&raw)
+            .map_err(|e| format!("Invalid app settings file: {e}"))?;
+        if !is_supported_language(&settings.language) {
+            settings.language = "auto".to_string();
+        }
+        if !is_supported_theme(&settings.theme) {
+            settings.theme = "auto".to_string();
+        }
+        if !is_supported_motion_level(&settings.motion_level) {
+            settings.motion_level = "full".to_string();
+        }
+        if let Ok(mut guard) = self.settings.write() {
+            *guard = settings.clone();
+        }
+        Ok(settings)
+    }
+
     fn persist(&self, next: AppSettings) -> Result<(), String> {
         let json = serde_json::to_string_pretty(&next)
             .map_err(|e| format!("Failed to serialize app settings: {e}"))?;
