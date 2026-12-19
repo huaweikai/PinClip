@@ -8,6 +8,8 @@ struct ClipboardTableActions {
     let onPin: (ClipItem) -> Void
     let onTranslate: (ClipItem) -> Void
     let onDelete: (ClipItem) -> Void
+    let onEdit: (ClipRowPresentation) -> Void
+    let onRequestFullText: (ClipItem) -> String?
 }
 
 /// Pure AppKit `NSTableView` container with physical cell reuse pool (~8-10 views total),
@@ -61,6 +63,7 @@ final class ClipboardListContainerView: NSView {
         table.target = coordinator
         table.action = #selector(Coordinator.handleSingleClick)
         table.doubleAction = #selector(Coordinator.handleDoubleClick)
+        table.setDraggingSourceOperationMask(.copy, forLocal: false)
         table.onHoverRowChanged = { [weak coordinator] oldRow, newRow in
             coordinator?.handleHoverChanged(oldRow: oldRow, newRow: newRow)
         }
@@ -383,6 +386,26 @@ final class ClipboardListContainerView: NSView {
             return cell
         }
 
+        // MARK: Drag out (image file for images, plain text for text cards)
+
+        func tableView(_ tableView: NSTableView, pasteboardWriterForRow rowIndex: Int) -> NSPasteboardWriting? {
+            guard rowIndex >= 0 && rowIndex < rows.count else { return nil }
+            let row = rows[rowIndex]
+            let pbItem = NSPasteboardItem()
+            if row.item.isImage {
+                guard let path = row.item.image_path, FileManager.default.fileExists(atPath: path) else { return nil }
+                _ = pbItem.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
+                return pbItem
+            }
+            var text = row.item.content
+            if row.item.isContentTruncated, let full = actions.onRequestFullText(row.item), !full.isEmpty {
+                text = full
+            }
+            guard !text.isEmpty else { return nil }
+            _ = pbItem.setString(text, forType: .string)
+            return pbItem
+        }
+
         private static func computeHeight(for row: ClipRowPresentation, contentWidth: CGFloat) -> CGFloat {
             switch row.visualKind {
             case .image:
@@ -477,6 +500,7 @@ private final class ClipboardCardCellView: NSTableCellView {
     private let previewBtn = makeIconButton(symbol: PinClipIcons.preview)
     private let openUrlBtn = makeIconButton(symbol: PinClipIcons.openExternal)
     private let translateBtn = makeIconButton(symbol: PinClipIcons.translate)
+    private let editBtn = makeIconButton(symbol: "pencil")
     private let pinBtn = makeIconButton(symbol: PinClipIcons.pin)
     private let deleteBtn = makeIconButton(symbol: PinClipIcons.trash)
 
@@ -546,12 +570,14 @@ private final class ClipboardCardCellView: NSTableCellView {
         openUrlBtn.action = #selector(tapOpenUrl)
         translateBtn.target = self
         translateBtn.action = #selector(tapTranslate)
+        editBtn.target = self
+        editBtn.action = #selector(tapEdit)
         pinBtn.target = self
         pinBtn.action = #selector(tapPin)
         deleteBtn.target = self
         deleteBtn.action = #selector(tapDelete)
 
-        for btn in [previewBtn, openUrlBtn, translateBtn, pinBtn, deleteBtn] {
+        for btn in [previewBtn, openUrlBtn, translateBtn, editBtn, pinBtn, deleteBtn] {
             btn.wantsLayer = true
             cardView.addSubview(btn)
         }
@@ -765,7 +791,11 @@ private final class ClipboardCardCellView: NSTableCellView {
 
         let timeStr = isChinese ? row.relativeTimeZh : row.relativeTimeEn
         let metricStr = isChinese ? row.metricZh : row.metricEn
-        metaLabel.stringValue = metricStr.isEmpty ? timeStr : "\(timeStr) \(metricStr)"
+        var metaStr = metricStr.isEmpty ? timeStr : "\(timeStr) \(metricStr)"
+        if let app = row.sourceAppName?.trimmingCharacters(in: .whitespacesAndNewlines), !app.isEmpty {
+            metaStr = "\(app) · \(metaStr)"
+        }
+        metaLabel.stringValue = metaStr
 
         if let qIdx = row.quickIndex {
             quickKeycap.stringValue = "⌘\(qIdx)"
@@ -777,6 +807,7 @@ private final class ClipboardCardCellView: NSTableCellView {
         previewBtn.toolTip = L10n.Clipboard.tooltipPreview.resolve(isChinese: isChinese)
         openUrlBtn.toolTip = L10n.Clipboard.tooltipOpenUrl.resolve(isChinese: isChinese)
         translateBtn.toolTip = L10n.Translate.action.resolve(isChinese: isChinese)
+        editBtn.toolTip = L10n.Clipboard.tooltipEdit.resolve(isChinese: isChinese)
         pinBtn.toolTip = L10n.Clipboard.tooltipPin.resolve(isChinese: isChinese)
         pinBtn.image = NSImage(systemSymbolName: row.item.pinned ? PinClipIcons.pinFilled : PinClipIcons.pin, accessibilityDescription: nil)
         pinBtn.contentTintColor = row.item.pinned
@@ -833,15 +864,17 @@ private final class ClipboardCardCellView: NSTableCellView {
         case .code:
             codeBgView.isHidden = false
             bodyLabel.isHidden = false
-            bodyLabel.font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+            let font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+            bodyLabel.font = font
             bodyLabel.textColor = DesignTokens.Theme.Text.primary.dynamic
-            bodyLabel.stringValue = row.previewText
+            bodyLabel.attributedStringValue = Self.highlightedPreview(row.previewText, terms: row.highlightTerms, font: font)
 
         case .text:
             bodyLabel.isHidden = false
-            bodyLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+            let font = NSFont.systemFont(ofSize: 13, weight: .regular)
+            bodyLabel.font = font
             bodyLabel.textColor = DesignTokens.Theme.Text.primary.dynamic
-            bodyLabel.stringValue = row.previewText
+            bodyLabel.attributedStringValue = Self.highlightedPreview(row.previewText, terms: row.highlightTerms, font: font)
         }
 
         applyVisualChrome()
@@ -896,6 +929,7 @@ private final class ClipboardCardCellView: NSTableCellView {
         previewBtn.isHidden = !showActions
         openUrlBtn.isHidden = !(showActions && isUrl)
         translateBtn.isHidden = !(showActions && !isImage)
+        editBtn.isHidden = !(showActions && !isImage)
         pinBtn.isHidden = !showActions
         deleteBtn.isHidden = !showActions
         quickKeycap.isHidden = showActions || (currentRow?.quickIndex == nil)
@@ -927,7 +961,7 @@ private final class ClipboardCardCellView: NSTableCellView {
         // Right-side action buttons or quick keycap
         var rightEdge = cardFrame.width - innerX
         if !deleteBtn.isHidden {
-            let btns = [deleteBtn, pinBtn, translateBtn, openUrlBtn, previewBtn].filter { !$0.isHidden }
+            let btns = [deleteBtn, pinBtn, editBtn, translateBtn, openUrlBtn, previewBtn].filter { !$0.isHidden }
             for btn in btns {
                 rightEdge -= 22
                 btn.frame = NSRect(x: rightEdge, y: topY - 1, width: 21, height: 20)
@@ -981,6 +1015,10 @@ private final class ClipboardCardCellView: NSTableCellView {
         if let item = currentRow?.item { actions?.onTranslate(item) }
     }
 
+    @objc private func tapEdit() {
+        if let row = currentRow { actions?.onEdit(row) }
+    }
+
     @objc private func tapPin() {
         if let item = currentRow?.item { actions?.onPin(item) }
     }
@@ -999,6 +1037,29 @@ private final class ClipboardCardCellView: NSTableCellView {
         anim.duration = duration
         anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
         layer.add(anim, forKey: "hover." + keyPath)
+    }
+
+    /// Renders search-hit terms in the accent color + semibold, mirroring the Windows panel.
+    private static func highlightedPreview(_ text: String, terms: [String], font: NSFont) -> NSAttributedString {
+        let attributed = NSMutableAttributedString(
+            string: text,
+            attributes: [.font: font, .foregroundColor: DesignTokens.Theme.Text.primary.dynamic]
+        )
+        guard !terms.isEmpty else { return attributed }
+        let nsText = text as NSString
+        let accent = DesignTokens.Theme.Accent.fg.dynamic
+        let boldFont = NSFont.systemFont(ofSize: font.pointSize, weight: .semibold)
+        for term in terms where !term.isEmpty {
+            var searchRange = NSRange(location: 0, length: nsText.length)
+            while searchRange.location < nsText.length {
+                let found = nsText.range(of: term, options: [.caseInsensitive], range: searchRange)
+                if found.location == NSNotFound { break }
+                attributed.addAttributes([.foregroundColor: accent, .font: boldFont], range: found)
+                searchRange.location = found.location + max(found.length, 1)
+                searchRange.length = nsText.length - searchRange.location
+            }
+        }
+        return attributed
     }
 
     private static func makeLabel(size: CGFloat, weight: NSFont.Weight, mono: Bool = false) -> NSTextField {

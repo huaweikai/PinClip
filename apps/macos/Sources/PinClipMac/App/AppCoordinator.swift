@@ -273,6 +273,9 @@ final class AppCoordinator: NSObject {
                 onTranslateText: { [weak self] text in
                     self?.openTranslate(text: text)
                 },
+                onTranslateImage: { [weak self] path in
+                    self?.openTranslate(imagePath: path, isOwnedTempFile: false)
+                },
                 onTeardown: { [weak self] in
                     self?.clipboardController = nil
                     self?.scheduleMemoryTrim()
@@ -540,6 +543,7 @@ private final class ClipboardPanelController {
         locale: ThemeLocaleService,
         idleTeardownSeconds: TimeInterval,
         onTranslateText: @escaping (String) -> Void,
+        onTranslateImage: @escaping (String) -> Void,
         onTeardown: @escaping () -> Void
     ) {
         self.client = client
@@ -552,7 +556,8 @@ private final class ClipboardPanelController {
             onDismiss: { [weak self] restoreFocus in
                 self?.hide(restoreFocus: restoreFocus)
             },
-            onTranslateText: onTranslateText
+            onTranslateText: onTranslateText,
+            onTranslateImage: onTranslateImage
         )
         self.viewModel = vm
 
@@ -663,6 +668,8 @@ private final class ClipboardPanelController {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isVisible, let vm = self.viewModel else { return event }
+            // While editing, let the text view own all keys (Esc / ⌘↩ handled by the overlay).
+            if vm.isEditing { return event }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
             // ⌘1 - ⌘9 instant paste of top 9 visible items
@@ -693,6 +700,9 @@ private final class ClipboardPanelController {
                 return nil
             case kVK_Return where vm.previewRow != nil:
                 vm.pasteSelected()
+                return nil
+            case kVK_ANSI_E where mods.contains(.command):
+                vm.editSelected()
                 return nil
             case kVK_ANSI_Y where mods.contains(.command):
                 vm.togglePreviewForSelected()

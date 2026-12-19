@@ -231,13 +231,14 @@
 
                         <!-- Column 1: Smart Content Preview + Meta Row -->
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,6,0">
-                            <TextBlock Text="{Binding PreviewText}"
-                                       LineHeight="18.5"
-                                       TextWrapping="Wrap"
-                                       MaxHeight="37"
-                                       TextTrimming="CharacterEllipsis"
-                                       Foreground="{DynamicResource PinTextPrimaryBrush}">
-                                <TextBlock.Style>
+                            <controls:HighlightTextBlock Content="{Binding PreviewText}"
+                                                          HighlightQuery="{Binding HighlightQuery}"
+                                                          LineHeight="18.5"
+                                                          TextWrapping="Wrap"
+                                                          MaxHeight="37"
+                                                          TextTrimming="CharacterEllipsis"
+                                                          Foreground="{DynamicResource PinTextPrimaryBrush}">
+                                <controls:HighlightTextBlock.Style>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="FontFamily" Value="{StaticResource PinUiFont}" />
                                         <Setter Property="FontSize" Value="13" />
@@ -252,8 +253,8 @@
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
+                                </controls:HighlightTextBlock.Style>
+                            </controls:HighlightTextBlock>
 
                             <StackPanel Orientation="Horizontal" Margin="0,4,0,0" VerticalAlignment="Center">
                                 <TextBlock Visibility="{Binding PinnedVisibility}"
@@ -263,6 +264,25 @@
                                            Margin="0,0,5,0"
                                            VerticalAlignment="Center"
                                            Foreground="{DynamicResource PinAccentBrush}" />
+
+                                <Image Source="{Binding SourceAppIcon}"
+                                       Visibility="{Binding SourceAppVisibility}"
+                                       Width="12"
+                                       Height="12"
+                                       Margin="0,0,4,0"
+                                       VerticalAlignment="Center"
+                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                       ToolTip="{Binding SourceAppTooltip}" />
+
+                                <TextBlock Text="{Binding SourceAppLabel}"
+                                           Visibility="{Binding SourceAppVisibility}"
+                                           FontSize="10.5"
+                                           Margin="0,0,6,0"
+                                           MaxWidth="72"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource PinTextSecondaryBrush}"
+                                           ToolTip="{Binding SourceAppTooltip}" />
 
                                 <Border Height="16"
                                         CornerRadius="4"
@@ -350,6 +370,14 @@
                                         ToolTip="{Binding TooltipOpenUrl}"
                                         Click="CardOpenUrl_Click">
                                     <TextBlock Text="&#xE8A7;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                                </Button>
+
+                                <Button Visibility="{Binding EditVisibility}"
+                                        Style="{StaticResource GhostIconButtonStyle}"
+                                        Width="24" Height="24" Margin="1,0"
+                                        ToolTip="{Binding TooltipEdit}"
+                                        Click="CardEdit_Click">
+                                    <TextBlock Text="&#xE70F;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
                                 </Button>
 
                                 <Button Style="{StaticResource GhostIconButtonStyle}"
@@ -564,6 +592,85 @@
                                         Padding="12,4"
                                         FontSize="11.5"
                                         Click="PreviewPasteBtn_Click" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Edit & Paste Overlay -->
+        <Grid x:Name="EditOverlay"
+              Grid.RowSpan="4"
+              Visibility="Collapsed"
+              Panel.ZIndex="25">
+            <Border Background="#6E000000" MouseLeftButtonDown="EditBackdrop_MouseDown" />
+
+            <Border Margin="16"
+                    CornerRadius="12"
+                    Background="{DynamicResource PinSurfaceSolidBrush}"
+                    BorderBrush="{DynamicResource PinBorderStrongBrush}"
+                    BorderThickness="1">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.32" Color="#000000" />
+                </Border.Effect>
+
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Border Grid.Row="0"
+                            Padding="14,10"
+                            BorderBrush="{DynamicResource PinDividerBrush}"
+                            BorderThickness="0,0,0,1">
+                        <StackPanel>
+                            <TextBlock x:Name="EditTitleText"
+                                       Text="编辑后粘贴"
+                                       FontSize="13"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                            <TextBlock x:Name="EditDescText"
+                                       Text="确认后直接粘贴到当前应用，不改动历史记录"
+                                       FontSize="11"
+                                       Margin="0,3,0,0"
+                                       Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBox x:Name="EditTextBox"
+                             Grid.Row="1"
+                             Margin="14,12"
+                             Style="{StaticResource SeamlessTextBoxStyle}"
+                             AcceptsReturn="True"
+                             AcceptsTab="True"
+                             TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto"
+                             FontSize="13" />
+
+                    <Border Grid.Row="2"
+                            Padding="14,9"
+                            BorderBrush="{DynamicResource PinDividerBrush}"
+                            BorderThickness="0,1,0,0">
+                        <Grid>
+                            <TextBlock x:Name="EditHintText"
+                                       FontSize="11"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource PinTextTertiaryBrush}" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button x:Name="EditCancelBtn"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="12,4"
+                                        FontSize="11.5"
+                                        Margin="0,0,6,0"
+                                        Click="EditCancelBtn_Click" />
+                                <Button x:Name="EditConfirmBtn"
+                                        Style="{StaticResource PrimaryButtonStyle}"
+                                        Padding="12,4"
+                                        FontSize="11.5"
+                                        Click="EditConfirmBtn_Click" />
                             </StackPanel>
                         </Grid>
                     </Border>

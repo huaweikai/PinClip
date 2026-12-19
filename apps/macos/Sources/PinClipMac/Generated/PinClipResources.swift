@@ -163,7 +163,7 @@ enum L10n {
     }
 
     enum Clipboard {
-        static let searchPlaceholder = L10nText(zh: "搜索剪贴板历史...", en: "Search clipboard history...")
+        static let searchPlaceholder = L10nText(zh: "搜索历史，支持 type: / app: 筛选...", en: "Search history (try type: / app: filters)...")
         static let filterAll = L10nText(zh: "全部", en: "All")
         static let filterText = L10nText(zh: "文本", en: "Text")
         static let filterImage = L10nText(zh: "图片", en: "Image")
@@ -199,6 +199,15 @@ enum L10n {
         static let tooltipPreviewWin = L10nText(zh: "预览 (Ctrl+Y)", en: "Preview (Ctrl+Y)")
         static let tooltipPinScreen = L10nText(zh: "置顶贴图", en: "Pin to Screen")
         static let footerHide = L10nText(zh: "关闭", en: "Hide")
+        static let tooltipEdit = L10nText(zh: "编辑后粘贴 (⌘E)", en: "Edit & Paste (⌘E)")
+        static let tooltipEditWin = L10nText(zh: "编辑后粘贴 (Ctrl+E)", en: "Edit & Paste (Ctrl+E)")
+        static let editTitle = L10nText(zh: "编辑后粘贴", en: "Edit & Paste")
+        static let editDesc = L10nText(zh: "确认后直接粘贴到当前应用，不改动历史记录", en: "Confirm to paste into the active app. History stays unchanged.")
+        static let editConfirm = L10nText(zh: "粘贴", en: "Paste")
+        static let editCancel = L10nText(zh: "取消", en: "Cancel")
+        static let editHint = L10nText(zh: "⌘↩ 粘贴 · Esc 取消", en: "⌘↩ Paste · Esc Cancel")
+        static let editHintWin = L10nText(zh: "Ctrl+Enter 粘贴 · Esc 取消", en: "Ctrl+Enter Paste · Esc Cancel")
+        static let sourceTooltip = L10nText(zh: "来源", en: "Source")
         static let copied = L10nText(zh: "已复制", en: "Copied")
         static let pinned = L10nText(zh: "已置顶", en: "Pinned")
         static let unpinned = L10nText(zh: "已取消置顶", en: "Unpinned")

@@ -61,6 +61,21 @@ pub struct ClipItem {
     /// True when `summary_only` omitted the full text (>300 chars); UI fetches full content via `clipboard_get_content`.
     #[serde(default)]
     pub content_truncated: bool,
+    /// Bundle identifier (macOS) or executable path (Windows) of the app that copied the item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_app: Option<String>,
+    /// Human-readable name of the app that copied the item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_app_name: Option<String>,
+}
+
+/// Identity of the application that put an item on the system clipboard.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceApp {
+    /// Bundle identifier on macOS, executable path on Windows.
+    pub id: String,
+    /// Display name shown in the clipboard panel.
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -119,6 +134,9 @@ impl ClipboardStore {
         )
         .map_err(|e| format!("Failed to initialize clipboard schema: {e}"))?;
 
+        ensure_column(&conn, "clipboard_items", "source_app", "TEXT")?;
+        ensure_column(&conn, "clipboard_items", "source_app_name", "TEXT")?;
+
         Ok(Self {
             conn,
             images_dir,
@@ -152,18 +170,27 @@ impl ClipboardStore {
         }
     }
 
-    pub fn upsert_text(&mut self, text: &str) -> Result<(i64, String), String> {
+    pub fn upsert_text(
+        &mut self,
+        text: &str,
+        source: Option<&SourceApp>,
+    ) -> Result<(i64, String), String> {
         let hash = hash_text(text);
         let now = now_millis();
+        let source_id = source.map(|s| s.id.as_str());
+        let source_name = source.map(|s| s.name.as_str());
 
         self.conn
             .execute(
                 "
-                INSERT INTO clipboard_items (kind, content, content_hash, created_at, updated_at)
-                VALUES ('text', ?1, ?2, ?3, ?3)
-                ON CONFLICT(content_hash) DO UPDATE SET updated_at = excluded.updated_at
+                INSERT INTO clipboard_items (kind, content, content_hash, source_app, source_app_name, created_at, updated_at)
+                VALUES ('text', ?1, ?2, ?3, ?4, ?5, ?5)
+                ON CONFLICT(content_hash) DO UPDATE SET
+                    updated_at = excluded.updated_at,
+                    source_app = COALESCE(excluded.source_app, clipboard_items.source_app),
+                    source_app_name = COALESCE(excluded.source_app_name, clipboard_items.source_app_name)
                 ",
-                params![text, &hash, now],
+                params![text, &hash, source_id, source_name, now],
             )
             .map_err(|e| format!("Failed to upsert text item: {e}"))?;
 
@@ -185,9 +212,12 @@ impl ClipboardStore {
         width: u32,
         height: u32,
         rgba: &[u8],
+        source: Option<&SourceApp>,
     ) -> Result<(i64, String), String> {
         let hash = hash_image(width, height, rgba);
         let now = now_millis();
+        let source_id = source.map(|s| s.id.as_str());
+        let source_name = source.map(|s| s.name.as_str());
 
         let existing_id: Option<i64> = self
             .conn
@@ -201,8 +231,11 @@ impl ClipboardStore {
         if let Some(id) = existing_id {
             self.conn
                 .execute(
-                    "UPDATE clipboard_items SET updated_at = ?1 WHERE id = ?2",
-                    params![now, id],
+                    "UPDATE clipboard_items SET updated_at = ?1,
+                        source_app = COALESCE(?2, source_app),
+                        source_app_name = COALESCE(?3, source_app_name)
+                     WHERE id = ?4",
+                    params![now, source_id, source_name, id],
                 )
                 .map_err(|e| e.to_string())?;
             return Ok((id, hash));
@@ -272,9 +305,12 @@ impl ClipboardStore {
             .execute(
                 "
                 INSERT INTO clipboard_items
-                    (kind, content, content_hash, image_path, thumbnail_path, image_width, image_height, created_at, updated_at)
-                VALUES ('image', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
-                ON CONFLICT(content_hash) DO UPDATE SET updated_at = excluded.updated_at
+                    (kind, content, content_hash, image_path, thumbnail_path, image_width, image_height, source_app, source_app_name, created_at, updated_at)
+                VALUES ('image', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+                ON CONFLICT(content_hash) DO UPDATE SET
+                    updated_at = excluded.updated_at,
+                    source_app = COALESCE(excluded.source_app, clipboard_items.source_app),
+                    source_app_name = COALESCE(excluded.source_app_name, clipboard_items.source_app_name)
                 ",
                 params![
                     label,
@@ -283,6 +319,8 @@ impl ClipboardStore {
                     thumb_path_str,
                     width as i64,
                     height as i64,
+                    source_id,
+                    source_name,
                     now
                 ],
             )
@@ -302,20 +340,16 @@ impl ClipboardStore {
     }
 
     pub fn list(&self, req: &ClipQuery) -> Result<Vec<ClipItem>, String> {
-        let limit = req.limit.unwrap_or(60).clamp(1, 200) as i64;
+        let limit = req.limit.unwrap_or(60).clamp(1, 200) as usize;
         let filter = req.filter.as_deref().unwrap_or("all");
         let include_data_url = req.include_thumbnail_data_url;
-        let query_text = req
-            .query
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let parsed = parse_search_query(req.query.as_deref().unwrap_or(""));
 
         let mut sql = String::from(
-            "SELECT id, kind, content, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at
+            "SELECT id, kind, content, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name
              FROM clipboard_items WHERE 1=1",
         );
-        let mut owned_like: Option<String> = None;
+        let mut like_params: Vec<String> = Vec::new();
 
         match filter {
             "text" => sql.push_str(" AND kind = 'text'"),
@@ -323,14 +357,28 @@ impl ClipboardStore {
             "pinned" => sql.push_str(" AND pinned = 1"),
             _ => {}
         }
-
-        if let Some(q) = query_text {
-            sql.push_str(" AND content LIKE ?1 ESCAPE '\\'");
-            owned_like = Some(format!("%{}%", escape_like(q)));
+        if parsed.kind_image {
+            sql.push_str(" AND kind = 'image'");
+        }
+        if parsed.kind_text {
+            sql.push_str(" AND kind = 'text'");
+        }
+        if parsed.pinned_only {
+            sql.push_str(" AND pinned = 1");
+        }
+        for term in &parsed.like_terms {
+            like_params.push(format!("%{}%", escape_like(term)));
+            sql.push_str(&format!(
+                " AND content LIKE ?{} ESCAPE '\\'",
+                like_params.len()
+            ));
         }
 
-        sql.push_str(" ORDER BY updated_at DESC LIMIT ");
-        sql.push_str(&limit.to_string());
+        let has_post_filter = !parsed.visual_kinds.is_empty() || !parsed.app_terms.is_empty();
+        sql.push_str(" ORDER BY updated_at DESC");
+        if !has_post_filter {
+            sql.push_str(&format!(" LIMIT {limit}"));
+        }
 
         let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
 
@@ -385,20 +433,42 @@ impl ClipboardStore {
                 color_rgba: meta.color_rgba,
                 url_host: meta.url_host,
                 content_truncated,
+                source_app: row.get(10)?,
+                source_app_name: row.get(11)?,
             })
         };
 
-        let items = if let Some(pattern) = owned_like {
-            stmt.query_map(params![pattern], map_row)
-                .map_err(|e| e.to_string())?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())?
-        } else {
+        let mut items = if like_params.is_empty() {
             stmt.query_map([], map_row)
                 .map_err(|e| e.to_string())?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| e.to_string())?
+        } else {
+            stmt.query_map(rusqlite::params_from_iter(like_params.iter()), map_row)
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?
         };
+
+        if !parsed.visual_kinds.is_empty() {
+            items.retain(|item| {
+                let kind = item.visual_kind.as_deref().unwrap_or("");
+                parsed.visual_kinds.iter().any(|want| want == kind)
+            });
+        }
+        if !parsed.app_terms.is_empty() {
+            items.retain(|item| {
+                let name = item.source_app_name.as_deref().unwrap_or("").to_lowercase();
+                let id = item.source_app.as_deref().unwrap_or("").to_lowercase();
+                parsed
+                    .app_terms
+                    .iter()
+                    .all(|term| name.contains(term) || id.contains(term))
+            });
+        }
+        if has_post_filter {
+            items.truncate(limit);
+        }
 
         Ok(items)
     }
@@ -407,7 +477,7 @@ impl ClipboardStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, kind, content, content_hash, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at
+                "SELECT id, kind, content, content_hash, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name
                  FROM clipboard_items WHERE id = ?1",
             )
             .map_err(|e| e.to_string())?;
@@ -445,6 +515,8 @@ impl ClipboardStore {
                     color_rgba: meta.color_rgba,
                     url_host: meta.url_host,
                     content_truncated: false,
+                    source_app: row.get(11).map_err(|e| e.to_string())?,
+                    source_app_name: row.get(12).map_err(|e| e.to_string())?,
                 },
                 hash,
             )))
@@ -617,6 +689,78 @@ impl ClipboardStore {
         }
 
         Ok(deleted)
+    }
+}
+
+fn ensure_column(conn: &Connection, table: &str, column: &str, decl: &str) -> Result<(), String> {
+    let exists = {
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .map_err(|e| e.to_string())?;
+        let names = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect::<Vec<_>>();
+        names.iter().any(|name| name == column)
+    };
+    if !exists {
+        conn.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"),
+            [],
+        )
+        .map_err(|e| format!("Failed to migrate {table}.{column}: {e}"))?;
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct ParsedSearch {
+    like_terms: Vec<String>,
+    kind_image: bool,
+    kind_text: bool,
+    pinned_only: bool,
+    /// Matches against pre-computed `visual_kind` (url / code / color).
+    visual_kinds: Vec<String>,
+    /// Matches against source app display name or identifier.
+    app_terms: Vec<String>,
+}
+
+/// Splits a raw search query into filter tokens (`type:` / `kind:` / `app:`) and
+/// plain keywords. Plain keywords are AND-ed together against item content.
+fn parse_search_query(raw: &str) -> ParsedSearch {
+    let mut parsed = ParsedSearch::default();
+    for token in raw.split_whitespace() {
+        let lower = token.to_lowercase();
+        if let Some(value) = lower
+            .strip_prefix("type:")
+            .or_else(|| lower.strip_prefix("kind:"))
+        {
+            match value {
+                "image" | "img" | "图片" => parsed.kind_image = true,
+                "text" | "文本" => parsed.kind_text = true,
+                "link" | "url" | "链接" => push_unique(&mut parsed.visual_kinds, "url"),
+                "code" | "代码" => push_unique(&mut parsed.visual_kinds, "code"),
+                "color" | "colour" | "颜色" => push_unique(&mut parsed.visual_kinds, "color"),
+                "pinned" | "pin" | "置顶" => parsed.pinned_only = true,
+                _ => parsed.like_terms.push(token.to_string()),
+            }
+            continue;
+        }
+        if let Some(value) = lower.strip_prefix("app:") {
+            if !value.is_empty() {
+                parsed.app_terms.push(value.to_string());
+            }
+            continue;
+        }
+        parsed.like_terms.push(token.to_string());
+    }
+    parsed
+}
+
+fn push_unique(list: &mut Vec<String>, value: &str) {
+    if !list.iter().any(|existing| existing == value) {
+        list.push(value.to_string());
     }
 }
 
@@ -913,11 +1057,11 @@ mod tests {
     #[test]
     fn dedups_text_and_orders_newest_first() {
         let (mut store, dir) = temp_store("text_dedup");
-        let (id1, _) = store.upsert_text("first clip").unwrap();
+        let (id1, _) = store.upsert_text("first clip", None).unwrap();
         thread::sleep(Duration::from_millis(2));
-        let (id2, _) = store.upsert_text("second clip").unwrap();
+        let (id2, _) = store.upsert_text("second clip", None).unwrap();
         thread::sleep(Duration::from_millis(2));
-        let (id1_again, _) = store.upsert_text("first clip").unwrap();
+        let (id1_again, _) = store.upsert_text("first clip", None).unwrap();
 
         assert_eq!(id1, id1_again);
         assert_ne!(id1, id2);
@@ -934,7 +1078,7 @@ mod tests {
     fn saves_image_and_thumbnail_and_cleans_up_on_delete() {
         let (mut store, dir) = temp_store("image_store");
         let rgba = vec![255u8; 4 * 4 * 4];
-        let (id, _) = store.upsert_image(4, 4, &rgba).unwrap();
+        let (id, _) = store.upsert_image(4, 4, &rgba, None).unwrap();
 
         let items = store
             .list(&ClipQuery {
@@ -963,16 +1107,16 @@ mod tests {
     #[test]
     fn prunes_by_count_and_retention_days_while_preserving_pinned() {
         let (mut store, dir) = temp_store("retention");
-        let (pinned_id, _) = store.upsert_text("pinned old").unwrap();
+        let (pinned_id, _) = store.upsert_text("pinned old", None).unwrap();
         store.toggle_pin(pinned_id).unwrap();
         thread::sleep(Duration::from_millis(2));
-        let (old_id, _) = store.upsert_text("expired unpinned").unwrap();
+        let (old_id, _) = store.upsert_text("expired unpinned", None).unwrap();
         thread::sleep(Duration::from_millis(2));
-        let (_id2, _) = store.upsert_text("recent 1").unwrap();
+        let (_id2, _) = store.upsert_text("recent 1", None).unwrap();
         thread::sleep(Duration::from_millis(2));
-        let (_id3, _) = store.upsert_text("recent 2").unwrap();
+        let (_id3, _) = store.upsert_text("recent 2", None).unwrap();
         thread::sleep(Duration::from_millis(2));
-        let (_id4, _) = store.upsert_text("recent 3").unwrap();
+        let (_id4, _) = store.upsert_text("recent 3", None).unwrap();
 
         let ten_days_ago = now_millis() - 10 * 86_400_000;
         store
@@ -1000,13 +1144,15 @@ mod tests {
     fn classifies_smart_cards_and_truncates_summary_only_payload() {
         let (mut store, dir) = temp_store("smart_summary");
         let long_text = "a".repeat(20_000);
-        let (long_id, _) = store.upsert_text(&long_text).unwrap();
+        let (long_id, _) = store.upsert_text(&long_text, None).unwrap();
         thread::sleep(Duration::from_millis(2));
-        let (_color_id, _) = store.upsert_text("#3b82f6").unwrap();
+        let (_color_id, _) = store.upsert_text("#3b82f6", None).unwrap();
         thread::sleep(Duration::from_millis(2));
-        let (_url_id, _) = store.upsert_text("https://github.com/rust-lang/rust").unwrap();
+        let (_url_id, _) = store.upsert_text("https://github.com/rust-lang/rust", None).unwrap();
         thread::sleep(Duration::from_millis(2));
-        let (_code_id, _) = store.upsert_text("fn main() {\n    println!(\"hi\");\n}").unwrap();
+        let (_code_id, _) = store
+            .upsert_text("fn main() {\n    println!(\"hi\");\n}", None)
+            .unwrap();
 
         let items = store
             .list(&ClipQuery {
@@ -1052,7 +1198,7 @@ mod tests {
             "http://",
         ];
         for s in samples {
-            store.upsert_text(s).unwrap();
+            store.upsert_text(s, None).unwrap();
             thread::sleep(Duration::from_millis(2));
         }
 
@@ -1067,6 +1213,121 @@ mod tests {
         let url_hosts: Vec<Option<&str>> = items.iter().map(|i| i.url_host.as_deref()).collect();
         assert!(url_hosts.contains(&Some("Example.COM")));
         assert!(url_hosts.contains(&Some("localhost")));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn search_supports_multi_keyword_type_and_app_tokens() {
+        let (mut store, dir) = temp_store("search_tokens");
+        let chrome = SourceApp {
+            id: r"C:\Program Files\Google\Chrome\chrome.exe".to_string(),
+            name: "chrome".to_string(),
+        };
+        let editor = SourceApp {
+            id: "code.exe".to_string(),
+            name: "Code".to_string(),
+        };
+
+        store.upsert_text("hello world from chrome", Some(&chrome)).unwrap();
+        thread::sleep(Duration::from_millis(2));
+        store.upsert_text("hello rust", Some(&editor)).unwrap();
+        thread::sleep(Duration::from_millis(2));
+        store.upsert_text("https://example.com/docs", Some(&chrome)).unwrap();
+        thread::sleep(Duration::from_millis(2));
+        store.upsert_text("fn main() {\n    println!(\"hi\");\n}", Some(&editor)).unwrap();
+        thread::sleep(Duration::from_millis(2));
+        let (img_id, _) = store
+            .upsert_image(4, 4, &[255u8; 64], Some(&chrome))
+            .unwrap();
+        store.toggle_pin(img_id).unwrap();
+
+        let q = |s: &str| {
+            store
+                .list(&ClipQuery {
+                    query: Some(s.to_string()),
+                    limit: Some(50),
+                    ..Default::default()
+                })
+                .unwrap()
+        };
+
+        // Plain keywords are AND-ed and case-insensitive for ASCII.
+        let hits = q("hello world");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].content, "hello world from chrome");
+        assert_eq!(hits[0].source_app_name.as_deref(), Some("chrome"));
+        assert_eq!(hits[0].source_app.as_deref(), Some(chrome.id.as_str()));
+
+        // type: filters
+        assert_eq!(q("type:link").len(), 1);
+        assert_eq!(q("type:code").len(), 1);
+        assert_eq!(q("type:image").len(), 1);
+        assert_eq!(q("type:pinned").len(), 1);
+        assert_eq!(q("type:text").len(), 4);
+        assert_eq!(q("type:pinned type:image").len(), 1);
+
+        // app: matches display name or identifier, case-insensitive
+        assert_eq!(q("app:chrome").len(), 3);
+        assert_eq!(q("app:CODE.EXE").len(), 2);
+
+        // Combined keyword + app token + type token
+        let combo = q("hello app:code");
+        assert_eq!(combo.len(), 1);
+        assert_eq!(combo[0].content, "hello rust");
+        assert_eq!(q("EXAMPLE type:link").len(), 1);
+        assert_eq!(q("EXAMPLE type:image").len(), 0);
+        assert!(q("app:missing").is_empty());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn migrates_legacy_table_with_source_app_columns_and_keeps_rows() {
+        let dir = std::env::temp_dir().join(format!("pinclip_core_test_legacy_{}", now_millis()));
+        fs::create_dir_all(&dir).unwrap();
+        {
+            let conn = rusqlite::Connection::open(dir.join("clipboard.db")).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE clipboard_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    kind TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    content_hash TEXT NOT NULL UNIQUE,
+                    image_path TEXT,
+                    thumbnail_path TEXT,
+                    image_width INTEGER,
+                    image_height INTEGER,
+                    pinned INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                INSERT INTO clipboard_items (kind, content, content_hash, created_at, updated_at)
+                VALUES ('text', 'legacy row', 'legacy-hash', 1, 1);",
+            )
+            .unwrap();
+        }
+
+        let mut store = ClipboardStore::open(&dir).unwrap();
+        let items = store.list(&ClipQuery::default()).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].content, "legacy row");
+        assert_eq!(items[0].source_app, None);
+
+        // New writes with source metadata work on the migrated table.
+        let src = SourceApp {
+            id: "com.example.Editor".to_string(),
+            name: "Editor".to_string(),
+        };
+        store.upsert_text("fresh row", Some(&src)).unwrap();
+        let hits = store
+            .list(&ClipQuery {
+                query: Some("app:editor".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].content, "fresh row");
 
         let _ = fs::remove_dir_all(dir);
     }

@@ -42,6 +42,8 @@ struct ClipItem: Codable, Identifiable, Equatable {
     let char_count: UInt32?
     let color_rgba: [UInt8]?
     let url_host: String?
+    let source_app: String?
+    let source_app_name: String?
     let content_truncated: Bool?
 
     var isImage: Bool { kind == "image" }
@@ -401,6 +403,11 @@ final class PinClipClient: ObservableObject {
 
     func copyClipboardItem(id: Int64, autoPaste: Bool = true) throws -> PasteResult {
         try invoke("clipboard_copy_item", payload: ["id": id, "auto_paste": autoPaste])
+    }
+
+    @discardableResult
+    func copyClipboardText(_ text: String, autoPaste: Bool = true) throws -> PasteResult {
+        try invoke("clipboard_copy_text", payload: ["text": text, "auto_paste": autoPaste])
     }
 
     func togglePin(id: Int64) throws -> Bool { try invoke("clipboard_toggle_pin", payload: ["id": id]) }

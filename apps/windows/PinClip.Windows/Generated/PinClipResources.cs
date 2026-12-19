@@ -132,7 +132,7 @@ public static class L10n
     public static string SettingsPluginConfigSaved => I18n.T("配置已保存", "Config saved");
     public static string SettingsPluginInstalled => I18n.T("自定义插件已安装", "Custom plugin installed");
     public static string SettingsPluginReloaded => I18n.T("已重新加载插件目录", "Plugins reloaded");
-    public static string ClipboardSearchPlaceholder => I18n.T("搜索剪贴板历史...", "Search clipboard history...");
+    public static string ClipboardSearchPlaceholder => I18n.T("搜索历史，支持 type: / app: 筛选...", "Search history (try type: / app: filters)...");
     public static string ClipboardFilterAll => I18n.T("全部", "All");
     public static string ClipboardFilterText => I18n.T("文本", "Text");
     public static string ClipboardFilterImage => I18n.T("图片", "Image");
@@ -168,6 +168,15 @@ public static class L10n
     public static string ClipboardTooltipPreviewWin => I18n.T("预览 (Ctrl+Y)", "Preview (Ctrl+Y)");
     public static string ClipboardTooltipPinScreen => I18n.T("置顶贴图", "Pin to Screen");
     public static string ClipboardFooterHide => I18n.T("关闭", "Hide");
+    public static string ClipboardTooltipEdit => I18n.T("编辑后粘贴 (⌘E)", "Edit & Paste (⌘E)");
+    public static string ClipboardTooltipEditWin => I18n.T("编辑后粘贴 (Ctrl+E)", "Edit & Paste (Ctrl+E)");
+    public static string ClipboardEditTitle => I18n.T("编辑后粘贴", "Edit & Paste");
+    public static string ClipboardEditDesc => I18n.T("确认后直接粘贴到当前应用，不改动历史记录", "Confirm to paste into the active app. History stays unchanged.");
+    public static string ClipboardEditConfirm => I18n.T("粘贴", "Paste");
+    public static string ClipboardEditCancel => I18n.T("取消", "Cancel");
+    public static string ClipboardEditHint => I18n.T("⌘↩ 粘贴 · Esc 取消", "⌘↩ Paste · Esc Cancel");
+    public static string ClipboardEditHintWin => I18n.T("Ctrl+Enter 粘贴 · Esc 取消", "Ctrl+Enter Paste · Esc Cancel");
+    public static string ClipboardSourceTooltip => I18n.T("来源", "Source");
     public static string TranslateWindowTitle => I18n.T("PinClip 翻译", "PinClip Translate");
     public static string TranslateSourceHeadingWin => I18n.T("原文 · Ctrl+Enter 翻译", "Source · Ctrl+Enter to translate");
     public static string TranslateClear => I18n.T("清空", "Clear");

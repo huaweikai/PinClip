@@ -22,8 +22,13 @@ public partial class ClipboardWindow : Window
     private readonly DispatcherTimer _hideTrimTimer;
     private readonly DispatcherTimer _idleCleanupTimer;
     private readonly DispatcherTimer _pasteHideTimer;
-    private (long Id, bool AutoPaste)? _pendingPaste;
+    private (long Id, bool AutoPaste, string? Text)? _pendingPaste;
     private readonly HashSet<long> _deletingIds = [];
+    private ClipCardItem? _editCard;
+    private string? _editPrefill;
+    private Point _dragStartPoint;
+    private ClipCardItem? _dragCandidate;
+    private bool _dragInProgress;
 
     private List<ClipCardItem> _rows = [];
     private string _activeFilter = "all";
@@ -109,7 +114,17 @@ public partial class ClipboardWindow : Window
             HidePanel();
             _ = Task.Run(() =>
             {
-                try { _core.CopyClipboardItem(pending.Id, pending.AutoPaste); }
+                try
+                {
+                    if (pending.Text is { } text)
+                    {
+                        _core.CopyClipboardText(text, pending.AutoPaste);
+                    }
+                    else
+                    {
+                        _core.CopyClipboardItem(pending.Id, pending.AutoPaste);
+                    }
+                }
                 catch { /* ignore transient clipboard lock */ }
             });
         };
@@ -118,6 +133,9 @@ public partial class ClipboardWindow : Window
         {
             if (IsVisible) ReloadItems();
         };
+
+        ClipListBox.PreviewMouseLeftButtonDown += ClipListBox_PreviewMouseLeftButtonDown;
+        ClipListBox.PreviewMouseMove += ClipListBox_PreviewMouseMove;
 
         RefreshLocalizedText();
     }
@@ -144,6 +162,12 @@ public partial class ClipboardWindow : Window
         PreviewTranslateBtn.Content = L10n.TranslateAction;
         PreviewPasteBtn.Content = L10n.ClipboardPasteEnter;
 
+        EditTitleText.Text = L10n.ClipboardEditTitle;
+        EditDescText.Text = L10n.ClipboardEditDesc;
+        EditHintText.Text = L10n.ClipboardEditHintWin;
+        EditCancelBtn.Content = L10n.ClipboardEditCancel;
+        EditConfirmBtn.Content = L10n.ClipboardEditConfirm;
+
         if (IsVisible)
         {
             ReloadItems();
@@ -160,6 +184,7 @@ public partial class ClipboardWindow : Window
         _idleCleanupTimer.Stop();
         _suppressDeactivate = true;
         ClosePreview();
+        CloseEdit();
         SearchBox.Text = string.Empty;
         _activeFilter = "all";
         _suppressFilterEvents = true;
@@ -199,6 +224,7 @@ public partial class ClipboardWindow : Window
     private void HidePanel()
     {
         ClosePreview();
+        CloseEdit();
         // Collapse fast (motion.fast + ease.exit) instead of snapping away.
         _animator.AnimateOut(RootGrid, () =>
         {
@@ -213,6 +239,7 @@ public partial class ClipboardWindow : Window
     {
         _hideTrimTimer.Stop();
         ClosePreview();
+        CloseEdit();
         _rows = [];
         _knownIds.Clear();
         ClipListBox.ItemsSource = null;
@@ -265,9 +292,12 @@ public partial class ClipboardWindow : Window
         long prevId = SelectedCard?.Id ?? -1;
         var now = DateTimeOffset.Now;
         var built = new List<ClipCardItem>(rawItems.Count);
+        string highlightQuery = queryText ?? string.Empty;
         for (int i = 0; i < rawItems.Count; i++)
         {
-            built.Add(ClipCardItem.Create(rawItems[i], i, now, _thumbCache));
+            var card = ClipCardItem.Create(rawItems[i], i, now, _thumbCache);
+            card.HighlightQuery = highlightQuery;
+            built.Add(card);
         }
         _rows = built;
         _knownIds = new HashSet<long>(built.Select(r => r.Id));
@@ -549,7 +579,7 @@ public partial class ClipboardWindow : Window
         // 120ms highlight flash first, then collapse + paste so restoring the
         // previous app's focus does not cut off the highlight via Deactivated.
         FlashCard(card);
-        _pendingPaste = (id, autoPaste);
+        _pendingPaste = (id, autoPaste, null);
         _pasteHideTimer.Stop();
         _pasteHideTimer.Start();
     }
@@ -783,6 +813,100 @@ public partial class ClipboardWindow : Window
         TranslateCard(CardFromSender(sender));
     }
 
+    private void CardEdit_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (CardFromSender(sender) is { } card)
+        {
+            ClipListBox.SelectedItem = card;
+            BeginEdit(card);
+        }
+    }
+
+    // MARK: - Edit & Paste Overlay
+
+    private void BeginEdit(ClipCardItem? card)
+    {
+        if (card is null || card.IsImage) return;
+        ClosePreview();
+        _editCard = card;
+        EditTextBox.FontFamily = (System.Windows.Media.FontFamily)FindResource(
+            card.IsMonoText ? "PinMonoFont" : "PinUiFont");
+        EditTextBox.FontSize = card.IsMonoText ? 12.5 : 13.5;
+        EditTextBox.Text = card.Item.ContentTruncated ? string.Empty : card.Item.Content;
+        _editPrefill = EditTextBox.Text;
+        EditOverlay.Visibility = Visibility.Visible;
+        EditTextBox.Focus();
+        Keyboard.Focus(EditTextBox);
+        EditTextBox.CaretIndex = EditTextBox.Text.Length;
+
+        if (card.Item.ContentTruncated)
+        {
+            long id = card.Id;
+            _ = _core.GetClipboardContentAsync(id).ContinueWith(t =>
+            {
+                if (!t.IsCompletedSuccessfully) return;
+                var full = t.Result;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    // Don't clobber edits the user may have already typed.
+                    if (_editCard?.Id == id && EditTextBox.Text == _editPrefill)
+                    {
+                        EditTextBox.Text = full;
+                        _editPrefill = full;
+                        EditTextBox.CaretIndex = EditTextBox.Text.Length;
+                    }
+                });
+            }, TaskScheduler.Default);
+        }
+    }
+
+    private void ConfirmEdit()
+    {
+        if (_editCard is null) return;
+        string text = EditTextBox.Text;
+        if (text.Length == 0) return;
+        CloseEdit();
+
+        if (PinMotion.IsOff)
+        {
+            HidePanel();
+            _ = Task.Run(() =>
+            {
+                try { _core.CopyClipboardText(text, autoPaste: true); }
+                catch { /* ignore transient clipboard lock */ }
+            });
+            return;
+        }
+
+        _pendingPaste = (-1, true, text);
+        _pasteHideTimer.Stop();
+        _pasteHideTimer.Start();
+    }
+
+    private void CloseEdit()
+    {
+        if (_editCard is null && EditOverlay.Visibility != Visibility.Visible) return;
+        _editCard = null;
+        _editPrefill = null;
+        EditTextBox.Text = string.Empty;
+        EditOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void EditBackdrop_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        CloseEdit();
+        SearchBox.Focus();
+    }
+
+    private void EditCancelBtn_Click(object sender, RoutedEventArgs e)
+    {
+        CloseEdit();
+        SearchBox.Focus();
+    }
+
+    private void EditConfirmBtn_Click(object sender, RoutedEventArgs e) => ConfirmEdit();
+
     private void CardTogglePin_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
@@ -804,6 +928,58 @@ public partial class ClipboardWindow : Window
     {
         e.Handled = true;
         if (CardFromSender(sender) is { } card) AnimateDelete(card);
+    }
+
+    // MARK: - Drag Out (file for images, plain text for text cards)
+
+    private void ClipListBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _dragCandidate = null;
+        if (e.OriginalSource is DependencyObject src && FindAncestor<Button>(src) is not null) return;
+        _dragStartPoint = e.GetPosition(this);
+        _dragCandidate = (e.OriginalSource as FrameworkElement)?.DataContext as ClipCardItem;
+    }
+
+    private void ClipListBox_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_dragCandidate is not { } card || e.LeftButton != MouseButtonState.Pressed) return;
+        if (_editCard is not null || _previewCard is not null) return;
+
+        var pos = e.GetPosition(this);
+        if (Math.Abs(pos.X - _dragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance
+            && Math.Abs(pos.Y - _dragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
+        {
+            return;
+        }
+
+        _dragCandidate = null;
+        if (_dragInProgress) return;
+        _dragInProgress = true;
+        try
+        {
+            DataObject data = new();
+            if (card.IsImage)
+            {
+                var path = card.BestImagePath;
+                if (string.IsNullOrWhiteSpace(path)) return;
+                data.SetFileDropList(new System.Collections.Specialized.StringCollection { path });
+            }
+            else
+            {
+                string text = card.Item.Content;
+                if (card.Item.ContentTruncated)
+                {
+                    try { text = _core.GetClipboardContent(card.Id); } catch { /* keep preview */ }
+                }
+                if (string.IsNullOrEmpty(text)) return;
+                data.SetText(text);
+            }
+            DragDrop.DoDragDrop(ClipListBox, data, DragDropEffects.Copy);
+        }
+        finally
+        {
+            _dragInProgress = false;
+        }
     }
 
     /// <summary>Fade + slide left, then really delete the item.</summary>
@@ -845,6 +1021,22 @@ public partial class ClipboardWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (_editCard is not null)
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                CloseEdit();
+                SearchBox.Focus();
+            }
+            else if (e.Key == Key.Enter && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+            {
+                e.Handled = true;
+                ConfirmEdit();
+            }
+            return;
+        }
+
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
@@ -912,7 +1104,12 @@ public partial class ClipboardWindow : Window
                 return;
             }
 
-            if (e.Key == Key.Y)
+            if (e.Key == Key.E)
+            {
+                e.Handled = true;
+                if (SelectedCard is { } editCard) BeginEdit(editCard);
+            }
+            else if (e.Key == Key.Y)
             {
                 e.Handled = true;
                 TogglePreviewForSelected();

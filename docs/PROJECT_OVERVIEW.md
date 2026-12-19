@@ -84,7 +84,10 @@ PinClip/
 - **后台监听**：独立线程监听系统剪贴板变化，支持文本与图片（含缩略图落盘、内容哈希去重）。
 - **隐私保护**：自动忽略密码管理器写入的敏感 / 临时剪贴板标记，可在设置中开关。
 - **持久化与自动清理**：SQLite（WAL）按内容哈希去重并刷新时间；支持最大未置顶条数（默认 500）与保留天数（默认 30 天）自动清理，置顶项豁免。
-- **键盘流交互**：搜索、分类筛选（全部 / 文本 / 图片 / 置顶）、快速预览、秒贴、置顶、删除与清空未置顶；文本条目可一键转翻译。
+- **键盘流交互**：搜索、分类筛选（全部 / 文本 / 图片 / 置顶）、快速预览、秒贴、置顶、删除与清空未置顶；文本与图片条目均可一键转翻译（图片直接进入图片翻译）。
+- **搜索与筛选**：空格分词多关键词 AND、`type:image|text|link|code|color|pinned` 与 `app:<名称/标识>` 过滤词、命中词高亮。
+- **来源 App**：录制时记录剪贴板来源（Windows 进程 / macOS 前台 App），行内展示应用图标与名称并支持 `app:` 检索；旧库自动迁移补列。
+- **拖出与编辑后粘贴**：条目可拖出（图片为文件、文本为纯文本）；文本条目按 `⌘E`（macOS）/ `Ctrl+E`（Windows）在面板内编辑后直接粘贴到原应用（不写回历史，核心 `clipboard_copy_text`）。
 - **低内存**：macOS 端面板使用纯 AppKit 物理复用 `NSTableView`（120fps、无 SwiftUI 常驻），窗口关闭 / 空闲后释放视图模型与缩略图缓存。
 
 ### 3.2 截图、标注与置顶贴图（默认 `Alt/Option + A`）
@@ -128,7 +131,7 @@ PinClip/
 主要 action 分组：
 - 设置与系统：`get_data_dir`、`get_app_settings`、`set_language`、`set_theme`、`set_motion_level`、`set_pin_focus_glow`、`save_clipboard_settings`、`get_system_permissions`、`trim_memory`
 - 快捷键：`get_shortcuts`、`save_shortcuts`、`reset_shortcuts`
-- 剪贴板：`clipboard_list`、`clipboard_get_content`、`clipboard_capture_frontmost`、`clipboard_restore_previous`、`clipboard_copy_item`、`clipboard_toggle_pin`、`clipboard_delete`、`clipboard_clear_unpinned`、`capture_selected_text`
+- 剪贴板：`clipboard_list`、`clipboard_get_content`、`clipboard_capture_frontmost`、`clipboard_restore_previous`、`clipboard_copy_item`、`clipboard_copy_text`、`clipboard_toggle_pin`、`clipboard_delete`、`clipboard_clear_unpinned`、`capture_selected_text`
 - 翻译：`list_translator_plugins`、`translate_set_plugin_enabled/default`、`translate_move_plugin`、`translate_save_plugin_config`、`translate_install_custom_plugin`、`translate_delete_custom_plugin`、`translate_reload_plugins`、`translate_get_plugins_dir`、`translate_text`、`translate_test_provider`、`translate_retranslate_blocks`、`translate_image_file`
 - 翻译历史：`translate_history_list`、`translate_history_delete`、`translate_history_clear`
 - 图片：`capture_monitor`、`crop_image_file`、`ocr_image_file`、`copy_image_file_to_clipboard`、`save_image_file_to_desktop`

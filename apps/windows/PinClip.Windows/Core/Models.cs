@@ -121,6 +121,12 @@ public sealed class ClipItem
     [JsonPropertyName("url_host")]
     public string? UrlHost { get; set; }
 
+    [JsonPropertyName("source_app")]
+    public string? SourceApp { get; set; }
+
+    [JsonPropertyName("source_app_name")]
+    public string? SourceAppName { get; set; }
+
     [JsonPropertyName("content_truncated")]
     public bool ContentTruncated { get; set; }
 

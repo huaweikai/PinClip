@@ -13,7 +13,8 @@ use serde::Serialize;
 
 use crate::settings::ClipboardSettings;
 
-pub use store::{ClipItem, ClipKind, ClipQuery, ClipboardStore};
+pub use store::{ClipItem, ClipKind, ClipQuery, ClipboardStore, SourceApp};
+use store::hash_text;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PasteResult {
@@ -107,22 +108,28 @@ impl ClipboardManager {
         }
     }
 
-    pub fn record_text(&self, text: &str) -> Result<bool, String> {
+    pub fn record_text(&self, text: &str, source: Option<&SourceApp>) -> Result<bool, String> {
         let mut store = self
             .store
             .lock()
             .map_err(|_| "Clipboard store lock poisoned")?;
-        let (_id, hash) = store.upsert_text(text)?;
+        let (_id, hash) = store.upsert_text(text, source)?;
         self.set_last_hash(hash);
         Ok(true)
     }
 
-    pub fn record_image(&self, width: u32, height: u32, rgba: &[u8]) -> Result<bool, String> {
+    pub fn record_image(
+        &self,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        source: Option<&SourceApp>,
+    ) -> Result<bool, String> {
         let mut store = self
             .store
             .lock()
             .map_err(|_| "Clipboard store lock poisoned")?;
-        let (_id, hash) = store.upsert_image(width, height, rgba)?;
+        let (_id, hash) = store.upsert_image(width, height, rgba, source)?;
         self.set_last_hash(hash);
         Ok(true)
     }
@@ -162,25 +169,7 @@ impl ClipboardManager {
         self.set_last_hash(hash);
 
         match item.kind {
-            ClipKind::Text => {
-                let mut last_err = String::new();
-                let mut ok = false;
-                for attempt in 0..5 {
-                    match Clipboard::new().and_then(|mut cb| cb.set_text(item.content.clone())) {
-                        Ok(()) => {
-                            ok = true;
-                            break;
-                        }
-                        Err(e) => last_err = format!("Failed to write text to clipboard: {e}"),
-                    }
-                    if attempt < 4 {
-                        std::thread::sleep(Duration::from_millis(25 * (attempt as u64 + 1)));
-                    }
-                }
-                if !ok {
-                    return Err(last_err);
-                }
-            }
+            ClipKind::Text => write_text_to_clipboard(&item.content)?,
             ClipKind::Image => {
                 let path = item
                     .image_path
@@ -226,24 +215,19 @@ impl ClipboardManager {
 
         self.notify_changed();
 
-        if auto_paste {
-            if paste::trigger_paste_async() {
-                return Ok(PasteResult {
-                    pasted: true,
-                    needs_permission: false,
-                });
-            }
-            paste::restore_previous_app();
-            return Ok(PasteResult {
-                pasted: false,
-                needs_permission: true,
-            });
-        }
+        Ok(complete_paste(auto_paste))
+    }
 
-        Ok(PasteResult {
-            pasted: false,
-            needs_permission: false,
-        })
+    /// Writes arbitrary (user-edited) text to the OS clipboard and optionally pastes it
+    /// into the previously focused application. Unlike `copy_item`, this does not create
+    /// or touch a clipboard history entry.
+    pub fn copy_text(&self, text: &str, auto_paste: bool) -> Result<PasteResult, String> {
+        if text.is_empty() {
+            return Err("Cannot copy empty text".to_string());
+        }
+        write_text_to_clipboard(text)?;
+        self.set_last_hash(hash_text(text));
+        Ok(complete_paste(auto_paste))
     }
 
     pub fn toggle_pin(&self, id: i64) -> Result<bool, String> {
@@ -292,5 +276,39 @@ impl ClipboardManager {
         if let Ok(store) = self.store.lock() {
             store.shrink_memory();
         }
+    }
+}
+
+fn write_text_to_clipboard(text: &str) -> Result<(), String> {
+    let mut last_err = String::new();
+    for attempt in 0..5 {
+        match Clipboard::new().and_then(|mut cb| cb.set_text(text.to_string())) {
+            Ok(()) => return Ok(()),
+            Err(e) => last_err = format!("Failed to write text to clipboard: {e}"),
+        }
+        if attempt < 4 {
+            std::thread::sleep(Duration::from_millis(25 * (attempt as u64 + 1)));
+        }
+    }
+    Err(last_err)
+}
+
+fn complete_paste(auto_paste: bool) -> PasteResult {
+    if auto_paste {
+        if paste::trigger_paste_async() {
+            return PasteResult {
+                pasted: true,
+                needs_permission: false,
+            };
+        }
+        paste::restore_previous_app();
+        return PasteResult {
+            pasted: false,
+            needs_permission: true,
+        };
+    }
+    PasteResult {
+        pasted: false,
+        needs_permission: false,
     }
 }

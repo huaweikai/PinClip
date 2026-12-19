@@ -380,6 +380,18 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
 
+        "clipboard_copy_text" => {
+            #[derive(Deserialize)]
+            struct Req {
+                text: String,
+                #[serde(default = "default_true")]
+                auto_paste: bool,
+            }
+            let req: Req = parse_payload(payload)?;
+            let res = core.clipboard.copy_text(&req.text, req.auto_paste)?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+
         "clipboard_toggle_pin" => {
             #[derive(Deserialize)]
             struct Req {

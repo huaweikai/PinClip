@@ -19,6 +19,8 @@ struct ClipRowPresentation: Identifiable, Equatable {
     let metricEn: String
     let relativeTimeZh: String
     let relativeTimeEn: String
+    let sourceAppName: String?
+    let highlightTerms: [String]
 
     var id: Int64 { item.id }
 
@@ -27,6 +29,8 @@ struct ClipRowPresentation: Identifiable, Equatable {
             && lhs.quickIndex == rhs.quickIndex
             && lhs.visualKind == rhs.visualKind
             && lhs.relativeTimeZh == rhs.relativeTimeZh
+            && lhs.sourceAppName == rhs.sourceAppName
+            && lhs.highlightTerms == rhs.highlightTerms
     }
 }
 
@@ -58,6 +62,7 @@ final class ClipboardViewModel: ObservableObject {
     @Published private(set) var rows: [ClipRowPresentation] = []
     @Published var selectedId: Int64?
     @Published private(set) var focusSearchTrigger: Int = 0
+    @Published private(set) var isEditing: Bool = false
 
     // Quick Look preview state (released immediately when closed/hidden)
     @Published private(set) var previewRow: ClipRowPresentation?
@@ -70,10 +75,12 @@ final class ClipboardViewModel: ObservableObject {
     var onAnimateDelete: ((_ itemId: Int64, _ commit: @escaping () -> Void) -> Void)?
     var onAnimatePaste: ((_ itemId: Int64, _ commit: @escaping () -> Void) -> Void)?
     var onFeedback: ((ClipboardFeedbackEvent) -> Void)?
+    var onRequestEdit: ((ClipRowPresentation) -> Void)?
 
     private let client: PinClipClient
     private let onDismiss: (_ restoreFocus: Bool) -> Void
     private let onTranslateText: (String) -> Void
+    private let onTranslateImage: (String) -> Void
     private var debounceWorkItem: DispatchWorkItem?
     private var reloadGeneration: UInt64 = 0
     private var seenIds: Set<Int64> = []
@@ -86,11 +93,13 @@ final class ClipboardViewModel: ObservableObject {
     init(
         client: PinClipClient,
         onDismiss: @escaping (_ restoreFocus: Bool) -> Void,
-        onTranslateText: @escaping (String) -> Void
+        onTranslateText: @escaping (String) -> Void,
+        onTranslateImage: @escaping (String) -> Void
     ) {
         self.client = client
         self.onDismiss = onDismiss
         self.onTranslateText = onTranslateText
+        self.onTranslateImage = onTranslateImage
     }
 
     deinit {
@@ -100,6 +109,7 @@ final class ClipboardViewModel: ObservableObject {
     func prepareForOpen() {
         debounceWorkItem?.cancel()
         closePreview()
+        isEditing = false
         isPasting = false
         pendingArrivalCheck = false
         if !hasCompletedInitialLoad {
@@ -113,6 +123,7 @@ final class ClipboardViewModel: ObservableObject {
 
     func handleWillHide() {
         closePreview()
+        isEditing = false
         isPasting = false
     }
 
@@ -140,13 +151,14 @@ final class ClipboardViewModel: ObservableObject {
         let gen = reloadGeneration
         let q = query
         let f = filter
+        let terms = Self.highlightTerms(from: q)
         let clientRef = client
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let nextItems = (try? clientRef.listClipboard(query: q, filter: f, limit: 200, summaryOnly: true)) ?? []
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
             let built = nextItems.enumerated().map { idx, item in
-                Self.makePresentation(for: item, index: idx, nowMs: nowMs)
+                Self.makePresentation(for: item, index: idx, nowMs: nowMs, highlightTerms: terms)
             }
             DispatchQueue.main.async {
                 guard let self, self.reloadGeneration == gen else { return }
@@ -320,9 +332,14 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func translate(item: ClipItem) {
-        guard !item.isImage else { return }
         closePreview()
         onDismiss(false)
+        if item.isImage {
+            if let path = item.image_path, !path.isEmpty {
+                onTranslateImage(path)
+            }
+            return
+        }
         if item.isContentTruncated {
             let clientRef = client
             let fallback = item.content
@@ -335,6 +352,52 @@ final class ClipboardViewModel: ObservableObject {
             }
         } else {
             onTranslateText(item.content)
+        }
+    }
+
+    // MARK: - Edit & Paste
+
+    func beginEditing() {
+        isEditing = true
+    }
+
+    func endEditing() {
+        isEditing = false
+    }
+
+    func editSelected() {
+        guard let row = selectedRow, !row.item.isImage else { return }
+        closePreview()
+        onRequestEdit?(row)
+    }
+
+    func loadFullContent(for item: ClipItem, completion: @escaping (String) -> Void) {
+        if !item.isContentTruncated {
+            completion(item.content)
+            return
+        }
+        let fallback = item.content
+        let clientRef = client
+        DispatchQueue.global(qos: .userInitiated).async {
+            let full = (try? clientRef.getClipboardContent(id: item.id)) ?? fallback
+            DispatchQueue.main.async { completion(full) }
+        }
+    }
+
+    func fullTextForDrag(item: ClipItem) -> String? {
+        if !item.isContentTruncated { return item.content }
+        return (try? client.getClipboardContent(id: item.id)) ?? item.content
+    }
+
+    /// Pastes user-edited text into the active app without touching history.
+    func pasteEditedText(_ text: String) {
+        guard !isPasting, !text.isEmpty else { return }
+        isPasting = true
+        closePreview()
+        PinMotion.haptic(.levelChange)
+        onDismiss(false)
+        DispatchQueue.global(qos: .userInitiated).async { [weak client = self.client] in
+            _ = try? client?.copyClipboardText(text, autoPaste: true)
         }
     }
 
@@ -359,7 +422,7 @@ final class ClipboardViewModel: ObservableObject {
 
     // MARK: - Smart Content Classification (computed once per reload, zero work in SwiftUI body)
 
-    private static func makePresentation(for item: ClipItem, index: Int, nowMs: Int64) -> ClipRowPresentation {
+    private static func makePresentation(for item: ClipItem, index: Int, nowMs: Int64, highlightTerms: [String]) -> ClipRowPresentation {
         let (zhTime, enTime) = formatRelativeTime(timestampMs: item.updated_at, nowMs: nowMs)
         let quickIdx = index < 9 ? index + 1 : nil
         if item.isImage {
@@ -375,7 +438,9 @@ final class ClipboardViewModel: ObservableObject {
                 metricZh: dim,
                 metricEn: dim,
                 relativeTimeZh: zhTime,
-                relativeTimeEn: enTime
+                relativeTimeEn: enTime,
+                sourceAppName: item.source_app_name,
+                highlightTerms: highlightTerms
             )
         }
 
@@ -410,7 +475,9 @@ final class ClipboardViewModel: ObservableObject {
                 metricZh: count > 0 ? "· \(count) \(L10n.Clipboard.unitCharShort.zh)" : "",
                 metricEn: count > 0 ? "· \(count) \(L10n.Clipboard.unitCharShort.en)" : "",
                 relativeTimeZh: zhTime,
-                relativeTimeEn: enTime
+                relativeTimeEn: enTime,
+                sourceAppName: item.source_app_name,
+                highlightTerms: highlightTerms
             )
         }
 
@@ -433,8 +500,22 @@ final class ClipboardViewModel: ObservableObject {
             metricZh: count > 0 ? "· \(count) \(L10n.Clipboard.unitCharShort.zh)" : "",
             metricEn: count > 0 ? "· \(count) \(L10n.Clipboard.unitCharShort.en)" : "",
             relativeTimeZh: zhTime,
-            relativeTimeEn: enTime
+            relativeTimeEn: enTime,
+            sourceAppName: item.source_app_name,
+            highlightTerms: highlightTerms
         )
+    }
+
+    /// Plain keywords from the search box, skipping `type:` / `kind:` / `app:` filter tokens.
+    private static func highlightTerms(from query: String) -> [String] {
+        query.split(whereSeparator: { $0.isWhitespace }).compactMap { raw in
+            let token = String(raw)
+            let lower = token.lowercased()
+            if lower.hasPrefix("type:") || lower.hasPrefix("kind:") || lower.hasPrefix("app:") {
+                return nil
+            }
+            return token
+        }
     }
 
     private static func classifyText(_ trimmed: String) -> ClipVisualKind {

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use arboard::Clipboard;
 
-use super::store::{hash_image, hash_text};
+use super::store::{hash_image, hash_text, SourceApp};
 use super::ClipboardManager;
 
 const POLL_INTERVAL_MS: u64 = 350;
@@ -168,6 +168,82 @@ fn is_concealed_clipboard() -> bool {
     false
 }
 
+/// Resolves the application that currently owns the clipboard (Windows) or is frontmost
+/// (macOS). Returns `None` when the source is PinClip itself or cannot be determined.
+#[cfg(target_os = "macos")]
+fn frontmost_source_app() -> Option<SourceApp> {
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::NSWorkspace;
+
+    autoreleasepool(|_| {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let app = workspace.frontmostApplication()?;
+        let pid = app.processIdentifier();
+        if pid == std::process::id() as i32 {
+            return None;
+        }
+        let id = app.bundleIdentifier()?.to_string();
+        let name = app
+            .localizedName()
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| id.clone());
+        Some(SourceApp { id, name })
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn frontmost_source_app() -> Option<SourceApp> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::System::DataExchange::GetClipboardOwner;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+
+    unsafe {
+        let mut hwnd = GetClipboardOwner().unwrap_or_else(|_| GetForegroundWindow());
+        if hwnd.0.is_null() {
+            hwnd = GetForegroundWindow();
+        }
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() {
+            return None;
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let res = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(handle);
+        res.ok()?;
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        let name = std::path::Path::new(&path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        if name.is_empty() {
+            return None;
+        }
+        Some(SourceApp { id: path, name })
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn frontmost_source_app() -> Option<SourceApp> {
+    None
+}
+
 fn read_and_record(clipboard: &mut Clipboard, manager: &ClipboardManager) -> bool {
     if manager.ignore_concealed() && is_concealed_clipboard() {
         return false;
@@ -179,7 +255,8 @@ fn read_and_record(clipboard: &mut Clipboard, manager: &ClipboardManager) -> boo
             if manager.is_last_hash(&hash) {
                 return false;
             }
-            match manager.record_text(&text) {
+            let source = frontmost_source_app();
+            match manager.record_text(&text, source.as_ref()) {
                 Ok(changed) => return changed,
                 Err(err) => {
                     eprintln!("[PinClip] Failed to store text clipboard item: {err}");
@@ -198,7 +275,8 @@ fn read_and_record(clipboard: &mut Clipboard, manager: &ClipboardManager) -> boo
             if manager.is_last_hash(&hash) {
                 return false;
             }
-            match manager.record_image(width, height, &img.bytes) {
+            let source = frontmost_source_app();
+            match manager.record_image(width, height, &img.bytes, source.as_ref()) {
                 Ok(changed) => return changed,
                 Err(err) => {
                     eprintln!("[PinClip] Failed to store image clipboard item: {err}");

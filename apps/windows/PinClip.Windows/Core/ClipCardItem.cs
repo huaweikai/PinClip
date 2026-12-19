@@ -52,6 +52,22 @@ public sealed class ClipCardItem : INotifyPropertyChanged
     public SolidColorBrush? ColorSwatchBrush { get; }
     public string? ThumbnailPath { get; }
 
+    private string _highlightQuery = string.Empty;
+    private SourceAppCache.Info? _sourceApp;
+    private bool _sourceAppResolved;
+
+    /// <summary>Raw search box text; HighlightTextBlock extracts keyword terms from it.</summary>
+    public string HighlightQuery
+    {
+        get => _highlightQuery;
+        set
+        {
+            if (_highlightQuery == value) return;
+            _highlightQuery = value ?? string.Empty;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HighlightQuery)));
+        }
+    }
+
     // Visibility / binding helpers (avoids converter overhead inside recycled cells)
     public bool IsPinned => Item.Pinned;
     public bool IsImage => VisualKind == ClipVisualKind.Image;
@@ -77,6 +93,27 @@ public sealed class ClipCardItem : INotifyPropertyChanged
     public string TooltipTranslate => L10n.ClipboardTooltipTranslateWin;
     public string TooltipPin => L10n.ClipboardTooltipPinWin;
     public string TooltipDelete => L10n.ClipboardTooltipDeleteWin;
+    public string TooltipEdit => L10n.ClipboardTooltipEditWin;
+
+    public Visibility EditVisibility => IsImage ? Visibility.Collapsed : Visibility.Visible;
+
+    private SourceAppCache.Info? SourceApp
+    {
+        get
+        {
+            if (!_sourceAppResolved)
+            {
+                _sourceAppResolved = true;
+                _sourceApp = SourceAppCache.Resolve(Item);
+            }
+            return _sourceApp;
+        }
+    }
+
+    public Visibility SourceAppVisibility => SourceApp is null ? Visibility.Collapsed : Visibility.Visible;
+    public BitmapSource? SourceAppIcon => SourceApp?.Icon;
+    public string SourceAppLabel => SourceApp?.Name ?? string.Empty;
+    public string SourceAppTooltip => SourceApp is { } info ? $"{L10n.ClipboardSourceTooltip}: {info.Name}" : string.Empty;
 
     public string LeadingIconGlyph => VisualKind switch
     {

@@ -48,6 +48,8 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     private let clearUnpinnedButton = NSButton()
 
     private let previewOverlay = QuickPreviewOverlayView()
+    private let editOverlay = ClipboardEditOverlayView()
+    private var editingItemId: Int64?
 
     init(frame: NSRect, vm: ClipboardViewModel, locale: ThemeLocaleService) {
         self.vm = vm
@@ -65,6 +67,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         setupContentArea()
         setupFooterBar()
         setupPreviewOverlay()
+        setupEditOverlay()
         setupBorderOverlay()
         layoutHierarchy()
         applyDynamicColors()
@@ -93,10 +96,12 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         vm?.onAnimateDelete = nil
         vm?.onAnimatePaste = nil
         vm?.onFeedback = nil
+        vm?.onRequestEdit = nil
         searchField.delegate = nil
         listView?.teardown()
         hudToast.dismiss()
         previewOverlay.clear()
+        editOverlay.clear()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -285,6 +290,18 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         addSubview(previewOverlay)
     }
 
+    private func setupEditOverlay() {
+        editOverlay.isHidden = true
+        editOverlay.translatesAutoresizingMaskIntoConstraints = false
+        editOverlay.onCancel = { [weak self] in
+            self?.cancelEdit()
+        }
+        editOverlay.onConfirm = { [weak self] text in
+            self?.confirmEdit(text: text)
+        }
+        addSubview(editOverlay)
+    }
+
     private func setupBorderOverlay() {
         borderOverlayView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(borderOverlayView)
@@ -368,7 +385,13 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             previewOverlay.topAnchor.constraint(equalTo: topAnchor),
             previewOverlay.leadingAnchor.constraint(equalTo: leadingAnchor),
             previewOverlay.trailingAnchor.constraint(equalTo: trailingAnchor),
-            previewOverlay.bottomAnchor.constraint(equalTo: bottomAnchor)
+            previewOverlay.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            // Edit & Paste overlay
+            editOverlay.topAnchor.constraint(equalTo: topAnchor),
+            editOverlay.leadingAnchor.constraint(equalTo: leadingAnchor),
+            editOverlay.trailingAnchor.constraint(equalTo: trailingAnchor),
+            editOverlay.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
     }
 
@@ -380,7 +403,9 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             onOpenURL: { [weak self] url in self?.vm?.openURL(url) },
             onPin: { [weak self] item in self?.vm?.togglePin(item: item) },
             onTranslate: { [weak self] item in self?.vm?.translate(item: item) },
-            onDelete: { [weak self] item in self?.vm?.delete(item: item) }
+            onDelete: { [weak self] item in self?.vm?.delete(item: item) },
+            onEdit: { [weak self] row in self?.beginEdit(row: row) },
+            onRequestFullText: { [weak self] item in self?.vm?.fullTextForDrag(item: item) }
         )
     }
 
@@ -434,6 +459,15 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             }
             .store(in: &cancellables)
 
+        vm.$isEditing
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] editing in
+                if !editing {
+                    self?.hideEditOverlayIfNeeded()
+                }
+            }
+            .store(in: &cancellables)
+
         locale.$resolvedLocale
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -462,6 +496,11 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         }
         vm.onFeedback = { [weak self] event in
             self?.handleFeedback(event)
+        }
+        vm.onRequestEdit = { [weak self] row in
+            DispatchQueue.main.async {
+                self?.beginEdit(row: row)
+            }
         }
     }
 
@@ -588,6 +627,48 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         previewOverlay.isHidden = false
     }
 
+    // MARK: - Edit & Paste Overlay
+
+    private func beginEdit(row: ClipRowPresentation) {
+        guard let vm, !row.item.isImage else { return }
+        vm.closePreview()
+        previewOverlay.isHidden = true
+        editingItemId = row.id
+        editOverlay.present(text: row.item.content, isCode: row.visualKind == .code, locale: locale)
+        editOverlay.isHidden = false
+        vm.beginEditing()
+        if row.item.isContentTruncated {
+            vm.loadFullContent(for: row.item) { [weak self] full in
+                guard let self, self.editingItemId == row.id, !self.editOverlay.isHidden else { return }
+                self.editOverlay.replaceTextIfUnedited(full)
+            }
+        }
+    }
+
+    private func hideEditOverlayIfNeeded() {
+        editingItemId = nil
+        guard !editOverlay.isHidden else { return }
+        editOverlay.isHidden = true
+        editOverlay.clear()
+    }
+
+    private func cancelEdit() {
+        vm?.endEditing()
+        hideEditOverlayIfNeeded()
+        focusSearchField()
+    }
+
+    private func confirmEdit(text: String) {
+        guard let vm else { return }
+        vm.endEditing()
+        hideEditOverlayIfNeeded()
+        guard !text.isEmpty else {
+            focusSearchField()
+            return
+        }
+        vm.pasteEditedText(text)
+    }
+
     private func refreshLocalizedStrings() {
         searchField.placeholderString = locale.str(L10n.Clipboard.searchPlaceholder)
         filterButtons["all"]?.setTitle(locale.str(L10n.Clipboard.filterAll))
@@ -642,6 +723,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         footerLookHint.refreshAppearance()
         footerFilterHint.refreshAppearance()
         previewOverlay.refreshAppearance()
+        editOverlay.refreshAppearance()
     }
 
     // MARK: - Actions & NSTextFieldDelegate
