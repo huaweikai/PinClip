@@ -96,6 +96,14 @@
                             <TextBlock x:Name="NavPluginsLabel" Text="翻译插件" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
+                    <RadioButton x:Name="NavHistory" GroupName="SettingsNav" Tag="history" Checked="Nav_Checked" Style="{StaticResource FluentNavItemStyle}">
+                        <StackPanel Orientation="Horizontal">
+                            <Border x:Name="NavHistoryBadge" Width="22" Height="22" CornerRadius="6" Margin="0,0,10,0" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE81C;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock x:Name="NavHistoryLabel" Text="翻译历史" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
                     <RadioButton x:Name="NavAbout" GroupName="SettingsNav" Tag="about" Checked="Nav_Checked" Style="{StaticResource FluentNavItemStyle}">
                         <StackPanel Orientation="Horizontal">
                             <Border x:Name="NavAboutBadge" Width="22" Height="22" CornerRadius="6" Margin="0,0,10,0" VerticalAlignment="Center">
@@ -412,6 +420,17 @@
                             <Button x:Name="InstallPluginBtn" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Content="安装 / 更新插件" Click="InstallPluginBtn_Click" />
                         </StackPanel>
                     </Border>
+                </StackPanel>
+
+                <!-- Translation History Tab -->
+                <StackPanel x:Name="TabHistory" Visibility="Collapsed">
+                    <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                        <TextBlock x:Name="HistoryHeading" Text="翻译历史" FontFamily="{StaticResource PinDisplayFont}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                        <Button x:Name="ClearHistoryBtn" DockPanel.Dock="Right" HorizontalAlignment="Right" Style="{StaticResource DangerButtonStyle}" Content="清空全部" Click="ClearHistoryBtn_Click" />
+                    </DockPanel>
+                    <TextBlock x:Name="HistorySub" Text="仅记录文本翻译，最多保留最近 200 条" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,14" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                    <TextBlock x:Name="HistoryEmptyText" Text="暂无翻译历史记录" FontSize="13" Margin="2,12,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" Visibility="Collapsed" />
+                    <StackPanel x:Name="HistoryListPanel" />
                 </StackPanel>
 
                 <!-- About Tab -->

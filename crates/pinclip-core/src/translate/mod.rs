@@ -1,4 +1,5 @@
 pub mod google;
+pub mod history;
 pub mod http_adapter;
 pub mod ocr;
 pub mod volcengine;
@@ -14,6 +15,7 @@ use image::RgbaImage;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
+pub use history::{TranslateHistoryItem, TranslateHistoryStore};
 pub use http_adapter::CustomHttpPluginSpec;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -209,6 +211,7 @@ pub struct TranslateManager {
     registry: RwLock<RegistryData>,
     pending_payload: Mutex<Option<PendingTranslatePayload>>,
     latest_image_job: AtomicU64,
+    history: TranslateHistoryStore,
     client: OnceLock<Result<Client, String>>,
 }
 
@@ -235,6 +238,7 @@ impl TranslateManager {
 
         let custom_plugins = load_custom_plugins_from_dir(&plugins_dir);
         sync_order_with_known(&mut state, &custom_plugins);
+        let history = TranslateHistoryStore::open(data_dir)?;
 
         let manager = Arc::new(Self {
             state_path,
@@ -245,6 +249,7 @@ impl TranslateManager {
             }),
             pending_payload: Mutex::new(None),
             latest_image_job: AtomicU64::new(0),
+            history,
             client: OnceLock::new(),
         });
 
@@ -596,12 +601,33 @@ impl TranslateManager {
             .detected_source_lang
             .or_else(|| detect_local_lang(text).map(str::to_string));
         let translated_text = batch.translations.into_iter().next().unwrap_or_default();
+        // Persist text translations for the Settings → Translation History list.
+        // Best-effort: a history write failure must never fail the translation itself.
+        let _ = self.history.record_now(
+            text,
+            &translated_text,
+            detected_source_lang.as_deref(),
+            &resolved_target,
+            &provider_id,
+        );
         Ok(TranslateResponse {
             provider_id,
             translated_text,
             detected_source_lang,
             resolved_target_lang: resolved_target,
         })
+    }
+
+    pub fn history_list(&self, limit: Option<u32>) -> Result<Vec<TranslateHistoryItem>, String> {
+        self.history.list(limit)
+    }
+
+    pub fn history_delete(&self, id: i64) -> Result<(), String> {
+        self.history.delete(id)
+    }
+
+    pub fn history_clear(&self) -> Result<(), String> {
+        self.history.clear()
     }
 
     pub async fn translate_image(

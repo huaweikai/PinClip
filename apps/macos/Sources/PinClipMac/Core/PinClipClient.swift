@@ -93,6 +93,16 @@ struct TranslateResponse: Codable {
     let resolved_target_lang: String
 }
 
+struct TranslateHistoryItem: Codable, Identifiable, Equatable {
+    let id: Int64
+    let source_text: String
+    let translated_text: String
+    let source_lang: String?
+    let target_lang: String
+    let provider_id: String
+    let created_at: Int64
+}
+
 struct OcrBlock: Codable, Identifiable, Equatable {
     var id: String { "\(x)-\(y)-\(text)" }
     let text: String
@@ -168,6 +178,7 @@ enum PinClipCoreError: LocalizedError {
 enum PinClipCoreEvent: String {
     case clipboardChanged = "clipboard:changed"
     case pluginsChanged = "translate:plugins-changed"
+    case historyChanged = "translate:history-changed"
     case shortcutsChanged = "shortcuts:changed"
     case languageChanged = "app:language-changed"
     case themeChanged = "app:theme-changed"
@@ -182,6 +193,7 @@ final class PinClipClient: ObservableObject {
 
     @Published private(set) var clipboardVersion: Int = 0
     @Published private(set) var pluginsVersion: Int = 0
+    @Published private(set) var historyVersion: Int = 0
     @Published private(set) var shortcutsVersion: Int = 0
     @Published private(set) var languageVersion: Int = 0
     @Published private(set) var themeVersion: Int = 0
@@ -237,6 +249,8 @@ final class PinClipClient: ObservableObject {
             clipboardVersion &+= 1
         case .pluginsChanged:
             pluginsVersion &+= 1
+        case .historyChanged:
+            historyVersion &+= 1
         case .shortcutsChanged:
             shortcutsVersion &+= 1
         case .languageChanged:
@@ -427,6 +441,18 @@ final class PinClipClient: ObservableObject {
 
     func reloadPlugins() throws -> [TranslatorPluginView] { try invoke("translate_reload_plugins") }
     func getPluginsDir() throws -> String { try invoke("translate_get_plugins_dir") }
+
+    func listTranslateHistory(limit: Int? = nil) throws -> [TranslateHistoryItem] {
+        var payload: [String: Any] = [:]
+        if let limit { payload["limit"] = limit }
+        return try invoke("translate_history_list", payload: payload)
+    }
+
+    func deleteTranslateHistoryItem(id: Int64) throws {
+        try invokeVoid("translate_history_delete", payload: ["id": id])
+    }
+
+    func clearTranslateHistory() throws { try invokeVoid("translate_history_clear") }
 
     func testProvider(id: String) throws -> TranslateResponse {
         try invoke("translate_test_provider", payload: ["provider_id": id])

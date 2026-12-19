@@ -48,7 +48,10 @@ public sealed class PinHUD : Border
         content.Children.Add(_icon);
         content.Children.Add(_label);
 
-        CornerRadius = new CornerRadius(999);
+        // WPF scales oversized CornerRadius values into an eye/lens shape (pointed left/right),
+        // so derive the real pill radius (half the rendered height) once layout is known.
+        CornerRadius = new CornerRadius(0);
+        SizeChanged += (_, _) => UpdateCapsuleRadius();
         Padding = new Thickness(16, 9, 16, 9);
         HorizontalAlignment = HorizontalAlignment.Center;
         VerticalAlignment = VerticalAlignment.Bottom;
@@ -79,6 +82,7 @@ public sealed class PinHUD : Border
     /// <summary>Shows a toast. Re-showing restarts the dwell timer.</summary>
     public void Show(string message, string glyph = "", MediaColor? iconColor = null)
     {
+        UpdateCapsuleRadius();
         _label.Text = message;
         _icon.Text = glyph;
         _icon.Visibility = string.IsNullOrEmpty(glyph) ? Visibility.Collapsed : Visibility.Visible;
@@ -107,6 +111,13 @@ public sealed class PinHUD : Border
         {
             PinMotion.FadeTo(this, 1.0, PinMotion.Instant);
         }
+    }
+
+    private void UpdateCapsuleRadius()
+    {
+        var radius = ActualHeight / 2.0;
+        if (double.IsNaN(radius) || radius <= 0) return;
+        CornerRadius = new CornerRadius(radius);
     }
 
     /// <summary>Fades the toast out.</summary>

@@ -18,6 +18,7 @@ public sealed class PinClipClient : IDisposable
 
     public event Action? ClipboardChanged;
     public event Action? PluginsChanged;
+    public event Action? HistoryChanged;
     public event Action? LanguageChanged;
     public event Action? ThemeChanged;
     public event Action? MotionChanged;
@@ -79,6 +80,9 @@ public sealed class PinClipClient : IDisposable
                     break;
                 case "translate:plugins-changed":
                     PluginsChanged?.Invoke();
+                    break;
+                case "translate:history-changed":
+                    HistoryChanged?.Invoke();
                     break;
                 case "app:language-changed":
                     LanguageChanged?.Invoke();
@@ -167,6 +171,10 @@ public sealed class PinClipClient : IDisposable
     public List<TranslatorPluginView> DeleteCustomPlugin(string id) => Invoke<List<TranslatorPluginView>>("translate_delete_custom_plugin", new { id });
     public List<TranslatorPluginView> ReloadPlugins() => Invoke<List<TranslatorPluginView>>("translate_reload_plugins");
     public string GetPluginsDir() => Invoke<string>("translate_get_plugins_dir");
+    public List<TranslateHistoryItem> ListTranslateHistory(uint? limit = null) =>
+        Invoke<List<TranslateHistoryItem>>("translate_history_list", limit.HasValue ? new { limit = limit.Value } : new { });
+    public void DeleteTranslateHistoryItem(long id) => InvokeVoid("translate_history_delete", new { id });
+    public void ClearTranslateHistory() => InvokeVoid("translate_history_clear");
 
     public Task<TranslateResponse> TranslateTextAsync(TranslateRequest req) => InvokeAsync<TranslateResponse>("translate_text", req);
     public Task<TranslateResponse> TestProviderAsync(string providerId) => InvokeAsync<TranslateResponse>("translate_test_provider", new { provider_id = providerId });

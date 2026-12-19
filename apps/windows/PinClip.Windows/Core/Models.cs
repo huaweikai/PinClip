@@ -250,6 +250,30 @@ public sealed class TranslateResponse
     public string ResolvedTargetLang { get; set; } = string.Empty;
 }
 
+public sealed class TranslateHistoryItem
+{
+    [JsonPropertyName("id")]
+    public long Id { get; set; }
+
+    [JsonPropertyName("source_text")]
+    public string SourceText { get; set; } = string.Empty;
+
+    [JsonPropertyName("translated_text")]
+    public string TranslatedText { get; set; } = string.Empty;
+
+    [JsonPropertyName("source_lang")]
+    public string? SourceLang { get; set; }
+
+    [JsonPropertyName("target_lang")]
+    public string TargetLang { get; set; } = string.Empty;
+
+    [JsonPropertyName("provider_id")]
+    public string ProviderId { get; set; } = string.Empty;
+
+    [JsonPropertyName("created_at")]
+    public long CreatedAt { get; set; }
+}
+
 public sealed class OcrBlock
 {
     [JsonPropertyName("text")]

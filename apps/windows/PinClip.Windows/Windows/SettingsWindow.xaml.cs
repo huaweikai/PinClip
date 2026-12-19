@@ -39,6 +39,7 @@ public partial class SettingsWindow : Window
         _core = core;
         _hotkeys = hotkeys;
         _animator = new WindowAnimator(this);
+        _core.HistoryChanged += OnTranslationHistoryChanged;
 
         MotionSegment.SelectionChanged += key =>
         {
@@ -72,6 +73,7 @@ public partial class SettingsWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         ThemeService.ThemeChanged -= RefreshNavBadges;
+        _core.HistoryChanged -= OnTranslationHistoryChanged;
         StopRecorderPulse();
         StopAboutAuroraFlow();
         base.OnClosed(e);
@@ -83,6 +85,7 @@ public partial class SettingsWindow : Window
         NavClipboardBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.Image, 1.0);
         NavShortcutsBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.Code, 1.0);
         NavPluginsBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.File, 1.0);
+        NavHistoryBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.Text, 1.0);
         NavAboutBadge.Background = PinBrushes.Soft(DesignTokens.ContentType.Link, 1.0);
         AboutVersionBadge.Background = PinBrushes.Aurora();
         UpdateAboutHeroBrush(isVisible: TabAbout.Visibility == Visibility.Visible);
@@ -169,6 +172,7 @@ public partial class SettingsWindow : Window
         NavClipboardLabel.Text = L10n.SettingsTabClipboard;
         NavShortcutsLabel.Text = L10n.SettingsTabShortcuts;
         NavPluginsLabel.Text = L10n.SettingsTabPlugins;
+        NavHistoryLabel.Text = L10n.SettingsTabHistory;
         NavAboutLabel.Text = L10n.SettingsTabAbout;
         OpenDataDirLabel.Text = L10n.CommonDataFolder;
 
@@ -235,8 +239,14 @@ public partial class SettingsWindow : Window
         AboutLicenseRowValue.Text = L10n.AboutLicenseValue;
         AboutCopyrightText.Text = L10n.AboutCopyright;
 
+        HistoryHeading.Text = L10n.SettingsTabHistory;
+        HistorySub.Text = L10n.SettingsHistorySubtitle;
+        ClearHistoryBtn.Content = L10n.SettingsHistoryClear;
+        HistoryEmptyText.Text = L10n.SettingsHistoryEmpty;
+
         PopulateCombos(_core.GetAppSettings());
         RenderPlugins(_core.ListTranslatorPlugins());
+        RenderHistory(_core.ListTranslateHistory());
     }
 
     private void LoadAllState()
@@ -316,7 +326,14 @@ public partial class SettingsWindow : Window
         TabClipboard.Visibility = tag == "clipboard" ? Visibility.Visible : Visibility.Collapsed;
         TabShortcuts.Visibility = tag == "shortcuts" ? Visibility.Visible : Visibility.Collapsed;
         TabPlugins.Visibility = tag == "plugins" ? Visibility.Visible : Visibility.Collapsed;
+        TabHistory.Visibility = tag == "history" ? Visibility.Visible : Visibility.Collapsed;
         TabAbout.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
+
+        if (tag == "history")
+        {
+            try { RenderHistory(_core.ListTranslateHistory()); }
+            catch (Exception ex) { ShowError(ex.Message); }
+        }
 
         UpdateAboutHeroBrush(isVisible: tag == "about");
 
@@ -325,6 +342,7 @@ public partial class SettingsWindow : Window
             "clipboard" => TabClipboard,
             "shortcuts" => TabShortcuts,
             "plugins" => TabPlugins,
+            "history" => TabHistory,
             "about" => TabAbout,
             _ => TabGeneral
         };
@@ -888,6 +906,158 @@ public partial class SettingsWindow : Window
         };
         btn.Click += (_, _) => onClick();
         return btn;
+    }
+
+    // MARK: - Translation History
+
+    private void OnTranslationHistoryChanged()
+    {
+        if (TabHistory is null || TabHistory.Visibility != Visibility.Visible) return;
+        try { RenderHistory(_core.ListTranslateHistory()); }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private void ClearHistoryBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var items = _core.ListTranslateHistory();
+        if (items.Count == 0) return;
+
+        var result = System.Windows.MessageBox.Show(
+            this,
+            L10n.SettingsHistoryConfirmMessage,
+            L10n.SettingsHistoryConfirmTitle,
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (result != MessageBoxResult.Yes) return;
+
+        try
+        {
+            _core.ClearTranslateHistory();
+            RenderHistory(_core.ListTranslateHistory());
+            ShowStatus(L10n.SettingsHistoryCleared);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private void RenderHistory(List<TranslateHistoryItem> items)
+    {
+        HistoryListPanel.Children.Clear();
+        HistoryEmptyText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClearHistoryBtn.IsEnabled = items.Count > 0;
+        foreach (var item in items)
+        {
+            HistoryListPanel.Children.Add(BuildHistoryCard(item));
+        }
+    }
+
+    private Border BuildHistoryCard(TranslateHistoryItem item)
+    {
+        var card = new Border
+        {
+            Style = (Style)FindResource("SettingsCardStyle")
+        };
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var textStack = new StackPanel();
+        textStack.Children.Add(new TextBlock
+        {
+            Text = TruncatePreview(item.SourceText, 220),
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (System.Windows.Media.Brush)FindResource("PinTextPrimaryBrush")
+        });
+        textStack.Children.Add(new TextBlock
+        {
+            Text = TruncatePreview(item.TranslatedText, 220),
+            FontSize = 12.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0),
+            Foreground = (System.Windows.Media.Brush)FindResource("PinTextSecondaryBrush")
+        });
+
+        var sourceName = string.IsNullOrWhiteSpace(item.SourceLang)
+            ? L10n.TranslateSourceAuto
+            : LocalizedLangName(item.SourceLang!);
+        var targetName = LocalizedLangName(item.TargetLang);
+        var time = DateTimeOffset.FromUnixTimeMilliseconds(item.CreatedAt).ToLocalTime().ToString("MM/dd HH:mm");
+        textStack.Children.Add(new TextBlock
+        {
+            Text = $"{sourceName} → {targetName} · {item.ProviderId} · {time}",
+            FontSize = 11,
+            Margin = new Thickness(0, 6, 0, 0),
+            Foreground = (System.Windows.Media.Brush)FindResource("PinTextTertiaryBrush")
+        });
+        grid.Children.Add(textStack);
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(10, 0, 0, 0)
+        };
+        actions.Children.Add(MakeIconBtn(PinClipIcons.Copy, L10n.SettingsHistoryCopyTrans, () =>
+            CopyHistoryText(item.TranslatedText, translated: true)));
+        actions.Children.Add(MakeIconBtn(PinClipIcons.Copy, L10n.SettingsHistoryCopyOrig, () =>
+            CopyHistoryText(item.SourceText, translated: false)));
+        actions.Children.Add(MakeIconBtn(PinClipIcons.Translate, L10n.SettingsHistoryOpenTranslate, () =>
+        {
+            try { App.CurrentApp.OpenTranslateWithText(item.SourceText); }
+            catch (Exception ex) { ShowError(ex.Message); }
+        }));
+        actions.Children.Add(MakeIconBtn(PinClipIcons.Trash, L10n.CommonDelete, () =>
+        {
+            try
+            {
+                _core.DeleteTranslateHistoryItem(item.Id);
+                RenderHistory(_core.ListTranslateHistory());
+                ShowStatus(L10n.SettingsHistoryDeleted);
+            }
+            catch (Exception ex) { ShowError(ex.Message); }
+        }));
+        Grid.SetColumn(actions, 1);
+        grid.Children.Add(actions);
+
+        card.Child = grid;
+        return card;
+    }
+
+    private void CopyHistoryText(string text, bool translated)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        try
+        {
+            System.Windows.Clipboard.SetText(text);
+            ShowStatus(translated ? L10n.SettingsHistoryCopiedTrans : L10n.SettingsHistoryCopiedOrig);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private static string TruncatePreview(string text, int maxChars)
+    {
+        var normalized = text.Replace("\r\n", " ").Replace('\n', ' ').Trim();
+        return normalized.Length <= maxChars ? normalized : normalized[..maxChars] + "…";
+    }
+
+    private static string LocalizedLangName(string code)
+    {
+        var lower = code.Trim().ToLowerInvariant();
+        return lower switch
+        {
+            "zh" or "zh-cn" or "zh-hans" => L10n.TranslateLangZhCn,
+            "zh-tw" or "zh-hk" or "zh-hant" => L10n.TranslateLangZhTw,
+            _ when lower.StartsWith("en", StringComparison.Ordinal) => L10n.TranslateLangEn,
+            _ when lower.StartsWith("ja", StringComparison.Ordinal) => L10n.TranslateLangJa,
+            _ when lower.StartsWith("ko", StringComparison.Ordinal) => L10n.TranslateLangKo,
+            _ when lower.StartsWith("fr", StringComparison.Ordinal) => L10n.TranslateLangFr,
+            _ when lower.StartsWith("de", StringComparison.Ordinal) => L10n.TranslateLangDe,
+            _ when lower.StartsWith("es", StringComparison.Ordinal) => L10n.TranslateLangEs,
+            _ when lower.StartsWith("ru", StringComparison.Ordinal) => L10n.TranslateLangRu,
+            _ => code
+        };
     }
 
     private void InstallPluginBtn_Click(object sender, RoutedEventArgs e)

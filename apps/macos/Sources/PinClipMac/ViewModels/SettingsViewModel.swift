@@ -8,6 +8,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case clipboard
     case shortcuts
     case plugins
+    case history
     case about
 
     var id: String { rawValue }
@@ -24,6 +25,7 @@ enum ShortcutField: String, CaseIterable, Identifiable {
 struct SettingsQuickActions {
     let openClipboard: () -> Void
     let openTranslate: () -> Void
+    let openTranslateWithText: (String) -> Void
     let startScreenshotTranslate: () -> Void
     let startScreenshotPin: () -> Void
     let suspendHotKeys: () -> Void
@@ -35,6 +37,9 @@ final class SettingsViewModel: ObservableObject {
         didSet {
             if selectedSection != .shortcuts {
                 stopRecordingShortcut()
+            }
+            if selectedSection == .history, selectedSection != oldValue {
+                loadTranslateHistory()
             }
         }
     }
@@ -63,6 +68,7 @@ final class SettingsViewModel: ObservableObject {
     @Published var pluginConfigDrafts: [String: [String: String]] = [:]
     @Published private(set) var testingPluginId: String?
     @Published var customPluginJson: String = PluginTemplates.presets.first?.specJson ?? ""
+    @Published private(set) var translateHistory: [TranslateHistoryItem] = []
 
     @Published private(set) var permissions = SystemPermissionsStatus(
         platform: "macos",
@@ -534,6 +540,55 @@ final class SettingsViewModel: ObservableObject {
     func openPluginsFolder() {
         if let dir = try? client.getPluginsDir() {
             NSWorkspace.shared.open(URL(fileURLWithPath: dir, isDirectory: true))
+        }
+    }
+
+    // MARK: - Translation History
+
+    func loadTranslateHistory() {
+        do {
+            translateHistory = try client.listTranslateHistory(limit: 200)
+        } catch {
+            translateHistory = []
+            showError(error.localizedDescription)
+        }
+    }
+
+    /// Called from the core `translate:history-changed` event so the open History section refreshes live.
+    func handleHistoryChanged() {
+        if selectedSection == .history {
+            loadTranslateHistory()
+        }
+    }
+
+    func copyHistoryText(_ text: String, translated: Bool) {
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        showSuccess(locale.str(translated ? L10n.Settings.historyCopiedTrans : L10n.Settings.historyCopiedOrig))
+    }
+
+    func openHistoryInTranslate(_ item: TranslateHistoryItem) {
+        actions.openTranslateWithText(item.source_text)
+    }
+
+    func deleteTranslateHistoryItem(_ item: TranslateHistoryItem) {
+        do {
+            try client.deleteTranslateHistoryItem(id: item.id)
+            translateHistory.removeAll { $0.id == item.id }
+            showSuccess(locale.str(L10n.Settings.historyDeleted))
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func clearTranslateHistory() {
+        do {
+            try client.clearTranslateHistory()
+            translateHistory = []
+            showSuccess(locale.str(L10n.Settings.historyCleared))
+        } catch {
+            showError(error.localizedDescription)
         }
     }
 

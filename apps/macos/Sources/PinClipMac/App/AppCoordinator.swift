@@ -126,6 +126,8 @@ final class AppCoordinator: NSObject {
         case .pluginsChanged:
             translateController?.viewModel.refreshPlugins()
             settingsController?.viewModel.loadAll()
+        case .historyChanged:
+            settingsController?.viewModel.handleHistoryChanged()
         case .shortcutsChanged:
             if let shortcuts = try? client.getShortcuts() {
                 _ = hotKeyManager.apply(config: shortcuts)
@@ -492,6 +494,7 @@ final class AppCoordinator: NSObject {
         let actions = SettingsQuickActions(
             openClipboard: { [weak self] in self?.toggleClipboardPanel() },
             openTranslate: { [weak self] in self?.openTranslate(text: "") },
+            openTranslateWithText: { [weak self] text in self?.openTranslate(text: text) },
             startScreenshotTranslate: { [weak self] in self?.triggerNativeMacScreenshot(forTranslate: true) },
             startScreenshotPin: { [weak self] in self?.triggerNativeMacScreenshot(forTranslate: false) },
             suspendHotKeys: { [weak self] in self?.hotKeyManager.suspend() },
@@ -733,6 +736,9 @@ private final class TranslatePanelController: NSObject, NSWindowDelegate {
 
         panel.delegate = self
         panel.contentView = NSHostingView(rootView: TranslateView(vm: viewModel, locale: locale))
+        viewModel.onRequestClose = { [weak self] in
+            self?.panel.close()
+        }
         panel.onEscape = { [weak self] in
             self?.panel.close()
         }

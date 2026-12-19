@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using PinClip.Windows.Controls;
 using PinClip.Windows.Core;
 using PinClip.Windows.Generated;
@@ -55,6 +56,7 @@ public partial class TranslateWindow : Window
     private string _activeImageView = "overlay";
     private bool _suppressSegmentEvents;
     private readonly WindowAnimator _animator;
+    private DispatcherTimer? _autoCloseAfterCopyTimer;
 
     public TranslateWindow(PinClipClient core)
     {
@@ -83,6 +85,7 @@ public partial class TranslateWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        CancelAutoCloseAfterCopy();
         _core.PluginsChanged -= RefreshProviders;
         ImageScanBeam.Stop();
         HudLayer.Teardown();
@@ -185,6 +188,7 @@ public partial class TranslateWindow : Window
 
     public void ShowEmpty()
     {
+        CancelAutoCloseAfterCopy();
         ReleaseOwnedTempImage();
         PreviewImage.Source = null;
         SwitchToTextMode();
@@ -198,6 +202,7 @@ public partial class TranslateWindow : Window
 
     public void ShowWithText(string text)
     {
+        CancelAutoCloseAfterCopy();
         ReleaseOwnedTempImage();
         PreviewImage.Source = null;
         SwitchToTextMode();
@@ -218,6 +223,7 @@ public partial class TranslateWindow : Window
 
     public void ShowWithImageFile(string pngPath, uint width, uint height, bool ownsTempFile = false)
     {
+        CancelAutoCloseAfterCopy();
         if (!string.Equals(_currentImagePath, pngPath, StringComparison.OrdinalIgnoreCase))
         {
             ReleaseOwnedTempImage();
@@ -331,6 +337,7 @@ public partial class TranslateWindow : Window
     {
         var text = SourceTextBox.Text.Trim();
         if (string.IsNullOrEmpty(text)) return;
+        CancelAutoCloseAfterCopy();
 
         long jobId = ++_activeJobId;
         ClearError();
@@ -670,12 +677,46 @@ public partial class TranslateWindow : Window
     {
         if (!string.IsNullOrEmpty(ResultTextBox.Text))
         {
-            System.Windows.Clipboard.SetText(ResultTextBox.Text);
+            try
+            {
+                System.Windows.Clipboard.SetText(ResultTextBox.Text);
+            }
+            catch (Exception ex)
+            {
+                ShowError(ex.Message);
+                return;
+            }
             CheckMorph.Play(CopyResultBtn, CopyResultIcon, "\uE8C8", CopyResultLabel, L10n.TranslateCopyAll, L10n.ClipboardCopied);
             HudLayer.Show(L10n.TranslateCopiedSingle, "\uE73E");
             _statusNoticeProvider = () => L10n.TranslateCopiedSingle;
             UpdateDetectionAndStatusUi();
+            ScheduleAutoCloseAfterCopy();
         }
+    }
+
+    /// <summary>Dismisses the translate window shortly after copying the translated text,
+    /// leaving enough time for the check-mark morph + HUD feedback to read.</summary>
+    private void ScheduleAutoCloseAfterCopy()
+    {
+        CancelAutoCloseAfterCopy();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (ReferenceEquals(_autoCloseAfterCopyTimer, timer))
+            {
+                _autoCloseAfterCopyTimer = null;
+            }
+            Close();
+        };
+        _autoCloseAfterCopyTimer = timer;
+        timer.Start();
+    }
+
+    private void CancelAutoCloseAfterCopy()
+    {
+        _autoCloseAfterCopyTimer?.Stop();
+        _autoCloseAfterCopyTimer = null;
     }
 
     private void CopyOrigImageTextBtn_Click(object sender, RoutedEventArgs e)

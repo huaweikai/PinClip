@@ -491,9 +491,38 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
 
         "translate_get_plugins_dir" => Ok(json!(core.translate.plugins_dir_string())),
 
+        "translate_history_list" => {
+            #[derive(Deserialize, Default)]
+            struct Req {
+                #[serde(default)]
+                limit: Option<u32>,
+            }
+            let req: Req = parse_payload(payload).unwrap_or_default();
+            let items = core.translate.history_list(req.limit)?;
+            serde_json::to_value(items).map_err(|e| e.to_string())
+        }
+
+        "translate_history_delete" => {
+            #[derive(Deserialize)]
+            struct Req {
+                id: i64,
+            }
+            let req: Req = parse_payload(payload)?;
+            core.translate.history_delete(req.id)?;
+            handle.emit_event("translate:history-changed");
+            Ok(Value::Null)
+        }
+
+        "translate_history_clear" => {
+            core.translate.history_clear()?;
+            handle.emit_event("translate:history-changed");
+            Ok(Value::Null)
+        }
+
         "translate_text" => {
             let req: TranslateRequest = parse_payload(payload)?;
             let resp = core.runtime()?.block_on(core.translate.translate(req))?;
+            handle.emit_event("translate:history-changed");
             serde_json::to_value(resp).map_err(|e| e.to_string())
         }
 

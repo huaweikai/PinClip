@@ -26,6 +26,9 @@ final class TranslateViewModel: ObservableObject {
     private var ownedTempImagePath: String?
     private var requestGeneration: UInt64 = 0
     private var hudClearWorkItem: DispatchWorkItem?
+    private var autoCloseWorkItem: DispatchWorkItem?
+    /// Assigned by the panel controller; used to dismiss the popup after copying.
+    var onRequestClose: (() -> Void)?
 
     init(client: PinClipClient) {
         self.client = client
@@ -34,6 +37,7 @@ final class TranslateViewModel: ObservableObject {
 
     deinit {
         hudClearWorkItem?.cancel()
+        autoCloseWorkItem?.cancel()
         cleanupOwnedTempImage()
     }
 
@@ -57,6 +61,7 @@ final class TranslateViewModel: ObservableObject {
     }
 
     func openForText(_ text: String) {
+        cancelAutoClose()
         cleanupOwnedTempImage()
         imagePath = nil
         loadedImage = nil
@@ -74,6 +79,7 @@ final class TranslateViewModel: ObservableObject {
     }
 
     func openForImage(at path: String, isOwnedTempFile: Bool) {
+        cancelAutoClose()
         cleanupOwnedTempImage()
         if isOwnedTempFile {
             ownedTempImagePath = path
@@ -104,6 +110,7 @@ final class TranslateViewModel: ObservableObject {
     func translateCurrentText() {
         let text = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        cancelAutoClose()
 
         requestGeneration &+= 1
         let gen = requestGeneration
@@ -224,6 +231,24 @@ final class TranslateViewModel: ObservableObject {
         NSPasteboard.general.setString(translatedText, forType: .string)
         noticeL10n = L10n.Translate.copiedSingle
         showHud(L10n.Translate.copiedSingle)
+        scheduleAutoClose()
+    }
+
+    /// Dismisses the translate popup shortly after copying the translated text,
+    /// leaving enough time for the check-mark morph + HUD feedback to read.
+    private func scheduleAutoClose() {
+        cancelAutoClose()
+        let work = DispatchWorkItem { [weak self] in
+            self?.autoCloseWorkItem = nil
+            self?.onRequestClose?()
+        }
+        autoCloseWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: work)
+    }
+
+    private func cancelAutoClose() {
+        autoCloseWorkItem?.cancel()
+        autoCloseWorkItem = nil
     }
 
     func copyAllImageText(translated: Bool) {

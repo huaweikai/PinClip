@@ -5,6 +5,7 @@ struct SettingsView: View {
     @ObservedObject var vm: SettingsViewModel
     @ObservedObject var locale: ThemeLocaleService
     @StateObject private var versionCopyMorph = PinCheckMorphState()
+    @State private var confirmClearHistory = false
 
     private var motionOptions: [PinSegmentedOption<String>] {
         [
@@ -52,6 +53,7 @@ struct SettingsView: View {
                 sidebarRow(.clipboard, title: locale.str(L10n.Settings.tabClipboard), icon: PinClipIcons.navClipboard)
                 sidebarRow(.shortcuts, title: locale.str(L10n.Settings.tabShortcuts), icon: PinClipIcons.navShortcuts)
                 sidebarRow(.plugins, title: locale.str(L10n.Settings.tabPlugins), icon: PinClipIcons.navPlugins)
+                sidebarRow(.history, title: locale.str(L10n.Settings.tabHistory), icon: PinClipIcons.navHistory)
                 sidebarRow(.about, title: locale.str(L10n.Settings.tabAbout), icon: PinClipIcons.navAbout)
             } header: {
                 HStack(spacing: 9) {
@@ -145,6 +147,8 @@ struct SettingsView: View {
             return AnyShapeStyle(Color(nsColor: DesignTokens.ContentType.code))
         case .plugins:
             return AnyShapeStyle(Color(nsColor: DesignTokens.ContentType.file))
+        case .history:
+            return AnyShapeStyle(Color(nsColor: DesignTokens.ContentType.text))
         case .about:
             return AnyShapeStyle(Color(nsColor: DesignTokens.ContentType.link))
         }
@@ -156,6 +160,7 @@ struct SettingsView: View {
         case .clipboard: return locale.str(L10n.Settings.tabClipboard)
         case .shortcuts: return locale.str(L10n.Settings.tabShortcuts)
         case .plugins: return locale.str(L10n.Settings.tabPlugins)
+        case .history: return locale.str(L10n.Settings.tabHistory)
         case .about: return locale.str(L10n.Settings.tabAbout)
         }
     }
@@ -174,6 +179,8 @@ struct SettingsView: View {
                     shortcutsSection
                 case .plugins:
                     pluginsSection
+                case .history:
+                    historySection
                 case .about:
                     aboutSection
                 }
@@ -541,6 +548,75 @@ struct SettingsView: View {
                 conflictCounter: isConflict ? vm.conflictShakeCounter : 0,
                 action: { vm.toggleRecording(for: field) }
             )
+        }
+    }
+
+    // MARK: - Section: Translation History
+
+    private var historySection: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .center) {
+                SectionCaption(locale.str(L10n.Settings.historySubtitle))
+                Spacer()
+                Button(role: .destructive) {
+                    confirmClearHistory = true
+                } label: {
+                    Label(locale.str(L10n.Settings.historyClear), systemImage: PinClipIcons.trash)
+                }
+                .controlSize(.small)
+                .disabled(vm.translateHistory.isEmpty)
+            }
+
+            if vm.translateHistory.isEmpty {
+                SettingsCard {
+                    HStack(spacing: 10) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color(nsColor: DesignTokens.ContentType.text).opacity(0.13))
+                                .frame(width: 30, height: 30)
+                            Image(systemName: PinClipIcons.navHistory)
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(Color(nsColor: DesignTokens.ContentType.text))
+                        }
+                        Text(locale.str(L10n.Settings.historyEmpty))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 16)
+                }
+            } else {
+                SettingsCard {
+                    VStack(spacing: 0) {
+                        ForEach(Array(vm.translateHistory.enumerated()), id: \.element.id) { index, item in
+                            TranslateHistoryRow(
+                                item: item,
+                                locale: locale,
+                                onCopyTranslated: { vm.copyHistoryText(item.translated_text, translated: true) },
+                                onCopyOriginal: { vm.copyHistoryText(item.source_text, translated: false) },
+                                onOpenTranslate: { vm.openHistoryInTranslate(item) },
+                                onDelete: { vm.deleteTranslateHistoryItem(item) }
+                            )
+                            if index < vm.translateHistory.count - 1 {
+                                Divider().padding(.leading, 14)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .confirmationDialog(
+            locale.str(L10n.Settings.historyConfirmTitle),
+            isPresented: $confirmClearHistory,
+            titleVisibility: .visible
+        ) {
+            Button(locale.str(L10n.Settings.historyClear), role: .destructive) {
+                vm.clearTranslateHistory()
+            }
+            Button(locale.str(L10n.Common.cancel), role: .cancel) {}
+        } message: {
+            Text(locale.str(L10n.Settings.historyConfirmMessage))
         }
     }
 
@@ -1036,6 +1112,123 @@ private struct SidebarToast: View {
                     .stroke(tint.opacity(0.22), lineWidth: 0.75)
             )
             .shadow(color: Color.black.opacity(0.08), radius: 6, y: 2)
+    }
+}
+
+private struct TranslateHistoryRow: View {
+    let item: TranslateHistoryItem
+    @ObservedObject var locale: ThemeLocaleService
+    let onCopyTranslated: () -> Void
+    let onCopyOriginal: () -> Void
+    let onOpenTranslate: () -> Void
+    let onDelete: () -> Void
+
+    @State private var hovered = false
+    @StateObject private var transCopyMorph = PinCheckMorphState()
+    @StateObject private var origCopyMorph = PinCheckMorphState()
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.source_text)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(DesignTokens.Theme.Text.primary.color)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+                Text(item.translated_text)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+                Text(metaText)
+                    .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                    .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 2) {
+                actionIcon(
+                    PinClipIcons.copy,
+                    help: locale.str(L10n.Settings.historyCopyTrans),
+                    isChecked: transCopyMorph.isChecked,
+                    onTap: {
+                        onCopyTranslated()
+                        transCopyMorph.trigger()
+                    }
+                )
+                actionIcon(
+                    PinClipIcons.copy,
+                    help: locale.str(L10n.Settings.historyCopyOrig),
+                    isChecked: origCopyMorph.isChecked,
+                    onTap: {
+                        onCopyOriginal()
+                        origCopyMorph.trigger()
+                    }
+                )
+                actionIcon(
+                    PinClipIcons.translate,
+                    help: locale.str(L10n.Settings.historyOpenTranslate),
+                    onTap: onOpenTranslate
+                )
+                Button(action: onDelete) {
+                    Image(systemName: PinClipIcons.trash)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(
+                            hovered
+                                ? DesignTokens.Theme.Status.danger.color
+                                : DesignTokens.Theme.Text.secondary.color
+                        )
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(locale.str(L10n.Common.delete))
+                .opacity(hovered ? 1 : 0.55)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            hovered
+                ? DesignTokens.Theme.Card.hover.color
+                : Color.clear,
+            in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+        )
+        .onHover { hovered = $0 }
+    }
+
+    private func actionIcon(
+        _ icon: String,
+        help: String,
+        isChecked: Bool = false,
+        onTap: @escaping () -> Void
+    ) -> some View {
+        Button(action: onTap) {
+            PinCheckMorphIcon(
+                icon: icon,
+                isChecked: isChecked,
+                size: 12,
+                weight: .medium,
+                normalColor: hovered
+                    ? DesignTokens.Theme.Text.primary.color
+                    : DesignTokens.Theme.Text.secondary.color
+            )
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .opacity(hovered ? 1 : 0.55)
+    }
+
+    private var metaText: String {
+        let sourceName = item.source_lang.map {
+            TranslateViewModel.localizedLangName($0, locale: locale)
+        } ?? locale.str(L10n.Translate.sourceAuto)
+        let targetName = TranslateViewModel.localizedLangName(item.target_lang, locale: locale)
+        let time = Date(timeIntervalSince1970: Double(item.created_at) / 1000)
+            .formatted(date: .numeric, time: .shortened)
+        return "\(sourceName) → \(targetName) · \(item.provider_id) · \(time)"
     }
 }
 
