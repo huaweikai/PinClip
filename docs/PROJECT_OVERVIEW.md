@@ -110,11 +110,11 @@ PinClip/
 - **设置页交互**（macOS 与 Windows 一致）：侧边栏「翻译历史」分区展示原文、译文、语言方向、引擎与时间；行内提供 **复制译文、复制原文、在翻译窗口打开（回填原文重新翻译）、删除单条**，顶部支持 **清空全部**（带确认）。
 
 ### 3.5 设置页
-- 双端统一分区：**常规与外观**（语言、主题、动效强度、贴图聚焦光边、开机自启、macOS 权限）、**剪贴板策略**、**全局快捷键**、**翻译插件**、**翻译历史**、**备份（WebDAV）**、**关于软件**（版本、运行环境、仓库链接）。
+- 双端统一分区：**常规与外观**（语言、主题、动效强度、贴图聚焦光边、开机自启、macOS 权限）、**剪贴板策略**、**全局快捷键**、**翻译插件**、**翻译历史**、**备份（WebDAV；macOS 另可选 iCloud 云盘）**、**关于软件**（版本、运行环境、仓库链接）。
 
-### 3.6 WebDAV 手动备份与恢复（设置页「备份」）
-- **配置**：`backup_config.json`（服务器 URL / 用户名 / 密码 / 远端目录，Unix 0600）；加密口令不保存，留空则不加密。
-- **备份包**：上传到 `${url}/${remote_dir}/pinclip-backup.pcb`；容器头 `PCBAK001` + 标志位，zip 载荷包含 `manifest.json`、`app_settings.json`、`shortcuts.json`、`plugin_state.json`、`plugins/*.json`、`clipboard.db`（`VACUUM INTO` 一致快照）与可选 `clipboard_images/*`。远端目录通过逐级 `MKCOL` 自动创建，Basic Auth 支持 https 与局域网 http。
+### 3.6 手动备份与恢复（设置页「备份」，WebDAV / iCloud 云盘）
+- **配置**：`backup_config.json`（`provider` = `webdav`（默认，缺省/未知值回落）或 `icloud`；服务器 URL / 用户名 / 密码 / 远端目录，Unix 0600）；加密口令不保存，留空则不加密。`icloud` 模式下 `remote_dir` 复用为 iCloud Drive 子目录名，且不校验 URL。
+- **备份包**：WebDAV 上传到 `${url}/${remote_dir}/pinclip-backup.pcb`；macOS 的 iCloud 云盘模式以临时文件 + rename 原子写入 `~/Library/Mobile Documents/com~apple~CloudDocs/<remote_dir>/pinclip-backup.pcb`（非沙盒 Developer ID 构建直接读写，无需 entitlement / CloudKit）；容器头 `PCBAK001` + 标志位，zip 载荷包含 `manifest.json`、`app_settings.json`、`shortcuts.json`、`plugin_state.json`、`plugins/*.json`、`clipboard.db`（`VACUUM INTO` 一致快照）与可选 `clipboard_images/*`。远端目录通过逐级 `MKCOL` 自动创建，Basic Auth 支持 https 与局域网 http。
 - **口令加密**：PBKDF2-HMAC-SHA256（12 万次）+ AES-256-GCM（16 字节随机盐 + 12 字节随机 nonce）。
 - **恢复流程**：下载 → 解密 → 解压到临时工作目录 → 全量校验（设置/快捷键/插件 JSON、剪贴板库表结构）→ 当前数据留存到 `restore_safety/` → 覆盖设置/快捷键/插件文件并重载管理器 → `ATTACH` 导入剪贴板库（重写图片绝对路径、重置自增序列、可选替换 `clipboard_images/`）→ 广播 `clipboard:changed` / `translate:plugins-changed` / `translate:history-changed` / `shortcuts:changed` / `app:*` 事件刷新双端界面。
 
@@ -141,7 +141,7 @@ PinClip/
 - 剪贴板：`clipboard_list`、`clipboard_get_content`、`clipboard_capture_frontmost`、`clipboard_restore_previous`、`clipboard_copy_item`、`clipboard_copy_text`、`clipboard_toggle_pin`、`clipboard_delete`、`clipboard_clear_unpinned`、`capture_selected_text`
 - 翻译：`list_translator_plugins`、`translate_set_plugin_enabled/default`、`translate_move_plugin`、`translate_save_plugin_config`、`translate_install_custom_plugin`、`translate_delete_custom_plugin`、`translate_reload_plugins`、`translate_get_plugins_dir`、`translate_text`、`translate_test_provider`、`translate_retranslate_blocks`、`translate_image_file`
 - 翻译历史：`translate_history_list`、`translate_history_delete`、`translate_history_clear`
-- 备份：`backup_get_config`、`backup_save_config`、`backup_run`、`backup_restore`
+- 备份：`backup_get_config`、`backup_save_config`、`backup_icloud_status`（macOS iCloud 云盘可用性与备份目录）、`backup_run`、`backup_restore`（按 `provider` 路由 WebDAV / iCloud）
 - 图片：`capture_monitor`、`crop_image_file`、`ocr_image_file`、`copy_image_file_to_clipboard`、`save_image_file_to_desktop`
 
 ### 4.2 本地持久化数据
@@ -157,7 +157,7 @@ PinClip/
 | `shortcuts.json` | 全局快捷键配置 |
 | `plugin_state.json` | 翻译插件排序、启停状态与各插件配置（含 API Key；Unix 权限 0600） |
 | `plugins/*.json` | 用户安装的自定义 HTTP 翻译插件 |
-| `backup_config.json` | WebDAV 地址、凭据、远端目录与是否含图片（Unix 权限 0600；加密口令不保存） |
+| `backup_config.json` | 备份 provider（`webdav` / `icloud`）、WebDAV 地址与凭据、远端目录（iCloud 下为子文件夹）与是否含图片（Unix 权限 0600；加密口令不保存） |
 | `restore_safety/` | 最近一次备份恢复前的本地安全副本（设置、插件、剪贴板库快照） |
 
 `translate_history` 表结构：

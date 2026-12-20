@@ -584,6 +584,12 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             serde_json::to_value(saved).map_err(|e| e.to_string())
         }
 
+        "backup_icloud_status" => {
+            let cfg = core.backup.get_config();
+            serde_json::to_value(pinclip_core::backup::icloud_status(&cfg.remote_dir))
+                .map_err(|e| e.to_string())
+        }
+
         "backup_run" => {
             #[derive(Deserialize, Default)]
             struct Req {
@@ -591,7 +597,7 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
                 passphrase: Option<String>,
             }
             let req: Req = parse_payload(payload).unwrap_or_default();
-            let res = core.run_webdav_backup(req.passphrase.as_deref())?;
+            let res = core.run_backup(req.passphrase.as_deref())?;
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
 
@@ -602,7 +608,7 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
                 passphrase: Option<String>,
             }
             let req: Req = parse_payload(payload).unwrap_or_default();
-            let res = core.restore_webdav_backup(req.passphrase.as_deref())?;
+            let res = core.restore_backup(req.passphrase.as_deref())?;
             // Clipboard manager already fires clipboard:changed; push the rest so both
             // clients refresh restored preferences, shortcuts and translator plugins.
             handle.emit_event("translate:plugins-changed");

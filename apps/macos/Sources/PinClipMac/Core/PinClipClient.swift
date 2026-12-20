@@ -56,11 +56,47 @@ struct PasteResult: Codable {
 }
 
 struct BackupConfig: Codable, Equatable {
+    var provider: String
     var url: String
     var username: String
     var password: String
     var remote_dir: String
     var include_images: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case provider, url, username, password, remote_dir, include_images
+    }
+
+    init(
+        provider: String = "webdav",
+        url: String,
+        username: String,
+        password: String,
+        remote_dir: String,
+        include_images: Bool
+    ) {
+        self.provider = provider
+        self.url = url
+        self.username = username
+        self.password = password
+        self.remote_dir = remote_dir
+        self.include_images = include_images
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        provider = try container.decodeIfPresent(String.self, forKey: .provider) ?? "webdav"
+        url = try container.decode(String.self, forKey: .url)
+        username = try container.decode(String.self, forKey: .username)
+        password = try container.decode(String.self, forKey: .password)
+        remote_dir = try container.decode(String.self, forKey: .remote_dir)
+        include_images = try container.decode(Bool.self, forKey: .include_images)
+    }
+}
+
+struct IcloudBackupStatus: Codable, Equatable {
+    let available: Bool
+    let dir: String
 }
 
 struct BackupRunResult: Codable {
@@ -406,13 +442,16 @@ final class PinClipClient: ObservableObject {
     @discardableResult
     func resetShortcuts() throws -> ShortcutConfig { try invoke("reset_shortcuts") }
 
-    // MARK: - WebDAV Backup
+    // MARK: - Backup (WebDAV / iCloud Drive)
 
     func getBackupConfig() throws -> BackupConfig { try invoke("backup_get_config") }
+
+    func getIcloudBackupStatus() throws -> IcloudBackupStatus { try invoke("backup_icloud_status") }
 
     @discardableResult
     func saveBackupConfig(_ config: BackupConfig) throws -> BackupConfig {
         try invoke("backup_save_config", payload: [
+            "provider": config.provider,
             "url": config.url,
             "username": config.username,
             "password": config.password,

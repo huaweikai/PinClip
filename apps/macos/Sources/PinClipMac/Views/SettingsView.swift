@@ -627,37 +627,36 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Section: WebDAV Backup
+    // MARK: - Section: Backup (WebDAV / iCloud Drive)
+
+    private var backupProviderOptions: [PinSegmentedOption<String>] {
+        [
+            PinSegmentedOption(value: "webdav", title: locale.str(L10n.Settings.backupProviderWebdav)),
+            PinSegmentedOption(
+                value: "icloud",
+                title: locale.str(L10n.Settings.backupProviderIcloud),
+                icon: "icloud"
+            )
+        ]
+    }
 
     private var backupSection: some View {
         VStack(alignment: .leading, spacing: 18) {
             SectionCaption(locale.str(L10n.Settings.backupSubtitle))
 
-            VStack(alignment: .leading, spacing: 8) {
-                SectionCaption(locale.str(L10n.Settings.backupSectionServer))
-                SettingsCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        backupField(title: locale.str(L10n.Settings.backupUrlTitle)) {
-                            TextField(locale.str(L10n.Settings.backupUrlPlaceholder), text: $vm.backupUrl)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                        HStack(alignment: .top, spacing: 12) {
-                            backupField(title: locale.str(L10n.Settings.backupUserTitle)) {
-                                TextField("", text: $vm.backupUsername)
-                                    .textFieldStyle(.roundedBorder)
-                            }
-                            backupField(title: locale.str(L10n.Settings.backupPasswordTitle)) {
-                                SecureField("", text: $vm.backupPassword)
-                                    .textFieldStyle(.roundedBorder)
-                            }
-                        }
-                        backupField(title: locale.str(L10n.Settings.backupRemoteDirTitle)) {
-                            TextField(locale.str(L10n.Settings.backupRemoteDirPlaceholder), text: $vm.backupRemoteDir)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                    }
-                    .padding(14)
+            PinSegmentedControl(
+                options: backupProviderOptions,
+                selection: $vm.backupProvider,
+                onSelect: { provider in
+                    vm.selectBackupProvider(provider)
                 }
+            )
+            .frame(maxWidth: 260, alignment: .leading)
+
+            if vm.backupProvider == "icloud" {
+                icloudBackupLocationCard
+            } else {
+                webdavBackupServerCard
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -732,6 +731,75 @@ struct SettingsView: View {
         } message: {
             Text(locale.str(L10n.Settings.backupRestoreConfirmMessage))
         }
+    }
+
+    private var webdavBackupServerCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionCaption(locale.str(L10n.Settings.backupSectionServer))
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    backupField(title: locale.str(L10n.Settings.backupUrlTitle)) {
+                        TextField(locale.str(L10n.Settings.backupUrlPlaceholder), text: $vm.backupUrl)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    HStack(alignment: .top, spacing: 12) {
+                        backupField(title: locale.str(L10n.Settings.backupUserTitle)) {
+                            TextField("", text: $vm.backupUsername)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        backupField(title: locale.str(L10n.Settings.backupPasswordTitle)) {
+                            SecureField("", text: $vm.backupPassword)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                    }
+                    backupField(title: locale.str(L10n.Settings.backupRemoteDirTitle)) {
+                        TextField(locale.str(L10n.Settings.backupRemoteDirPlaceholder), text: $vm.backupRemoteDir)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+                .padding(14)
+            }
+        }
+    }
+
+    private var icloudBackupLocationCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionCaption(locale.str(L10n.Settings.backupSectionIcloud))
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    backupField(title: locale.str(L10n.Settings.backupIcloudLocationTitle)) {
+                        Text(icloudBackupDirText)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                            .help(icloudBackupDirText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    backupField(title: locale.str(L10n.Settings.backupIcloudFolderTitle)) {
+                        TextField(locale.str(L10n.Settings.backupRemoteDirPlaceholder), text: $vm.backupRemoteDir)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    if vm.icloudStatus?.available != true {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                            Text(locale.str(L10n.Settings.backupIcloudUnavailable))
+                                .font(.system(size: 11))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .foregroundColor(DesignTokens.Theme.Status.danger.color)
+                    }
+                }
+                .padding(14)
+            }
+        }
+    }
+
+    private var icloudBackupDirText: String {
+        guard let dir = vm.icloudStatus?.dir, !dir.isEmpty else { return "—" }
+        return dir
     }
 
     private func backupField<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {

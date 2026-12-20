@@ -115,11 +115,18 @@ impl PinClipCore {
         }
     }
 
-    /// Manual WebDAV backup: snapshot clipboard db, zip settings/plugins/clipboard data,
-    /// optionally encrypt with the passphrase, then upload to the configured WebDAV folder.
-    pub fn run_webdav_backup(&self, passphrase: Option<&str>) -> Result<BackupRunResult, String> {
+    /// Manual backup (WebDAV or iCloud Drive, per `backup_config.json`): snapshot
+    /// clipboard db, zip settings/plugins/clipboard data, optionally encrypt with
+    /// the passphrase, then store the package with the configured provider.
+    pub fn run_backup(&self, passphrase: Option<&str>) -> Result<BackupRunResult, String> {
         let cfg = self.backup.get_config();
         cfg.validate()?;
+        // Fail fast when iCloud Drive is disabled, before taking a DB snapshot.
+        let icloud_root = if cfg.is_icloud() {
+            Some(backup::available_icloud_root()?)
+        } else {
+            None
+        };
         let snapshot_path = self
             .data_dir
             .join(format!("clipboard_backup_snapshot_{}.db", unique_stamp()));
@@ -133,8 +140,17 @@ impl PinClipCore {
             )?;
             let encrypted = passphrase.map(str::trim).is_some_and(|s| !s.is_empty());
             let payload = backup::pack_backup(&zip_bytes, passphrase)?;
-            self.runtime()?
-                .block_on(backup::webdav_upload(&cfg, backup::REMOTE_FILE_NAME, &payload))?;
+            match &icloud_root {
+                Some(root) => backup::icloud_upload(
+                    root,
+                    &cfg.remote_dir,
+                    backup::REMOTE_FILE_NAME,
+                    &payload,
+                )?,
+                None => self
+                    .runtime()?
+                    .block_on(backup::webdav_upload(&cfg, backup::REMOTE_FILE_NAME, &payload))?,
+            }
             Ok(BackupRunResult {
                 bytes: payload.len() as u64,
                 encrypted,
@@ -146,17 +162,22 @@ impl PinClipCore {
         result
     }
 
-    /// Downloads the latest WebDAV backup and restores settings, shortcuts, translator
-    /// plugins and clipboard history (replacing current data after a safety snapshot).
-    pub fn restore_webdav_backup(
+    /// Loads the latest backup from the configured provider and restores settings,
+    /// shortcuts, translator plugins and clipboard history (replacing current data
+    /// after a safety snapshot).
+    pub fn restore_backup(
         &self,
         passphrase: Option<&str>,
     ) -> Result<BackupRestoreResult, String> {
         let cfg = self.backup.get_config();
         cfg.validate()?;
-        let payload = self
-            .runtime()?
-            .block_on(backup::webdav_download(&cfg, backup::REMOTE_FILE_NAME))?;
+        let payload = if cfg.is_icloud() {
+            let root = backup::available_icloud_root()?;
+            backup::icloud_download(&root, &cfg.remote_dir, backup::REMOTE_FILE_NAME)?
+        } else {
+            self.runtime()?
+                .block_on(backup::webdav_download(&cfg, backup::REMOTE_FILE_NAME))?
+        };
         let zip_bytes = backup::unpack_backup(&payload, passphrase)?;
 
         let stamp = unique_stamp();

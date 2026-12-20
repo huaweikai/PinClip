@@ -1,5 +1,6 @@
-//! WebDAV manual backup & restore: zip archive of settings/plugins/clipboard data,
-//! optional AES-256-GCM encryption with a passphrase, and a minimal WebDAV client.
+//! Manual backup & restore (WebDAV or iCloud Drive on macOS): zip archive of
+//! settings/plugins/clipboard data, optional AES-256-GCM encryption with a
+//! passphrase, and minimal WebDAV / iCloud Drive transports.
 
 use std::fs;
 use std::io::{Cursor, Read, Write};
@@ -18,6 +19,10 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 pub const REMOTE_FILE_NAME: &str = "pinclip-backup.pcb";
+pub const PROVIDER_WEBDAV: &str = "webdav";
+pub const PROVIDER_ICLOUD: &str = "icloud";
+const ICLOUD_UNAVAILABLE: &str =
+    "iCloud Drive is not available; enable iCloud Drive in System Settings first";
 const MAGIC: &[u8; 8] = b"PCBAK001";
 const FLAG_PLAIN: u8 = 0;
 const FLAG_ENCRYPTED: u8 = 1;
@@ -29,6 +34,10 @@ const MAX_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupConfig {
+    /// Backup provider: `"webdav"` (default) or `"icloud"`. Kept as a plain
+    /// string so unknown values never fail deserialization of the whole config.
+    #[serde(default = "default_provider")]
+    pub provider: String,
     /// WebDAV root URL, e.g. `https://dav.example.com/dav/`.
     #[serde(default)]
     pub url: String,
@@ -43,6 +52,10 @@ pub struct BackupConfig {
     pub include_images: bool,
 }
 
+fn default_provider() -> String {
+    PROVIDER_WEBDAV.to_string()
+}
+
 fn default_remote_dir() -> String {
     "PinClip".to_string()
 }
@@ -50,6 +63,7 @@ fn default_remote_dir() -> String {
 impl Default for BackupConfig {
     fn default() -> Self {
         Self {
+            provider: default_provider(),
             url: String::new(),
             username: String::new(),
             password: String::new(),
@@ -60,7 +74,17 @@ impl Default for BackupConfig {
 }
 
 impl BackupConfig {
+    pub fn is_icloud(&self) -> bool {
+        self.provider == PROVIDER_ICLOUD
+    }
+
     fn normalize(&mut self) {
+        let provider = self.provider.trim().to_ascii_lowercase();
+        self.provider = if provider == PROVIDER_ICLOUD {
+            PROVIDER_ICLOUD.to_string()
+        } else {
+            PROVIDER_WEBDAV.to_string()
+        };
         self.url = self.url.trim().to_string();
         self.username = self.username.trim().to_string();
         self.remote_dir = self.remote_dir.trim().trim_matches('/').to_string();
@@ -70,6 +94,9 @@ impl BackupConfig {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        if self.is_icloud() {
+            return Ok(());
+        }
         let url = self.url.trim();
         if url.is_empty() {
             return Err("WebDAV server URL is empty".to_string());
@@ -559,6 +586,98 @@ pub async fn webdav_download(cfg: &BackupConfig, file_name: &str) -> Result<Vec<
     Ok(bytes.to_vec())
 }
 
+// MARK: - iCloud Drive transport (macOS)
+
+#[derive(Debug, Clone, Serialize)]
+pub struct IcloudStatus {
+    pub available: bool,
+    pub dir: String,
+}
+
+#[cfg(target_os = "macos")]
+fn host_icloud_root() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    Some(
+        home.join("Library")
+            .join("Mobile Documents")
+            .join("com~apple~CloudDocs"),
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
+fn host_icloud_root() -> Option<PathBuf> {
+    None
+}
+
+/// `remote_dir` reused as the folder below iCloud Drive, sanitized into safe
+/// path components (no empty, `.` or `..` segments, no separators).
+fn icloud_subdir(remote_dir: &str) -> PathBuf {
+    let parts: Vec<&str> = remote_dir
+        .split(['/', '\\'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+        .collect();
+    if parts.is_empty() {
+        PathBuf::from(default_remote_dir())
+    } else {
+        parts.iter().collect()
+    }
+}
+
+pub fn icloud_status(remote_dir: &str) -> IcloudStatus {
+    match host_icloud_root() {
+        Some(root) => IcloudStatus {
+            available: root.is_dir(),
+            dir: root.join(icloud_subdir(remote_dir)).to_string_lossy().to_string(),
+        },
+        None => IcloudStatus {
+            available: false,
+            dir: String::new(),
+        },
+    }
+}
+
+/// Returns the host iCloud Drive root, or a user-facing error when iCloud Drive
+/// is unsupported or disabled.
+pub fn available_icloud_root() -> Result<PathBuf, String> {
+    let root = host_icloud_root().ok_or_else(|| ICLOUD_UNAVAILABLE.to_string())?;
+    if !root.is_dir() {
+        return Err(ICLOUD_UNAVAILABLE.to_string());
+    }
+    Ok(root)
+}
+
+/// Writes the backup atomically (temp file + rename) below `root`.
+pub fn icloud_upload(
+    root: &Path,
+    remote_dir: &str,
+    file_name: &str,
+    data: &[u8],
+) -> Result<(), String> {
+    let dir = root.join(icloud_subdir(remote_dir));
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create iCloud backup folder: {e}"))?;
+    let target = dir.join(file_name);
+    let tmp = dir.join(format!("{file_name}.tmp-{}", now_millis()));
+    if let Err(e) = fs::write(&tmp, data) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Failed to write iCloud backup: {e}"));
+    }
+    if let Err(e) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Failed to finalize iCloud backup: {e}"));
+    }
+    Ok(())
+}
+
+pub fn icloud_download(root: &Path, remote_dir: &str, file_name: &str) -> Result<Vec<u8>, String> {
+    let path = root.join(icloud_subdir(remote_dir)).join(file_name);
+    if !path.is_file() {
+        return Err("No iCloud backup found; run a backup first".to_string());
+    }
+    fs::read(&path).map_err(|e| format!("Failed to read iCloud backup: {e}"))
+}
+
 fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -739,6 +858,7 @@ mod tests {
         });
 
         let cfg = BackupConfig {
+            provider: PROVIDER_WEBDAV.to_string(),
             url: format!("http://{addr}"),
             username: "user".to_string(),
             password: "pass".to_string(),
@@ -781,5 +901,104 @@ mod tests {
         let reloaded = BackupManager::new(&dir).unwrap();
         assert_eq!(reloaded.get_config().url, "https://dav.example.com/root/");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn provider_defaults_and_unknown_values_fall_back_to_webdav() {
+        let legacy: BackupConfig = serde_json::from_str(
+            r#"{"url":"https://dav.example.com/","remote_dir":"PinClip"}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.provider, PROVIDER_WEBDAV);
+        assert!(!legacy.is_icloud());
+
+        let dir = temp_dir("provider");
+        let manager = BackupManager::new(&dir).unwrap();
+        let mut cfg = manager.get_config();
+        cfg.provider = "  ICloud ".to_string();
+        let saved = manager.save_config(cfg).unwrap();
+        assert_eq!(saved.provider, PROVIDER_ICLOUD);
+        let reloaded = BackupManager::new(&dir).unwrap().get_config();
+        assert!(reloaded.is_icloud());
+
+        // Unknown/future providers never fail loading or reset the rest of the config.
+        fs::write(
+            dir.join("backup_config.json"),
+            r#"{"provider":"s3","url":"https://x.test"}"#,
+        )
+        .unwrap();
+        let fallback = BackupManager::new(&dir).unwrap().get_config();
+        assert_eq!(fallback.provider, PROVIDER_WEBDAV);
+        assert_eq!(fallback.url, "https://x.test");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn icloud_config_skips_url_validation_while_webdav_requires_it() {
+        let mut cfg = BackupConfig {
+            provider: PROVIDER_ICLOUD.to_string(),
+            ..Default::default()
+        };
+        assert!(cfg.validate().is_ok());
+        cfg.provider = PROVIDER_WEBDAV.to_string();
+        assert!(cfg.validate().is_err());
+        cfg.url = "https://dav.example.com/".to_string();
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn icloud_upload_download_roundtrip_is_atomic_and_creates_folder() {
+        let root = temp_dir("icloud_root");
+        let target_dir = root.join("PinClip");
+        assert!(!target_dir.exists());
+
+        icloud_upload(&root, "PinClip", REMOTE_FILE_NAME, b"first backup").unwrap();
+        assert_eq!(
+            icloud_download(&root, "PinClip", REMOTE_FILE_NAME).unwrap(),
+            b"first backup"
+        );
+        assert!(target_dir.join(REMOTE_FILE_NAME).is_file());
+
+        // Overwriting replaces the file and leaves no temp files behind.
+        icloud_upload(&root, "PinClip", REMOTE_FILE_NAME, b"second backup").unwrap();
+        assert_eq!(
+            icloud_download(&root, "PinClip", REMOTE_FILE_NAME).unwrap(),
+            b"second backup"
+        );
+        let leftovers: Vec<String> = fs::read_dir(&target_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
+
+        // Path traversal attempts in remote_dir stay inside the cloud root.
+        icloud_upload(&root, "../PinClipEscapeCheck", REMOTE_FILE_NAME, b"escape").unwrap();
+        assert!(root.join("PinClipEscapeCheck").join(REMOTE_FILE_NAME).is_file());
+        assert!(!root
+            .parent()
+            .unwrap()
+            .join("PinClipEscapeCheck")
+            .exists());
+
+        // Empty / unsafe-only remote_dir falls back to the default folder.
+        icloud_upload(&root, "../..", REMOTE_FILE_NAME, b"default").unwrap();
+        assert_eq!(icloud_download(&root, "../..", REMOTE_FILE_NAME).unwrap(), b"default");
+
+        // Missing file yields a clear error.
+        let err = icloud_download(&root, "PinClip", "absent.pcb").unwrap_err();
+        assert!(err.contains("No iCloud backup found"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn icloud_status_is_unavailable_off_macos() {
+        let status = icloud_status("PinClip");
+        assert!(!status.available);
+        assert!(status.dir.is_empty());
+        assert!(available_icloud_root().is_err());
     }
 }

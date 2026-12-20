@@ -55,9 +55,15 @@ public static class L10n
     public static string SettingsTabHistory => I18n.T("翻译历史", "Translation History");
     public static string SettingsTabAbout => I18n.T("关于软件", "About");
     public static string SettingsTabBackup => I18n.T("备份", "Backup");
-    public static string SettingsBackupSubtitle => I18n.T("通过 WebDAV 手动备份与恢复设置、插件、翻译历史与剪贴板记录", "Manual WebDAV backup and restore for settings, plugins, translation history and clipboard history");
+    public static string SettingsBackupSubtitle => I18n.T("手动备份与恢复设置、插件、翻译历史与剪贴板记录（WebDAV / iCloud 云盘）", "Manual backup and restore for settings, plugins, translation history and clipboard history (WebDAV / iCloud Drive)");
+    public static string SettingsBackupProviderWebdav => I18n.T("WebDAV", "WebDAV");
+    public static string SettingsBackupProviderIcloud => I18n.T("iCloud 云盘", "iCloud Drive");
     public static string SettingsBackupSectionServer => I18n.T("WEBDAV 服务器", "WEBDAV SERVER");
+    public static string SettingsBackupSectionIcloud => I18n.T("ICLOUD 云盘", "ICLOUD DRIVE");
     public static string SettingsBackupSectionOptions => I18n.T("备份选项", "OPTIONS");
+    public static string SettingsBackupIcloudLocationTitle => I18n.T("备份位置", "Backup location");
+    public static string SettingsBackupIcloudFolderTitle => I18n.T("备份文件夹", "Backup folder");
+    public static string SettingsBackupIcloudUnavailable => I18n.T("未检测到 iCloud 云盘，请先在系统设置中开启 iCloud 云盘", "iCloud Drive was not found; enable iCloud Drive in System Settings first");
     public static string SettingsBackupUrlTitle => I18n.T("服务器地址", "Server URL");
     public static string SettingsBackupUrlPlaceholder => I18n.T("https://dav.example.com/dav/", "https://dav.example.com/dav/");
     public static string SettingsBackupUserTitle => I18n.T("用户名", "Username");
@@ -79,8 +85,9 @@ public static class L10n
     public static string SettingsBackupErrorPrefix => I18n.T("备份失败：", "Backup failed: ");
     public static string SettingsBackupRestoreErrorPrefix => I18n.T("恢复失败：", "Restore failed: ");
     public static string SettingsBackupErrorNoUrl => I18n.T("请先填写 WebDAV 服务器地址", "Enter the WebDAV server URL first");
+    public static string SettingsBackupErrorIcloudUnavailable => I18n.T("iCloud 云盘不可用，请先在系统设置中开启 iCloud 云盘", "iCloud Drive is unavailable; enable iCloud Drive in System Settings first");
     public static string SettingsBackupRestoreConfirmTitle => I18n.T("从备份恢复？", "Restore from backup?");
-    public static string SettingsBackupRestoreConfirmMessage => I18n.T("将用 WebDAV 上的备份覆盖当前设置、快捷键、翻译插件、翻译历史与剪贴板记录；恢复前会把当前数据留存到 restore_safety 目录。继续吗？", "This overwrites current settings, shortcuts, translator plugins, translation history and clipboard history with the WebDAV backup. Current data is saved to the restore_safety folder first. Continue?");
+    public static string SettingsBackupRestoreConfirmMessage => I18n.T("将用备份覆盖当前设置、快捷键、翻译插件、翻译历史与剪贴板记录；恢复前会把当前数据留存到 restore_safety 目录。继续吗？", "This overwrites current settings, shortcuts, translator plugins, translation history and clipboard history with the backup. Current data is saved to the restore_safety folder first. Continue?");
     public static string SettingsBackupRestoreConfirmBtn => I18n.T("恢复", "Restore");
     public static string SettingsBackupRestoreCancel => I18n.T("取消", "Cancel");
     public static string SettingsHistorySubtitle => I18n.T("仅记录文本翻译，最多保留最近 200 条", "Text translations only — the latest 200 entries are kept");

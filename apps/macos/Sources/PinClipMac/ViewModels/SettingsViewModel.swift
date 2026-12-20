@@ -74,7 +74,9 @@ final class SettingsViewModel: ObservableObject {
     @Published var customPluginJson: String = PluginTemplates.presets.first?.specJson ?? ""
     @Published private(set) var translateHistory: [TranslateHistoryItem] = []
 
-    // WebDAV backup form state
+    // Backup form state (WebDAV / iCloud Drive)
+    @Published var backupProvider: String = "webdav"
+    @Published private(set) var icloudStatus: IcloudBackupStatus?
     @Published var backupUrl: String = ""
     @Published var backupUsername: String = ""
     @Published var backupPassword: String = ""
@@ -609,20 +611,37 @@ final class SettingsViewModel: ObservableObject {
         }
     }
 
-    // MARK: - WebDAV Backup
+    // MARK: - Backup (WebDAV / iCloud Drive)
 
     func loadBackupConfig() {
         guard let cfg = try? client.getBackupConfig() else { return }
+        backupProvider = cfg.provider
         backupUrl = cfg.url
         backupUsername = cfg.username
         backupPassword = cfg.password
         backupRemoteDir = cfg.remote_dir
         backupIncludeImages = cfg.include_images
+        refreshIcloudStatus()
+    }
+
+    func refreshIcloudStatus() {
+        icloudStatus = try? client.getIcloudBackupStatus()
+    }
+
+    /// Switches provider and persists immediately so the choice survives tab
+    /// switches and relaunches.
+    func selectBackupProvider(_ provider: String) {
+        backupProvider = provider
+        if provider == "icloud" {
+            refreshIcloudStatus()
+        }
+        _ = try? persistBackupConfig()
     }
 
     @discardableResult
     private func persistBackupConfig() throws -> BackupConfig {
         let cfg = BackupConfig(
+            provider: backupProvider,
             url: backupUrl.trimmingCharacters(in: .whitespacesAndNewlines),
             username: backupUsername.trimmingCharacters(in: .whitespacesAndNewlines),
             password: backupPassword,
@@ -630,9 +649,30 @@ final class SettingsViewModel: ObservableObject {
             include_images: backupIncludeImages
         )
         let saved = try client.saveBackupConfig(cfg)
+        backupProvider = saved.provider
         backupUrl = saved.url
         backupRemoteDir = saved.remote_dir
         return saved
+    }
+
+    private func validateBackupConfig(_ saved: BackupConfig) -> Bool {
+        if saved.provider == "icloud" {
+            refreshIcloudStatus()
+            if icloudStatus?.available != true {
+                let msg = locale.str(L10n.Settings.backupErrorIcloudUnavailable)
+                backupStatus = msg
+                showError(msg)
+                return false
+            }
+            return true
+        }
+        if saved.url.isEmpty {
+            let msg = locale.str(L10n.Settings.backupErrorNoUrl)
+            backupStatus = msg
+            showError(msg)
+            return false
+        }
+        return true
     }
 
     func runBackup() {
@@ -646,12 +686,7 @@ final class SettingsViewModel: ObservableObject {
             showError(msg)
             return
         }
-        if saved.url.isEmpty {
-            let msg = locale.str(L10n.Settings.backupErrorNoUrl)
-            backupStatus = msg
-            showError(msg)
-            return
-        }
+        guard validateBackupConfig(saved) else { return }
         backupBusy = true
         backupStatus = locale.str(L10n.Settings.backupStatusRunning)
         let pass = backupPassphrase.isEmpty ? nil : backupPassphrase
@@ -695,12 +730,7 @@ final class SettingsViewModel: ObservableObject {
             showError(msg)
             return
         }
-        if saved.url.isEmpty {
-            let msg = locale.str(L10n.Settings.backupErrorNoUrl)
-            backupStatus = msg
-            showError(msg)
-            return
-        }
+        guard validateBackupConfig(saved) else { return }
         backupBusy = true
         backupStatus = locale.str(L10n.Settings.backupStatusRestoring)
         let pass = backupPassphrase.isEmpty ? nil : backupPassphrase
