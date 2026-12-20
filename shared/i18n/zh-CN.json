@@ -188,7 +188,7 @@
   "settings_plugin_installed": "自定义插件已安装",
   "settings_plugin_reloaded": "已重新加载插件目录",
 
-  "clipboard_search_placeholder": "搜索历史，支持 type: / app: 筛选...",
+  "clipboard_search_placeholder": "搜索历史，支持拼音首字母、type: / app: 筛选...",
   "clipboard_filter_all": "全部",
   "clipboard_filter_text": "文本",
   "clipboard_filter_image": "图片",

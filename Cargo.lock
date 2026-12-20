@@ -1655,6 +1655,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "pinyin",
  "reqwest",
  "rusqlite",
  "security-framework",
@@ -1676,6 +1677,12 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "pinyin"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e225f595052d9c46045755be4b8d7950b6d9f3c33e0c0b74ba58f11bbfa8c64b"
 
 [[package]]
 name = "pipewire"

@@ -195,7 +195,7 @@ public static class L10n
     public static string SettingsPluginConfigSaved => I18n.T("配置已保存", "Config saved");
     public static string SettingsPluginInstalled => I18n.T("自定义插件已安装", "Custom plugin installed");
     public static string SettingsPluginReloaded => I18n.T("已重新加载插件目录", "Plugins reloaded");
-    public static string ClipboardSearchPlaceholder => I18n.T("搜索历史，支持 type: / app: 筛选...", "Search history (try type: / app: filters)...");
+    public static string ClipboardSearchPlaceholder => I18n.T("搜索历史，支持拼音首字母、type: / app: 筛选...", "Search history (pinyin initials, type: / app: filters)...");
     public static string ClipboardFilterAll => I18n.T("全部", "All");
     public static string ClipboardFilterText => I18n.T("文本", "Text");
     public static string ClipboardFilterImage => I18n.T("图片", "Image");

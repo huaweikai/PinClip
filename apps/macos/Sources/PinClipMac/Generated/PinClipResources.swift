@@ -226,7 +226,7 @@ enum L10n {
     }
 
     enum Clipboard {
-        static let searchPlaceholder = L10nText(zh: "搜索历史，支持 type: / app: 筛选...", en: "Search history (try type: / app: filters)...")
+        static let searchPlaceholder = L10nText(zh: "搜索历史，支持拼音首字母、type: / app: 筛选...", en: "Search history (pinyin initials, type: / app: filters)...")
         static let filterAll = L10nText(zh: "全部", en: "All")
         static let filterText = L10nText(zh: "文本", en: "Text")
         static let filterImage = L10nText(zh: "图片", en: "Image")

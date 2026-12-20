@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
 use image::{imageops, ColorType, ImageBuffer, ImageEncoder, Rgba};
+use pinyin::ToPinyin;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -136,13 +137,57 @@ impl ClipboardStore {
 
         ensure_column(&conn, "clipboard_items", "source_app", "TEXT")?;
         ensure_column(&conn, "clipboard_items", "source_app_name", "TEXT")?;
+        ensure_column(&conn, "clipboard_items", "pinyin_index", "TEXT")?;
 
-        Ok(Self {
+        let store = Self {
             conn,
             images_dir,
             max_unpinned_items: DEFAULT_MAX_UNPINNED_ITEMS,
             retention_days: DEFAULT_RETENTION_DAYS,
-        })
+        };
+        store.backfill_pinyin_index()?;
+        Ok(store)
+    }
+
+    /// Computes `pinyin_index` for rows that have never been indexed (legacy databases and
+    /// backups created before the column existed).
+    fn backfill_pinyin_index(&self) -> Result<(), String> {
+        let rows: Vec<(i64, String)> = {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT id, content FROM clipboard_items \
+                     WHERE pinyin_index IS NULL AND kind != 'image'",
+                )
+                .map_err(|e| e.to_string())?;
+            let mapped = stmt
+                .query_map([], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|e| e.to_string())?;
+            mapped
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?
+        };
+        if rows.is_empty() {
+            return Ok(());
+        }
+
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        {
+            let mut stmt = tx
+                .prepare("UPDATE clipboard_items SET pinyin_index = ?1 WHERE id = ?2")
+                .map_err(|e| e.to_string())?;
+            for (id, content) in &rows {
+                stmt.execute(params![build_pinyin_index(content), id])
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub fn set_retention(&mut self, max_items: u32, retention_days: u32) -> Result<usize, String> {
@@ -183,14 +228,15 @@ impl ClipboardStore {
         self.conn
             .execute(
                 "
-                INSERT INTO clipboard_items (kind, content, content_hash, source_app, source_app_name, created_at, updated_at)
-                VALUES ('text', ?1, ?2, ?3, ?4, ?5, ?5)
+                INSERT INTO clipboard_items (kind, content, content_hash, pinyin_index, source_app, source_app_name, created_at, updated_at)
+                VALUES ('text', ?1, ?2, ?3, ?4, ?5, ?6, ?6)
                 ON CONFLICT(content_hash) DO UPDATE SET
                     updated_at = excluded.updated_at,
+                    pinyin_index = excluded.pinyin_index,
                     source_app = COALESCE(excluded.source_app, clipboard_items.source_app),
                     source_app_name = COALESCE(excluded.source_app_name, clipboard_items.source_app_name)
                 ",
-                params![text, &hash, source_id, source_name, now],
+                params![text, &hash, build_pinyin_index(text), source_id, source_name, now],
             )
             .map_err(|e| format!("Failed to upsert text item: {e}"))?;
 
@@ -460,6 +506,7 @@ impl ClipboardStore {
         let has_col = |name: &str| source_columns.iter().any(|c| c == name);
         let source_app = if has_col("source_app") { "source_app" } else { "NULL" };
         let source_app_name = if has_col("source_app_name") { "source_app_name" } else { "NULL" };
+        let pinyin_index = if has_col("pinyin_index") { "pinyin_index" } else { "NULL" };
 
         let has_local_history: i64 = self
             .conn
@@ -483,8 +530,8 @@ impl ClipboardStore {
             .map_err(|e| e.to_string())?;
         tx.execute(
             &format!(
-                "INSERT INTO clipboard_items (id, kind, content, content_hash, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name) \
-                 SELECT id, kind, content, content_hash, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, {source_app}, {source_app_name} \
+                "INSERT INTO clipboard_items (id, kind, content, content_hash, pinyin_index, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name) \
+                 SELECT id, kind, content, content_hash, {pinyin_index}, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, {source_app}, {source_app_name} \
                  FROM restored.clipboard_items"
             ),
             [],
@@ -512,6 +559,7 @@ impl ClipboardStore {
             .map_err(|e| format!("Failed to reset translation history id sequence: {e}"))?;
         }
         tx.commit().map_err(|e| e.to_string())?;
+        self.backfill_pinyin_index()?;
         Ok(())
     }
 
@@ -544,9 +592,9 @@ impl ClipboardStore {
         }
         for term in &parsed.like_terms {
             like_params.push(format!("%{}%", escape_like(term)));
+            let idx = like_params.len();
             sql.push_str(&format!(
-                " AND content LIKE ?{} ESCAPE '\\'",
-                like_params.len()
+                " AND (content LIKE ?{idx} ESCAPE '\\' OR pinyin_index LIKE ?{idx} ESCAPE '\\')"
             ));
         }
 
@@ -970,6 +1018,28 @@ fn path_basename(path: &str) -> Option<String> {
         .next()
         .filter(|name| !name.is_empty())
         .map(str::to_string)
+}
+
+/// Upper bound on how many characters contribute to `pinyin_index` so huge clipboard
+/// payloads stay cheap to index and small in the database.
+const PINYIN_INDEX_MAX_CHARS: usize = 2000;
+
+/// Builds the lowercase search index for a text item: `<initials> <full pinyin>`, covering
+/// only CJK characters (other characters are already matched by `content LIKE`).
+/// Example: `"身份证号码"` → `"sfzhm shenfenzhenghaoma"`.
+fn build_pinyin_index(text: &str) -> String {
+    let mut initials = String::new();
+    let mut full = String::new();
+    for ch in text.chars().take(PINYIN_INDEX_MAX_CHARS) {
+        if let Some(py) = ch.to_pinyin() {
+            initials.push_str(py.first_letter());
+            full.push_str(py.plain());
+        }
+    }
+    if full.is_empty() {
+        return String::new();
+    }
+    format!("{initials} {full}")
 }
 
 fn escape_like(input: &str) -> String {
@@ -1466,6 +1536,54 @@ mod tests {
     }
 
     #[test]
+    fn builds_pinyin_index_from_cjk_characters_only() {
+        assert_eq!(
+            build_pinyin_index("身份证号码"),
+            "sfzhm shenfenzhenghaoma"
+        );
+        assert_eq!(build_pinyin_index("hello world 123"), "");
+    }
+
+    #[test]
+    fn search_matches_pinyin_initials_and_full_pinyin() {
+        let (mut store, dir) = temp_store("pinyin_search");
+        store.upsert_text("身份证号码", None).unwrap();
+        thread::sleep(Duration::from_millis(2));
+        store.upsert_text("我的身份证丢了", None).unwrap();
+        thread::sleep(Duration::from_millis(2));
+        store.upsert_text("sfz literal text", None).unwrap();
+        thread::sleep(Duration::from_millis(2));
+        store.upsert_text("hello world", None).unwrap();
+
+        let q = |s: &str| {
+            store
+                .list(&ClipQuery {
+                    query: Some(s.to_string()),
+                    limit: Some(50),
+                    ..Default::default()
+                })
+                .unwrap()
+        };
+
+        // Initials match both Chinese items and the literal "sfz" text; ASCII is case-insensitive.
+        assert_eq!(q("SFZ").len(), 3);
+        assert_eq!(q("sfzhm").len(), 1);
+        assert_eq!(q("sfzhm")[0].content, "身份证号码");
+        assert_eq!(q("wdsfz").len(), 1);
+        assert_eq!(q("wdsfz")[0].content, "我的身份证丢了");
+
+        // Full pinyin matches as well.
+        assert_eq!(q("shenfen").len(), 2);
+        assert_eq!(q("shenfenzhenghaoma").len(), 1);
+
+        // Terms stay AND-ed and can mix pinyin with literal content tokens.
+        assert_eq!(q("sfz 号码").len(), 1);
+        assert!(q("sfz hello").is_empty());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn migrates_legacy_table_with_source_app_columns_and_keeps_rows() {
         let dir = std::env::temp_dir().join(format!("pinclip_core_test_legacy_{}", now_millis()));
         fs::create_dir_all(&dir).unwrap();
@@ -1486,16 +1604,27 @@ mod tests {
                     updated_at INTEGER NOT NULL
                 );
                 INSERT INTO clipboard_items (kind, content, content_hash, created_at, updated_at)
-                VALUES ('text', 'legacy row', 'legacy-hash', 1, 1);",
+                VALUES ('text', 'legacy row', 'legacy-hash', 1, 1);
+                INSERT INTO clipboard_items (kind, content, content_hash, created_at, updated_at)
+                VALUES ('text', '身份证 legacy', 'legacy-hash-zh', 2, 2);",
             )
             .unwrap();
         }
 
         let mut store = ClipboardStore::open(&dir).unwrap();
         let items = store.list(&ClipQuery::default()).unwrap();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].content, "legacy row");
-        assert_eq!(items[0].source_app, None);
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().any(|i| i.content == "legacy row" && i.source_app.is_none()));
+
+        // Legacy rows get a pinyin index backfilled on open.
+        let pinyin_hits = store
+            .list(&ClipQuery {
+                query: Some("sfz".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(pinyin_hits.len(), 1);
+        assert_eq!(pinyin_hits[0].content, "身份证 legacy");
 
         // New writes with source metadata work on the migrated table.
         let src = SourceApp {
@@ -1513,6 +1642,51 @@ mod tests {
         assert_eq!(hits[0].content, "fresh row");
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn importing_legacy_backup_backfills_pinyin_index() {
+        let (mut dst, dst_dir) = temp_store("pinyin_import_dst");
+        let legacy_dir = std::env::temp_dir().join(format!(
+            "pinclip_core_test_pinyin_legacy_backup_{}",
+            now_millis()
+        ));
+        fs::create_dir_all(&legacy_dir).unwrap();
+        let legacy_db = legacy_dir.join("legacy.db");
+        {
+            let conn = rusqlite::Connection::open(&legacy_db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE clipboard_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    kind TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    content_hash TEXT NOT NULL UNIQUE,
+                    image_path TEXT,
+                    thumbnail_path TEXT,
+                    image_width INTEGER,
+                    image_height INTEGER,
+                    pinned INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                INSERT INTO clipboard_items (kind, content, content_hash, created_at, updated_at)
+                VALUES ('text', '身份证备份', 'legacy-backup-zh', 1, 1);",
+            )
+            .unwrap();
+        }
+
+        dst.import_from_database(&legacy_db).unwrap();
+        let hits = dst
+            .list(&ClipQuery {
+                query: Some("sfz".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].content, "身份证备份");
+
+        let _ = fs::remove_dir_all(dst_dir);
+        let _ = fs::remove_dir_all(legacy_dir);
     }
 
     #[test]

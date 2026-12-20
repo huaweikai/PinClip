@@ -188,7 +188,7 @@
   "settings_plugin_installed": "Custom plugin installed",
   "settings_plugin_reloaded": "Plugins reloaded",
 
-  "clipboard_search_placeholder": "Search history (try type: / app: filters)...",
+  "clipboard_search_placeholder": "Search history (pinyin initials, type: / app: filters)...",
   "clipboard_filter_all": "All",
   "clipboard_filter_text": "Text",
   "clipboard_filter_image": "Image",
