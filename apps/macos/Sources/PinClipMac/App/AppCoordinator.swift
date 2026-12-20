@@ -23,6 +23,7 @@ final class AppCoordinator: NSObject {
     private var isCapturingScreenshot = false
     private var pinControllers: [UUID: PinPanelController] = [:]
     private var memoryTrimWorkItem: DispatchWorkItem?
+    private var autoBackupTimer: DispatchSourceTimer?
 
     func start() {
         URLCache.shared.memoryCapacity = 0
@@ -68,12 +69,27 @@ final class AppCoordinator: NSObject {
         setupStatusBar()
         refreshStatusMenu()
         client.startClipboardWatcher()
+        startAutoBackupScheduler()
 
         #if DEBUG
         openSettings()
         #else
         scheduleMemoryTrim(delay: 2.0)
         #endif
+    }
+
+    /// Periodic auto-backup tick: first check 60s after launch, then every 30 minutes.
+    /// Core decides whether a backup is due (interval, fingerprint change, cooldown).
+    private func startAutoBackupScheduler() {
+        autoBackupTimer?.cancel()
+        guard let clientRef = client else { return }
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "com.pinclip.app.autobackup", qos: .utility))
+        timer.schedule(deadline: .now() + 60, repeating: 30 * 60, leeway: .seconds(30))
+        timer.setEventHandler {
+            _ = try? clientRef.autoBackupTick()
+        }
+        timer.resume()
+        autoBackupTimer = timer
     }
 
     /// Reclaims transient SQLite page caches and asks Darwin libmalloc to return unused heap
@@ -92,6 +108,8 @@ final class AppCoordinator: NSObject {
     }
 
     func shutdown() {
+        autoBackupTimer?.cancel()
+        autoBackupTimer = nil
         memoryTrimWorkItem?.cancel()
         memoryTrimWorkItem = nil
         hotKeyManager?.unregisterAll()

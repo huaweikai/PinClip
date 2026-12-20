@@ -62,9 +62,14 @@ struct BackupConfig: Codable, Equatable {
     var password: String
     var remote_dir: String
     var include_images: Bool
+    var save_passphrase: Bool
+    var auto_enabled: Bool
+    var auto_interval_minutes: Int
+    var version_count: Int
 
     private enum CodingKeys: String, CodingKey {
         case provider, url, username, password, remote_dir, include_images
+        case save_passphrase, auto_enabled, auto_interval_minutes, version_count
     }
 
     init(
@@ -73,7 +78,11 @@ struct BackupConfig: Codable, Equatable {
         username: String,
         password: String,
         remote_dir: String,
-        include_images: Bool
+        include_images: Bool,
+        save_passphrase: Bool = false,
+        auto_enabled: Bool = false,
+        auto_interval_minutes: Int = 1440,
+        version_count: Int = 5
     ) {
         self.provider = provider
         self.url = url
@@ -81,6 +90,10 @@ struct BackupConfig: Codable, Equatable {
         self.password = password
         self.remote_dir = remote_dir
         self.include_images = include_images
+        self.save_passphrase = save_passphrase
+        self.auto_enabled = auto_enabled
+        self.auto_interval_minutes = auto_interval_minutes
+        self.version_count = version_count
     }
 
     init(from decoder: Decoder) throws {
@@ -91,12 +104,42 @@ struct BackupConfig: Codable, Equatable {
         password = try container.decode(String.self, forKey: .password)
         remote_dir = try container.decode(String.self, forKey: .remote_dir)
         include_images = try container.decode(Bool.self, forKey: .include_images)
+        save_passphrase = try container.decodeIfPresent(Bool.self, forKey: .save_passphrase) ?? false
+        auto_enabled = try container.decodeIfPresent(Bool.self, forKey: .auto_enabled) ?? false
+        auto_interval_minutes = try container.decodeIfPresent(Int.self, forKey: .auto_interval_minutes) ?? 1440
+        version_count = try container.decodeIfPresent(Int.self, forKey: .version_count) ?? 5
     }
 }
 
 struct IcloudBackupStatus: Codable, Equatable {
     let available: Bool
     let dir: String
+}
+
+struct BackupStateSnapshot: Codable, Equatable {
+    let last_success_at_ms: Int64?
+    let last_attempt_at_ms: Int64?
+    let last_fingerprint: String?
+    let last_error: String?
+    let last_error_at_ms: Int64?
+    let has_saved_passphrase: Bool
+}
+
+struct BackupVersion: Codable, Identifiable, Equatable {
+    let name: String
+    let created_at_ms: Int64?
+    let size: UInt64?
+    let latest: Bool
+
+    var id: String { name }
+}
+
+struct AutoBackupOutcome: Codable {
+    let ran: Bool
+    let status: String
+    let reason: String?
+    let result: BackupRunResult?
+    let error: String?
 }
 
 struct BackupRunResult: Codable {
@@ -448,16 +491,28 @@ final class PinClipClient: ObservableObject {
 
     func getIcloudBackupStatus() throws -> IcloudBackupStatus { try invoke("backup_icloud_status") }
 
+    func getBackupState() throws -> BackupStateSnapshot { try invoke("backup_get_state") }
+
+    func listBackupVersions() throws -> [BackupVersion] { try invoke("backup_list_versions") }
+
+    func autoBackupTick() throws -> AutoBackupOutcome { try invoke("backup_auto_tick") }
+
     @discardableResult
-    func saveBackupConfig(_ config: BackupConfig) throws -> BackupConfig {
-        try invoke("backup_save_config", payload: [
+    func saveBackupConfig(_ config: BackupConfig, passphrase: String? = nil) throws -> BackupConfig {
+        var payload: [String: Any] = [
             "provider": config.provider,
             "url": config.url,
             "username": config.username,
             "password": config.password,
             "remote_dir": config.remote_dir,
-            "include_images": config.include_images
-        ])
+            "include_images": config.include_images,
+            "save_passphrase": config.save_passphrase,
+            "auto_enabled": config.auto_enabled,
+            "auto_interval_minutes": config.auto_interval_minutes,
+            "version_count": config.version_count
+        ]
+        if let passphrase, !passphrase.isEmpty { payload["passphrase"] = passphrase }
+        return try invoke("backup_save_config", payload: payload)
     }
 
     func runBackup(passphrase: String?) throws -> BackupRunResult {
@@ -466,9 +521,10 @@ final class PinClipClient: ObservableObject {
         return try invoke("backup_run", payload: payload)
     }
 
-    func restoreBackup(passphrase: String?) throws -> BackupRestoreResult {
+    func restoreBackup(passphrase: String?, version: String? = nil) throws -> BackupRestoreResult {
         var payload: [String: Any] = [:]
         if let passphrase, !passphrase.isEmpty { payload["passphrase"] = passphrase }
+        if let version, !version.isEmpty { payload["version"] = version }
         return try invoke("backup_restore", payload: payload)
     }
 

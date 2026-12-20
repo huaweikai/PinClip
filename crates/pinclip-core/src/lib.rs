@@ -1,6 +1,7 @@
 pub mod backup;
 pub mod clipboard;
 pub mod imaging;
+mod secret_store;
 pub mod settings;
 pub mod shortcuts;
 pub mod translate;
@@ -44,6 +45,60 @@ pub struct BackupRestoreResult {
     pub restored_clipboard: bool,
     pub restored_images: usize,
     pub safety_path: Option<String>,
+}
+
+/// UI view of backup status; adds whether a passphrase is saved in OS secure storage.
+#[derive(Debug, Clone, Serialize)]
+pub struct BackupStateView {
+    pub last_success_at_ms: Option<i64>,
+    pub last_attempt_at_ms: Option<i64>,
+    pub last_fingerprint: Option<String>,
+    pub last_error: Option<String>,
+    pub last_error_at_ms: Option<i64>,
+    pub has_saved_passphrase: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BackupVersion {
+    pub name: String,
+    pub created_at_ms: Option<i64>,
+    pub size: Option<u64>,
+    pub latest: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AutoBackupOutcome {
+    pub ran: bool,
+    pub status: String,
+    pub reason: Option<String>,
+    pub result: Option<BackupRunResult>,
+    pub error: Option<String>,
+}
+
+impl AutoBackupOutcome {
+    fn skipped(reason: &str) -> Self {
+        Self::skipped_with(reason, None)
+    }
+
+    fn skipped_with(reason: &str, error: Option<String>) -> Self {
+        Self {
+            ran: false,
+            status: "skipped".to_string(),
+            reason: Some(reason.to_string()),
+            result: None,
+            error,
+        }
+    }
+
+    fn failed(error: String) -> Self {
+        Self {
+            ran: true,
+            status: "failed".to_string(),
+            reason: None,
+            result: None,
+            error: Some(error),
+        }
+    }
 }
 
 /// Top-level facade owning all shared PinClip services and a lazily-initialized Tokio runtime.
@@ -117,20 +172,34 @@ impl PinClipCore {
 
     /// Manual backup (WebDAV or iCloud Drive, per `backup_config.json`): snapshot
     /// clipboard db, zip settings/plugins/clipboard data, optionally encrypt with
-    /// the passphrase, then store the package with the configured provider.
+    /// the passphrase (entered or saved in OS secure storage), then write a
+    /// timestamped version when enabled plus the fixed latest file.
     pub fn run_backup(&self, passphrase: Option<&str>) -> Result<BackupRunResult, String> {
         let cfg = self.backup.get_config();
         cfg.validate()?;
-        // Fail fast when iCloud Drive is disabled, before taking a DB snapshot.
         let icloud_root = if cfg.is_icloud() {
             Some(backup::available_icloud_root()?)
         } else {
             None
         };
+        let resolved = self.resolve_backup_passphrase(passphrase)?;
+        let _guard = self.backup.lock_run();
+        self.run_backup_locked(&cfg, icloud_root.as_deref(), resolved.as_deref())
+    }
+
+    fn run_backup_locked(
+        &self,
+        cfg: &backup::BackupConfig,
+        icloud_root: Option<&Path>,
+        passphrase: Option<&str>,
+    ) -> Result<BackupRunResult, String> {
+        let started_at = now_millis();
         let snapshot_path = self
             .data_dir
             .join(format!("clipboard_backup_snapshot_{}.db", unique_stamp()));
+        let mut fingerprint: Option<String> = None;
         let result = (|| -> Result<BackupRunResult, String> {
+            fingerprint = backup::data_fingerprint(&self.data_dir, cfg.include_images).ok();
             self.clipboard.snapshot_database_to(&snapshot_path)?;
             let (zip_bytes, image_count) = backup::build_archive(
                 &self.data_dir,
@@ -140,16 +209,16 @@ impl PinClipCore {
             )?;
             let encrypted = passphrase.map(str::trim).is_some_and(|s| !s.is_empty());
             let payload = backup::pack_backup(&zip_bytes, passphrase)?;
-            match &icloud_root {
-                Some(root) => backup::icloud_upload(
-                    root,
-                    &cfg.remote_dir,
-                    backup::REMOTE_FILE_NAME,
-                    &payload,
-                )?,
-                None => self
-                    .runtime()?
-                    .block_on(backup::webdav_upload(&cfg, backup::REMOTE_FILE_NAME, &payload))?,
+            if cfg.version_count > 0 {
+                let version_name = backup::version_file_name(started_at / 1000);
+                self.upload_backup_file(cfg, icloud_root, &version_name, &payload)?;
+            }
+            self.upload_backup_file(cfg, icloud_root, backup::REMOTE_FILE_NAME, &payload)?;
+            // Retention: prune old timestamped versions (best-effort; never fails the backup).
+            if let Ok(entries) = self.list_backup_entries(cfg, icloud_root) {
+                for old in backup::versions_to_prune(&entries, cfg.version_count) {
+                    let _ = self.delete_backup_file(cfg, icloud_root, &old);
+                }
             }
             Ok(BackupRunResult {
                 bytes: payload.len() as u64,
@@ -159,26 +228,236 @@ impl PinClipCore {
             })
         })();
         let _ = fs::remove_file(&snapshot_path);
+        match &result {
+            Ok(_) => self.backup.update_state(|s| {
+                s.last_success_at_ms = Some(started_at);
+                s.last_attempt_at_ms = Some(started_at);
+                s.last_fingerprint = fingerprint.clone();
+                s.last_error = None;
+                s.last_error_at_ms = None;
+            }),
+            Err(err) => {
+                let message = err.clone();
+                self.backup.update_state(|s| {
+                    s.last_attempt_at_ms = Some(started_at);
+                    s.last_error = Some(message);
+                    s.last_error_at_ms = Some(started_at);
+                })
+            }
+        }
         result
     }
 
-    /// Loads the latest backup from the configured provider and restores settings,
-    /// shortcuts, translator plugins and clipboard history (replacing current data
-    /// after a safety snapshot).
+    fn resolve_backup_passphrase(&self, entered: Option<&str>) -> Result<Option<String>, String> {
+        if let Some(pass) = entered.map(str::trim).filter(|s| !s.is_empty()) {
+            return Ok(Some(pass.to_string()));
+        }
+        let cfg = self.backup.get_config();
+        if cfg.save_passphrase {
+            return match crate::secret_store::load_passphrase(&self.data_dir)? {
+                Some(saved) if !saved.trim().is_empty() => Ok(Some(saved)),
+                _ => Err(
+                    "Saved backup passphrase is not available; re-enter it in Settings".to_string(),
+                ),
+            };
+        }
+        Ok(None)
+    }
+
+    /// Validates + persists backup settings, storing/removing the OS-protected
+    /// passphrase when `save_passphrase` changes. An empty `passphrase` with
+    /// `save_passphrase == true` keeps the previously saved secret.
+    pub fn save_backup_config(
+        &self,
+        cfg: backup::BackupConfig,
+        passphrase: Option<&str>,
+    ) -> Result<backup::BackupConfig, String> {
+        let entered = passphrase.map(str::trim).filter(|s| !s.is_empty());
+        if cfg.save_passphrase {
+            if let Some(pass) = entered {
+                crate::secret_store::store_passphrase(&self.data_dir, pass)?;
+            }
+        } else {
+            let _ = crate::secret_store::delete_passphrase(&self.data_dir);
+        }
+        self.backup.save_config(cfg)
+    }
+
+    fn upload_backup_file(
+        &self,
+        cfg: &backup::BackupConfig,
+        icloud_root: Option<&Path>,
+        file_name: &str,
+        payload: &[u8],
+    ) -> Result<(), String> {
+        match icloud_root {
+            Some(root) => backup::icloud_upload(root, &cfg.remote_dir, file_name, payload),
+            None => self
+                .runtime()?
+                .block_on(backup::webdav_upload(cfg, file_name, payload)),
+        }
+    }
+
+    fn list_backup_entries(
+        &self,
+        cfg: &backup::BackupConfig,
+        icloud_root: Option<&Path>,
+    ) -> Result<Vec<backup::RemoteEntry>, String> {
+        match icloud_root {
+            Some(root) => backup::icloud_list(root, &cfg.remote_dir),
+            None => self.runtime()?.block_on(backup::webdav_list(cfg)),
+        }
+    }
+
+    fn delete_backup_file(
+        &self,
+        cfg: &backup::BackupConfig,
+        icloud_root: Option<&Path>,
+        file_name: &str,
+    ) -> Result<(), String> {
+        match icloud_root {
+            Some(root) => backup::icloud_delete(root, &cfg.remote_dir, file_name),
+            None => self.runtime()?.block_on(backup::webdav_delete(cfg, file_name)),
+        }
+    }
+
+    /// Auto-backup decision + execution: runs only when enabled, due, the data
+    /// fingerprint changed since the last successful backup, and not cooling down
+    /// after a failed attempt.
+    pub fn auto_backup_tick(&self) -> AutoBackupOutcome {
+        let cfg = self.backup.get_config();
+        if !cfg.auto_enabled {
+            return AutoBackupOutcome::skipped("disabled");
+        }
+        if let Err(err) = cfg.validate() {
+            return AutoBackupOutcome::skipped_with("config_invalid", Some(err));
+        }
+        let icloud_root = if cfg.is_icloud() {
+            match backup::available_icloud_root() {
+                Ok(root) => Some(root),
+                Err(_) => return AutoBackupOutcome::skipped("provider_unavailable"),
+            }
+        } else {
+            None
+        };
+        let fingerprint = match backup::data_fingerprint(&self.data_dir, cfg.include_images) {
+            Ok(fp) => fp,
+            Err(err) => return AutoBackupOutcome::skipped_with("fingerprint_failed", Some(err)),
+        };
+        let state = self.backup.state();
+        match backup::auto_decision(&cfg, &state, now_millis(), &fingerprint) {
+            backup::AutoDecision::Due => {}
+            backup::AutoDecision::Skip(reason) => return AutoBackupOutcome::skipped(reason),
+        }
+        let resolved = match self.resolve_backup_passphrase(None) {
+            Ok(pass) => pass,
+            Err(err) => {
+                let err_at = now_millis();
+                let message = err.clone();
+                self.backup.update_state(|s| {
+                    s.last_attempt_at_ms = Some(err_at);
+                    s.last_error = Some(message);
+                    s.last_error_at_ms = Some(err_at);
+                });
+                return AutoBackupOutcome::failed(err);
+            }
+        };
+        let _guard = match self.backup.try_lock_run() {
+            Some(guard) => guard,
+            None => return AutoBackupOutcome::skipped("busy"),
+        };
+        match self.run_backup_locked(&cfg, icloud_root.as_deref(), resolved.as_deref()) {
+            Ok(result) => AutoBackupOutcome {
+                ran: true,
+                status: "done".to_string(),
+                reason: None,
+                result: Some(result),
+                error: None,
+            },
+            Err(err) => AutoBackupOutcome::failed(err),
+        }
+    }
+
+    /// Lists the fixed latest file plus timestamped history versions, newest first.
+    pub fn list_backup_versions(&self) -> Result<Vec<BackupVersion>, String> {
+        let cfg = self.backup.get_config();
+        cfg.validate()?;
+        let icloud_root = if cfg.is_icloud() {
+            Some(backup::available_icloud_root()?)
+        } else {
+            None
+        };
+        let entries = self.list_backup_entries(&cfg, icloud_root.as_deref())?;
+        let state = self.backup.state();
+        let mut versions: Vec<BackupVersion> = entries
+            .into_iter()
+            .map(|entry| {
+                let latest = entry.name == backup::REMOTE_FILE_NAME;
+                let created_at_ms = if latest {
+                    state.last_success_at_ms
+                } else {
+                    backup::parse_version_timestamp(&entry.name).map(|secs| secs * 1000)
+                };
+                BackupVersion {
+                    name: entry.name,
+                    created_at_ms,
+                    size: entry.size,
+                    latest,
+                }
+            })
+            .collect();
+        versions.sort_by(|a, b| {
+            b.latest.cmp(&a.latest).then(
+                b.created_at_ms
+                    .unwrap_or(0)
+                    .cmp(&a.created_at_ms.unwrap_or(0)),
+            )
+        });
+        Ok(versions)
+    }
+
+    pub fn backup_state_view(&self) -> BackupStateView {
+        let state = self.backup.state();
+        let has_saved_passphrase = crate::secret_store::load_passphrase(&self.data_dir)
+            .ok()
+            .flatten()
+            .is_some_and(|s| !s.trim().is_empty());
+        BackupStateView {
+            last_success_at_ms: state.last_success_at_ms,
+            last_attempt_at_ms: state.last_attempt_at_ms,
+            last_fingerprint: state.last_fingerprint,
+            last_error: state.last_error,
+            last_error_at_ms: state.last_error_at_ms,
+            has_saved_passphrase,
+        }
+    }
+
+    /// Loads the latest (or a specific versioned) backup from the configured
+    /// provider and restores settings, shortcuts, translator plugins and clipboard
+    /// history (replacing current data after a safety snapshot).
     pub fn restore_backup(
         &self,
         passphrase: Option<&str>,
+        version: Option<&str>,
     ) -> Result<BackupRestoreResult, String> {
         let cfg = self.backup.get_config();
         cfg.validate()?;
+        let file_name = version
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(backup::REMOTE_FILE_NAME);
+        if !backup::is_valid_backup_name(file_name) {
+            return Err("Invalid backup version name".to_string());
+        }
+        let resolved = self.resolve_backup_passphrase(passphrase)?;
         let payload = if cfg.is_icloud() {
             let root = backup::available_icloud_root()?;
-            backup::icloud_download(&root, &cfg.remote_dir, backup::REMOTE_FILE_NAME)?
+            backup::icloud_download(&root, &cfg.remote_dir, file_name)?
         } else {
             self.runtime()?
-                .block_on(backup::webdav_download(&cfg, backup::REMOTE_FILE_NAME))?
+                .block_on(backup::webdav_download(&cfg, file_name))?
         };
-        let zip_bytes = backup::unpack_backup(&payload, passphrase)?;
+        let zip_bytes = backup::unpack_backup(&payload, resolved.as_deref())?;
 
         let stamp = unique_stamp();
         let workspace = self.data_dir.join(format!(".restore_workspace_{stamp}"));
@@ -371,6 +650,13 @@ fn unique_stamp() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+fn now_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
 }
 

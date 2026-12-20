@@ -411,6 +411,9 @@ public sealed class CropResult
 
 public sealed class BackupConfig
 {
+    [JsonPropertyName("provider")]
+    public string Provider { get; set; } = "webdav";
+
     [JsonPropertyName("url")]
     public string Url { get; set; } = string.Empty;
 
@@ -425,6 +428,72 @@ public sealed class BackupConfig
 
     [JsonPropertyName("include_images")]
     public bool IncludeImages { get; set; }
+
+    [JsonPropertyName("save_passphrase")]
+    public bool SavePassphrase { get; set; }
+
+    [JsonPropertyName("auto_enabled")]
+    public bool AutoEnabled { get; set; }
+
+    [JsonPropertyName("auto_interval_minutes")]
+    public uint AutoIntervalMinutes { get; set; } = 1440;
+
+    [JsonPropertyName("version_count")]
+    public uint VersionCount { get; set; } = 5;
+}
+
+public sealed class BackupStateSnapshot
+{
+    [JsonPropertyName("last_success_at_ms")]
+    public long? LastSuccessAtMs { get; set; }
+
+    [JsonPropertyName("last_attempt_at_ms")]
+    public long? LastAttemptAtMs { get; set; }
+
+    [JsonPropertyName("last_fingerprint")]
+    public string? LastFingerprint { get; set; }
+
+    [JsonPropertyName("last_error")]
+    public string? LastError { get; set; }
+
+    [JsonPropertyName("last_error_at_ms")]
+    public long? LastErrorAtMs { get; set; }
+
+    [JsonPropertyName("has_saved_passphrase")]
+    public bool HasSavedPassphrase { get; set; }
+}
+
+public sealed class BackupVersion
+{
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("created_at_ms")]
+    public long? CreatedAtMs { get; set; }
+
+    [JsonPropertyName("size")]
+    public ulong? Size { get; set; }
+
+    [JsonPropertyName("latest")]
+    public bool Latest { get; set; }
+}
+
+public sealed class AutoBackupOutcome
+{
+    [JsonPropertyName("ran")]
+    public bool Ran { get; set; }
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
+
+    [JsonPropertyName("reason")]
+    public string? Reason { get; set; }
+
+    [JsonPropertyName("result")]
+    public BackupRunResult? Result { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
 }
 
 public sealed class BackupRunResult

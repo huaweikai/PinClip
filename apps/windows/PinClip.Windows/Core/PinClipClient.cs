@@ -152,9 +152,25 @@ public sealed class PinClipClient : IDisposable
     public ShortcutConfig ResetShortcuts() => Invoke<ShortcutConfig>("reset_shortcuts");
 
     public BackupConfig GetBackupConfig() => Invoke<BackupConfig>("backup_get_config");
-    public BackupConfig SaveBackupConfig(BackupConfig config) => Invoke<BackupConfig>("backup_save_config", config);
+    public BackupConfig SaveBackupConfig(BackupConfig config, string? passphrase = null) => Invoke<BackupConfig>("backup_save_config", new
+    {
+        provider = config.Provider,
+        url = config.Url,
+        username = config.Username,
+        password = config.Password,
+        remote_dir = config.RemoteDir,
+        include_images = config.IncludeImages,
+        save_passphrase = config.SavePassphrase,
+        auto_enabled = config.AutoEnabled,
+        auto_interval_minutes = config.AutoIntervalMinutes,
+        version_count = config.VersionCount,
+        passphrase,
+    });
     public Task<BackupRunResult> RunBackupAsync(string? passphrase) => InvokeAsync<BackupRunResult>("backup_run", new { passphrase });
-    public Task<BackupRestoreResult> RestoreBackupAsync(string? passphrase) => InvokeAsync<BackupRestoreResult>("backup_restore", new { passphrase });
+    public Task<BackupRestoreResult> RestoreBackupAsync(string? passphrase, string? version = null) => InvokeAsync<BackupRestoreResult>("backup_restore", new { passphrase, version });
+    public BackupStateSnapshot GetBackupState() => Invoke<BackupStateSnapshot>("backup_get_state");
+    public Task<List<BackupVersion>> ListBackupVersionsAsync() => InvokeAsync<List<BackupVersion>>("backup_list_versions");
+    public AutoBackupOutcome AutoBackupTick() => Invoke<AutoBackupOutcome>("backup_auto_tick");
 
     public List<ClipItem> ListClipboard(ClipQuery query) => Invoke<List<ClipItem>>("clipboard_list", query);
     public Task<List<ClipItem>> ListClipboardAsync(ClipQuery query) => InvokeAsync<List<ClipItem>>("clipboard_list", query);

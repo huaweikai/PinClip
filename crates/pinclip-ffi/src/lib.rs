@@ -579,8 +579,15 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
         }
 
         "backup_save_config" => {
-            let cfg: BackupConfig = parse_payload(payload)?;
-            let saved = core.backup.save_config(cfg)?;
+            #[derive(Deserialize)]
+            struct Req {
+                #[serde(flatten)]
+                config: BackupConfig,
+                #[serde(default)]
+                passphrase: Option<String>,
+            }
+            let req: Req = parse_payload(payload)?;
+            let saved = core.save_backup_config(req.config, req.passphrase.as_deref())?;
             serde_json::to_value(saved).map_err(|e| e.to_string())
         }
 
@@ -588,6 +595,18 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             let cfg = core.backup.get_config();
             serde_json::to_value(pinclip_core::backup::icloud_status(&cfg.remote_dir))
                 .map_err(|e| e.to_string())
+        }
+
+        "backup_auto_tick" => {
+            serde_json::to_value(core.auto_backup_tick()).map_err(|e| e.to_string())
+        }
+
+        "backup_list_versions" => {
+            serde_json::to_value(core.list_backup_versions()?).map_err(|e| e.to_string())
+        }
+
+        "backup_get_state" => {
+            serde_json::to_value(core.backup_state_view()).map_err(|e| e.to_string())
         }
 
         "backup_run" => {
@@ -606,9 +625,11 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             struct Req {
                 #[serde(default)]
                 passphrase: Option<String>,
+                #[serde(default)]
+                version: Option<String>,
             }
             let req: Req = parse_payload(payload).unwrap_or_default();
-            let res = core.restore_backup(req.passphrase.as_deref())?;
+            let res = core.restore_backup(req.passphrase.as_deref(), req.version.as_deref())?;
             // Clipboard manager already fires clipboard:changed; push the rest so both
             // clients refresh restored preferences, shortcuts and translator plugins.
             handle.emit_event("translate:plugins-changed");

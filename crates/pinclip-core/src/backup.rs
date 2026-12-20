@@ -5,7 +5,7 @@
 use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aes_gcm::aead::rand_core::RngCore;
@@ -50,6 +50,29 @@ pub struct BackupConfig {
     pub remote_dir: String,
     #[serde(default)]
     pub include_images: bool,
+    /// Persist the backup passphrase in OS secure storage (Keychain / DPAPI).
+    #[serde(default)]
+    pub save_passphrase: bool,
+    #[serde(default)]
+    pub auto_enabled: bool,
+    #[serde(default = "default_auto_interval_minutes")]
+    pub auto_interval_minutes: u32,
+    #[serde(default = "default_version_count")]
+    pub version_count: u32,
+}
+
+pub const MIN_AUTO_INTERVAL_MINUTES: u32 = 15;
+pub const MAX_AUTO_INTERVAL_MINUTES: u32 = 7 * 24 * 60;
+pub const MAX_VERSION_COUNT: u32 = 50;
+pub const DEFAULT_AUTO_INTERVAL_MINUTES: u32 = 1440;
+pub const DEFAULT_VERSION_COUNT: u32 = 5;
+
+fn default_auto_interval_minutes() -> u32 {
+    DEFAULT_AUTO_INTERVAL_MINUTES
+}
+
+fn default_version_count() -> u32 {
+    DEFAULT_VERSION_COUNT
 }
 
 fn default_provider() -> String {
@@ -69,6 +92,10 @@ impl Default for BackupConfig {
             password: String::new(),
             remote_dir: default_remote_dir(),
             include_images: false,
+            save_passphrase: false,
+            auto_enabled: false,
+            auto_interval_minutes: default_auto_interval_minutes(),
+            version_count: default_version_count(),
         }
     }
 }
@@ -91,6 +118,10 @@ impl BackupConfig {
         if self.remote_dir.is_empty() {
             self.remote_dir = default_remote_dir();
         }
+        self.auto_interval_minutes = self
+            .auto_interval_minutes
+            .clamp(MIN_AUTO_INTERVAL_MINUTES, MAX_AUTO_INTERVAL_MINUTES);
+        self.version_count = self.version_count.min(MAX_VERSION_COUNT);
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -109,11 +140,72 @@ impl BackupConfig {
     }
 }
 
-/// Persists the non-secret WebDAV connection settings plus credentials in
-/// `backup_config.json` (0600 on Unix). The encryption passphrase is never stored.
+/// Result of the most recent backup attempts; persisted in `backup_state.json`
+/// (never contains secrets).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BackupState {
+    #[serde(default)]
+    pub last_success_at_ms: Option<i64>,
+    #[serde(default)]
+    pub last_fingerprint: Option<String>,
+    #[serde(default)]
+    pub last_attempt_at_ms: Option<i64>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub last_error_at_ms: Option<i64>,
+}
+
+/// After a failed auto backup attempt, wait this long before retrying.
+pub const AUTO_BACKUP_RETRY_COOLDOWN_MS: i64 = 30 * 60 * 1000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoDecision {
+    Due,
+    Skip(&'static str),
+}
+
+/// Pure auto-backup decision: enabled, interval elapsed since last success,
+/// failure cooldown passed, and the data fingerprint changed.
+pub fn auto_decision(
+    cfg: &BackupConfig,
+    state: &BackupState,
+    now_ms: i64,
+    current_fingerprint: &str,
+) -> AutoDecision {
+    if !cfg.auto_enabled {
+        return AutoDecision::Skip("disabled");
+    }
+    if cfg.validate().is_err() {
+        return AutoDecision::Skip("config_invalid");
+    }
+    let interval_ms = i64::from(cfg.auto_interval_minutes.max(1)) * 60_000;
+    if let Some(last) = state.last_success_at_ms {
+        if now_ms.saturating_sub(last) < interval_ms {
+            return AutoDecision::Skip("not_due");
+        }
+    }
+    let last_ok = state.last_success_at_ms.unwrap_or(0);
+    if let Some(err_at) = state.last_error_at_ms {
+        if err_at > last_ok && now_ms.saturating_sub(err_at) < AUTO_BACKUP_RETRY_COOLDOWN_MS {
+            return AutoDecision::Skip("cooldown");
+        }
+    }
+    if state.last_fingerprint.as_deref() == Some(current_fingerprint) {
+        return AutoDecision::Skip("unchanged");
+    }
+    AutoDecision::Due
+}
+
+/// Persists the non-secret backup settings plus credentials in
+/// `backup_config.json` (0600 on Unix). The encryption passphrase is only
+/// persisted through OS secure storage when `save_passphrase` is enabled.
 pub struct BackupManager {
     config_path: PathBuf,
     config: RwLock<BackupConfig>,
+    state_path: PathBuf,
+    state: Mutex<BackupState>,
+    run_lock: Mutex<()>,
 }
 
 impl BackupManager {
@@ -125,9 +217,17 @@ impl BackupManager {
             .and_then(|s| serde_json::from_str::<BackupConfig>(&s).ok())
             .unwrap_or_default();
         config.normalize();
+        let state_path = data_dir.join("backup_state.json");
+        let state = fs::read_to_string(&state_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<BackupState>(&s).ok())
+            .unwrap_or_default();
         Ok(Arc::new(Self {
             config_path,
             config: RwLock::new(config),
+            state_path,
+            state: Mutex::new(state),
+            run_lock: Mutex::new(()),
         }))
     }
 
@@ -153,6 +253,40 @@ impl BackupManager {
             *guard = next.clone();
         }
         Ok(next)
+    }
+
+    pub fn state(&self) -> BackupState {
+        self.state
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn update_state<F: FnOnce(&mut BackupState)>(&self, f: F) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut guard);
+        if let Ok(json) = serde_json::to_string_pretty(&*guard) {
+            if fs::write(&self.state_path, json).is_ok() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(
+                        &self.state_path,
+                        fs::Permissions::from_mode(0o600),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Blocks until no other backup is running.
+    pub fn lock_run(&self) -> MutexGuard<'_, ()> {
+        self.run_lock.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Returns `None` when another backup is already in progress.
+    pub fn try_lock_run(&self) -> Option<MutexGuard<'_, ()>> {
+        self.run_lock.try_lock().ok()
     }
 }
 
@@ -678,6 +812,302 @@ pub fn icloud_download(root: &Path, remote_dir: &str, file_name: &str) -> Result
     fs::read(&path).map_err(|e| format!("Failed to read iCloud backup: {e}"))
 }
 
+// MARK: - Versioning & change fingerprint
+
+#[derive(Debug, Clone)]
+pub struct RemoteEntry {
+    pub name: String,
+    pub size: Option<u64>,
+}
+
+/// Timestamped history file name (UTC), e.g. `pinclip-backup-20261220-083000.pcb`.
+pub fn version_file_name(now_secs: i64) -> String {
+    let dt = chrono::DateTime::from_timestamp(now_secs, 0)
+        .unwrap_or(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH);
+    format!("pinclip-backup-{}.pcb", dt.format("%Y%m%d-%H%M%S"))
+}
+
+/// Parses a versioned backup name back into its UTC creation timestamp (seconds).
+pub fn parse_version_timestamp(name: &str) -> Option<i64> {
+    let core = name.strip_prefix("pinclip-backup-")?.strip_suffix(".pcb")?;
+    let bytes = core.as_bytes();
+    if bytes.len() != 15 || bytes[8] != b'-' {
+        return None;
+    }
+    if !bytes
+        .iter()
+        .enumerate()
+        .all(|(i, b)| i == 8 || b.is_ascii_digit())
+    {
+        return None;
+    }
+    let naive = chrono::NaiveDateTime::parse_from_str(core, "%Y%m%d-%H%M%S").ok()?;
+    Some(naive.and_utc().timestamp())
+}
+
+/// Whitelist of file names the backup code will ever read, list or delete.
+pub fn is_valid_backup_name(name: &str) -> bool {
+    name == REMOTE_FILE_NAME || parse_version_timestamp(name).is_some()
+}
+
+/// Oldest versioned files that exceed `keep`; the latest fixed file is never included.
+pub fn versions_to_prune(entries: &[RemoteEntry], keep: u32) -> Vec<String> {
+    let mut versions: Vec<(i64, String)> = entries
+        .iter()
+        .filter_map(|e| parse_version_timestamp(&e.name).map(|ts| (ts, e.name.clone())))
+        .collect();
+    versions.sort_by(|a, b| b.cmp(a));
+    versions
+        .into_iter()
+        .skip(keep as usize)
+        .map(|(_, name)| name)
+        .collect()
+}
+
+/// Stable digest of everything a backup would capture. Cheap enough to compute
+/// on every auto-backup tick: DB rows + tiny JSON files + image file listing.
+pub fn data_fingerprint(data_dir: &Path, include_images: bool) -> Result<String, String> {
+    use rusqlite::{Connection, OpenFlags};
+    use sha2::{Digest, Sha256};
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"pinclip.backup.fingerprint.v1\0");
+
+    let db_path = data_dir.join("clipboard.db");
+    if db_path.is_file() {
+        let conn = Connection::open_with_flags(
+            &db_path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| format!("Failed to open clipboard db for fingerprint: {e}"))?;
+        let _ = conn.busy_timeout(Duration::from_secs(3));
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, pinned, updated_at, length(content), COALESCE(image_path, '') FROM clipboard_items ORDER BY id",
+            )
+            .map_err(|e| format!("Failed to read clipboard items: {e}"))?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (id, pinned, updated_at, len, image_path) = row.map_err(|e| e.to_string())?;
+            hasher.update(format!("ci|{id}|{pinned}|{updated_at}|{len}|{image_path}\n").as_bytes());
+        }
+        // translate_history can be missing on databases created by very old builds.
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT id, created_at, source_text, translated_text FROM translate_history ORDER BY id",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            }) {
+                for (id, created_at, source, translated) in rows.flatten() {
+                    hasher.update(format!("th|{id}|{created_at}|{source}|{translated}\n").as_bytes());
+                }
+            }
+        };
+    } else {
+        hasher.update(b"no-db\0");
+    }
+
+    for name in ["app_settings.json", "shortcuts.json", "plugin_state.json"] {
+        hasher.update(name.as_bytes());
+        hasher.update(b"\0");
+        match fs::read(data_dir.join(name)) {
+            Ok(bytes) => hasher.update(&bytes),
+            Err(_) => hasher.update(b"<missing>"),
+        }
+        hasher.update(b"\0");
+    }
+    for (name, path) in sorted_files(&data_dir.join("plugins"), Some(".json")) {
+        if let Ok(bytes) = fs::read(&path) {
+            hasher.update(format!("p|{name}|{}|", bytes.len()).as_bytes());
+            hasher.update(&bytes);
+            hasher.update(b"\0");
+        }
+    }
+    if include_images {
+        for (name, path) in sorted_files(&data_dir.join("clipboard_images"), None) {
+            let len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            hasher.update(format!("i|{name}|{len}\n").as_bytes());
+        }
+    }
+
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+// MARK: - Remote listing / deletion (WebDAV & iCloud Drive)
+
+pub async fn webdav_list(cfg: &BackupConfig) -> Result<Vec<RemoteEntry>, String> {
+    cfg.validate()?;
+    let base = Url::parse(cfg.url.trim()).map_err(|_| "Invalid WebDAV server URL".to_string())?;
+    let folder = collection_url(&base, &remote_dir_parts(cfg))?;
+    let client = http_client()?;
+    let resp = apply_auth(client.request(Method::from_bytes(b"PROPFIND").unwrap(), folder), cfg)
+        .header("Depth", "1")
+        .send()
+        .await
+        .map_err(|e| format!("Failed to list WebDAV backups: {e}"))?;
+    let status = resp.status();
+    if status == StatusCode::NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(status_error("Listing backups", status, &body));
+    }
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| format!("Failed to read WebDAV listing: {e}"))?;
+    Ok(parse_propfind_listing(&body))
+}
+
+/// Minimal namespace-agnostic PROPFIND parser: extracts `href` file names and
+/// optional `getcontentlength` values from each response block.
+fn parse_propfind_listing(xml: &str) -> Vec<RemoteEntry> {
+    let lower = xml.to_ascii_lowercase();
+    let mut entries: Vec<RemoteEntry> = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("href>") {
+        let href_start = cursor + rel + "href>".len();
+        let Some(end_rel) = xml[href_start..].find('<') else {
+            break;
+        };
+        let raw_href = xml[href_start..href_start + end_rel].trim();
+        // Skip the closing tag (`</D:href>`) before scanning this response's props.
+        let value_end = href_start + end_rel;
+        let after_href_tag = xml[value_end..]
+            .find('>')
+            .map(|r| value_end + r + 1)
+            .unwrap_or(value_end);
+        let block_end = lower[after_href_tag..]
+            .find("href>")
+            .map(|r| after_href_tag + r)
+            .unwrap_or(xml.len());
+        let block = &lower[after_href_tag..block_end];
+        let size = block.find("getcontentlength").and_then(|i| {
+            let after = &block[i..];
+            let gt = after.find('>')?;
+            let rest = &after[gt + 1..];
+            let lt = rest.find('<')?;
+            rest[..lt].trim().parse::<u64>().ok()
+        });
+        let decoded = percent_decode(&xml_unescape(raw_href));
+        let name = decoded
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        if is_valid_backup_name(&name) && !entries.iter().any(|e| e.name == name) {
+            entries.push(RemoteEntry { name, size });
+        }
+        cursor = block_end;
+    }
+    entries
+}
+
+fn xml_unescape(input: &str) -> String {
+    input
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+}
+
+fn percent_decode(input: &str) -> String {
+    fn hex(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(hi * 16 + lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+pub async fn webdav_delete(cfg: &BackupConfig, file_name: &str) -> Result<(), String> {
+    if !is_valid_backup_name(file_name) {
+        return Err("Invalid backup file name".to_string());
+    }
+    let (_dirs, file_url) = remote_urls(cfg, file_name)?;
+    let client = http_client()?;
+    let resp = apply_auth(client.delete(file_url), cfg)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to delete old backup: {e}"))?;
+    let status = resp.status();
+    if status.is_success() || status == StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    let body = resp.text().await.unwrap_or_default();
+    Err(status_error("Deleting old backup", status, &body))
+}
+
+pub fn icloud_list(root: &Path, remote_dir: &str) -> Result<Vec<RemoteEntry>, String> {
+    let dir = root.join(icloud_subdir(remote_dir));
+    let read = match fs::read_dir(&dir) {
+        Ok(read) => read,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("Failed to list iCloud backups: {e}")),
+    };
+    let mut entries = Vec::new();
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !is_valid_backup_name(&name) {
+            continue;
+        }
+        let size = entry.metadata().ok().map(|m| m.len());
+        entries.push(RemoteEntry { name, size });
+    }
+    Ok(entries)
+}
+
+pub fn icloud_delete(root: &Path, remote_dir: &str, file_name: &str) -> Result<(), String> {
+    if !is_valid_backup_name(file_name) {
+        return Err("Invalid backup file name".to_string());
+    }
+    let path = root.join(icloud_subdir(remote_dir)).join(file_name);
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Failed to delete old iCloud backup: {e}")),
+    }
+}
+
 fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -778,7 +1208,7 @@ mod tests {
         let server = thread::spawn(move || {
             // base64("user:pass")
             const EXPECTED_AUTH: &str = "dXNlcjpwYXNz";
-            let mut stored: Option<(String, Vec<u8>)> = None;
+            let mut stored: Vec<(String, Vec<u8>)> = Vec::new();
             let mut created_dirs: Vec<String> = Vec::new();
             listener.set_nonblocking(true).unwrap();
             while !stop_server.load(Ordering::Relaxed) {
@@ -829,15 +1259,37 @@ mod tests {
                                     }
                                 }
                                 "PUT" => {
-                                    stored = Some((path.clone(), body));
+                                    if let Some(entry) = stored.iter_mut().find(|(p, _)| p == &path) {
+                                        entry.1 = body;
+                                    } else {
+                                        stored.push((path.clone(), body));
+                                    }
                                     ("201 Created", Vec::new())
                                 }
-                                "GET" => match &stored {
-                                    Some((stored_path, bytes)) if stored_path == &path => {
-                                        ("200 OK", bytes.clone())
-                                    }
-                                    _ => ("404 Not Found", Vec::new()),
+                                "GET" => match stored.iter().find(|(p, _)| p == &path) {
+                                    Some((_, bytes)) => ("200 OK", bytes.clone()),
+                                    None => ("404 Not Found", Vec::new()),
                                 },
+                                "DELETE" => {
+                                    let before = stored.len();
+                                    stored.retain(|(p, _)| p != &path);
+                                    if stored.len() < before {
+                                        ("204 No Content", Vec::new())
+                                    } else {
+                                        ("404 Not Found", Vec::new())
+                                    }
+                                }
+                                "PROPFIND" => {
+                                    let mut xml = String::from("<?xml version=\"1.0\"?><D:multistatus xmlns:D=\"DAV:\">");
+                                    for (p, bytes) in &stored {
+                                        xml.push_str(&format!(
+                                            "<D:response><D:href>{p}</D:href><D:propstat><D:prop><D:getcontentlength>{}</D:getcontentlength></D:prop></D:propstat></D:response>",
+                                            bytes.len()
+                                        ));
+                                    }
+                                    xml.push_str("</D:multistatus>");
+                                    ("207 Multi-Status", xml.into_bytes())
+                                }
                                 _ => ("405 Method Not Allowed", Vec::new()),
                             }
                         };
@@ -864,6 +1316,7 @@ mod tests {
             password: "pass".to_string(),
             remote_dir: "PinClip/nested".to_string(),
             include_images: false,
+            ..Default::default()
         };
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -879,6 +1332,22 @@ mod tests {
             assert!(webdav_upload(&bad_auth, REMOTE_FILE_NAME, b"x").await.is_err());
 
             assert!(webdav_download(&cfg, "absent.pcb").await.is_err());
+
+            // Versioned files: upload, list (with sizes), delete (404 tolerated).
+            let version_name = version_file_name(1_700_000_000);
+            webdav_upload(&cfg, &version_name, b"versioned").await.unwrap();
+            let entries = webdav_list(&cfg).await.unwrap();
+            let listed = entries
+                .iter()
+                .find(|e| e.name == version_name)
+                .expect("versioned file listed");
+            assert_eq!(listed.size, Some(9));
+            assert!(entries.iter().any(|e| e.name == REMOTE_FILE_NAME));
+            assert_eq!(webdav_download(&cfg, &version_name).await.unwrap(), b"versioned");
+            webdav_delete(&cfg, &version_name).await.unwrap();
+            let after = webdav_list(&cfg).await.unwrap();
+            assert!(!after.iter().any(|e| e.name == version_name));
+            webdav_delete(&cfg, &version_name).await.unwrap();
         });
 
         stop.store(true, Ordering::Relaxed);
@@ -1000,5 +1469,206 @@ mod tests {
         assert!(!status.available);
         assert!(status.dir.is_empty());
         assert!(available_icloud_root().is_err());
+    }
+
+    #[test]
+    fn version_names_are_utc_whitelisted_and_parse_roundtrip() {
+        let name = version_file_name(1_700_000_000);
+        assert_eq!(name, "pinclip-backup-20231114-221320.pcb");
+        assert_eq!(parse_version_timestamp(&name), Some(1_700_000_000));
+        assert!(is_valid_backup_name(&name));
+        assert!(is_valid_backup_name(REMOTE_FILE_NAME));
+        assert!(!is_valid_backup_name("pinclip-backup-x.pcb"));
+        assert!(!is_valid_backup_name("../pinclip-backup-20231114-221320.pcb"));
+        assert!(!is_valid_backup_name("pinclip-backup-20231314-221320.pcb"));
+        assert!(!is_valid_backup_name("pinclip-backup-20231114-22132.pcb"));
+        assert!(!is_valid_backup_name("pinclip-backup.pcb.bak"));
+        assert_eq!(parse_version_timestamp(REMOTE_FILE_NAME), None);
+    }
+
+    #[test]
+    fn pruning_keeps_newest_versions_and_never_the_latest_file() {
+        let mut entries = vec![RemoteEntry {
+            name: REMOTE_FILE_NAME.to_string(),
+            size: None,
+        }];
+        for i in 1..=8i64 {
+            entries.push(RemoteEntry {
+                name: version_file_name(1_700_000_000 + i * 60),
+                size: Some(1),
+            });
+        }
+        let pruned = versions_to_prune(&entries, 5);
+        assert_eq!(pruned.len(), 3);
+        assert!(pruned.contains(&version_file_name(1_700_000_000 + 60)));
+        assert!(pruned.contains(&version_file_name(1_700_000_000 + 120)));
+        assert!(pruned.contains(&version_file_name(1_700_000_000 + 180)));
+        assert!(!pruned.iter().any(|n| n == REMOTE_FILE_NAME));
+        assert_eq!(versions_to_prune(&entries, 0).len(), 8);
+        assert!(versions_to_prune(&entries, 10).is_empty());
+    }
+
+    #[test]
+    fn data_fingerprint_tracks_rows_pins_history_settings_and_images() {
+        use rusqlite::Connection;
+        let dir = temp_dir("fingerprint");
+        {
+            let conn = Connection::open(dir.join("clipboard.db")).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE clipboard_items (id INTEGER PRIMARY KEY, kind TEXT, content TEXT, pinned INTEGER DEFAULT 0, updated_at INTEGER, image_path TEXT);
+                 CREATE TABLE translate_history (id INTEGER PRIMARY KEY AUTOINCREMENT, source_text TEXT NOT NULL, translated_text TEXT NOT NULL, source_lang TEXT, target_lang TEXT NOT NULL, provider_id TEXT NOT NULL, created_at INTEGER NOT NULL);",
+            )
+            .unwrap();
+        }
+        let base = data_fingerprint(&dir, false).unwrap();
+        assert_eq!(base, data_fingerprint(&dir, false).unwrap());
+
+        Connection::open(dir.join("clipboard.db")).unwrap().execute(
+            "INSERT INTO clipboard_items (id, kind, content, pinned, updated_at, image_path) VALUES (1, 'text', 'hello', 0, 100, NULL)",
+            [],
+        )
+        .unwrap();
+        let with_row = data_fingerprint(&dir, false).unwrap();
+        assert_ne!(base, with_row);
+
+        // Pin toggles do not touch updated_at in the app; the fingerprint must still change.
+        Connection::open(dir.join("clipboard.db")).unwrap().execute(
+            "UPDATE clipboard_items SET pinned = 1 WHERE id = 1",
+            [],
+        )
+        .unwrap();
+        let with_pin = data_fingerprint(&dir, false).unwrap();
+        assert_ne!(with_row, with_pin);
+
+        Connection::open(dir.join("clipboard.db")).unwrap().execute(
+            "INSERT INTO translate_history (source_text, translated_text, target_lang, provider_id, created_at) VALUES ('a', 'b', 'zh', 'p', 1)",
+            [],
+        )
+        .unwrap();
+        let with_history = data_fingerprint(&dir, false).unwrap();
+        assert_ne!(with_pin, with_history);
+
+        fs::write(dir.join("app_settings.json"), "{\"language\":\"zh\"}").unwrap();
+        let with_settings = data_fingerprint(&dir, false).unwrap();
+        assert_ne!(with_history, with_settings);
+        assert_eq!(with_settings, data_fingerprint(&dir, false).unwrap());
+
+        // Images only count when they are included in backups.
+        fs::create_dir_all(dir.join("clipboard_images")).unwrap();
+        fs::write(dir.join("clipboard_images/a.png"), [1u8, 2, 3]).unwrap();
+        assert_eq!(with_settings, data_fingerprint(&dir, false).unwrap());
+        assert_ne!(with_settings, data_fingerprint(&dir, true).unwrap());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn auto_decision_handles_skip_branches_and_due() {
+        const INTERVAL_MS: i64 = 1440 * 60_000;
+        let mut cfg = BackupConfig {
+            provider: PROVIDER_WEBDAV.to_string(),
+            url: "https://dav.example.com/".to_string(),
+            auto_enabled: false,
+            ..Default::default()
+        };
+        let state = BackupState::default();
+        let now = 10 * INTERVAL_MS;
+        assert_eq!(
+            auto_decision(&cfg, &state, now, "fp1"),
+            AutoDecision::Skip("disabled")
+        );
+
+        cfg.auto_enabled = true;
+        assert_eq!(auto_decision(&cfg, &state, now, "fp1"), AutoDecision::Due);
+
+        let recent = BackupState {
+            last_success_at_ms: Some(now - 60_000),
+            last_fingerprint: Some("fp1".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            auto_decision(&cfg, &recent, now, "fp2"),
+            AutoDecision::Skip("not_due")
+        );
+
+        let same_data = BackupState {
+            last_success_at_ms: Some(now - INTERVAL_MS - 1),
+            last_fingerprint: Some("fp1".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            auto_decision(&cfg, &same_data, now, "fp1"),
+            AutoDecision::Skip("unchanged")
+        );
+        assert_eq!(auto_decision(&cfg, &same_data, now, "fp2"), AutoDecision::Due);
+
+        let failed = BackupState {
+            last_error_at_ms: Some(now - 60_000),
+            ..Default::default()
+        };
+        assert_eq!(
+            auto_decision(&cfg, &failed, now, "fp1"),
+            AutoDecision::Skip("cooldown")
+        );
+        let cooldown_over = BackupState {
+            last_error_at_ms: Some(now - AUTO_BACKUP_RETRY_COOLDOWN_MS - 1),
+            ..Default::default()
+        };
+        assert_eq!(
+            auto_decision(&cfg, &cooldown_over, now, "fp1"),
+            AutoDecision::Due
+        );
+
+        let mut bad_cfg = cfg.clone();
+        bad_cfg.url = String::new();
+        assert_eq!(
+            auto_decision(&bad_cfg, &state, now, "fp1"),
+            AutoDecision::Skip("config_invalid")
+        );
+    }
+
+    #[test]
+    fn icloud_list_delete_and_prune_cleanup() {
+        let root = temp_dir("icloud_versions");
+        fs::create_dir_all(root.join("PinClip")).unwrap();
+        let v1 = version_file_name(1_700_000_000);
+        let v2 = version_file_name(1_700_000_060);
+        fs::write(root.join("PinClip").join(&v1), b"one").unwrap();
+        fs::write(root.join("PinClip").join(&v2), b"two!").unwrap();
+        fs::write(root.join("PinClip").join(REMOTE_FILE_NAME), b"latest").unwrap();
+        fs::write(root.join("PinClip").join("junk.txt"), b"x").unwrap();
+
+        let mut entries = icloud_list(&root, "PinClip").unwrap();
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(entries.len(), 3);
+        assert!(!entries.iter().any(|e| e.name == "junk.txt"));
+        let listed_v2 = entries.iter().find(|e| e.name == v2).unwrap();
+        assert_eq!(listed_v2.size, Some(4));
+        assert_eq!(versions_to_prune(&entries, 1), vec![v1.clone()]);
+        icloud_delete(&root, "PinClip", &v1).unwrap();
+        assert!(!root.join("PinClip").join(&v1).exists());
+        icloud_delete(&root, "PinClip", &v1).unwrap();
+        assert!(icloud_delete(&root, "PinClip", "../junk.txt").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn backup_state_persists_and_config_values_are_clamped() {
+        let dir = temp_dir("state");
+        let manager = BackupManager::new(&dir).unwrap();
+        let mut cfg = manager.get_config();
+        cfg.auto_interval_minutes = 1;
+        cfg.version_count = 999;
+        let saved = manager.save_config(cfg).unwrap();
+        assert_eq!(saved.auto_interval_minutes, MIN_AUTO_INTERVAL_MINUTES);
+        assert_eq!(saved.version_count, MAX_VERSION_COUNT);
+        manager.update_state(|s| {
+            s.last_success_at_ms = Some(123);
+            s.last_fingerprint = Some("abc".to_string());
+        });
+        let reloaded = BackupManager::new(&dir).unwrap();
+        assert_eq!(reloaded.state().last_success_at_ms, Some(123));
+        assert_eq!(reloaded.state().last_fingerprint.as_deref(), Some("abc"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

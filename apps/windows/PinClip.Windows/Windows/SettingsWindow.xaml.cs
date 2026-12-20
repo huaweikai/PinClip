@@ -32,6 +32,7 @@ public partial class SettingsWindow : Window
     private System.Windows.Controls.TextBox? _pulsingRecorder;
     private LinearGradientBrush? _aboutAuroraBrush;
     private bool _backupBusy;
+    private bool _backupUiLoading;
 
     public SettingsWindow(PinClipClient core, GlobalHotkeyService hotkeys)
     {
@@ -239,8 +240,19 @@ public partial class SettingsWindow : Window
         BackupImagesCheck.Content = L10n.SettingsBackupImagesTitle;
         BackupImagesDesc.Text = L10n.SettingsBackupImagesDesc;
         BackupPassphraseTitle.Text = L10n.SettingsBackupPassphraseTitle;
-        BackupPassphraseBox.ToolTip = L10n.SettingsBackupPassphrasePlaceholder;
-        BackupPassphraseDesc.Text = L10n.SettingsBackupPassphraseDesc;
+        BackupAutoCaption.Text = L10n.SettingsBackupSectionAuto;
+        BackupAutoCheck.Content = L10n.SettingsBackupAutoEnable;
+        BackupAutoDesc.Text = L10n.SettingsBackupAutoDesc;
+        BackupIntervalTitle.Text = L10n.SettingsBackupAutoInterval;
+        BackupVersionsTitle.Text = L10n.SettingsBackupAutoVersions;
+        BackupAutoUnencryptedHint.Text = L10n.SettingsBackupAutoUnencryptedHint;
+        BackupSavePassphraseCheck.Content = L10n.SettingsBackupSavePassphrase;
+        BackupSavePassphraseDesc.Text = L10n.SettingsBackupSavePassphraseDesc;
+        BackupRestoreVersionTitle.Text = L10n.SettingsBackupRestoreVersionTitle;
+        var curInterval = uint.TryParse((BackupIntervalCombo.SelectedItem as ChoiceItem)?.Value, out var iv) ? iv : 1440u;
+        var curVersions = uint.TryParse((BackupVersionsCombo.SelectedItem as ChoiceItem)?.Value, out var vc) ? vc : 5u;
+        PopulateBackupPreferenceCombos(curInterval, curVersions);
+        RefreshBackupStateUi();
         BackupRunBtn.Content = L10n.SettingsBackupRun;
         BackupRestoreBtn.Content = L10n.SettingsBackupRestore;
 
@@ -942,13 +954,106 @@ public partial class SettingsWindow : Window
         try
         {
             var cfg = _core.GetBackupConfig();
-            BackupUrlBox.Text = cfg.Url;
-            BackupUserBox.Text = cfg.Username;
-            BackupPasswordBox.Password = cfg.Password;
-            BackupRemoteDirBox.Text = cfg.RemoteDir;
-            BackupImagesCheck.IsChecked = cfg.IncludeImages;
+            _backupUiLoading = true;
+            try
+            {
+                BackupUrlBox.Text = cfg.Url;
+                BackupUserBox.Text = cfg.Username;
+                BackupPasswordBox.Password = cfg.Password;
+                BackupRemoteDirBox.Text = cfg.RemoteDir;
+                BackupImagesCheck.IsChecked = cfg.IncludeImages;
+                BackupPassphraseBox.Password = "";
+                BackupAutoCheck.IsChecked = cfg.AutoEnabled;
+                BackupSavePassphraseCheck.IsChecked = cfg.SavePassphrase;
+            }
+            finally { _backupUiLoading = false; }
+            PopulateBackupPreferenceCombos(cfg.AutoIntervalMinutes, cfg.VersionCount);
+            RefreshBackupStateUi();
+            RefreshBackupRestoreVersionsAsync();
         }
         catch { /* backup config is best-effort UI state */ }
+    }
+
+    private void PopulateBackupPreferenceCombos(uint intervalMinutes, uint versionCount)
+    {
+        var prevSuppress = _suppressEvents;
+        _suppressEvents = true;
+        try
+        {
+            BackupIntervalCombo.Items.Clear();
+            BackupIntervalCombo.Items.Add(new ChoiceItem("1440", L10n.SettingsBackupAutoIntervalDaily));
+            BackupIntervalCombo.Items.Add(new ChoiceItem("4320", L10n.SettingsBackupAutoInterval3days));
+            BackupIntervalCombo.Items.Add(new ChoiceItem("10080", L10n.SettingsBackupAutoIntervalWeekly));
+            SelectComboByValue(BackupIntervalCombo, intervalMinutes.ToString());
+
+            BackupVersionsCombo.Items.Clear();
+            BackupVersionsCombo.Items.Add(new ChoiceItem("0", L10n.SettingsBackupAutoVersionsLatestOnly));
+            BackupVersionsCombo.Items.Add(new ChoiceItem("3", L10n.SettingsBackupAutoVersions3));
+            BackupVersionsCombo.Items.Add(new ChoiceItem("5", L10n.SettingsBackupAutoVersions5));
+            BackupVersionsCombo.Items.Add(new ChoiceItem("10", L10n.SettingsBackupAutoVersions10));
+            SelectComboByValue(BackupVersionsCombo, versionCount.ToString());
+        }
+        finally { _suppressEvents = prevSuppress; }
+    }
+
+    private void RefreshBackupStateUi()
+    {
+        try
+        {
+            var state = _core.GetBackupState();
+            bool hasSaved = BackupSavePassphraseCheck.IsChecked == true && state.HasSavedPassphrase;
+            BackupPassphraseBox.ToolTip = hasSaved ? L10n.SettingsBackupPassphraseSavedPlaceholder : L10n.SettingsBackupPassphrasePlaceholder;
+            BackupPassphraseDesc.Text = hasSaved ? L10n.SettingsBackupPassphraseSavedDesc : L10n.SettingsBackupPassphraseDesc;
+            BackupAutoUnencryptedHint.Visibility = (BackupAutoCheck.IsChecked == true && !state.HasSavedPassphrase)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            string line;
+            if (state.LastSuccessAtMs.HasValue)
+            {
+                line = L10n.SettingsBackupLastSuccessPrefix +
+                       DateTimeOffset.FromUnixTimeMilliseconds(state.LastSuccessAtMs.Value).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+            }
+            else
+            {
+                line = L10n.SettingsBackupNeverBackedUp;
+            }
+            if (!string.IsNullOrEmpty(state.LastError))
+            {
+                line += "\n" + L10n.SettingsBackupLastErrorPrefix + state.LastError;
+            }
+            BackupStateText.Text = line;
+        }
+        catch { /* best-effort status line */ }
+    }
+
+    private async void RefreshBackupRestoreVersionsAsync()
+    {
+        try
+        {
+            var versions = await _core.ListBackupVersionsAsync();
+            var prevSuppress = _suppressEvents;
+            _suppressEvents = true;
+            try
+            {
+                BackupRestoreVersionCombo.Items.Clear();
+                BackupRestoreVersionCombo.Items.Add(new ChoiceItem("", L10n.SettingsBackupPickVersionLatest));
+                foreach (var v in versions)
+                {
+                    if (v.Latest) continue;
+                    string label = v.CreatedAtMs.HasValue
+                        ? DateTimeOffset.FromUnixTimeMilliseconds(v.CreatedAtMs.Value).ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                        : v.Name;
+                    if (v.Size.HasValue) label += $" · {FormatBackupBytes(v.Size.Value)}";
+                    BackupRestoreVersionCombo.Items.Add(new ChoiceItem(v.Name, label));
+                }
+                BackupRestoreVersionCombo.SelectedIndex = 0;
+            }
+            finally { _suppressEvents = prevSuppress; }
+        }
+        catch
+        {
+            // Backups may not exist yet or the server may be unreachable; the picker keeps "latest".
+        }
     }
 
     private BackupConfig SaveBackupConfigFromUi()
@@ -960,13 +1065,59 @@ public partial class SettingsWindow : Window
             Password = BackupPasswordBox.Password,
             RemoteDir = BackupRemoteDirBox.Text.Trim(),
             IncludeImages = BackupImagesCheck.IsChecked == true,
+            SavePassphrase = BackupSavePassphraseCheck.IsChecked == true,
+            AutoEnabled = BackupAutoCheck.IsChecked == true,
+            AutoIntervalMinutes = uint.TryParse((BackupIntervalCombo.SelectedItem as ChoiceItem)?.Value, out var iv) ? iv : 1440u,
+            VersionCount = uint.TryParse((BackupVersionsCombo.SelectedItem as ChoiceItem)?.Value, out var vc) ? vc : 5u,
         };
-        var saved = _core.SaveBackupConfig(cfg);
+        var passphrase = string.IsNullOrEmpty(BackupPassphraseBox.Password) ? null : BackupPassphraseBox.Password;
+        var saved = _core.SaveBackupConfig(cfg, passphrase);
+        if (saved.SavePassphrase && !string.IsNullOrEmpty(BackupPassphraseBox.Password))
+        {
+            // The passphrase is now in OS secure storage; clear the field and show the saved state.
+            BackupPassphraseBox.Password = "";
+        }
         BackupUrlBox.Text = saved.Url;
         BackupUserBox.Text = saved.Username;
         BackupRemoteDirBox.Text = saved.RemoteDir;
         BackupImagesCheck.IsChecked = saved.IncludeImages;
+        BackupAutoCheck.IsChecked = saved.AutoEnabled;
+        BackupSavePassphraseCheck.IsChecked = saved.SavePassphrase;
+        PopulateBackupPreferenceCombos(saved.AutoIntervalMinutes, saved.VersionCount);
+        RefreshBackupStateUi();
         return saved;
+    }
+
+    private void BackupAutoCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_backupUiLoading || _backupBusy) return;
+        PersistBackupPreferencesFromUi();
+    }
+
+    private void BackupPreferenceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_backupUiLoading || _suppressEvents) return;
+        PersistBackupPreferencesFromUi();
+    }
+
+    private void BackupSavePassphraseCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_backupUiLoading || _backupBusy) return;
+        PersistBackupPreferencesFromUi();
+        if (BackupSavePassphraseCheck.IsChecked == true && !string.IsNullOrEmpty(BackupPassphraseBox.Password))
+        {
+            BackupPassphraseBox.Password = "";
+        }
+        RefreshBackupStateUi();
+    }
+
+    private void PersistBackupPreferencesFromUi()
+    {
+        try { SaveBackupConfigFromUi(); }
+        catch (Exception ex)
+        {
+            BackupStatusText.Text = L10n.SettingsBackupErrorPrefix + ex.Message;
+        }
     }
 
     private static string FormatBackupBytes(ulong bytes)
@@ -1007,6 +1158,8 @@ public partial class SettingsWindow : Window
             if (res.Encrypted) msg += $" · {L10n.SettingsBackupEncryptedBadge}";
             BackupStatusText.Text = msg;
             ShowStatus(msg);
+            RefreshBackupStateUi();
+            RefreshBackupRestoreVersionsAsync();
         }
         catch (Exception ex)
         {
@@ -1051,7 +1204,9 @@ public partial class SettingsWindow : Window
         try
         {
             string? pass = string.IsNullOrEmpty(BackupPassphraseBox.Password) ? null : BackupPassphraseBox.Password;
-            await _core.RestoreBackupAsync(pass);
+            string? version = (BackupRestoreVersionCombo.SelectedItem as ChoiceItem)?.Value;
+            if (string.IsNullOrEmpty(version)) version = null;
+            await _core.RestoreBackupAsync(pass, version);
             try { LoadAllState(); } catch { /* refresh is best-effort */ }
             RefreshLocalizedText();
             if (TabHistory.Visibility == Visibility.Visible)
@@ -1060,6 +1215,7 @@ public partial class SettingsWindow : Window
             }
             BackupStatusText.Text = L10n.SettingsBackupStatusRestoreDone;
             ShowStatus(L10n.SettingsBackupStatusRestoreDone);
+            RefreshBackupStateUi();
         }
         catch (Exception ex)
         {

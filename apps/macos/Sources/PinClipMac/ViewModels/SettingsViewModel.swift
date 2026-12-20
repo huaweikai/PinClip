@@ -83,6 +83,15 @@ final class SettingsViewModel: ObservableObject {
     @Published var backupRemoteDir: String = "PinClip"
     @Published var backupIncludeImages: Bool = false
     @Published var backupPassphrase: String = ""
+    @Published var backupAutoEnabled: Bool = false
+    @Published var backupAutoIntervalMinutes: Int = 1440
+    @Published var backupVersionCount: Int = 5
+    @Published var backupSavePassphrase: Bool = false
+    @Published private(set) var backupState: BackupStateSnapshot?
+    @Published var backupVersionPickerOpen: Bool = false
+    @Published private(set) var backupVersions: [BackupVersion] = []
+    @Published private(set) var backupVersionsBusy: Bool = false
+    @Published private(set) var backupVersionError: String?
     @Published private(set) var backupBusy: Bool = false
     @Published private(set) var backupStatus: String?
 
@@ -621,11 +630,44 @@ final class SettingsViewModel: ObservableObject {
         backupPassword = cfg.password
         backupRemoteDir = cfg.remote_dir
         backupIncludeImages = cfg.include_images
+        backupAutoEnabled = cfg.auto_enabled
+        backupAutoIntervalMinutes = cfg.auto_interval_minutes
+        backupVersionCount = cfg.version_count
+        backupSavePassphrase = cfg.save_passphrase
+        backupPassphrase = ""
         refreshIcloudStatus()
+        refreshBackupState()
     }
 
     func refreshIcloudStatus() {
         icloudStatus = try? client.getIcloudBackupStatus()
+    }
+
+    func refreshBackupState() {
+        backupState = try? client.getBackupState()
+    }
+
+    var backupHasSavedPassphrase: Bool {
+        backupSavePassphrase && (backupState?.has_saved_passphrase ?? false)
+    }
+
+    var backupStatusLine: String {
+        guard let state = backupState, let ms = state.last_success_at_ms else {
+            return locale.str(L10n.Settings.backupNeverBackedUp)
+        }
+        var line = locale.str(L10n.Settings.backupLastSuccessPrefix) + Self.formatBackupTimestamp(ms)
+        if let err = state.last_error, !err.isEmpty {
+            line += "\n" + locale.str(L10n.Settings.backupLastErrorPrefix) + err
+        }
+        return line
+    }
+
+    static func formatBackupTimestamp(_ ms: Int64) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
     }
 
     /// Switches provider and persists immediately so the choice survives tab
@@ -635,7 +677,42 @@ final class SettingsViewModel: ObservableObject {
         if provider == "icloud" {
             refreshIcloudStatus()
         }
-        _ = try? persistBackupConfig()
+        persistBackupPreferences()
+    }
+
+    func setBackupAutoEnabled(_ enabled: Bool) {
+        backupAutoEnabled = enabled
+        persistBackupPreferences()
+    }
+
+    func setBackupAutoInterval(_ minutes: Int) {
+        backupAutoIntervalMinutes = minutes
+        persistBackupPreferences()
+    }
+
+    func setBackupVersionCount(_ count: Int) {
+        backupVersionCount = count
+        persistBackupPreferences()
+    }
+
+    func setBackupSavePassphrase(_ enabled: Bool) {
+        backupSavePassphrase = enabled
+        persistBackupPreferences()
+        if enabled && !backupPassphrase.isEmpty && backupSavePassphrase {
+            // Secret is now in OS secure storage; clear the field so the UI shows the saved state.
+            backupPassphrase = ""
+            refreshBackupState()
+        }
+    }
+
+    private func persistBackupPreferences() {
+        do {
+            _ = try persistBackupConfig()
+        } catch {
+            let msg = locale.str(L10n.Settings.backupErrorPrefix) + error.localizedDescription
+            backupStatus = msg
+            showError(msg)
+        }
     }
 
     @discardableResult
@@ -646,12 +723,22 @@ final class SettingsViewModel: ObservableObject {
             username: backupUsername.trimmingCharacters(in: .whitespacesAndNewlines),
             password: backupPassword,
             remote_dir: backupRemoteDir.trimmingCharacters(in: .whitespacesAndNewlines),
-            include_images: backupIncludeImages
+            include_images: backupIncludeImages,
+            save_passphrase: backupSavePassphrase,
+            auto_enabled: backupAutoEnabled,
+            auto_interval_minutes: backupAutoIntervalMinutes,
+            version_count: backupVersionCount
         )
-        let saved = try client.saveBackupConfig(cfg)
+        let pass = backupPassphrase.isEmpty ? nil : backupPassphrase
+        let saved = try client.saveBackupConfig(cfg, passphrase: pass)
         backupProvider = saved.provider
         backupUrl = saved.url
         backupRemoteDir = saved.remote_dir
+        backupAutoEnabled = saved.auto_enabled
+        backupAutoIntervalMinutes = saved.auto_interval_minutes
+        backupVersionCount = saved.version_count
+        backupSavePassphrase = saved.save_passphrase
+        refreshBackupState()
         return saved
     }
 
@@ -710,6 +797,7 @@ final class SettingsViewModel: ObservableObject {
                     if res.encrypted { msg += " · \(encText)" }
                     self.backupStatus = msg
                     self.showSuccess(msg)
+                    self.refreshBackupState()
                 case .failure(let error):
                     let msg = errPrefix + error.localizedDescription
                     self.backupStatus = msg
@@ -719,7 +807,44 @@ final class SettingsViewModel: ObservableObject {
         }
     }
 
-    func restoreBackup() {
+    func openRestoreVersionPicker() {
+        guard !backupBusy else { return }
+        let saved: BackupConfig
+        do {
+            saved = try persistBackupConfig()
+        } catch {
+            let msg = locale.str(L10n.Settings.backupRestoreErrorPrefix) + error.localizedDescription
+            backupStatus = msg
+            showError(msg)
+            return
+        }
+        guard validateBackupConfig(saved) else { return }
+        backupVersionError = nil
+        backupVersions = []
+        backupVersionsBusy = true
+        backupVersionPickerOpen = true
+        let clientRef = client
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let outcome: Result<[BackupVersion], Error>
+            do {
+                outcome = .success(try clientRef.listBackupVersions())
+            } catch {
+                outcome = .failure(error)
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.backupVersionsBusy = false
+                switch outcome {
+                case .success(let versions):
+                    self.backupVersions = versions
+                case .failure(let error):
+                    self.backupVersionError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func restoreBackup(version: String? = nil) {
         guard !backupBusy else { return }
         let saved: BackupConfig
         do {
@@ -740,7 +865,7 @@ final class SettingsViewModel: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let outcome: Result<BackupRestoreResult, Error>
             do {
-                outcome = .success(try clientRef.restoreBackup(passphrase: pass))
+                outcome = .success(try clientRef.restoreBackup(passphrase: pass, version: version))
             } catch {
                 outcome = .failure(error)
             }
@@ -752,10 +877,12 @@ final class SettingsViewModel: ObservableObject {
                     self.backupStatus = doneText
                     self.showSuccess(doneText)
                     self.loadAll()
+                    self.refreshBackupState()
                 case .failure(let error):
                     let msg = errPrefix + error.localizedDescription
                     self.backupStatus = msg
                     self.showError(msg)
+                    self.refreshBackupState()
                 }
             }
         }

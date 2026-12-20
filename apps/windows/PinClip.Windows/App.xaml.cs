@@ -15,6 +15,7 @@ public partial class App : System.Windows.Application
     private Mutex? _instanceMutex;
     private EventWaitHandle? _wakeEvent;
     private CancellationTokenSource? _wakeCts;
+    private System.Threading.Timer? _autoBackupTimer;
 
     public static App CurrentApp => (App)Current;
     public PinClipClient Core { get; private set; } = null!;
@@ -132,6 +133,7 @@ public partial class App : System.Windows.Application
         };
 
         Core.StartClipboardWatcher();
+        StartAutoBackupTimer();
 
         if (hotkeyErrors.Count > 0)
         {
@@ -144,6 +146,21 @@ public partial class App : System.Windows.Application
         // Trim initial startup working set once WPF/tray initialization settles
         ScheduleMemoryTrim(delayMs: 2000, compactLoh: true);
 #endif
+    }
+
+    /// First check 60s after launch, then every 30 minutes; core decides whether a backup is due.
+    private void StartAutoBackupTimer()
+    {
+        _autoBackupTimer?.Dispose();
+        _autoBackupTimer = new System.Threading.Timer(
+            _ =>
+            {
+                try { Core?.AutoBackupTick(); }
+                catch { /* auto backup is best-effort */ }
+            },
+            null,
+            System.TimeSpan.FromSeconds(60),
+            System.TimeSpan.FromMinutes(30));
     }
 
     private void ScheduleMemoryTrim(int delayMs = 350, bool compactLoh = true)
@@ -398,6 +415,8 @@ public partial class App : System.Windows.Application
 
     public void ExitApplication()
     {
+        _autoBackupTimer?.Dispose();
+        _autoBackupTimer = null;
         _wakeCts?.Cancel();
         _wakeEvent?.Dispose();
         Hotkeys?.Dispose();

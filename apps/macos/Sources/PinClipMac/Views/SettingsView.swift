@@ -7,6 +7,7 @@ struct SettingsView: View {
     @StateObject private var versionCopyMorph = PinCheckMorphState()
     @State private var confirmClearHistory = false
     @State private var confirmRestoreBackup = false
+    @State private var pendingRestoreVersion: String?
 
     private var motionOptions: [PinSegmentedOption<String>] {
         [
@@ -659,6 +660,8 @@ struct SettingsView: View {
                 webdavBackupServerCard
             }
 
+            autoBackupCard
+
             VStack(alignment: .leading, spacing: 8) {
                 SectionCaption(locale.str(L10n.Settings.backupSectionOptions))
                 SettingsCard {
@@ -677,13 +680,34 @@ struct SettingsView: View {
                         Divider()
 
                         backupField(title: locale.str(L10n.Settings.backupPassphraseTitle)) {
-                            SecureField(locale.str(L10n.Settings.backupPassphrasePlaceholder), text: $vm.backupPassphrase)
-                                .textFieldStyle(.roundedBorder)
+                            SecureField(
+                                vm.backupHasSavedPassphrase
+                                    ? locale.str(L10n.Settings.backupPassphraseSavedPlaceholder)
+                                    : locale.str(L10n.Settings.backupPassphrasePlaceholder),
+                                text: $vm.backupPassphrase
+                            )
+                            .textFieldStyle(.roundedBorder)
                         }
-                        Text(locale.str(L10n.Settings.backupPassphraseDesc))
+                        Text(vm.backupHasSavedPassphrase
+                            ? locale.str(L10n.Settings.backupPassphraseSavedDesc)
+                            : locale.str(L10n.Settings.backupPassphraseDesc))
                             .font(.system(size: 11))
                             .foregroundColor(DesignTokens.Theme.Text.secondary.color)
                             .fixedSize(horizontal: false, vertical: true)
+                        Toggle(isOn: Binding(
+                            get: { vm.backupSavePassphrase },
+                            set: { vm.setBackupSavePassphrase($0) }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(locale.str(L10n.Settings.backupSavePassphrase))
+                                    .font(.system(size: 12, weight: .medium))
+                                Text(locale.str(L10n.Settings.backupSavePassphraseDesc))
+                                    .font(.system(size: 11))
+                                    .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .toggleStyle(.switch)
                     }
                     .padding(14)
                 }
@@ -699,7 +723,7 @@ struct SettingsView: View {
                 .disabled(vm.backupBusy)
 
                 Button {
-                    confirmRestoreBackup = true
+                    vm.openRestoreVersionPicker()
                 } label: {
                     Label(locale.str(L10n.Settings.backupRestore), systemImage: "arrow.down.circle")
                 }
@@ -725,11 +749,14 @@ struct SettingsView: View {
             titleVisibility: .visible
         ) {
             Button(locale.str(L10n.Settings.backupRestoreConfirmBtn), role: .destructive) {
-                vm.restoreBackup()
+                vm.restoreBackup(version: pendingRestoreVersion)
             }
             Button(locale.str(L10n.Settings.backupRestoreCancel), role: .cancel) {}
         } message: {
             Text(locale.str(L10n.Settings.backupRestoreConfirmMessage))
+        }
+        .sheet(isPresented: $vm.backupVersionPickerOpen) {
+            backupVersionPickerSheet
         }
     }
 
@@ -800,6 +827,150 @@ struct SettingsView: View {
     private var icloudBackupDirText: String {
         guard let dir = vm.icloudStatus?.dir, !dir.isEmpty else { return "—" }
         return dir
+    }
+
+    private var autoBackupCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionCaption(locale.str(L10n.Settings.backupSectionAuto))
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle(isOn: Binding(
+                        get: { vm.backupAutoEnabled },
+                        set: { vm.setBackupAutoEnabled($0) }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(locale.str(L10n.Settings.backupAutoEnable))
+                                .font(.system(size: 13, weight: .medium))
+                            Text(locale.str(L10n.Settings.backupAutoDesc))
+                                .font(.system(size: 11))
+                                .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .toggleStyle(.switch)
+
+                    HStack(alignment: .top, spacing: 16) {
+                        if vm.backupAutoEnabled {
+                            backupField(title: locale.str(L10n.Settings.backupAutoInterval)) {
+                                Picker("", selection: Binding(
+                                    get: { vm.backupAutoIntervalMinutes },
+                                    set: { vm.setBackupAutoInterval($0) }
+                                )) {
+                                    Text(locale.str(L10n.Settings.backupAutoIntervalDaily)).tag(1440)
+                                    Text(locale.str(L10n.Settings.backupAutoInterval3days)).tag(4320)
+                                    Text(locale.str(L10n.Settings.backupAutoIntervalWeekly)).tag(10080)
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                            }
+                        }
+                        backupField(title: locale.str(L10n.Settings.backupAutoVersions)) {
+                            Picker("", selection: Binding(
+                                get: { vm.backupVersionCount },
+                                set: { vm.setBackupVersionCount($0) }
+                            )) {
+                                Text(locale.str(L10n.Settings.backupAutoVersionsLatestOnly)).tag(0)
+                                Text(locale.str(L10n.Settings.backupAutoVersions3)).tag(3)
+                                Text(locale.str(L10n.Settings.backupAutoVersions5)).tag(5)
+                                Text(locale.str(L10n.Settings.backupAutoVersions10)).tag(10)
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                        }
+                    }
+
+                    if vm.backupAutoEnabled && !vm.backupHasSavedPassphrase {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                            Text(locale.str(L10n.Settings.backupAutoUnencryptedHint))
+                                .font(.system(size: 11))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .foregroundColor(DesignTokens.Theme.Status.danger.color)
+                    }
+
+                    Text(vm.backupStatusLine)
+                        .font(.system(size: 11))
+                        .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+            }
+        }
+    }
+
+    private var backupVersionPickerSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(locale.str(L10n.Settings.backupPickVersionTitle))
+                .font(.system(size: 15, weight: .semibold))
+
+            if vm.backupVersionsBusy {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(locale.str(L10n.Settings.backupPickVersionLoading))
+                        .font(.system(size: 12))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let err = vm.backupVersionError, !err.isEmpty {
+                Text(err)
+                    .font(.system(size: 12))
+                    .foregroundColor(DesignTokens.Theme.Status.danger.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if vm.backupVersions.isEmpty {
+                Text(locale.str(L10n.Settings.backupPickVersionEmpty))
+                    .font(.system(size: 12))
+                    .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(vm.backupVersions) { version in
+                            Button {
+                                pendingRestoreVersion = version.latest ? nil : version.name
+                                vm.backupVersionPickerOpen = false
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                                    confirmRestoreBackup = true
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Text(version.latest
+                                        ? locale.str(L10n.Settings.backupPickVersionLatest)
+                                        : (version.created_at_ms.map { SettingsViewModel.formatBackupTimestamp($0) } ?? version.name))
+                                    if version.latest {
+                                        Text(locale.str(L10n.Settings.backupVersionLatestBadge))
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(DesignTokens.Theme.Accent.soft.color))
+                                    }
+                                    Spacer()
+                                    if let size = version.size {
+                                        Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                                            .font(.system(size: 11))
+                                            .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                                .padding(.vertical, 6)
+                                .padding(.horizontal, 8)
+                            }
+                            .buttonStyle(.plain)
+                            Divider()
+                        }
+                    }
+                }
+                .frame(maxHeight: 280)
+            }
+
+            HStack {
+                Spacer()
+                Button(locale.str(L10n.Settings.backupPickVersionCancel)) {
+                    vm.backupVersionPickerOpen = false
+                }
+            }
+        }
+        .padding(18)
+        .frame(width: 420)
     }
 
     private func backupField<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {

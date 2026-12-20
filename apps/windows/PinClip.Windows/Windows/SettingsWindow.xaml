@@ -486,6 +486,54 @@
                         </StackPanel>
                     </Border>
 
+                    <TextBlock x:Name="BackupAutoCaption"
+                               Text="自动备份"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               Margin="2,16,0,8"
+                               Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <CheckBox x:Name="BackupAutoCheck"
+                                      Content="启用自动备份"
+                                      FontSize="13"
+                                      FontWeight="SemiBold"
+                                      Foreground="{DynamicResource PinTextPrimaryBrush}"
+                                      Click="BackupAutoCheck_Click" />
+                            <TextBlock x:Name="BackupAutoDesc"
+                                       Text="应用运行期间定时检查；仅在到期且数据有变化时执行"
+                                       FontSize="11.5"
+                                       TextWrapping="Wrap"
+                                       Margin="24,4,0,12"
+                                       Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock x:Name="BackupIntervalTitle" Text="检查频率" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                    <ComboBox x:Name="BackupIntervalCombo" Margin="0,6,0,0" SelectionChanged="BackupPreferenceCombo_SelectionChanged" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock x:Name="BackupVersionsTitle" Text="历史版本" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                    <ComboBox x:Name="BackupVersionsCombo" Margin="0,6,0,0" SelectionChanged="BackupPreferenceCombo_SelectionChanged" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock x:Name="BackupAutoUnencryptedHint"
+                                       FontSize="11.5"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,0,8"
+                                       Visibility="Collapsed"
+                                       Foreground="{DynamicResource PinDangerBrush}" />
+                            <TextBlock x:Name="BackupStateText"
+                                       FontSize="11.5"
+                                       TextWrapping="Wrap"
+                                       Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+
                     <TextBlock x:Name="BackupOptionsCaption"
                                Text="备份选项"
                                FontSize="11"
@@ -505,12 +553,24 @@
                                        TextWrapping="Wrap"
                                        Margin="24,4,0,12"
                                        Foreground="{DynamicResource PinTextSecondaryBrush}" />
-                            <TextBlock x:Name="BackupPassphraseTitle" Text="备份口令（不保存）" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                            <TextBlock x:Name="BackupPassphraseTitle" Text="备份口令" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PinTextPrimaryBrush}" />
                             <PasswordBox x:Name="BackupPassphraseBox" Style="{StaticResource ModernPasswordBoxStyle}" Margin="0,6,0,0" />
                             <TextBlock x:Name="BackupPassphraseDesc"
                                        FontSize="11.5"
                                        TextWrapping="Wrap"
                                        Margin="0,6,0,0"
+                                       Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                            <CheckBox x:Name="BackupSavePassphraseCheck"
+                                      Content="保存口令到系统安全存储"
+                                      FontSize="13"
+                                      FontWeight="SemiBold"
+                                      Margin="0,12,0,0"
+                                      Foreground="{DynamicResource PinTextPrimaryBrush}"
+                                      Click="BackupSavePassphraseCheck_Click" />
+                            <TextBlock x:Name="BackupSavePassphraseDesc"
+                                       FontSize="11.5"
+                                       TextWrapping="Wrap"
+                                       Margin="24,4,0,0"
                                        Foreground="{DynamicResource PinTextSecondaryBrush}" />
                         </StackPanel>
                     </Border>
@@ -518,6 +578,15 @@
                     <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
                         <Button x:Name="BackupRunBtn" Style="{StaticResource PrimaryButtonStyle}" Content="立即备份" Click="BackupRunBtn_Click" />
                         <Button x:Name="BackupRestoreBtn" Style="{StaticResource SecondaryButtonStyle}" Content="从备份恢复" Margin="8,0,0,0" Click="BackupRestoreBtn_Click" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="BackupRestoreVersionTitle"
+                                   Text="恢复版本"
+                                   FontSize="12"
+                                   VerticalAlignment="Center"
+                                   Margin="2,0,8,0"
+                                   Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                        <ComboBox x:Name="BackupRestoreVersionCombo" Width="260" />
                     </StackPanel>
                     <TextBlock x:Name="BackupStatusText"
                                FontSize="12"
