@@ -508,10 +508,14 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             #[derive(Deserialize, Default)]
             struct Req {
                 #[serde(default)]
+                query: Option<String>,
+                #[serde(default)]
                 limit: Option<u32>,
             }
             let req: Req = parse_payload(payload).unwrap_or_default();
-            let items = core.translate.history_list(req.limit)?;
+            let items = core
+                .translate
+                .history_list(req.query.as_deref(), req.limit)?;
             serde_json::to_value(items).map_err(|e| e.to_string())
         }
 

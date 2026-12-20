@@ -436,7 +436,53 @@
                         <TextBlock x:Name="HistoryHeading" Text="翻译历史" FontFamily="{StaticResource PinDisplayFont}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource PinTextPrimaryBrush}" />
                         <Button x:Name="ClearHistoryBtn" DockPanel.Dock="Right" HorizontalAlignment="Right" Style="{StaticResource DangerButtonStyle}" Content="清空全部" Click="ClearHistoryBtn_Click" />
                     </DockPanel>
-                    <TextBlock x:Name="HistorySub" Text="仅记录文本翻译，最多保留最近 200 条" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,14" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                    <TextBlock x:Name="HistorySub" Text="仅记录文本翻译，最多保留最近 200 条" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,12" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                    <Border Background="{DynamicResource PinInputBrush}"
+                            BorderBrush="{DynamicResource PinBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="{StaticResource PinRadiusControl}"
+                            Padding="10,0"
+                            Height="36"
+                            Margin="0,0,0,12">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="&#xE721;"
+                                       FontFamily="{StaticResource PinIconFont}"
+                                       FontSize="13"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0"
+                                       Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                            <TextBox x:Name="HistorySearchBox"
+                                     Grid.Column="1"
+                                     Style="{StaticResource SeamlessTextBoxStyle}"
+                                     VerticalAlignment="Center"
+                                     FontSize="13"
+                                     TextChanged="HistorySearchBox_TextChanged" />
+                            <TextBlock x:Name="HistorySearchPlaceholder"
+                                       Grid.Column="1"
+                                       Text="搜索原文或译文..."
+                                       IsHitTestVisible="False"
+                                       VerticalAlignment="Center"
+                                       FontSize="13"
+                                       Foreground="{DynamicResource PinTextTertiaryBrush}" />
+                            <Button x:Name="HistorySearchClearBtn"
+                                    Grid.Column="2"
+                                    Style="{StaticResource GhostIconButtonStyle}"
+                                    Width="24"
+                                    Height="24"
+                                    Visibility="Collapsed"
+                                    Click="HistorySearchClearBtn_Click">
+                                <TextBlock Text="&#xE711;"
+                                           FontFamily="{StaticResource PinIconFont}"
+                                           FontSize="11" />
+                            </Button>
+                        </Grid>
+                    </Border>
                     <TextBlock x:Name="HistoryEmptyText" Text="暂无翻译历史记录" FontSize="13" Margin="2,12,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" Visibility="Collapsed" />
                     <StackPanel x:Name="HistoryListPanel" />
                 </StackPanel>
@@ -723,5 +769,148 @@
                 </StackPanel>
             </Grid>
         </ScrollViewer>
+        <!-- Translation history bilingual preview overlay -->
+        <Grid x:Name="HistoryPreviewOverlay"
+              Grid.ColumnSpan="2"
+              Panel.ZIndex="40"
+              Visibility="Collapsed"
+              Background="#47000000"
+              MouseLeftButtonDown="HistoryPreviewOverlay_MouseLeftButtonDown">
+            <Border x:Name="HistoryPreviewCard"
+                    Width="720"
+                    Height="470"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Background="{DynamicResource PinCardBrush}"
+                    BorderBrush="{DynamicResource PinBorderStrongBrush}"
+                    BorderThickness="1"
+                    CornerRadius="14"
+                    Padding="18"
+                    MouseLeftButtonDown="HistoryPreviewCard_MouseLeftButtonDown">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <DockPanel Grid.Row="0" LastChildFill="False">
+                        <TextBlock x:Name="HistoryPreviewTitle"
+                                   DockPanel.Dock="Left"
+                                   Text="翻译对照预览"
+                                   FontFamily="{StaticResource PinDisplayFont}"
+                                   FontSize="17"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                        <Button x:Name="HistoryPreviewCloseBtn"
+                                DockPanel.Dock="Right"
+                                Style="{StaticResource GhostIconButtonStyle}"
+                                Width="28"
+                                Height="28"
+                                FontFamily="{StaticResource PinIconFont}"
+                                FontSize="12"
+                                Content="&#xE8BB;"
+                                Click="HistoryPreviewCloseBtn_Click" />
+                    </DockPanel>
+                    <TextBlock x:Name="HistoryPreviewMeta"
+                               Grid.Row="1"
+                               FontSize="11.5"
+                               Margin="0,4,0,12"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource PinTextTertiaryBrush}" />
+                    <Grid Grid.Row="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0"
+                                Background="{DynamicResource PinKeycapBrush}"
+                                BorderBrush="{DynamicResource PinBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="12,10">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <TextBlock x:Name="HistoryPreviewOrigHeader"
+                                           Grid.Row="0"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Margin="0,0,0,8"
+                                           Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                                <TextBox x:Name="HistoryPreviewOrigText"
+                                         Grid.Row="1"
+                                         Style="{StaticResource SeamlessTextBoxStyle}"
+                                         IsReadOnly="True"
+                                         IsReadOnlyCaretVisible="False"
+                                         Padding="0"
+                                         FontSize="13"
+                                         TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Disabled"
+                                         SelectionBrush="{DynamicResource PinAccentBrush}"
+                                         SelectionOpacity="0.25"
+                                         Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                            </Grid>
+                        </Border>
+                        <Border Grid.Column="2"
+                                Background="{DynamicResource PinKeycapBrush}"
+                                BorderBrush="{DynamicResource PinBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="12,10">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <TextBlock x:Name="HistoryPreviewTransHeader"
+                                           Grid.Row="0"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Margin="0,0,0,8"
+                                           Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                                <TextBox x:Name="HistoryPreviewTransText"
+                                         Grid.Row="1"
+                                         Style="{StaticResource SeamlessTextBoxStyle}"
+                                         IsReadOnly="True"
+                                         IsReadOnlyCaretVisible="False"
+                                         Padding="0"
+                                         FontSize="13"
+                                         TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Disabled"
+                                         SelectionBrush="{DynamicResource PinAccentBrush}"
+                                         SelectionOpacity="0.25"
+                                         Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                            </Grid>
+                        </Border>
+                    </Grid>
+                    <StackPanel Grid.Row="3"
+                                Orientation="Horizontal"
+                                HorizontalAlignment="Right"
+                                Margin="0,12,0,0">
+                        <Button x:Name="HistoryPreviewCopyOrigBtn"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Padding="12,6"
+                                Margin="0,0,8,0"
+                                Click="HistoryPreviewCopyOrigBtn_Click" />
+                        <Button x:Name="HistoryPreviewCopyTransBtn"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Padding="12,6"
+                                Margin="0,0,8,0"
+                                Click="HistoryPreviewCopyTransBtn_Click" />
+                        <Button x:Name="HistoryPreviewCloseTextBtn"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Padding="12,6"
+                                Click="HistoryPreviewCloseBtn_Click" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

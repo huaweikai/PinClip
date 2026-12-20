@@ -595,9 +595,12 @@ final class PinClipClient: ObservableObject {
     func reloadPlugins() throws -> [TranslatorPluginView] { try invoke("translate_reload_plugins") }
     func getPluginsDir() throws -> String { try invoke("translate_get_plugins_dir") }
 
-    func listTranslateHistory(limit: Int? = nil) throws -> [TranslateHistoryItem] {
+    func listTranslateHistory(limit: Int? = nil, query: String? = nil) throws -> [TranslateHistoryItem] {
         var payload: [String: Any] = [:]
         if let limit { payload["limit"] = limit }
+        if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["query"] = query
+        }
         return try invoke("translate_history_list", payload: payload)
     }
 

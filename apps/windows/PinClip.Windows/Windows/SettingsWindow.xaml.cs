@@ -33,6 +33,11 @@ public partial class SettingsWindow : Window
     private LinearGradientBrush? _aboutAuroraBrush;
     private bool _backupBusy;
     private bool _backupUiLoading;
+    private const int HistoryListLimit = 200;
+    private readonly System.Windows.Threading.DispatcherTimer _historySearchDebounce;
+    private bool _suppressHistorySearchEvents;
+    private string _historyAppliedQuery = string.Empty;
+    private TranslateHistoryItem? _previewHistoryItem;
 
     public SettingsWindow(PinClipClient core, GlobalHotkeyService hotkeys)
     {
@@ -42,6 +47,17 @@ public partial class SettingsWindow : Window
         _hotkeys = hotkeys;
         _animator = new WindowAnimator(this);
         _core.HistoryChanged += OnTranslationHistoryChanged;
+
+        _historySearchDebounce = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(150)
+        };
+        _historySearchDebounce.Tick += (_, _) =>
+        {
+            _historySearchDebounce.Stop();
+            ApplyHistoryQuery();
+        };
+        PreviewKeyDown += SettingsWindow_PreviewKeyDown;
 
         MotionSegment.SelectionChanged += key =>
         {
@@ -77,6 +93,7 @@ public partial class SettingsWindow : Window
     {
         ThemeService.ThemeChanged -= RefreshNavBadges;
         _core.HistoryChanged -= OnTranslationHistoryChanged;
+        _historySearchDebounce?.Stop();
         StopRecorderPulse();
         StopAboutAuroraFlow();
         base.OnClosed(e);
@@ -274,12 +291,21 @@ public partial class SettingsWindow : Window
 
         HistoryHeading.Text = L10n.SettingsTabHistory;
         HistorySub.Text = L10n.SettingsHistorySubtitle;
+        HistorySearchPlaceholder.Text = L10n.SettingsHistorySearchPlaceholder;
         ClearHistoryBtn.Content = L10n.SettingsHistoryClear;
+        HistoryPreviewTitle.Text = L10n.SettingsHistoryPreviewTitle;
+        HistoryPreviewCopyOrigBtn.Content = L10n.SettingsHistoryCopyOrig;
+        HistoryPreviewCopyTransBtn.Content = L10n.SettingsHistoryCopyTrans;
+        HistoryPreviewCloseTextBtn.Content = L10n.CommonClose;
         HistoryEmptyText.Text = L10n.SettingsHistoryEmpty;
 
         PopulateCombos(_core.GetAppSettings());
         RenderPlugins(_core.ListTranslatorPlugins());
-        RenderHistory(_core.ListTranslateHistory());
+        RefreshHistory();
+        if (_previewHistoryItem is { } previewItem)
+        {
+            OpenHistoryPreview(previewItem);
+        }
     }
 
     private void LoadAllState()
@@ -365,8 +391,7 @@ public partial class SettingsWindow : Window
 
         if (tag == "history")
         {
-            try { RenderHistory(_core.ListTranslateHistory()); }
-            catch (Exception ex) { ShowError(ex.Message); }
+            RefreshHistory();
         }
         if (tag == "backup")
         {
@@ -1211,7 +1236,8 @@ public partial class SettingsWindow : Window
             RefreshLocalizedText();
             if (TabHistory.Visibility == Visibility.Visible)
             {
-                try { RenderHistory(_core.ListTranslateHistory()); } catch { }
+                CloseHistoryPreview();
+                RefreshHistory();
             }
             BackupStatusText.Text = L10n.SettingsBackupStatusRestoreDone;
             ShowStatus(L10n.SettingsBackupStatusRestoreDone);
@@ -1234,13 +1260,75 @@ public partial class SettingsWindow : Window
     private void OnTranslationHistoryChanged()
     {
         if (TabHistory is null || TabHistory.Visibility != Visibility.Visible) return;
-        try { RenderHistory(_core.ListTranslateHistory()); }
+        RefreshHistory();
+    }
+
+    private void RefreshHistory()
+    {
+        if (HistorySearchBox is null) return;
+        try
+        {
+            _historySearchDebounce?.Stop();
+            string query = HistorySearchBox.Text.Trim();
+            _historyAppliedQuery = query;
+            var items = _core.ListTranslateHistory(HistoryListLimit, query);
+            bool hasAny = items.Count > 0
+                || (query.Length > 0 && _core.ListTranslateHistory(1).Count > 0);
+            RenderHistory(items, hasAny);
+            if (_previewHistoryItem is { } preview
+                && !_core.ListTranslateHistory(HistoryListLimit).Any(i => i.Id == preview.Id))
+            {
+                CloseHistoryPreview();
+            }
+        }
         catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private void ApplyHistoryQuery()
+    {
+        if (HistorySearchBox is null) return;
+        string query = (HistorySearchBox.Text ?? string.Empty).Trim();
+        if (query == _historyAppliedQuery) return;
+        RefreshHistory();
+    }
+
+    private void HistorySearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressHistorySearchEvents || HistorySearchBox is null) return;
+        bool hasText = !string.IsNullOrEmpty(HistorySearchBox.Text);
+        if (HistorySearchPlaceholder is not null)
+        {
+            HistorySearchPlaceholder.Visibility = hasText ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (HistorySearchClearBtn is not null)
+        {
+            HistorySearchClearBtn.Visibility = hasText ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (_historySearchDebounce is null) return;
+        _historySearchDebounce.Stop();
+        _historySearchDebounce.Start();
+    }
+
+    private void HistorySearchClearBtn_Click(object sender, RoutedEventArgs e)
+    {
+        ResetHistorySearch();
+        RefreshHistory();
+    }
+
+    private void ResetHistorySearch()
+    {
+        if (HistorySearchBox is null) return;
+        _suppressHistorySearchEvents = true;
+        HistorySearchBox.Text = string.Empty;
+        _suppressHistorySearchEvents = false;
+        HistorySearchPlaceholder.Visibility = Visibility.Visible;
+        HistorySearchClearBtn.Visibility = Visibility.Collapsed;
+        _historySearchDebounce?.Stop();
     }
 
     private void ClearHistoryBtn_Click(object sender, RoutedEventArgs e)
     {
-        var items = _core.ListTranslateHistory();
+        var items = _core.ListTranslateHistory(HistoryListLimit);
         if (items.Count == 0) return;
 
         var result = System.Windows.MessageBox.Show(
@@ -1254,17 +1342,22 @@ public partial class SettingsWindow : Window
         try
         {
             _core.ClearTranslateHistory();
-            RenderHistory(_core.ListTranslateHistory());
+            CloseHistoryPreview();
+            ResetHistorySearch();
+            RefreshHistory();
             ShowStatus(L10n.SettingsHistoryCleared);
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
 
-    private void RenderHistory(List<TranslateHistoryItem> items)
+    private void RenderHistory(List<TranslateHistoryItem> items, bool hasAnyHistory)
     {
         HistoryListPanel.Children.Clear();
         HistoryEmptyText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ClearHistoryBtn.IsEnabled = items.Count > 0;
+        HistoryEmptyText.Text = string.IsNullOrWhiteSpace(_historyAppliedQuery)
+            ? L10n.SettingsHistoryEmpty
+            : L10n.SettingsHistoryNoResult;
+        ClearHistoryBtn.IsEnabled = hasAnyHistory;
         foreach (var item in items)
         {
             HistoryListPanel.Children.Add(BuildHistoryCard(item));
@@ -1312,6 +1405,9 @@ public partial class SettingsWindow : Window
             Margin = new Thickness(0, 6, 0, 0),
             Foreground = (System.Windows.Media.Brush)FindResource("PinTextTertiaryBrush")
         });
+        textStack.Cursor = Cursors.Hand;
+        textStack.Background = System.Windows.Media.Brushes.Transparent;
+        textStack.MouseLeftButtonUp += (_, _) => OpenHistoryPreview(item);
         grid.Children.Add(textStack);
 
         var actions = new StackPanel
@@ -1320,6 +1416,8 @@ public partial class SettingsWindow : Window
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(10, 0, 0, 0)
         };
+        actions.Children.Add(MakeIconBtn(PinClipIcons.Preview, L10n.SettingsHistoryPreview, () =>
+            OpenHistoryPreview(item)));
         actions.Children.Add(MakeIconBtn(PinClipIcons.Copy, L10n.SettingsHistoryCopyTrans, () =>
             CopyHistoryText(item.TranslatedText, translated: true)));
         actions.Children.Add(MakeIconBtn(PinClipIcons.Copy, L10n.SettingsHistoryCopyOrig, () =>
@@ -1334,7 +1432,8 @@ public partial class SettingsWindow : Window
             try
             {
                 _core.DeleteTranslateHistoryItem(item.Id);
-                RenderHistory(_core.ListTranslateHistory());
+                if (_previewHistoryItem?.Id == item.Id) CloseHistoryPreview();
+                RefreshHistory();
                 ShowStatus(L10n.SettingsHistoryDeleted);
             }
             catch (Exception ex) { ShowError(ex.Message); }
@@ -1344,6 +1443,66 @@ public partial class SettingsWindow : Window
 
         card.Child = grid;
         return card;
+    }
+
+    private void OpenHistoryPreview(TranslateHistoryItem item)
+    {
+        _previewHistoryItem = item;
+        string sourceName = string.IsNullOrWhiteSpace(item.SourceLang)
+            ? L10n.TranslateSourceAuto
+            : LocalizedLangName(item.SourceLang!);
+        string targetName = LocalizedLangName(item.TargetLang);
+        HistoryPreviewOrigHeader.Text = $"{L10n.SettingsHistoryPreviewOrig} · {sourceName}";
+        HistoryPreviewTransHeader.Text = $"{L10n.SettingsHistoryPreviewTrans} · {targetName}";
+        var time = DateTimeOffset.FromUnixTimeMilliseconds(item.CreatedAt).ToLocalTime().ToString("yyyy/MM/dd HH:mm");
+        HistoryPreviewMeta.Text = $"{sourceName} → {targetName} · {item.ProviderId} · {time}";
+        HistoryPreviewOrigText.Text = item.SourceText;
+        HistoryPreviewTransText.Text = item.TranslatedText;
+        HistoryPreviewOrigText.ScrollToHome();
+        HistoryPreviewTransText.ScrollToHome();
+        HistoryPreviewOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void CloseHistoryPreview()
+    {
+        _previewHistoryItem = null;
+        HistoryPreviewOverlay.Visibility = Visibility.Collapsed;
+        HistoryPreviewOrigText.Text = string.Empty;
+        HistoryPreviewTransText.Text = string.Empty;
+    }
+
+    private void HistoryPreviewOverlay_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        CloseHistoryPreview();
+    }
+
+    private void HistoryPreviewCard_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+    }
+
+    private void HistoryPreviewCloseBtn_Click(object sender, RoutedEventArgs e)
+    {
+        CloseHistoryPreview();
+    }
+
+    private void HistoryPreviewCopyOrigBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_previewHistoryItem is { } item) CopyHistoryText(item.SourceText, translated: false);
+    }
+
+    private void HistoryPreviewCopyTransBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_previewHistoryItem is { } item) CopyHistoryText(item.TranslatedText, translated: true);
+    }
+
+    private void SettingsWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && HistoryPreviewOverlay.Visibility == Visibility.Visible)
+        {
+            CloseHistoryPreview();
+            e.Handled = true;
+        }
     }
 
     private void CopyHistoryText(string text, bool translated)

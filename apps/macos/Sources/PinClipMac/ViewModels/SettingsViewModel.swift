@@ -73,6 +73,15 @@ final class SettingsViewModel: ObservableObject {
     @Published private(set) var testingPluginId: String?
     @Published var customPluginJson: String = PluginTemplates.presets.first?.specJson ?? ""
     @Published private(set) var translateHistory: [TranslateHistoryItem] = []
+    @Published private(set) var hasAnyTranslateHistory: Bool = false
+    @Published var historyQuery: String = "" {
+        didSet {
+            guard selectedSection == .history else { return }
+            scheduleHistoryReload()
+        }
+    }
+    private var lastHistoryQuery: String = ""
+    private var historyReloadWorkItem: DispatchWorkItem?
 
     // Backup form state (WebDAV / iCloud Drive)
     @Published var backupProvider: String = "webdav"
@@ -574,12 +583,32 @@ final class SettingsViewModel: ObservableObject {
     // MARK: - Translation History
 
     func loadTranslateHistory() {
+        historyReloadWorkItem?.cancel()
+        let query = historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        lastHistoryQuery = query
         do {
-            translateHistory = try client.listTranslateHistory(limit: 200)
+            translateHistory = try client.listTranslateHistory(limit: 200, query: query.isEmpty ? nil : query)
+            if query.isEmpty {
+                hasAnyTranslateHistory = !translateHistory.isEmpty
+            } else {
+                hasAnyTranslateHistory = !((try? client.listTranslateHistory(limit: 1)) ?? []).isEmpty
+            }
         } catch {
             translateHistory = []
+            hasAnyTranslateHistory = false
             showError(error.localizedDescription)
         }
+    }
+
+    private func scheduleHistoryReload() {
+        let trimmed = historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != lastHistoryQuery else { return }
+        historyReloadWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.loadTranslateHistory()
+        }
+        historyReloadWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
 
     /// Called from the core `translate:history-changed` event so the open History section refreshes live.
@@ -614,6 +643,8 @@ final class SettingsViewModel: ObservableObject {
         do {
             try client.clearTranslateHistory()
             translateHistory = []
+            hasAnyTranslateHistory = false
+            if !historyQuery.isEmpty { historyQuery = "" }
             showSuccess(locale.str(L10n.Settings.historyCleared))
         } catch {
             showError(error.localizedDescription)

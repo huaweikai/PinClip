@@ -129,6 +129,12 @@ public static class L10n
     public static string SettingsHistoryCopiedTrans => I18n.T("已复制译文", "Translation copied");
     public static string SettingsHistoryCopiedOrig => I18n.T("已复制原文", "Original copied");
     public static string SettingsHistoryOpenTranslate => I18n.T("在翻译窗口打开", "Open in Translate");
+    public static string SettingsHistorySearchPlaceholder => I18n.T("搜索原文或译文...", "Search source or translation...");
+    public static string SettingsHistoryNoResult => I18n.T("没有匹配的翻译历史", "No matching translation history");
+    public static string SettingsHistoryPreview => I18n.T("预览对照", "Preview comparison");
+    public static string SettingsHistoryPreviewTitle => I18n.T("翻译对照预览", "Translation Comparison");
+    public static string SettingsHistoryPreviewOrig => I18n.T("原文", "Source");
+    public static string SettingsHistoryPreviewTrans => I18n.T("译文", "Translation");
     public static string SettingsQuickLaunch => I18n.T("快速体验", "QUICK LAUNCH");
     public static string SettingsQuickClipboard => I18n.T("剪贴板", "Clipboard");
     public static string SettingsQuickTranslate => I18n.T("文本翻译", "Translate");

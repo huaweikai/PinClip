@@ -637,8 +637,12 @@ impl TranslateManager {
         })
     }
 
-    pub fn history_list(&self, limit: Option<u32>) -> Result<Vec<TranslateHistoryItem>, String> {
-        self.history.list(limit)
+    pub fn history_list(
+        &self,
+        query: Option<&str>,
+        limit: Option<u32>,
+    ) -> Result<Vec<TranslateHistoryItem>, String> {
+        self.history.list(query, limit)
     }
 
     pub fn history_delete(&self, id: i64) -> Result<(), String> {

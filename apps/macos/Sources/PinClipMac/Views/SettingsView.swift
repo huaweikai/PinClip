@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var confirmClearHistory = false
     @State private var confirmRestoreBackup = false
     @State private var pendingRestoreVersion: String?
+    @State private var previewHistoryItem: TranslateHistoryItem?
 
     private var motionOptions: [PinSegmentedOption<String>] {
         [
@@ -561,6 +562,10 @@ struct SettingsView: View {
 
     // MARK: - Section: Translation History
 
+    private var isHistoryQueryEmpty: Bool {
+        vm.historyQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var historySection: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .center) {
@@ -572,8 +577,37 @@ struct SettingsView: View {
                     Label(locale.str(L10n.Settings.historyClear), systemImage: PinClipIcons.trash)
                 }
                 .controlSize(.small)
-                .disabled(vm.translateHistory.isEmpty)
+                .disabled(!vm.hasAnyTranslateHistory)
             }
+
+            HStack(spacing: 8) {
+                Image(systemName: PinClipIcons.search)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
+                TextField(locale.str(L10n.Settings.historySearchPlaceholder), text: $vm.historyQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                if !vm.historyQuery.isEmpty {
+                    Button {
+                        vm.historyQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background(
+                Color(nsColor: .textBackgroundColor),
+                in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                    .stroke(Color.primary.opacity(0.10), lineWidth: 0.75)
+            )
 
             if vm.translateHistory.isEmpty {
                 SettingsCard {
@@ -586,7 +620,7 @@ struct SettingsView: View {
                                 .font(.system(size: 13.5, weight: .medium))
                                 .foregroundStyle(Color(nsColor: DesignTokens.ContentType.text))
                         }
-                        Text(locale.str(L10n.Settings.historyEmpty))
+                        Text(locale.str(isHistoryQueryEmpty ? L10n.Settings.historyEmpty : L10n.Settings.historyNoResult))
                             .font(.system(size: 13, weight: .medium))
                             .foregroundColor(DesignTokens.Theme.Text.secondary.color)
                         Spacer()
@@ -604,7 +638,8 @@ struct SettingsView: View {
                                 onCopyTranslated: { vm.copyHistoryText(item.translated_text, translated: true) },
                                 onCopyOriginal: { vm.copyHistoryText(item.source_text, translated: false) },
                                 onOpenTranslate: { vm.openHistoryInTranslate(item) },
-                                onDelete: { vm.deleteTranslateHistoryItem(item) }
+                                onDelete: { vm.deleteTranslateHistoryItem(item) },
+                                onPreview: { previewHistoryItem = item }
                             )
                             if index < vm.translateHistory.count - 1 {
                                 Divider().padding(.leading, 14)
@@ -625,6 +660,20 @@ struct SettingsView: View {
             Button(locale.str(L10n.Common.cancel), role: .cancel) {}
         } message: {
             Text(locale.str(L10n.Settings.historyConfirmMessage))
+        }
+        .sheet(item: $previewHistoryItem) { item in
+            HistoryPreviewSheet(
+                item: item,
+                locale: locale,
+                onCopyOriginal: { vm.copyHistoryText(item.source_text, translated: false) },
+                onCopyTranslated: { vm.copyHistoryText(item.translated_text, translated: true) },
+                onClose: { previewHistoryItem = nil }
+            )
+        }
+        .onChange(of: vm.translateHistory) { items in
+            if let preview = previewHistoryItem, !items.contains(where: { $0.id == preview.id }) {
+                previewHistoryItem = nil
+            }
         }
     }
 
@@ -1485,6 +1534,7 @@ private struct TranslateHistoryRow: View {
     let onCopyOriginal: () -> Void
     let onOpenTranslate: () -> Void
     let onDelete: () -> Void
+    let onPreview: () -> Void
 
     @State private var hovered = false
     @StateObject private var transCopyMorph = PinCheckMorphState()
@@ -1510,6 +1560,11 @@ private struct TranslateHistoryRow: View {
             }
             Spacer(minLength: 8)
             HStack(spacing: 2) {
+                actionIcon(
+                    PinClipIcons.preview,
+                    help: locale.str(L10n.Settings.historyPreview),
+                    onTap: onPreview
+                )
                 actionIcon(
                     PinClipIcons.copy,
                     help: locale.str(L10n.Settings.historyCopyTrans),
@@ -1592,6 +1647,140 @@ private struct TranslateHistoryRow: View {
         let time = Date(timeIntervalSince1970: Double(item.created_at) / 1000)
             .formatted(date: .numeric, time: .shortened)
         return "\(sourceName) → \(targetName) · \(item.provider_id) · \(time)"
+    }
+}
+
+private struct HistoryPreviewSheet: View {
+    let item: TranslateHistoryItem
+    @ObservedObject var locale: ThemeLocaleService
+    let onCopyOriginal: () -> Void
+    let onCopyTranslated: () -> Void
+    let onClose: () -> Void
+
+    @StateObject private var origCopyMorph = PinCheckMorphState()
+    @StateObject private var transCopyMorph = PinCheckMorphState()
+
+    private var sourceName: String {
+        item.source_lang.map { TranslateViewModel.localizedLangName($0, locale: locale) }
+            ?? locale.str(L10n.Translate.sourceAuto)
+    }
+
+    private var targetName: String {
+        TranslateViewModel.localizedLangName(item.target_lang, locale: locale)
+    }
+
+    private var metaText: String {
+        let time = Date(timeIntervalSince1970: Double(item.created_at) / 1000)
+            .formatted(date: .numeric, time: .shortened)
+        return "\(sourceName) → \(targetName) · \(item.provider_id) · \(time)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(locale.str(L10n.Settings.historyPreviewTitle))
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(locale.str(L10n.Common.close))
+            }
+            Text(metaText)
+                .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
+                .lineLimit(1)
+
+            HStack(alignment: .top, spacing: 12) {
+                columnCard(
+                    title: "\(locale.str(L10n.Settings.historyPreviewOrig)) · \(sourceName)",
+                    text: item.source_text
+                )
+                columnCard(
+                    title: "\(locale.str(L10n.Settings.historyPreviewTrans)) · \(targetName)",
+                    text: item.translated_text
+                )
+            }
+            .frame(height: 290)
+
+            HStack(spacing: 8) {
+                Spacer()
+                previewCopyButton(
+                    title: locale.str(L10n.Settings.historyCopyOrig),
+                    morph: origCopyMorph
+                ) {
+                    onCopyOriginal()
+                    origCopyMorph.trigger()
+                }
+                previewCopyButton(
+                    title: locale.str(L10n.Settings.historyCopyTrans),
+                    morph: transCopyMorph
+                ) {
+                    onCopyTranslated()
+                    transCopyMorph.trigger()
+                }
+                Button(locale.str(L10n.Common.close), action: onClose)
+                    .controlSize(.regular)
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(18)
+        .frame(minWidth: 620, idealWidth: 680)
+    }
+
+    private func columnCard(title: String, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+            ScrollView {
+                Text(text)
+                    .font(.system(size: 13))
+                    .foregroundColor(DesignTokens.Theme.Text.primary.color)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(
+            Color(nsColor: .textBackgroundColor),
+            in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
+        )
+    }
+
+    private func previewCopyButton(
+        title: String,
+        morph: PinCheckMorphState,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                PinCheckMorphIcon(
+                    icon: PinClipIcons.copy,
+                    isChecked: morph.isChecked,
+                    size: 11.5,
+                    weight: .medium,
+                    normalColor: DesignTokens.Theme.Text.secondary.color
+                )
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
     }
 }
 

@@ -106,8 +106,8 @@ PinClip/
 ### 3.4 翻译历史（设置页）
 - **记录范围**：仅文本翻译；`TranslateManager::translate()` 成功返回前最佳努力写入（写失败不影响翻译）。
 - **存储与淘汰**：`clipboard.db` 中 `translate_history` 表；同一 `source_text + target_lang` 重新翻译时刷新译文/时间并置顶；最多保留最近 **200** 条，超出自动淘汰最旧记录。
-- **FFI 接口**：`translate_history_list`（可选 `limit`）、`translate_history_delete`（`id`）、`translate_history_clear`；写入 / 删除 / 清空后广播 `translate:history-changed` 事件，双端设置页实时刷新。
-- **设置页交互**（macOS 与 Windows 一致）：侧边栏「翻译历史」分区展示原文、译文、语言方向、引擎与时间；行内提供 **复制译文、复制原文、在翻译窗口打开（回填原文重新翻译）、删除单条**，顶部支持 **清空全部**（带确认）。
+- **FFI 接口**：`translate_history_list`（可选 `query` / `limit`；`query` 按空格分词 AND，同时匹配原文与译文，`%`/`_` 按字面转义）、`translate_history_delete`（`id`）、`translate_history_clear`；写入 / 删除 / 清空后广播 `translate:history-changed` 事件，双端设置页实时刷新。
+- **设置页交互**（macOS 与 Windows 一致）：侧边栏「翻译历史」分区展示原文、译文、语言方向、引擎与时间；顶部支持关键词搜索（原文/译文，150ms 防抖，区分「暂无记录」与「没有匹配」空态）与 **清空全部**（带确认）；行内提供 **预览对照（并排展示原文/译文全文，可选中滚动、复制原文/译文，Esc/遮罩或关闭按钮退出，条目被删自动关闭）、复制译文、复制原文、在翻译窗口打开（回填原文重新翻译）、删除单条**。
 
 ### 3.5 设置页
 - 双端统一分区：**常规与外观**（语言、主题、动效强度、贴图聚焦光边、开机自启、macOS 权限）、**剪贴板策略**、**全局快捷键**、**翻译插件**、**翻译历史**、**备份（WebDAV；macOS 另可选 iCloud 云盘）**、**关于软件**（版本、运行环境、仓库链接）。

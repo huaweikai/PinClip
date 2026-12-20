@@ -115,6 +115,12 @@
   "settings_history_copied_trans": "已复制译文",
   "settings_history_copied_orig": "已复制原文",
   "settings_history_open_translate": "在翻译窗口打开",
+  "settings_history_search_placeholder": "搜索原文或译文...",
+  "settings_history_no_result": "没有匹配的翻译历史",
+  "settings_history_preview": "预览对照",
+  "settings_history_preview_title": "翻译对照预览",
+  "settings_history_preview_orig": "原文",
+  "settings_history_preview_trans": "译文",
 
   "settings_quick_launch": "快速体验",
   "settings_quick_clipboard": "剪贴板",

@@ -194,8 +194,12 @@ public sealed class PinClipClient : IDisposable
     public List<TranslatorPluginView> DeleteCustomPlugin(string id) => Invoke<List<TranslatorPluginView>>("translate_delete_custom_plugin", new { id });
     public List<TranslatorPluginView> ReloadPlugins() => Invoke<List<TranslatorPluginView>>("translate_reload_plugins");
     public string GetPluginsDir() => Invoke<string>("translate_get_plugins_dir");
-    public List<TranslateHistoryItem> ListTranslateHistory(uint? limit = null) =>
-        Invoke<List<TranslateHistoryItem>>("translate_history_list", limit.HasValue ? new { limit = limit.Value } : new { });
+    public List<TranslateHistoryItem> ListTranslateHistory(uint? limit = null, string? query = null) =>
+        Invoke<List<TranslateHistoryItem>>("translate_history_list", new
+        {
+            limit,
+            query = string.IsNullOrWhiteSpace(query) ? null : query
+        });
     public void DeleteTranslateHistoryItem(long id) => InvokeVoid("translate_history_delete", new { id });
     public void ClearTranslateHistory() => InvokeVoid("translate_history_clear");
 

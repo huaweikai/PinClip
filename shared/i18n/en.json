@@ -115,6 +115,12 @@
   "settings_history_copied_trans": "Translation copied",
   "settings_history_copied_orig": "Original copied",
   "settings_history_open_translate": "Open in Translate",
+  "settings_history_search_placeholder": "Search source or translation...",
+  "settings_history_no_result": "No matching translation history",
+  "settings_history_preview": "Preview comparison",
+  "settings_history_preview_title": "Translation Comparison",
+  "settings_history_preview_orig": "Source",
+  "settings_history_preview_trans": "Translation",
 
   "settings_quick_launch": "QUICK LAUNCH",
   "settings_quick_clipboard": "Clipboard",

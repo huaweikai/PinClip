@@ -123,23 +123,43 @@ impl TranslateHistoryStore {
         )
     }
 
-    pub fn list(&self, limit: Option<u32>) -> Result<Vec<TranslateHistoryItem>, String> {
+    /// Lists history entries newest-first. When `query` is non-empty it is split on
+    /// whitespace and every term must match either the source or translated text
+    /// (case-insensitive for ASCII, `%`/`_` treated literally).
+    pub fn list(
+        &self,
+        query: Option<&str>,
+        limit: Option<u32>,
+    ) -> Result<Vec<TranslateHistoryItem>, String> {
         let limit = limit
             .map(i64::from)
             .unwrap_or(self.max_items)
             .clamp(1, self.max_items);
+        let terms: Vec<String> = query
+            .unwrap_or("")
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+
+        let mut sql = String::from(
+            "SELECT id, source_text, translated_text, source_lang, target_lang,
+                    provider_id, created_at
+             FROM translate_history WHERE 1=1",
+        );
+        let mut patterns: Vec<String> = Vec::new();
+        for term in &terms {
+            patterns.push(format!("%{}%", escape_like(term)));
+            let idx = patterns.len();
+            sql.push_str(&format!(
+                " AND (source_text LIKE ?{idx} ESCAPE '\\' OR translated_text LIKE ?{idx} ESCAPE '\\')"
+            ));
+        }
+        sql.push_str(&format!(" ORDER BY created_at DESC, id DESC LIMIT {limit}"));
+
         let conn = self.lock()?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, source_text, translated_text, source_lang, target_lang,
-                        provider_id, created_at
-                 FROM translate_history
-                 ORDER BY created_at DESC, id DESC
-                 LIMIT ?1",
-            )
-            .map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params![limit], |row| {
+            .query_map(rusqlite::params_from_iter(patterns.iter()), |row| {
                 Ok(TranslateHistoryItem {
                     id: row.get(0)?,
                     source_text: row.get(1)?,
@@ -173,6 +193,13 @@ impl TranslateHistoryStore {
             .lock()
             .map_err(|_| "Translate history lock poisoned".to_string())
     }
+}
+
+fn escape_like(input: &str) -> String {
+    input
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }
 
 fn now_millis() -> i64 {
@@ -213,7 +240,7 @@ mod tests {
             .record("hello", "你好呀", Some("en"), "zh-CN", "volcengine", 3_000)
             .unwrap();
 
-        let list = store.list(None).unwrap();
+        let list = store.list(None, None).unwrap();
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].source_text, "hello");
         assert_eq!(list[0].translated_text, "你好呀");
@@ -225,14 +252,14 @@ mod tests {
         store
             .record("hello", "こんにちは", Some("en"), "ja", "google-free", 4_000)
             .unwrap();
-        assert_eq!(store.list(None).unwrap().len(), 3);
-        assert_eq!(store.list(Some(1)).unwrap().len(), 1);
+        assert_eq!(store.list(None, None).unwrap().len(), 3);
+        assert_eq!(store.list(None, Some(1)).unwrap().len(), 1);
 
         store.delete(list[1].id).unwrap();
-        assert_eq!(store.list(None).unwrap().len(), 2);
+        assert_eq!(store.list(None, None).unwrap().len(), 2);
 
         store.clear().unwrap();
-        assert!(store.list(None).unwrap().is_empty());
+        assert!(store.list(None, None).unwrap().is_empty());
 
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -249,13 +276,57 @@ mod tests {
                 .record(&src, "译文", None, "zh-CN", "google-free", i)
                 .unwrap();
         }
-        let list = store.list(None).unwrap();
+        let list = store.list(None, None).unwrap();
         assert_eq!(list.len() as i64, MAX_HISTORY_ITEMS);
         assert_eq!(
             list[0].source_text,
             format!("source-{}", MAX_HISTORY_ITEMS + 4)
         );
         assert_eq!(list.last().unwrap().source_text, "source-5");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn search_matches_source_or_translation_with_and_terms() {
+        let dir = temp_dir("search");
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = TranslateHistoryStore::open(&dir).unwrap();
+
+        store
+            .record("hello world", "你好世界", Some("en"), "zh-CN", "google-free", 1_000)
+            .unwrap();
+        store
+            .record("Rust memory", "内存优化", Some("en"), "zh-CN", "google-free", 2_000)
+            .unwrap();
+        store
+            .record("100% coverage", "全覆盖_测试", Some("en"), "zh-CN", "google-free", 3_000)
+            .unwrap();
+
+        let list = |q: &str| store.list(Some(q), None).unwrap();
+
+        // Source and translation are both searched, ASCII case-insensitively.
+        assert_eq!(list("HELLO").len(), 1);
+        assert_eq!(list("hello")[0].source_text, "hello world");
+        assert_eq!(list("内存")[0].source_text, "Rust memory");
+        assert_eq!(list("你好")[0].source_text, "hello world");
+
+        // Multi-term queries are AND-ed across both columns.
+        let both = list("rust 内存");
+        assert_eq!(both.len(), 1);
+        assert_eq!(both[0].source_text, "Rust memory");
+        assert!(list("hello 内存").is_empty());
+
+        // LIKE wildcards in the query are treated literally.
+        assert_eq!(list("100%").len(), 1);
+        assert_eq!(list("_")
+            .len(), 1);
+        assert_eq!(list("_")[0].source_text, "100% coverage");
+
+        // Limit clamps and composes with queries; blank queries return all rows.
+        assert_eq!(store.list(Some("   "), None).unwrap().len(), 3);
+        assert_eq!(store.list(Some("e"), Some(1)).unwrap().len(), 1);
+        assert_eq!(store.list(Some("no-such-term"), None).unwrap().len(), 0);
 
         let _ = std::fs::remove_dir_all(dir);
     }
