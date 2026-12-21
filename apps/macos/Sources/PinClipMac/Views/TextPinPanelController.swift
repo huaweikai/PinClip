@@ -16,6 +16,8 @@ final class TextPinPanelController: NSObject, NSWindowDelegate {
     private var keyMonitor: Any?
     private var didClose = false
     private var isClosing = false
+    private var autoDimmedForClickThrough = false
+    private var clickThroughPill: PinClickThroughControlPanel?
     private(set) var isClickThrough = false
 
     init(
@@ -72,6 +74,8 @@ final class TextPinPanelController: NSObject, NSWindowDelegate {
     }
 
     deinit {
+        clickThroughPill?.detach()
+        clickThroughPill = nil
         removeKeyMonitor()
     }
 
@@ -84,9 +88,27 @@ final class TextPinPanelController: NSObject, NSWindowDelegate {
         guard isClickThrough != enabled else { return }
         isClickThrough = enabled
         panel.ignoresMouseEvents = enabled
-        if enabled && panel.alphaValue > 0.9 {
-            panel.alphaValue = 0.68
-            rootView.setSemiTransparent(true)
+        if enabled {
+            if panel.alphaValue > 0.9 {
+                autoDimmedForClickThrough = true
+                panel.alphaValue = 0.68
+                rootView.setSemiTransparent(true)
+            }
+            let pill = PinClickThroughControlPanel(
+                locale: locale,
+                onUnlock: { [weak self] in self?.setClickThrough(false) },
+                onClose: { [weak self] in self?.closeAnimated() }
+            )
+            pill.attach(to: panel, insetTopRight: CGPoint(x: 6, y: 2))
+            clickThroughPill = pill
+        } else {
+            clickThroughPill?.detach()
+            clickThroughPill = nil
+            if autoDimmedForClickThrough {
+                autoDimmedForClickThrough = false
+                panel.alphaValue = 1.0
+                rootView.setSemiTransparent(false)
+            }
         }
         rootView.setClickThroughState(enabled)
         onClickThroughChanged(id, enabled)
@@ -100,6 +122,8 @@ final class TextPinPanelController: NSObject, NSWindowDelegate {
         guard !isClosing && !didClose else { return }
         isClosing = true
         removeKeyMonitor()
+        clickThroughPill?.detach()
+        clickThroughPill = nil
         if isClickThrough {
             isClickThrough = false
             panel.ignoresMouseEvents = false
@@ -160,6 +184,8 @@ final class TextPinPanelController: NSObject, NSWindowDelegate {
         guard !didClose else { return }
         didClose = true
         removeKeyMonitor()
+        clickThroughPill?.detach()
+        clickThroughPill = nil
         if isClickThrough {
             isClickThrough = false
             onClickThroughChanged(id, false)

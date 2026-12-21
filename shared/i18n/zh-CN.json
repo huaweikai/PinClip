@@ -406,8 +406,9 @@
   "dev_transformed_copied": "已复制转换结果",
 
   "pin_click_through": "鼠标穿透 (X)",
-  "pin_click_through_on": "已开启鼠标穿透 · 菜单栏可解除",
-  "pin_click_through_on_win": "已开启鼠标穿透 · 托盘菜单可解除",
+  "pin_unlock_click_through": "解除鼠标穿透",
+  "pin_click_through_on": "已开启鼠标穿透 · 点右上角解锁或菜单栏解除",
+  "pin_click_through_on_win": "已开启鼠标穿透 · 点右上角解锁或托盘解除",
   "pin_click_through_off": "已解除鼠标穿透",
   "menu_unlock_pin_passthrough": "解除贴图鼠标穿透",
   "clipboard_pin_text": "贴到屏幕",

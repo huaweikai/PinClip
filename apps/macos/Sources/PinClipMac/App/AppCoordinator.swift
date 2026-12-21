@@ -1104,10 +1104,12 @@ private final class SettingsWindowController: NSObject, NSWindowDelegate {
 
 private final class PinPanelController: NSObject, NSWindowDelegate {
     private let id: UUID
+    private let locale: ThemeLocaleService
     private let viewModel: PinViewModel
     private let panel: FloatingPanel
     private let baseSize: NSSize
     private let onClose: (UUID) -> Void
+    private var clickThroughPill: PinClickThroughControlPanel?
     private var keyMonitor: Any?
     private var didClose = false
     private var isClosing = false
@@ -1124,6 +1126,7 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         onClose: @escaping (UUID) -> Void
     ) {
         self.id = id
+        self.locale = locale
         self.onClose = onClose
 
         // Decode image once and compute true 1:1 logical display size (using real pixel dims / screen scale)
@@ -1174,6 +1177,10 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         // Use our custom PixPin diffused luminous halo instead of AppKit's generic grey shadow
         floatingPanel.hasShadow = false
 
+        final class WeakControllerBox {
+            weak var controller: PinPanelController?
+        }
+        let weakBox = WeakControllerBox()
         let callbacks = PinCallbacks(
             onZoomChanged: { [weak floatingPanel] zoom in
                 guard let panel = floatingPanel else { return }
@@ -1191,6 +1198,7 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
             },
             onClickThroughChanged: { [weak floatingPanel] enabled in
                 floatingPanel?.ignoresMouseEvents = enabled
+                weakBox.controller?.syncClickThroughPill(enabled: enabled)
                 onClickThroughChanged(id, enabled)
             },
             onTranslate: onTranslate,
@@ -1216,6 +1224,7 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         self.viewModel = vm
         self.panel = floatingPanel
         super.init()
+        weakBox.controller = self
 
         panel.delegate = self
         panel.contentView = NSHostingView(rootView: PinImageView(vm: vm, locale: locale))
@@ -1237,7 +1246,25 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
     }
 
     deinit {
+        clickThroughPill?.detach()
+        clickThroughPill = nil
         removeKeyMonitor()
+    }
+
+    private func syncClickThroughPill(enabled: Bool) {
+        if enabled {
+            let pill = PinClickThroughControlPanel(
+                locale: locale,
+                onUnlock: { [weak self] in self?.setClickThrough(false) },
+                onClose: { [weak self] in self?.closeAnimated() }
+            )
+            let inset = PinImageView.glowPadding + 7
+            pill.attach(to: panel, insetTopRight: CGPoint(x: inset, y: inset))
+            clickThroughPill = pill
+        } else {
+            clickThroughPill?.detach()
+            clickThroughPill = nil
+        }
     }
 
     func show() {
@@ -1250,6 +1277,8 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         guard !isClosing && !didClose else { return }
         isClosing = true
         removeKeyMonitor()
+        clickThroughPill?.detach()
+        clickThroughPill = nil
 
         guard PinMotion.allowsFade, let contentView = panel.contentView else {
             panel.close()
@@ -1344,6 +1373,8 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         guard !didClose else { return }
         didClose = true
         removeKeyMonitor()
+        clickThroughPill?.detach()
+        clickThroughPill = nil
         panel.delegate = nil
         panel.contentView = nil
         onClose(id)

@@ -34,6 +34,7 @@ final class PinViewModel: ObservableObject {
     private let callbacks: PinCallbacks
     private var cachedOcrBlocks: [OcrBlock]?
     private var toastClearWorkItem: DispatchWorkItem?
+    private var autoDimmedForClickThrough = false
 
     init(
         client: PinClipClient,
@@ -76,6 +77,7 @@ final class PinViewModel: ObservableObject {
     }
 
     func toggleOpacity() {
+        autoDimmedForClickThrough = false
         isSemiTransparent.toggle()
         let alpha: CGFloat = isSemiTransparent ? 0.62 : 1.0
         callbacks.onOpacityChanged(alpha)
@@ -89,9 +91,16 @@ final class PinViewModel: ObservableObject {
     func setClickThrough(_ enabled: Bool) {
         guard isClickThrough != enabled else { return }
         isClickThrough = enabled
-        if enabled && !isSemiTransparent {
-            isSemiTransparent = true
-            callbacks.onOpacityChanged(0.62)
+        if enabled {
+            if !isSemiTransparent {
+                isSemiTransparent = true
+                autoDimmedForClickThrough = true
+                callbacks.onOpacityChanged(0.62)
+            }
+        } else if autoDimmedForClickThrough {
+            autoDimmedForClickThrough = false
+            isSemiTransparent = false
+            callbacks.onOpacityChanged(1.0)
         }
         callbacks.onClickThroughChanged(enabled)
         showToast(

@@ -406,8 +406,9 @@
   "dev_transformed_copied": "Transformed result copied",
 
   "pin_click_through": "Click-through (X)",
-  "pin_click_through_on": "Click-through on · Unlock in menu bar",
-  "pin_click_through_on_win": "Click-through on · Unlock in tray menu",
+  "pin_unlock_click_through": "Unlock Click-through",
+  "pin_click_through_on": "Click-through on · Click top-right pill or menu bar to unlock",
+  "pin_click_through_on_win": "Click-through on · Click top-right pill or tray to unlock",
   "pin_click_through_off": "Click-through off",
   "menu_unlock_pin_passthrough": "Unlock Pin Click-through",
   "clipboard_pin_text": "Pin to Screen",

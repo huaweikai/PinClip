@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
@@ -47,7 +48,9 @@ public partial class PinWindow : Window
 
     private double _zoom = 1.0;
     private bool _semiTransparent;
+    private bool _autoDimmedForClickThrough;
     private bool _clickThrough;
+    private HwndSource? _hwndSource;
     private bool _ocrActive;
     private bool _isHovered;
     private bool _isClosing;
@@ -147,6 +150,8 @@ public partial class PinWindow : Window
 
         Loaded += (_, _) =>
         {
+            _hwndSource = PresentationSource.FromVisual(this) as HwndSource;
+            _hwndSource?.AddHook(WndProc);
             ThemeService.ThemeChanged += RefreshFocusGlow;
             RefreshFocusGlow();
             PlayPinDropEntrance();
@@ -158,6 +163,8 @@ public partial class PinWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _hwndSource?.RemoveHook(WndProc);
+        _hwndSource = null;
         if (_clickThrough)
         {
             _clickThrough = false;
@@ -181,6 +188,8 @@ public partial class PinWindow : Window
     {
         OpacityBtn.ToolTip = L10n.PinToggleOpacity;
         ClickThroughBtn.ToolTip = L10n.PinClickThrough;
+        UnlockClickThroughBtn.ToolTip = L10n.PinUnlockClickThrough;
+        ClickThroughCloseBtn.ToolTip = L10n.PinClose;
         OcrBtn.ToolTip = L10n.PinToggleOcr;
         TranslateBtn.ToolTip = L10n.PinTranslate;
         CopyBtn.ToolTip = L10n.PinCopyWin;
@@ -395,6 +404,7 @@ public partial class PinWindow : Window
 
     private void Window_MouseEnter(object sender, MouseEventArgs e)
     {
+        if (_clickThrough) return;
         _isHovered = true;
         _hoverLeaveTimer.Stop();
         HoverToolbar.Visibility = Visibility.Visible;
@@ -412,6 +422,7 @@ public partial class PinWindow : Window
 
     private void OpacityBtn_Click(object sender, RoutedEventArgs e)
     {
+        _autoDimmedForClickThrough = false;
         _semiTransparent = !_semiTransparent;
         Opacity = _semiTransparent ? 0.62 : 1.0;
         OpacityBtn.Foreground = _semiTransparent
@@ -555,21 +566,58 @@ public partial class PinWindow : Window
     {
         if (_clickThrough == enabled) return;
         _clickThrough = enabled;
-        Win32Interop.SetWindowClickThrough(this, enabled);
-        if (enabled && !_semiTransparent)
+        if (enabled)
         {
-            _semiTransparent = true;
-            Opacity = 0.62;
+            if (!_semiTransparent)
+            {
+                _semiTransparent = true;
+                _autoDimmedForClickThrough = true;
+                Opacity = 0.62;
+            }
+            HoverToolbar.Visibility = Visibility.Collapsed;
+            ClickThroughPill.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            ClickThroughPill.Visibility = Visibility.Collapsed;
+            if (_autoDimmedForClickThrough)
+            {
+                _autoDimmedForClickThrough = false;
+                _semiTransparent = false;
+                Opacity = 1.0;
+            }
         }
         ClickThroughBtn.Background = enabled
             ? new SolidColorBrush(MediaColor.FromArgb(0x55, 0x3B, 0x82, 0xF6))
             : System.Windows.Media.Brushes.Transparent;
-        if (enabled)
-        {
-            HoverToolbar.Visibility = Visibility.Collapsed;
-        }
         ClickThroughChanged?.Invoke(this, enabled);
         ShowToast(enabled ? L10n.PinClickThroughOnWin : L10n.PinClickThroughOff, "\uE8B0");
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int WmNcHitTest = 0x0084;
+        if (msg == WmNcHitTest && _clickThrough && ClickThroughPill.Visibility == Visibility.Visible)
+        {
+            long lp = lParam.ToInt64();
+            int screenX = (short)(lp & 0xFFFF);
+            int screenY = (short)((lp >> 16) & 0xFFFF);
+            try
+            {
+                var local = ClickThroughPill.PointFromScreen(new System.Windows.Point(screenX, screenY));
+                if (local.X >= 0 && local.Y >= 0 && local.X <= ClickThroughPill.ActualWidth && local.Y <= ClickThroughPill.ActualHeight)
+                {
+                    return IntPtr.Zero;
+                }
+            }
+            catch
+            {
+                // Fall through to transparent if visual is not yet connected.
+            }
+            handled = true;
+            return new IntPtr(-1); // HTTRANSPARENT
+        }
+        return IntPtr.Zero;
     }
 
     private void ClickThroughBtn_Click(object sender, RoutedEventArgs e) => SetClickThrough(!_clickThrough);

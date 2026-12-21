@@ -106,9 +106,9 @@ struct PinImageView: View {
                         .allowsHitTesting(false)
                     }
                 }
-                // Floating L2 hover toolbar (fast fade-in, 400ms delayed fade-out)
+                // Floating L2 hover toolbar (hidden while click-through control pill is shown)
                 .overlay(alignment: .topTrailing) {
-                    if showToolbar || vm.isOcrLoading {
+                    if !vm.isClickThrough && (showToolbar || vm.isOcrLoading) {
                         hoverToolbar(compact: compactToolbar)
                             .padding(7)
                             .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .topTrailing)))

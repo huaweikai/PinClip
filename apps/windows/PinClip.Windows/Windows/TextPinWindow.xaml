@@ -46,7 +46,7 @@
                                    FontWeight="SemiBold"
                                    VerticalAlignment="Center"
                                    Foreground="{DynamicResource PinTextSecondaryBrush}" />
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <StackPanel x:Name="HeaderActionsPanel" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                             <Button x:Name="OpacityBtn" Style="{StaticResource GhostIconButtonStyle}" Width="24" Height="22" Click="OpacityBtn_Click">
                                 <controls:PinVectorIcon IconName="opacity" IconSize="12.5" />
                             </Button>

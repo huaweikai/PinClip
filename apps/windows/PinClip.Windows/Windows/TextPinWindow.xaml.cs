@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
@@ -14,7 +15,9 @@ public partial class TextPinWindow : Window
     private readonly bool _isCode;
     private double _fontSize;
     private bool _semiTransparent;
+    private bool _autoDimmedForClickThrough;
     private bool _clickThrough;
+    private HwndSource? _hwndSource;
 
     public event Action<TextPinWindow, bool>? ClickThroughChanged;
 
@@ -39,10 +42,18 @@ public partial class TextPinWindow : Window
         Top = Math.Round(workArea.Top + (workArea.Height - Height) / 2.0);
 
         RefreshLocalizedText();
+
+        Loaded += (_, _) =>
+        {
+            _hwndSource = PresentationSource.FromVisual(this) as HwndSource;
+            _hwndSource?.AddHook(WndProc);
+        };
     }
 
     protected override void OnClosed(EventArgs e)
     {
+        _hwndSource?.RemoveHook(WndProc);
+        _hwndSource = null;
         if (_clickThrough)
         {
             _clickThrough = false;
@@ -65,22 +76,55 @@ public partial class TextPinWindow : Window
     {
         if (_clickThrough == enabled) return;
         _clickThrough = enabled;
-        Win32Interop.SetWindowClickThrough(this, enabled);
-        if (enabled && !_semiTransparent)
-        {
-            _semiTransparent = true;
-            Opacity = 0.68;
-        }
         if (enabled)
         {
+            if (!_semiTransparent)
+            {
+                _semiTransparent = true;
+                _autoDimmedForClickThrough = true;
+                Opacity = 0.68;
+            }
             FrameBorder.SetResourceReference(Border.BorderBrushProperty, "PinAccentBrush");
         }
         else
         {
+            if (_autoDimmedForClickThrough)
+            {
+                _autoDimmedForClickThrough = false;
+                _semiTransparent = false;
+                Opacity = 1.0;
+            }
             FrameBorder.SetResourceReference(Border.BorderBrushProperty, "PinBorderStrongBrush");
         }
+        ClickThroughBtn.ToolTip = enabled ? L10n.PinUnlockClickThrough : L10n.PinClickThrough;
         ClickThroughChanged?.Invoke(this, enabled);
         HudToast.Show(enabled ? L10n.PinClickThroughOnWin : L10n.PinClickThroughOff, "\uE8B0");
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int WmNcHitTest = 0x0084;
+        if (msg == WmNcHitTest && _clickThrough)
+        {
+            long lp = lParam.ToInt64();
+            int screenX = (short)(lp & 0xFFFF);
+            int screenY = (short)((lp >> 16) & 0xFFFF);
+            try
+            {
+                var local = HeaderActionsPanel.PointFromScreen(new System.Windows.Point(screenX, screenY));
+                if (local.X >= 0 && local.Y >= 0 && local.X <= HeaderActionsPanel.ActualWidth && local.Y <= HeaderActionsPanel.ActualHeight)
+                {
+                    return IntPtr.Zero;
+                }
+            }
+            catch
+            {
+                // Fall through to transparent.
+            }
+            handled = true;
+            return new IntPtr(-1); // HTTRANSPARENT
+        }
+        return IntPtr.Zero;
     }
 
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

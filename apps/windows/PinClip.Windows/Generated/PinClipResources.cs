@@ -402,8 +402,9 @@ public static class L10n
     public static string DevTfCaseUpperSnake => I18n.T("UPPER_SNAKE", "UPPER_SNAKE");
     public static string DevTransformedCopied => I18n.T("已复制转换结果", "Transformed result copied");
     public static string PinClickThrough => I18n.T("鼠标穿透 (X)", "Click-through (X)");
-    public static string PinClickThroughOn => I18n.T("已开启鼠标穿透 · 菜单栏可解除", "Click-through on · Unlock in menu bar");
-    public static string PinClickThroughOnWin => I18n.T("已开启鼠标穿透 · 托盘菜单可解除", "Click-through on · Unlock in tray menu");
+    public static string PinUnlockClickThrough => I18n.T("解除鼠标穿透", "Unlock Click-through");
+    public static string PinClickThroughOn => I18n.T("已开启鼠标穿透 · 点右上角解锁或菜单栏解除", "Click-through on · Click top-right pill or menu bar to unlock");
+    public static string PinClickThroughOnWin => I18n.T("已开启鼠标穿透 · 点右上角解锁或托盘解除", "Click-through on · Click top-right pill or tray to unlock");
     public static string PinClickThroughOff => I18n.T("已解除鼠标穿透", "Click-through off");
     public static string MenuUnlockPinPassthrough => I18n.T("解除贴图鼠标穿透", "Unlock Pin Click-through");
     public static string ClipboardPinText => I18n.T("贴到屏幕", "Pin to Screen");
