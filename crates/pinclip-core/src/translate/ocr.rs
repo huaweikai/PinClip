@@ -29,6 +29,11 @@ extern "C" {
         len: usize,
         out_error: *mut *mut std::ffi::c_char,
     ) -> *mut std::ffi::c_char;
+    fn pinclip_core_vision_qr_png(
+        data: *const u8,
+        len: usize,
+        out_error: *mut *mut std::ffi::c_char,
+    ) -> *mut std::ffi::c_char;
     fn pinclip_core_free_cstr(ptr: *mut std::ffi::c_char);
 }
 
@@ -318,6 +323,63 @@ fn sample_box_colors(
     };
 
     (format!("rgba({r}, {g}, {b}, 0.94)"), text_color)
+}
+
+/// Detects QR codes / barcodes in PNG/JPEG image bytes and returns unique non-empty payloads.
+#[cfg(target_os = "macos")]
+pub fn detect_qr_in_png_bytes(png_bytes: &[u8]) -> Result<Vec<String>, String> {
+    use std::ffi::CStr;
+
+    if png_bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut err_ptr: *mut std::ffi::c_char = std::ptr::null_mut();
+    let json_ptr =
+        unsafe { pinclip_core_vision_qr_png(png_bytes.as_ptr(), png_bytes.len(), &mut err_ptr) };
+
+    if json_ptr.is_null() {
+        let msg = if !err_ptr.is_null() {
+            let s = unsafe { CStr::from_ptr(err_ptr) }
+                .to_string_lossy()
+                .to_string();
+            unsafe { pinclip_core_free_cstr(err_ptr) };
+            s
+        } else {
+            "Apple Vision QR detection returned null".to_string()
+        };
+        return Err(msg);
+    }
+
+    let json_str = unsafe { CStr::from_ptr(json_ptr) }
+        .to_string_lossy()
+        .to_string();
+    unsafe { pinclip_core_free_cstr(json_ptr) };
+
+    serde_json::from_str::<Vec<String>>(&json_str)
+        .map_err(|e| format!("Failed to parse Vision QR JSON: {e}"))
+}
+
+/// Detects QR codes in PNG/JPEG image bytes on non-macOS platforms using pure-Rust `rqrr`.
+#[cfg(not(target_os = "macos"))]
+pub fn detect_qr_in_png_bytes(png_bytes: &[u8]) -> Result<Vec<String>, String> {
+    if png_bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let gray = image::load_from_memory(png_bytes)
+        .map_err(|e| format!("Failed to decode image for QR detection: {e}"))?
+        .to_luma8();
+    let mut prepared = rqrr::PreparedImage::prepare(gray);
+    let grids = prepared.detect_grids();
+    let mut payloads = Vec::new();
+    for grid in grids {
+        if let Ok((_meta, content)) = grid.decode() {
+            let trimmed = content.trim();
+            if !trimmed.is_empty() && !payloads.iter().any(|p: &String| p == trimmed) {
+                payloads.push(trimmed.to_string());
+            }
+        }
+    }
+    Ok(payloads)
 }
 
 #[cfg(test)]

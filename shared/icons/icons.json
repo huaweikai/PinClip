@@ -40,6 +40,11 @@
   "tool_pen": { "macos": "scribble.variable", "windows": "\uEE56" },
   "tool_mosaic": { "macos": "checkerboard.rectangle", "windows": "\uF0E2" },
   "tool_text": { "macos": "t.square", "windows": "\uE8D2" },
+  "tool_step": { "macos": "1.circle", "windows": "\uF146" },
+  "tool_spotlight": { "macos": "viewfinder.circle", "windows": "\uE754" },
+  "beautify": { "macos": "sparkles", "windows": "\uE734" },
+  "qr_code": { "macos": "qrcode.viewfinder", "windows": "\uED14" },
+  "click_through": { "macos": "cursorarrow.rays", "windows": "\uE8B0" },
   "undo": { "macos": "arrow.uturn.backward", "windows": "\uE7A7" },
   "redo": { "macos": "arrow.uturn.forward", "windows": "\uE7A6" },
   "reset": { "macos": "arrow.counterclockwise", "windows": "\uE777" }

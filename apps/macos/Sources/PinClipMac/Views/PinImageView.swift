@@ -69,16 +69,25 @@ struct PinImageView: View {
                             .allowsHitTesting(false)
                     }
                 }
-                // Crisp border: aurora gradient when glow is enabled & focused/hovered, otherwise hairline strong border
+                // Crisp border: dashed accent border in click-through mode, aurora gradient when focused/hovered
                 .overlay {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(
-                            showAuroraGlow
-                                ? AnyShapeStyle(DesignTokens.Aurora.swiftUIDiagonalGradient)
-                                : AnyShapeStyle(DesignTokens.Theme.Border.strong.color),
-                            lineWidth: showAuroraGlow ? 1.5 : 1.0
-                        )
-                        .allowsHitTesting(false)
+                    if vm.isClickThrough {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(
+                                DesignTokens.Aurora.swiftUIDiagonalGradient,
+                                style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])
+                            )
+                            .allowsHitTesting(false)
+                    } else {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(
+                                showAuroraGlow
+                                    ? AnyShapeStyle(DesignTokens.Aurora.swiftUIDiagonalGradient)
+                                    : AnyShapeStyle(DesignTokens.Theme.Border.strong.color),
+                                lineWidth: showAuroraGlow ? 1.5 : 1.0
+                            )
+                            .allowsHitTesting(false)
+                    }
                 }
                 // ⭐1 Corner Pin Drop confirmation badge
                 .overlay(alignment: .topLeading) {
@@ -207,6 +216,16 @@ struct PinImageView: View {
                 active: vm.isSemiTransparent,
                 help: locale.str(L10n.Pin.toggleOpacity)
             ) { vm.toggleOpacity() }
+
+            PinActionIconButton(
+                spec: PinVectorIcons.clickThrough,
+                size: iconSz,
+                hitSize: hitSz,
+                cornerRadius: hitSz * 0.5,
+                tone: .darkGlass,
+                active: vm.isClickThrough,
+                help: locale.str(L10n.Pin.clickThrough)
+            ) { vm.toggleClickThrough() }
 
             PinActionIconButton(
                 spec: PinVectorIcons.ocr,

@@ -294,6 +294,9 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         previewOverlay.onCopyText = { [weak self] text in
             self?.vm?.copyTransformedText(text)
         }
+        previewOverlay.onPinText = { [weak self] text, isCode in
+            self?.vm?.pinTextToScreen(text, isCode: isCode)
+        }
         addSubview(previewOverlay)
     }
 
@@ -1067,6 +1070,7 @@ private final class QuickPreviewOverlayView: NSView {
     var onPaste: ((ClipItem) -> Void)?
     var onPasteText: ((String) -> Void)?
     var onCopyText: ((String) -> Void)?
+    var onPinText: ((String, Bool) -> Void)?
 
     private var currentRow: ClipRowPresentation?
     private var originalFullText: String = ""
@@ -1095,6 +1099,7 @@ private final class QuickPreviewOverlayView: NSView {
     private var transformButtons: [(id: String?, button: NSButton)] = []
 
     private let metaLabel = NSTextField(labelWithString: "")
+    private let pinTextButton = NSButton()
     private let copyTextButton = NSButton()
     private let translateButton = NSButton()
     private let pasteButton = NSButton()
@@ -1242,6 +1247,12 @@ private final class QuickPreviewOverlayView: NSView {
         metaLabel.textColor = DesignTokens.Theme.Text.secondary.dynamic
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        pinTextButton.bezelStyle = .rounded
+        pinTextButton.controlSize = .small
+        pinTextButton.target = self
+        pinTextButton.action = #selector(handlePinTextTap)
+        pinTextButton.translatesAutoresizingMaskIntoConstraints = false
+
         copyTextButton.bezelStyle = .rounded
         copyTextButton.controlSize = .small
         copyTextButton.target = self
@@ -1262,6 +1273,7 @@ private final class QuickPreviewOverlayView: NSView {
         pasteButton.translatesAutoresizingMaskIntoConstraints = false
 
         footer.addSubview(metaLabel)
+        footer.addSubview(pinTextButton)
         footer.addSubview(copyTextButton)
         footer.addSubview(translateButton)
         footer.addSubview(pasteButton)
@@ -1337,7 +1349,9 @@ private final class QuickPreviewOverlayView: NSView {
             copyTextButton.trailingAnchor.constraint(equalTo: pasteButton.leadingAnchor, constant: -6),
             copyTextButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
             translateButton.trailingAnchor.constraint(equalTo: copyTextButton.leadingAnchor, constant: -6),
-            translateButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
+            translateButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
+            pinTextButton.trailingAnchor.constraint(equalTo: translateButton.leadingAnchor, constant: -6),
+            pinTextButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
         ])
     }
 
@@ -1357,12 +1371,14 @@ private final class QuickPreviewOverlayView: NSView {
 
         titleLabel.stringValue = locale.str(L10n.Clipboard.previewTitle)
         timeLabel.stringValue = locale.isChinese ? row.relativeTimeZh : row.relativeTimeEn
+        pinTextButton.title = locale.str(L10n.Clipboard.pinText)
         copyTextButton.title = locale.str(L10n.Common.copy)
         translateButton.title = locale.str(L10n.Translate.action)
         pasteButton.title = locale.str(L10n.Clipboard.pasteEnter)
 
         if row.item.isImage {
             textColumnStack.isHidden = true
+            pinTextButton.isHidden = true
             copyTextButton.isHidden = true
             translateButton.isHidden = true
             currentDevInspect = nil
@@ -1385,6 +1401,7 @@ private final class QuickPreviewOverlayView: NSView {
             imageView.image = nil
             imageView.isHidden = true
             textColumnStack.isHidden = false
+            pinTextButton.isHidden = false
             copyTextButton.isHidden = false
             translateButton.isHidden = false
 
@@ -1643,6 +1660,13 @@ private final class QuickPreviewOverlayView: NSView {
 
     @objc private func handleCloseTap() {
         onClose?()
+    }
+
+    @objc private func handlePinTextTap() {
+        let text = activeDisplayText()
+        guard !text.isEmpty else { return }
+        let useMono = activeTransformId != nil || currentRow?.visualKind == .code
+        onPinText?(text, useMono)
     }
 
     @objc private func handleCopyTextTap() {

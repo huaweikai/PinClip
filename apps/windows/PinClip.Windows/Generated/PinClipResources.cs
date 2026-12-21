@@ -401,6 +401,26 @@ public static class L10n
     public static string DevTfCaseKebab => I18n.T("kebab-case", "kebab-case");
     public static string DevTfCaseUpperSnake => I18n.T("UPPER_SNAKE", "UPPER_SNAKE");
     public static string DevTransformedCopied => I18n.T("已复制转换结果", "Transformed result copied");
+    public static string PinClickThrough => I18n.T("鼠标穿透 (X)", "Click-through (X)");
+    public static string PinClickThroughOn => I18n.T("已开启鼠标穿透 · 菜单栏可解除", "Click-through on · Unlock in menu bar");
+    public static string PinClickThroughOnWin => I18n.T("已开启鼠标穿透 · 托盘菜单可解除", "Click-through on · Unlock in tray menu");
+    public static string PinClickThroughOff => I18n.T("已解除鼠标穿透", "Click-through off");
+    public static string MenuUnlockPinPassthrough => I18n.T("解除贴图鼠标穿透", "Unlock Pin Click-through");
+    public static string ClipboardPinText => I18n.T("贴到屏幕", "Pin to Screen");
+    public static string PinTextTitle => I18n.T("文本贴图", "Pinned Note");
+    public static string PinTextCopied => I18n.T("已复制文本", "Text copied");
+    public static string CaptureActionQr => I18n.T("识别二维码 (Q)", "Scan QR (Q)");
+    public static string CaptureQrCopied => I18n.T("已识别二维码并复制", "QR code copied");
+    public static string CaptureQrEmpty => I18n.T("未识别到二维码", "No QR code found");
+    public static string CaptureQrFailed => I18n.T("二维码识别失败", "QR scan failed");
+    public static string CaptureLoupeHint => I18n.T("C 复制 · Shift 切换", "C copy · Shift fmt");
+    public static string EditorToolStepShort => I18n.T("序号", "Step");
+    public static string EditorToolStep => I18n.T("序号气泡 (6)", "Step Badge (6)");
+    public static string EditorToolSpotlightShort => I18n.T("聚焦", "Focus");
+    public static string EditorToolSpotlight => I18n.T("聚焦遮罩 (7)", "Spotlight (7)");
+    public static string CaptureActionBeautify => I18n.T("美化边距 (B)", "Beautify Frame (B)");
+    public static string CaptureBeautifyOn => I18n.T("已开启美化边距", "Beautify frame on");
+    public static string CaptureBeautifyOff => I18n.T("已关闭美化边距", "Beautify frame off");
 }
 
 public static class DesignTokens
@@ -670,6 +690,11 @@ public static class PinClipIcons
     public const string ToolPen = "\uEE56";
     public const string ToolMosaic = "\uF0E2";
     public const string ToolText = "\uE8D2";
+    public const string ToolStep = "\uF146";
+    public const string ToolSpotlight = "\uE754";
+    public const string Beautify = "\uE734";
+    public const string QrCode = "\uED14";
+    public const string ClickThrough = "\uE8B0";
     public const string Undo = "\uE7A7";
     public const string Redo = "\uE7A6";
     public const string Reset = "\uE777";
@@ -832,6 +857,12 @@ public static class PinVectorIcons
         "M 6 9 L 12 15 L 18 9",
         PinIconMotionKind.NudgeDown, false
     );
+    public static readonly PinVectorIconSpec ClickThrough = new(
+        "click_through", 24, 1.85,
+        "M 5 5 L 11 19 L 13.4 13.4 L 19 11 Z",
+        "M 15.5 4.5 L 17.5 2.5 M 19.5 6.5 L 21.5 5.5 M 15.5 16.5 L 20.5 21.5",
+        PinIconMotionKind.Bounce, false
+    );
     public static readonly PinVectorIconSpec BrandMenubar = new(
         "brand_menubar", 24, 2,
         "M 8.5 4.2 H 6.2 C 5.0 4.2 4.0 5.2 4.0 6.4 V 19.2 C 4.0 20.4 5.0 21.4 6.2 21.4 H 17.8 C 19.0 21.4 20.0 20.4 20.0 19.2 V 6.4 C 20.0 5.2 19.0 4.2 17.8 4.2 H 15.5 M 12.0 13.8 V 17.4",
@@ -862,6 +893,7 @@ public static class PinVectorIcons
         ["close"] = Close,
         ["move_up"] = MoveUp,
         ["move_down"] = MoveDown,
+        ["click_through"] = ClickThrough,
         ["brand_menubar"] = BrandMenubar,
     };
 

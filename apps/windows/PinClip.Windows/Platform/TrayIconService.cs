@@ -49,6 +49,7 @@ public sealed class TrayIconService : IDisposable
     private readonly Action _startScreenshotAnnotate;
     private readonly Action _openSettings;
     private readonly Action _exitApp;
+    private readonly Action? _unlockClickThrough;
 
     private ContextMenu _contextMenu = new();
     private bool _iconAdded;
@@ -61,7 +62,8 @@ public sealed class TrayIconService : IDisposable
         Action startScreenshotTranslate,
         Action startScreenshotAnnotate,
         Action openSettings,
-        Action exitApp)
+        Action exitApp,
+        Action? unlockClickThrough = null)
     {
         _openClipboard = openClipboard;
         _openTranslate = openTranslate;
@@ -69,6 +71,7 @@ public sealed class TrayIconService : IDisposable
         _startScreenshotAnnotate = startScreenshotAnnotate;
         _openSettings = openSettings;
         _exitApp = exitApp;
+        _unlockClickThrough = unlockClickThrough;
 
         var parameters = new HwndSourceParameters("PinClipTrayHost")
         {
@@ -88,9 +91,15 @@ public sealed class TrayIconService : IDisposable
         AddTrayIcon();
     }
 
-    public void RefreshMenu(ShortcutConfig shortcuts)
+    public void RefreshMenu(ShortcutConfig shortcuts, int clickThroughCount = 0)
     {
         var menu = new ContextMenu();
+
+        if (clickThroughCount > 0 && _unlockClickThrough is not null)
+        {
+            menu.Items.Add(CreateItem($"{L10n.MenuUnlockPinPassthrough} ({clickThroughCount})", _unlockClickThrough));
+            menu.Items.Add(new Separator());
+        }
 
         menu.Items.Add(CreateItem($"{L10n.MenuClipboard}   ({shortcuts.Clipboard})", _openClipboard));
         menu.Items.Add(CreateItem($"{L10n.MenuTranslate}   ({shortcuts.Translate})", _openTranslate));

@@ -764,6 +764,17 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             Ok(json!(dev_tools::generate_identifier_cases(&req.text)))
         }
 
+        "detect_qr_in_image_file" => {
+            #[derive(Deserialize)]
+            struct Req {
+                png_path: String,
+            }
+            let req: Req = parse_payload(payload)?;
+            let png_bytes = fs::read(&req.png_path).map_err(|e| format!("读取图片失败: {e}"))?;
+            let payloads = ocr::detect_qr_in_png_bytes(&png_bytes)?;
+            Ok(json!(payloads))
+        }
+
         "trim_memory" => {
             core.trim_memory();
             Ok(Value::Null)

@@ -28,6 +28,8 @@ public partial class App : System.Windows.Application
     private EditorWindow? _editorWindow;
     private SettingsWindow? _settingsWindow;
     private readonly List<PinWindow> _pinWindows = [];
+    private readonly List<TextPinWindow> _textPinWindows = [];
+    private readonly HashSet<Window> _clickThroughPins = [];
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -82,17 +84,18 @@ public partial class App : System.Windows.Application
             startScreenshotTranslate: () => StartScreenshotFlow("translate"),
             startScreenshotAnnotate: () => StartScreenshotFlow("annotate"),
             openSettings: OpenSettingsWindow,
-            exitApp: ExitApplication);
+            exitApp: ExitApplication,
+            unlockClickThrough: UnlockAllClickThroughPins);
 
         var shortcuts = Core.GetShortcuts();
         var hotkeyErrors = Hotkeys.ApplyConfig(shortcuts);
-        Tray.RefreshMenu(shortcuts);
+        Tray.RefreshMenu(shortcuts, _clickThroughPins.Count);
 
         Core.LanguageChanged += () =>
         {
             var latest = Core.GetAppSettings();
             I18n.SetLocale(latest.ResolvedLocale);
-            Tray.RefreshMenu(Core.GetShortcuts());
+            Tray.RefreshMenu(Core.GetShortcuts(), _clickThroughPins.Count);
             _clipboardWindow?.RefreshLocalizedText();
             _translateWindow?.RefreshLocalizedText();
             _editorWindow?.RefreshLocalizedText();
@@ -100,6 +103,10 @@ public partial class App : System.Windows.Application
             foreach (var pin in _pinWindows)
             {
                 pin.RefreshLocalizedText();
+            }
+            foreach (var textPin in _textPinWindows)
+            {
+                textPin.RefreshLocalizedText();
             }
         };
 
@@ -129,7 +136,7 @@ public partial class App : System.Windows.Application
         {
             var latest = Core.GetShortcuts();
             Hotkeys.ApplyConfig(latest);
-            Tray.RefreshMenu(latest);
+            Tray.RefreshMenu(latest, _clickThroughPins.Count);
         };
 
         Core.StartClipboardWatcher();
@@ -231,6 +238,7 @@ public partial class App : System.Windows.Application
             _clipboardWindow.TranslateTextRequested += OpenTranslateWithText;
             _clipboardWindow.TranslateImageRequested += OpenTranslateWithImageFile;
             _clipboardWindow.PinImageRequested += (p, w, h, owns) => OpenPinWindow(p, w, h, owns);
+            _clipboardWindow.PinTextRequested += OpenTextPinWindow;
         }
 
         _clipboardWindow.ShowAndFocus();
@@ -335,6 +343,7 @@ public partial class App : System.Windows.Application
                     };
                     _screenshotOverlay.PinRequested += OpenPinWindow;
                     _screenshotOverlay.OcrCopyRequested += RunQuickOcrCopy;
+                    _screenshotOverlay.QrScanRequested += RunQuickQrScan;
                     _screenshotOverlay.TranslateRequested += OpenTranslateWithImageFile;
                     _screenshotOverlay.SaveCompleted += savedPath =>
                         Tray.ShowBalloon("PinClip", $"{L10n.EditorSavedPrefix}{savedPath}");
@@ -405,6 +414,48 @@ public partial class App : System.Windows.Application
         });
     }
 
+    private void RunQuickQrScan(string pngPath)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var payloads = await Core.DetectQrInImageFileAsync(pngPath);
+                var joined = string.Join(Environment.NewLine, payloads);
+
+                Dispatcher.Invoke(() =>
+                {
+                    if (string.IsNullOrEmpty(joined))
+                    {
+                        Tray.ShowBalloon("PinClip", L10n.CaptureQrEmpty);
+                    }
+                    else
+                    {
+                        try
+                        {
+                            System.Windows.Clipboard.SetText(joined);
+                            string preview = joined.Length > 36 ? joined[..35] + "…" : joined;
+                            Tray.ShowBalloon("PinClip", $"{L10n.CaptureQrCopied}: {preview}");
+                        }
+                        catch
+                        {
+                            Tray.ShowBalloon("PinClip", L10n.CaptureQrFailed);
+                        }
+                    }
+                });
+            }
+            catch
+            {
+                Dispatcher.Invoke(() => Tray.ShowBalloon("PinClip", L10n.CaptureQrFailed));
+            }
+            finally
+            {
+                Win32Interop.TryDeleteFile(pngPath);
+                ScheduleMemoryTrim(delayMs: 350, compactLoh: false);
+            }
+        });
+    }
+
     public void OpenEditorWithImageFile(string pngPath, uint width, uint height, bool ownsTempFile = true)
     {
         _editorWindow?.Close();
@@ -429,14 +480,51 @@ public partial class App : System.Windows.Application
     {
         var pin = new PinWindow(Core, pngPath, displayWidth, displayHeight, ownsTempFile, sourceScreenRect);
         pin.TranslateRequested += OpenTranslateWithImageFile;
+        pin.ClickThroughChanged += (w, enabled) => HandlePinClickThroughChanged(w, enabled);
         pin.Closed += (_, _) =>
         {
             _pinWindows.Remove(pin);
+            HandlePinClickThroughChanged(pin, false);
             ScheduleMemoryTrim();
         };
         _pinWindows.Add(pin);
         pin.Show();
         pin.Activate();
+    }
+
+    public void OpenTextPinWindow(string text, bool isCode)
+    {
+        var pin = new TextPinWindow(text, isCode);
+        pin.ClickThroughChanged += (w, enabled) => HandlePinClickThroughChanged(w, enabled);
+        pin.Closed += (_, _) =>
+        {
+            _textPinWindows.Remove(pin);
+            HandlePinClickThroughChanged(pin, false);
+            ScheduleMemoryTrim();
+        };
+        _textPinWindows.Add(pin);
+        pin.Show();
+        pin.Activate();
+    }
+
+    private void HandlePinClickThroughChanged(Window win, bool enabled)
+    {
+        bool changed = enabled ? _clickThroughPins.Add(win) : _clickThroughPins.Remove(win);
+        if (changed)
+        {
+            Tray?.RefreshMenu(Core.GetShortcuts(), _clickThroughPins.Count);
+        }
+    }
+
+    private void UnlockAllClickThroughPins()
+    {
+        foreach (var win in _clickThroughPins.ToList())
+        {
+            if (win is PinWindow imgPin) imgPin.SetClickThrough(false);
+            else if (win is TextPinWindow txtPin) txtPin.SetClickThrough(false);
+        }
+        _clickThroughPins.Clear();
+        Tray?.RefreshMenu(Core.GetShortcuts(), 0);
     }
 
     public void OpenSettingsWindow()

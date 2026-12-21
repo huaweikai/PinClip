@@ -7,11 +7,13 @@ struct ScreenshotCapturePayload {
     let rect: CGRect
     let annotations: [AnnotationItem]
     let mosaicImage: CGImage?
+    let beautify: Bool
 }
 
 enum ScreenshotOverlayAction {
     case pin(ScreenshotCapturePayload)
     case ocr(ScreenshotCapturePayload)
+    case qr(ScreenshotCapturePayload)
     case translate(ScreenshotCapturePayload)
     case save(ScreenshotCapturePayload)
     case copy(ScreenshotCapturePayload)
@@ -91,6 +93,20 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private var pendingClickCandidate: WindowSnapCandidate?
     private var trackingAreaRef: NSTrackingArea?
 
+    private enum ColorSampleFormat: CaseIterable {
+        case hex
+        case rgb
+        case hsl
+
+        func next() -> ColorSampleFormat {
+            switch self {
+            case .hex: return .rgb
+            case .rgb: return .hsl
+            case .hsl: return .hex
+            }
+        }
+    }
+
     // Inline annotation state (view-point top-left coordinates)
     private var activeTool: AnnotationTool? = nil
     private var activeColorIndex: Int = 0
@@ -99,6 +115,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private var redoAnnotations: [AnnotationItem] = []
     private var activePreviewAnnotation: AnnotationItem?
     private var cachedMosaicImage: CGImage?
+    private var isBeautifyEnabled: Bool = false
+    private var colorSampleFormat: ColorSampleFormat = .hex
+    private var wasShiftPressed: Bool = false
 
     // Inline native text field when `.text` tool is used
     private weak var inlineTextField: NSTextField?
@@ -132,6 +151,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private var toolButtons: [AnnotationTool: NSButton] = [:]
     private var undoButton: NSButton!
     private var redoButton: NSButton!
+    private var beautifyButton: NSButton!
     private var colorButtons: [NSButton] = []
     private var strokeButtons: [NSButton] = []
 
@@ -362,13 +382,15 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         actionBar.addSubview(toolIndicatorHost)
         var xCursor: CGFloat = 6
 
-        // 1. Inline annotation tools: Rect, Arrow, Pen, Mosaic, Text
+        // 1. Inline annotation tools: Rect, Arrow, Pen, Mosaic, Text, Step Badge, Spotlight
         let toolSpecs: [(tool: AnnotationTool, icon: String, tip: L10nText, tag: Int)] = [
             (.rect, PinClipIcons.toolRect, L10n.Editor.toolRect, 0),
             (.arrow, PinClipIcons.toolArrow, L10n.Editor.toolArrow, 1),
             (.pen, PinClipIcons.toolPen, L10n.Editor.toolPen, 2),
             (.mosaic, PinClipIcons.toolMosaic, L10n.Editor.toolMosaic, 3),
-            (.text, PinClipIcons.toolText, L10n.Editor.toolText, 4)
+            (.text, PinClipIcons.toolText, L10n.Editor.toolText, 4),
+            (.step, PinClipIcons.toolStep, L10n.Editor.toolStep, 5),
+            (.spotlight, PinClipIcons.toolSpotlight, L10n.Editor.toolSpotlight, 6)
         ]
 
         for spec in toolSpecs {
@@ -412,6 +434,25 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         xCursor += 3
         actionBar.addSubview(makeDivider(x: xCursor, y: 9, height: 20))
         xCursor += 7
+
+        // 2.5 Beautify frame toggle & QR code scan icon buttons
+        beautifyButton = makeIconButton(
+            symbol: PinClipIcons.beautify,
+            tooltip: L10n.Capture.actionBeautify.resolve(isChinese: isChinese),
+            selector: #selector(tapBeautify)
+        )
+        beautifyButton.frame = NSRect(x: xCursor, y: 5, width: 26, height: 28)
+        actionBar.addSubview(beautifyButton)
+        xCursor += 28
+
+        let qrBtn = makeIconButton(
+            symbol: PinClipIcons.qrCode,
+            tooltip: L10n.Capture.actionQr.resolve(isChinese: isChinese),
+            selector: #selector(tapQr)
+        )
+        qrBtn.frame = NSRect(x: xCursor, y: 5, width: 26, height: 28)
+        actionBar.addSubview(qrBtn)
+        xCursor += 30
 
         // 3. Output actions: Pin, OCR Copy, Translate, Save, Copy, Cancel
         let outputSpecs: [(icon: String, title: String, tip: L10nText, primary: Bool, selector: Selector)] = [
@@ -537,15 +578,24 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         redoButton.isEnabled = true
         redoButton.alphaValue = canRedo ? 1.0 : 0.34
 
+        if let beautifyButton {
+            beautifyButton.contentTintColor = isBeautifyEnabled
+                ? DesignTokens.Aurora.end.dynamic
+                : NSColor.white.withAlphaComponent(0.9)
+            beautifyButton.layer?.backgroundColor = isBeautifyEnabled
+                ? DesignTokens.Aurora.mid.cgColor(isDark: true).copy(alpha: 0.32)
+                : NSColor.clear.cgColor
+        }
+
         refreshStyleBarState()
     }
 
     private func refreshStyleBarState() {
-        let isMosaic = (activeTool == .mosaic)
+        let disableColor = (activeTool == .mosaic || activeTool == .spotlight)
         for (idx, btn) in colorButtons.enumerated() {
-            let selected = (idx == activeColorIndex) && !isMosaic
-            btn.isEnabled = !isMosaic
-            btn.alphaValue = isMosaic ? 0.25 : 1.0
+            let selected = (idx == activeColorIndex) && !disableColor
+            btn.isEnabled = !disableColor
+            btn.alphaValue = disableColor ? 0.25 : 1.0
             btn.layer?.borderWidth = selected ? 2.4 : 0.75
             btn.layer?.borderColor = selected
                 ? NSColor.white.cgColor
@@ -801,8 +851,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     }
 
     private func updateMagnifierLoupe(at pt: CGPoint) {
-        let loupeW: CGFloat = 132
-        let totalH: CGFloat = 141
+        let loupeW: CGFloat = 158
+        let totalH: CGFloat = 152
         let offset: CGFloat = 20
 
         var x = pt.x + offset
@@ -824,7 +874,14 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         )
         let zoomed = snapshot.image.cropping(to: cropRect)
         let sampled = samplePixelColor(pxX: pxX, pxY: pxY)
-        loupeView.update(zoomed: zoomed, color: sampled.nsColor, hex: sampled.hex, pxX: pxX, pxY: pxY)
+        loupeView.update(
+            zoomed: zoomed,
+            color: sampled.nsColor,
+            colorLabel: sampled.formatted,
+            pxX: pxX,
+            pxY: pxY,
+            hint: L10n.Capture.loupeHint.resolve(isChinese: isChinese)
+        )
     }
 
     // MARK: - Pointer & Keyboard Interaction
@@ -895,6 +952,15 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 if let tool = activeTool {
                     if tool == .text {
                         beginInlineTextInput(at: pt, in: rect)
+                        return
+                    }
+                    if tool == .step {
+                        let nextNum = committedAnnotations.reduce(0) { acc, item in
+                            if case .step = item { return acc + 1 }
+                            return acc
+                        } + 1
+                        let diameter = max(24, activeStrokeWidth * 7.2)
+                        commitAnnotation(.step(pt, nextNum, activeColor, diameter))
                         return
                     }
                     if tool == .mosaic {
@@ -991,7 +1057,11 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 phase = .drawingAnnotation(rect: rect, tool: tool, startPt: startPt, points: points)
                 activePreviewAnnotation = .mosaic(points, stroke * 3.8)
 
-            case .text:
+            case .spotlight:
+                let r = normalizedRect(startPt, clamped)
+                activePreviewAnnotation = .spotlight(r)
+
+            case .text, .step:
                 break
             }
             refreshOverlayLayers()
@@ -1073,6 +1143,21 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         }
     }
 
+    override func flagsChanged(with event: NSEvent) {
+        let shiftDown = event.modifierFlags.contains(.shift)
+        if shiftDown && !wasShiftPressed {
+            switch phase {
+            case .hovering, .draggingNew, .resizingSelection:
+                colorSampleFormat = colorSampleFormat.next()
+                updateMagnifierLoupe(at: cursorPt)
+            default:
+                break
+            }
+        }
+        wasShiftPressed = shiftDown
+        super.flagsChanged(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
         guard !isFinishing else { return }
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -1103,6 +1188,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             if case .selected = phase { toggleAnnotationTool(.mosaic) }
         case kVK_ANSI_5 where mods.isEmpty:
             if case .selected = phase { toggleAnnotationTool(.text) }
+        case kVK_ANSI_6 where mods.isEmpty:
+            if case .selected = phase { toggleAnnotationTool(.step) }
+        case kVK_ANSI_7 where mods.isEmpty:
+            if case .selected = phase { toggleAnnotationTool(.spotlight) }
 
         // Color picker in hovering, Copy in selected
         case kVK_ANSI_C where mods.isEmpty:
@@ -1113,7 +1202,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                     pxX: Int(floor(cursorPt.x * scaleX)),
                     pxY: Int(floor(cursorPt.y * scaleY))
                 )
-                onAction(.copyColor(sampled.hex))
+                onAction(.copyColor(sampled.formatted))
             } else if case .selected = phase {
                 emitSelectedAction { .copy($0) }
             }
@@ -1130,6 +1219,12 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         case kVK_ANSI_O where mods.isEmpty:
             if case .selected = phase { emitSelectedAction { .ocr($0) } }
 
+        case kVK_ANSI_Q where mods.isEmpty:
+            if case .selected = phase { emitSelectedAction { .qr($0) } }
+
+        case kVK_ANSI_B where mods.isEmpty:
+            if case .selected = phase { tapBeautify() }
+
         case kVK_ANSI_T where mods.isEmpty:
             if case .selected = phase { emitSelectedAction { .translate($0) } }
 
@@ -1143,7 +1238,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     private func finalizeSelection(_ rect: CGRect) {
         if autoTranslateMode {
-            let payload = ScreenshotCapturePayload(rect: rect, annotations: [], mosaicImage: nil)
+            let payload = ScreenshotCapturePayload(rect: rect, annotations: [], mosaicImage: nil, beautify: false)
             confirmWithFlash(rect: rect) { [weak self] in
                 self?.onAction(.translate(payload))
             }
@@ -1290,7 +1385,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         let payload = ScreenshotCapturePayload(
             rect: rect,
             annotations: committedAnnotations,
-            mosaicImage: cachedMosaicImage
+            mosaicImage: cachedMosaicImage,
+            beautify: isBeautifyEnabled
         )
         let action = builder(payload)
         confirmWithFlash(rect: rect) { [weak self] in
@@ -1353,7 +1449,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     // MARK: - Action & Style Bar Handlers
 
     @objc private func tapAnnotationTool(_ sender: NSButton) {
-        let tools: [AnnotationTool] = [.rect, .arrow, .pen, .mosaic, .text]
+        let tools: [AnnotationTool] = [.rect, .arrow, .pen, .mosaic, .text, .step, .spotlight]
         guard sender.tag >= 0, sender.tag < tools.count else { return }
         toggleAnnotationTool(tools[sender.tag])
     }
@@ -1377,6 +1473,12 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     @objc private func tapRedo() { redoAnnotation() }
     @objc private func tapPin() { emitSelectedAction { .pin($0) } }
     @objc private func tapOcr() { emitSelectedAction { .ocr($0) } }
+    @objc private func tapQr() { emitSelectedAction { .qr($0) } }
+    @objc private func tapBeautify() {
+        isBeautifyEnabled.toggle()
+        PinMotion.haptic(.alignment)
+        refreshToolbarState()
+    }
     @objc private func tapTranslate() { emitSelectedAction { .translate($0) } }
     @objc private func tapSave() { emitSelectedAction { .save($0) } }
     @objc private func tapCopy() { emitSelectedAction { .copy($0) } }
@@ -1467,7 +1569,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         return CGRect(x: minX, y: minY, width: max(16, maxX - minX), height: max(16, maxY - minY))
     }
 
-    private func samplePixelColor(pxX: Int, pxY: Int) -> (nsColor: NSColor, hex: String) {
+    private func samplePixelColor(pxX: Int, pxY: Int) -> (nsColor: NSColor, formatted: String) {
         let clampedX = min(max(0, pxX), snapshot.image.width - 1)
         let clampedY = min(max(0, pxY), snapshot.image.height - 1)
         let cropRect = CGRect(x: clampedX, y: clampedY, width: 1, height: 1)
@@ -1502,9 +1604,42 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         let r = samplePixelBuf[0]
         let g = samplePixelBuf[1]
         let b = samplePixelBuf[2]
-        let hex = String(format: "#%02X%02X%02X", r, g, b)
         let color = NSColor(srgbRed: CGFloat(r) / 255.0, green: CGFloat(g) / 255.0, blue: CGFloat(b) / 255.0, alpha: 1.0)
-        return (color, hex)
+        let formatted: String
+        switch colorSampleFormat {
+        case .hex:
+            formatted = String(format: "#%02X%02X%02X", r, g, b)
+        case .rgb:
+            formatted = "rgb(\(r), \(g), \(b))"
+        case .hsl:
+            let (h, s, l) = Self.rgbToHsl(r: r, g: g, b: b)
+            formatted = "hsl(\(h), \(s)%, \(l)%)"
+        }
+        return (color, formatted)
+    }
+
+    private static func rgbToHsl(r: UInt8, g: UInt8, b: UInt8) -> (Int, Int, Int) {
+        let rf = Double(r) / 255.0
+        let gf = Double(g) / 255.0
+        let bf = Double(b) / 255.0
+        let maxC = max(rf, max(gf, bf))
+        let minC = min(rf, min(gf, bf))
+        let l = (maxC + minC) / 2.0
+        let d = maxC - minC
+        if d < 1e-6 {
+            return (0, 0, Int(round(l * 100.0)))
+        }
+        let s = l > 0.5 ? d / (2.0 - maxC - minC) : d / (maxC + minC)
+        var h: Double
+        if maxC == rf {
+            h = (gf - bf) / d + (gf < bf ? 6.0 : 0.0)
+        } else if maxC == gf {
+            h = (bf - rf) / d + 2.0
+        } else {
+            h = (rf - gf) / d + 4.0
+        }
+        h /= 6.0
+        return (Int(round(h * 360.0)) % 360, Int(round(s * 100.0)), Int(round(l * 100.0)))
     }
 }
 
@@ -1716,12 +1851,18 @@ private final class PassThroughAnnotationView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.saveGState()
         ctx.translateBy(x: -cutoutOrigin.x, y: -cutoutOrigin.y)
-        for item in committed {
-            AnnotationRenderer.draw(item, in: ctx, mosaicImage: mosaicImage, mosaicBounds: overlayBounds)
-        }
+        var all = committed
         if let preview {
-            AnnotationRenderer.draw(preview, in: ctx, mosaicImage: mosaicImage, mosaicBounds: overlayBounds)
+            all.append(preview)
         }
+        let cutoutBounds = CGRect(origin: cutoutOrigin, size: bounds.size)
+        AnnotationRenderer.drawAll(
+            all,
+            in: ctx,
+            canvasBounds: cutoutBounds,
+            mosaicImage: mosaicImage,
+            mosaicBounds: overlayBounds
+        )
         ctx.restoreGState()
     }
 }
@@ -1788,32 +1929,34 @@ private final class PassThroughHintBannerView: NSView {
     }
 }
 
-/// 132x141 pt pixel magnifier loupe with hex color swatch and pixel coordinates.
+/// 158x152 pt pixel magnifier loupe with HEX/RGB/HSL color swatch and pixel coordinates.
 private final class PassThroughLoupeView: NSView {
     private static let hexAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold),
+        .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .semibold),
         .foregroundColor: NSColor.white
     ]
     private static let coordAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .regular),
+        .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .regular),
         .foregroundColor: NSColor.white.withAlphaComponent(0.72)
     ]
 
     private var zoomed: CGImage?
     private var color: NSColor = .black
-    private var hex: String = "#000000"
+    private var colorLabel: String = "#000000"
     private var pxX: Int = 0
     private var pxY: Int = 0
+    private var hint: String = ""
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func update(zoomed: CGImage?, color: NSColor, hex: String, pxX: Int, pxY: Int) {
+    func update(zoomed: CGImage?, color: NSColor, colorLabel: String, pxX: Int, pxY: Int, hint: String) {
         self.zoomed = zoomed
         self.color = color
-        self.hex = hex
+        self.colorLabel = colorLabel
         self.pxX = pxX
         self.pxY = pxY
+        self.hint = hint
         needsDisplay = true
     }
 
@@ -1851,15 +1994,18 @@ private final class PassThroughLoupeView: NSView {
         ctx.setLineWidth(1.5)
         ctx.stroke(centerCell)
 
-        let swatchRect = CGRect(x: 9, y: gridRect.maxY + 13, width: 15, height: 15)
+        let swatchRect = CGRect(x: 8, y: gridRect.maxY + 8, width: 13, height: 13)
         ctx.setFillColor(color.cgColor)
         ctx.fill(swatchRect)
         ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.55).cgColor)
         ctx.setLineWidth(0.75)
         ctx.stroke(swatchRect)
 
-        (hex as NSString).draw(at: CGPoint(x: 30, y: gridRect.maxY + 6), withAttributes: Self.hexAttrs)
-        ("(\(pxX), \(pxY))" as NSString).draw(at: CGPoint(x: 30, y: gridRect.maxY + 22), withAttributes: Self.coordAttrs)
+        (colorLabel as NSString).draw(at: CGPoint(x: 26, y: gridRect.maxY + 7), withAttributes: Self.hexAttrs)
+        ("(\(pxX), \(pxY))" as NSString).draw(at: CGPoint(x: 8, y: gridRect.maxY + 25), withAttributes: Self.coordAttrs)
+        if !hint.isEmpty {
+            (hint as NSString).draw(at: CGPoint(x: 8, y: gridRect.maxY + 37), withAttributes: Self.coordAttrs)
+        }
         ctx.restoreGState()
 
         ctx.saveGState()

@@ -95,8 +95,8 @@ PinClip/
 
 ### 3.2 截图、标注与置顶贴图（默认 `Alt/Option + A`）
 - **截屏捕获**：macOS 使用系统 `/usr/sbin/screencapture`；Windows 使用 `xcap` / BitBlt 链路并打开全屏选区遮罩。
-- **标注编辑器**：矩形、箭头、画笔、马赛克、文字；撤销 / 重做、复制、保存 PNG、一键置顶贴图、转截图翻译、纯 OCR 提取文字直拷（`O`）与 OCR 选字。
-- **置顶贴图（Pin）**：多个无边框置顶悬浮窗，拖拽、滚轮缩放、半透明、边缘磁吸、悬停工具条、OCR 选字、复制与翻译；关闭即释放资源与临时文件。
+- **标注编辑器**：矩形、箭头、画笔、马赛克、文字、序号气泡（`6`）、聚焦遮罩（`7`）；撤销 / 重做、美化边距导出（`B`）、放大镜 `Shift` 切换 HEX/RGB/HSL 取色、复制、保存 PNG、一键置顶贴图、二维码识别直拷（`Q`）、转截图翻译、纯 OCR 提取文字直拷（`O`）与 OCR 选字。
+- **置顶贴图（Pin）**：支持图片贴图与剪贴板「文本贴图」（原文或开发者转换后的 JSON/JWT 一键贴桌面）；无边框置顶悬浮窗支持拖拽、滚轮缩放/字号缩放、半透明、**鼠标穿透（`X`，菜单栏/托盘一键解除）**、边缘磁吸、悬停工具条、OCR 选字、复制与翻译；关闭即释放资源与临时文件。
 
 ### 3.3 插件式翻译（划词 `Alt/Option + T` / 截图翻译 `Alt/Option + S`）
 - **划词 / 文本翻译**：无污染抓取选中文本后打开翻译窗口自动翻译；文本翻译支持切换引擎与目标语言重译。
@@ -146,7 +146,7 @@ PinClip/
 - 翻译：`list_translator_plugins`、`translate_set_plugin_enabled/default`、`translate_move_plugin`、`translate_save_plugin_config`、`translate_install_custom_plugin`、`translate_delete_custom_plugin`、`translate_reload_plugins`、`translate_get_plugins_dir`、`translate_text`、`translate_test_provider`、`translate_retranslate_blocks`、`translate_image_file`
 - 翻译历史：`translate_history_list`、`translate_history_delete`、`translate_history_clear`
 - 备份：`backup_get_config`、`backup_save_config`（可带 `passphrase` 存入系统安全存储）、`backup_icloud_status`（macOS iCloud 云盘可用性与备份目录）、`backup_run`、`backup_restore`（按 `provider` 路由 WebDAV / iCloud，可带 `version`）、`backup_auto_tick`、`backup_list_versions`、`backup_get_state`
-- 图片：`capture_monitor`、`crop_image_file`、`ocr_image_file`、`copy_image_file_to_clipboard`、`save_image_file_to_desktop`
+- 图片：`capture_monitor`、`crop_image_file`、`ocr_image_file`、`detect_qr_in_image_file`、`copy_image_file_to_clipboard`、`save_image_file_to_desktop`
 - 开发者工具：`dev_inspect_text`、`dev_identifier_cases`
 
 ### 4.2 本地持久化数据

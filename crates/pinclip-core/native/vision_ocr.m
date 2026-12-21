@@ -121,6 +121,99 @@ void pinclip_core_free_cstr(char *ptr) {
     }
 }
 
+// Detects QR codes and common barcodes from PNG/JPEG bytes using Apple Vision.
+// Returns a newly allocated UTF-8 JSON array of unique non-empty payload strings
+// (caller must free with pinclip_core_free_cstr), or NULL on failure.
+char *pinclip_core_vision_qr_png(const unsigned char *data, size_t len, char **out_error) {
+    @autoreleasepool {
+        if (data == NULL || len == 0) {
+            if (out_error) *out_error = strdup("Empty image data");
+            return NULL;
+        }
+
+        NSData *nsData = [NSData dataWithBytesNoCopy:(void *)data length:len freeWhenDone:NO];
+        CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)nsData, NULL);
+        if (!source) {
+            if (out_error) *out_error = strdup("Failed to decode image source");
+            return NULL;
+        }
+
+        CGImageRef cgImage = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+        CFRelease(source);
+        if (!cgImage) {
+            if (out_error) *out_error = strdup("Failed to create CGImage");
+            return NULL;
+        }
+
+        NSMutableArray<NSString *> *payloads = [NSMutableArray array];
+        NSMutableSet<NSString *> *seen = [NSMutableSet set];
+        __block NSError *requestError = nil;
+
+        if (@available(macOS 10.15, *)) {
+            VNDetectBarcodesRequest *request = [[VNDetectBarcodesRequest alloc]
+                initWithCompletionHandler:^(VNRequest *req, NSError *err) {
+                    if (err) {
+                        requestError = err;
+                        return;
+                    }
+                    for (VNBarcodeObservation *obs in req.results) {
+                        NSString *str = obs.payloadStringValue;
+                        if (!str || str.length == 0) {
+                            continue;
+                        }
+                        if (![seen containsObject:str]) {
+                            [seen addObject:str];
+                            [payloads addObject:str];
+                        }
+                    }
+                }];
+
+            request.symbologies = @[
+                VNBarcodeSymbologyQR,
+                VNBarcodeSymbologyAztec,
+                VNBarcodeSymbologyDataMatrix,
+                VNBarcodeSymbologyPDF417,
+                VNBarcodeSymbologyCode128,
+                VNBarcodeSymbologyEAN13,
+            ];
+
+            VNImageRequestHandler *handler = [[VNImageRequestHandler alloc]
+                initWithCGImage:cgImage
+                        options:@{}];
+            NSError *performError = nil;
+            BOOL ok = [handler performRequests:@[request] error:&performError];
+            CGImageRelease(cgImage);
+
+            if (!ok || performError || requestError) {
+                NSError *err = performError ?: requestError;
+                const char *msg = err ? err.localizedDescription.UTF8String : "Vision barcode detection failed";
+                if (out_error) *out_error = strdup(msg ?: "Vision barcode detection failed");
+                return NULL;
+            }
+        } else {
+            CGImageRelease(cgImage);
+            if (out_error) *out_error = strdup("Apple Vision barcode detection requires macOS 10.15 or newer");
+            return NULL;
+        }
+
+        NSError *jsonError = nil;
+        NSData *jsonData = [NSJSONSerialization dataWithJSONObject:payloads options:0 error:&jsonError];
+        if (!jsonData || jsonError) {
+            if (out_error) *out_error = strdup("Failed to serialize QR results");
+            return NULL;
+        }
+
+        char *out = (char *)malloc(jsonData.length + 1);
+        if (!out) {
+            if (out_error) *out_error = strdup("Out of memory");
+            return NULL;
+        }
+        memcpy(out, jsonData.bytes, jsonData.length);
+        out[jsonData.length] = '\0';
+        return out;
+    }
+}
+
 char *pinclip_core_system_locale(void) {
     @autoreleasepool {
         NSString *lang = [[NSLocale preferredLanguages] firstObject];

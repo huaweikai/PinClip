@@ -240,7 +240,8 @@ enum ScreenFreezeCapture {
         localRect: CGRect,
         viewSize: CGSize,
         annotations: [AnnotationItem] = [],
-        mosaicImage: CGImage? = nil
+        mosaicImage: CGImage? = nil,
+        beautify: Bool = false
     ) -> String? {
         guard viewSize.width > 0, viewSize.height > 0 else { return nil }
         let scaleX = CGFloat(snapshot.image.width) / viewSize.width
@@ -262,9 +263,9 @@ enum ScreenFreezeCapture {
             return nil
         }
 
-        let finalImage: CGImage
+        let annotatedImage: CGImage
         if annotations.isEmpty {
-            finalImage = croppedBase
+            annotatedImage = croppedBase
         } else {
             let outW = croppedBase.width
             let outH = croppedBase.height
@@ -292,17 +293,34 @@ enum ScreenFreezeCapture {
             ctx.translateBy(x: -pixelRect.minX / scaleX, y: -pixelRect.minY / scaleY)
 
             let viewBounds = CGRect(origin: .zero, size: viewSize)
+            let cropViewBounds = CGRect(
+                x: pixelRect.minX / scaleX,
+                y: pixelRect.minY / scaleY,
+                width: pixelRect.width / scaleX,
+                height: pixelRect.height / scaleY
+            )
             let resolvedMosaic = mosaicImage ?? (annotations.contains(where: {
                 if case .mosaic = $0 { return true }
                 return false
             }) ? AnnotationRenderer.makeMosaicImage(from: snapshot.image) : nil)
 
-            for item in annotations {
-                AnnotationRenderer.draw(item, in: ctx, mosaicImage: resolvedMosaic, mosaicBounds: viewBounds)
-            }
+            AnnotationRenderer.drawAll(
+                annotations,
+                in: ctx,
+                canvasBounds: cropViewBounds,
+                mosaicImage: resolvedMosaic,
+                mosaicBounds: viewBounds
+            )
             ctx.restoreGState()
 
-            finalImage = ctx.makeImage() ?? croppedBase
+            annotatedImage = ctx.makeImage() ?? croppedBase
+        }
+
+        let finalImage: CGImage
+        if beautify, let beautified = AnnotationRenderer.beautifyImage(annotatedImage, backingScale: snapshot.backingScale) {
+            finalImage = beautified
+        } else {
+            finalImage = annotatedImage
         }
 
         let tmpURL = URL(fileURLWithPath: NSTemporaryDirectory())

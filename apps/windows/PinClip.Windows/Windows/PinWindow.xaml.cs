@@ -47,12 +47,14 @@ public partial class PinWindow : Window
 
     private double _zoom = 1.0;
     private bool _semiTransparent;
+    private bool _clickThrough;
     private bool _ocrActive;
     private bool _isHovered;
     private bool _isClosing;
     private List<OcrBlock>? _cachedOcr;
 
     public event Action<string, uint, uint, bool>? TranslateRequested;
+    public event Action<PinWindow, bool>? ClickThroughChanged;
 
     public PinWindow(
         PinClipClient core,
@@ -156,6 +158,11 @@ public partial class PinWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        if (_clickThrough)
+        {
+            _clickThrough = false;
+            ClickThroughChanged?.Invoke(this, false);
+        }
         ThemeService.ThemeChanged -= RefreshFocusGlow;
         _hoverLeaveTimer.Stop();
         _pinBadgeTimer.Stop();
@@ -173,6 +180,7 @@ public partial class PinWindow : Window
     public void RefreshLocalizedText()
     {
         OpacityBtn.ToolTip = L10n.PinToggleOpacity;
+        ClickThroughBtn.ToolTip = L10n.PinClickThrough;
         OcrBtn.ToolTip = L10n.PinToggleOcr;
         TranslateBtn.ToolTip = L10n.PinTranslate;
         CopyBtn.ToolTip = L10n.PinCopyWin;
@@ -543,6 +551,29 @@ public partial class PinWindow : Window
         }
     }
 
+    public void SetClickThrough(bool enabled)
+    {
+        if (_clickThrough == enabled) return;
+        _clickThrough = enabled;
+        Win32Interop.SetWindowClickThrough(this, enabled);
+        if (enabled && !_semiTransparent)
+        {
+            _semiTransparent = true;
+            Opacity = 0.62;
+        }
+        ClickThroughBtn.Background = enabled
+            ? new SolidColorBrush(MediaColor.FromArgb(0x55, 0x3B, 0x82, 0xF6))
+            : System.Windows.Media.Brushes.Transparent;
+        if (enabled)
+        {
+            HoverToolbar.Visibility = Visibility.Collapsed;
+        }
+        ClickThroughChanged?.Invoke(this, enabled);
+        ShowToast(enabled ? L10n.PinClickThroughOnWin : L10n.PinClickThroughOff, "\uE8B0");
+    }
+
+    private void ClickThroughBtn_Click(object sender, RoutedEventArgs e) => SetClickThrough(!_clickThrough);
+
     private void CloseBtn_Click(object sender, RoutedEventArgs e) => CloseAnimated();
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -556,6 +587,11 @@ public partial class PinWindow : Window
         {
             e.Handled = true;
             await ToggleOcrAsync();
+        }
+        else if (e.Key == Key.X && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            SetClickThrough(!_clickThrough);
         }
         else if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && !_ocrActive)
         {

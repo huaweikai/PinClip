@@ -403,5 +403,28 @@
   "dev_tf_case_pascal": "PascalCase",
   "dev_tf_case_kebab": "kebab-case",
   "dev_tf_case_upper_snake": "UPPER_SNAKE",
-  "dev_transformed_copied": "已复制转换结果"
+  "dev_transformed_copied": "已复制转换结果",
+
+  "pin_click_through": "鼠标穿透 (X)",
+  "pin_click_through_on": "已开启鼠标穿透 · 菜单栏可解除",
+  "pin_click_through_on_win": "已开启鼠标穿透 · 托盘菜单可解除",
+  "pin_click_through_off": "已解除鼠标穿透",
+  "menu_unlock_pin_passthrough": "解除贴图鼠标穿透",
+  "clipboard_pin_text": "贴到屏幕",
+  "pin_text_title": "文本贴图",
+  "pin_text_copied": "已复制文本",
+
+  "capture_action_qr": "识别二维码 (Q)",
+  "capture_qr_copied": "已识别二维码并复制",
+  "capture_qr_empty": "未识别到二维码",
+  "capture_qr_failed": "二维码识别失败",
+  "capture_loupe_hint": "C 复制 · Shift 切换",
+
+  "editor_tool_step_short": "序号",
+  "editor_tool_step": "序号气泡 (6)",
+  "editor_tool_spotlight_short": "聚焦",
+  "editor_tool_spotlight": "聚焦遮罩 (7)",
+  "capture_action_beautify": "美化边距 (B)",
+  "capture_beautify_on": "已开启美化边距",
+  "capture_beautify_off": "已关闭美化边距"
 }

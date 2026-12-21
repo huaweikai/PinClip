@@ -84,6 +84,7 @@ final class ClipboardViewModel: ObservableObject {
     private let onDismiss: (_ restoreFocus: Bool) -> Void
     private let onTranslateText: (String) -> Void
     private let onTranslateImage: (String) -> Void
+    private let onPinText: (String, Bool) -> Void
     private var debounceWorkItem: DispatchWorkItem?
     private var reloadGeneration: UInt64 = 0
     private var seenIds: Set<Int64> = []
@@ -97,12 +98,14 @@ final class ClipboardViewModel: ObservableObject {
         client: PinClipClient,
         onDismiss: @escaping (_ restoreFocus: Bool) -> Void,
         onTranslateText: @escaping (String) -> Void,
-        onTranslateImage: @escaping (String) -> Void
+        onTranslateImage: @escaping (String) -> Void,
+        onPinText: @escaping (String, Bool) -> Void
     ) {
         self.client = client
         self.onDismiss = onDismiss
         self.onTranslateText = onTranslateText
         self.onTranslateImage = onTranslateImage
+        self.onPinText = onPinText
     }
 
     deinit {
@@ -311,6 +314,25 @@ final class ClipboardViewModel: ObservableObject {
             _ = try? clientRef.copyClipboardText(text, autoPaste: false)
         }
         onFeedback?(.devCopied)
+    }
+
+    func pinTextToScreen(_ text: String, isCode: Bool) {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        closePreview()
+        onDismiss(false)
+        onPinText(text, isCode)
+    }
+
+    func pinSelectedTextToScreen() {
+        guard let row = selectedRow, !row.item.isImage else { return }
+        let isCode = row.visualKind == .code
+        if row.item.isContentTruncated {
+            loadFullContent(for: row.item) { [weak self] full in
+                self?.pinTextToScreen(full, isCode: isCode)
+            }
+        } else {
+            pinTextToScreen(row.item.content, isCode: isCode)
+        }
     }
 
     func openURL(_ url: URL) {

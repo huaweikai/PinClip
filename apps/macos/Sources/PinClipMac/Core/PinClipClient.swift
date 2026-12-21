@@ -675,6 +675,10 @@ final class PinClipClient: ObservableObject {
         try invoke("ocr_image_file", payload: ["png_path": pngPath])
     }
 
+    func detectQrInImageFile(_ pngPath: String) throws -> [String] {
+        try invoke("detect_qr_in_image_file", payload: ["png_path": pngPath])
+    }
+
     /// Writes raw PNG bytes directly to macOS `NSPasteboard` without decoding into an
     /// uncompressed RGBA buffer via Rust + arboard (0 decode, 0 large heap spike).
     func copyImageFileToClipboard(_ pngPath: String) throws {

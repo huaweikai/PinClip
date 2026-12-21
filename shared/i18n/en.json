@@ -403,5 +403,28 @@
   "dev_tf_case_pascal": "PascalCase",
   "dev_tf_case_kebab": "kebab-case",
   "dev_tf_case_upper_snake": "UPPER_SNAKE",
-  "dev_transformed_copied": "Transformed result copied"
+  "dev_transformed_copied": "Transformed result copied",
+
+  "pin_click_through": "Click-through (X)",
+  "pin_click_through_on": "Click-through on · Unlock in menu bar",
+  "pin_click_through_on_win": "Click-through on · Unlock in tray menu",
+  "pin_click_through_off": "Click-through off",
+  "menu_unlock_pin_passthrough": "Unlock Pin Click-through",
+  "clipboard_pin_text": "Pin to Screen",
+  "pin_text_title": "Pinned Note",
+  "pin_text_copied": "Text copied",
+
+  "capture_action_qr": "Scan QR (Q)",
+  "capture_qr_copied": "QR code copied",
+  "capture_qr_empty": "No QR code found",
+  "capture_qr_failed": "QR scan failed",
+  "capture_loupe_hint": "C copy · Shift fmt",
+
+  "editor_tool_step_short": "Step",
+  "editor_tool_step": "Step Badge (6)",
+  "editor_tool_spotlight_short": "Focus",
+  "editor_tool_spotlight": "Spotlight (7)",
+  "capture_action_beautify": "Beautify Frame (B)",
+  "capture_beautify_on": "Beautify frame on",
+  "capture_beautify_off": "Beautify frame off"
 }

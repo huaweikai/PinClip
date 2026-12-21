@@ -91,9 +91,17 @@ public partial class ScreenshotOverlayWindow : Window
     private WindowSnapCandidate? _pendingClickSnap;
     private Point? _pendingClickPt;
     private string _sampledHex = "#000000";
+    private int _colorFormatIndex; // 0 = HEX, 1 = RGB, 2 = HSL
 
     // Inline annotations
     private string? _activeTool;
+    private bool _beautifyEnabled;
+    private readonly System.Windows.Shapes.Path _spotlightVeilPath = new()
+    {
+        Fill = new SolidColorBrush(MediaColor.FromArgb(0x85, 0x00, 0x00, 0x00)),
+        IsHitTestVisible = false,
+        Visibility = Visibility.Collapsed
+    };
     private MediaColor _activeColor = DesignTokens.AnnotationPalette[0];
     private double _strokeSize = 4.5;
     private readonly Stack<UIElement> _undoStack = new();
@@ -112,6 +120,7 @@ public partial class ScreenshotOverlayWindow : Window
     public event Action<string>? SaveCompleted;
     public event Action<string, double, double, bool, Rect?>? PinRequested;
     public event Action<string>? OcrCopyRequested;
+    public event Action<string>? QrScanRequested;
     public event Action<string, uint, uint, bool>? TranslateRequested;
     public event Action<string>? ColorCopied;
 
@@ -196,8 +205,12 @@ public partial class ScreenshotOverlayWindow : Window
         ToolPenBtn.ToolTip = L10n.EditorToolPen;
         ToolMosaicBtn.ToolTip = L10n.EditorToolMosaic;
         ToolTextBtn.ToolTip = L10n.EditorToolText;
+        ToolStepBtn.ToolTip = L10n.EditorToolStep;
+        ToolSpotlightBtn.ToolTip = L10n.EditorToolSpotlight;
         UndoBtn.ToolTip = L10n.EditorUndoWin;
         RedoBtn.ToolTip = L10n.EditorRedoWin;
+        BeautifyBtn.ToolTip = L10n.CaptureActionBeautify;
+        QrBtn.ToolTip = L10n.CaptureActionQr;
         PinBtn.ToolTip = $"{L10n.CaptureActionPin} (P)";
         OcrBtn.ToolTip = L10n.CaptureActionOcr;
         TranslateBtn.ToolTip = $"{L10n.CaptureActionTranslate} (T)";
@@ -296,11 +309,12 @@ public partial class ScreenshotOverlayWindow : Window
     {
         var idleBrush = System.Windows.Media.Brushes.Transparent;
 
-        foreach (var btn in new[] { ToolRectBtn, ToolArrowBtn, ToolPenBtn, ToolMosaicBtn, ToolTextBtn })
+        foreach (var btn in new[] { ToolRectBtn, ToolArrowBtn, ToolPenBtn, ToolMosaicBtn, ToolTextBtn, ToolStepBtn, ToolSpotlightBtn })
         {
             bool selected = btn.Tag is string t && t == _activeTool;
             btn.Background = selected ? ActiveToolBgBrush : idleBrush;
         }
+        BeautifyBtn.Background = _beautifyEnabled ? ActiveToolBgBrush : idleBrush;
 
         UndoBtn.IsEnabled = _undoStack.Count > 0;
         RedoBtn.IsEnabled = _redoStack.Count > 0;
@@ -608,10 +622,10 @@ public partial class ScreenshotOverlayWindow : Window
 
         _loupeBitmap.WritePixels(new Int32Rect(0, 0, LoupeCols, LoupeRows), _loupePixels, LoupeCols * 4, 0);
 
-        _sampledHex = $"#{centerR:X2}{centerG:X2}{centerB:X2}";
+        _sampledHex = FormatSampledColor(centerR, centerG, centerB, _colorFormatIndex);
         MagnifierHexText.Text = _sampledHex;
         _magnifierSwatchBrush.Color = MediaColor.FromRgb(centerR, centerG, centerB);
-        MagnifierCoordText.Text = $"{centerPx}, {centerPy} · C";
+        MagnifierCoordText.Text = $"{centerPx}, {centerPy} · {L10n.CaptureLoupeHint}";
 
         // Position loupe offset from cursor, flipping if near right/bottom screen edge
         double lw = MagnifierPanel.Width;
@@ -734,6 +748,11 @@ public partial class ScreenshotOverlayWindow : Window
                     if (_activeTool == "text")
                     {
                         PlaceInlineTextInput(pt);
+                        return;
+                    }
+                    if (_activeTool == "step")
+                    {
+                        PlaceStepBadge(pt);
                         return;
                     }
                     BeginDrawingAnnotation(pt);
@@ -1006,6 +1025,23 @@ public partial class ScreenshotOverlayWindow : Window
                 _activeElement = group;
                 StampMosaicAt(pt);
                 break;
+
+            case "spotlight":
+                var spot = new Rectangle
+                {
+                    Tag = "spotlight",
+                    Stroke = new SolidColorBrush(MediaColor.FromArgb(0xDC, 0xFF, 0xFF, 0xFF)),
+                    StrokeThickness = 1.5,
+                    Fill = System.Windows.Media.Brushes.Transparent,
+                    RadiusX = 6,
+                    RadiusY = 6
+                };
+                Canvas.SetLeft(spot, pt.X);
+                Canvas.SetTop(spot, pt.Y);
+                AnnotationCanvas.Children.Add(spot);
+                _activeElement = spot;
+                RebuildSpotlightVeil();
+                break;
         }
     }
 
@@ -1033,6 +1069,15 @@ public partial class ScreenshotOverlayWindow : Window
             case "mosaic" when _activeMosaicGroup is not null:
                 StampMosaicAt(pt);
                 break;
+
+            case "spotlight" when _activeElement is Rectangle spot:
+                var sr = MakeNormalizedRect(_dragAnchor, pt);
+                Canvas.SetLeft(spot, sr.X);
+                Canvas.SetTop(spot, sr.Y);
+                spot.Width = sr.Width;
+                spot.Height = sr.Height;
+                RebuildSpotlightVeil();
+                break;
         }
     }
 
@@ -1046,8 +1091,103 @@ public partial class ScreenshotOverlayWindow : Window
         _activeElement = null;
         _activePolyline = null;
         _activeMosaicGroup = null;
+        RebuildSpotlightVeil();
         _phase = OverlayPhase.Selected;
         RenderOverlayState();
+    }
+
+    private void PlaceStepBadge(Point pt)
+    {
+        int nextNum = _undoStack.Count(el => el is FrameworkElement { Tag: "step" }) + 1;
+        double diameter = Math.Max(24.0, _strokeSize * 6.4);
+        var badge = new Border
+        {
+            Tag = "step",
+            Width = diameter,
+            Height = diameter,
+            CornerRadius = new CornerRadius(diameter / 2.0),
+            Background = new SolidColorBrush(_activeColor),
+            BorderBrush = System.Windows.Media.Brushes.White,
+            BorderThickness = new Thickness(Math.Max(1.6, diameter * 0.075)),
+            IsHitTestVisible = false,
+            Child = new TextBlock
+            {
+                Text = nextNum.ToString(),
+                Foreground = System.Windows.Media.Brushes.White,
+                FontWeight = FontWeights.Bold,
+                FontSize = Math.Max(11.0, diameter * 0.54),
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        Canvas.SetLeft(badge, pt.X - diameter / 2.0);
+        Canvas.SetTop(badge, pt.Y - diameter / 2.0);
+        AnnotationCanvas.Children.Add(badge);
+        _undoStack.Push(badge);
+        _redoStack.Clear();
+        UpdateToolButtonHighlight();
+    }
+
+    private void RebuildSpotlightVeil()
+    {
+        var spots = AnnotationCanvas.Children
+            .OfType<Rectangle>()
+            .Where(r => r.Tag as string == "spotlight" && r.Width >= 2 && r.Height >= 2)
+            .ToList();
+
+        if (spots.Count == 0 || _selectionRect.IsEmpty)
+        {
+            _spotlightVeilPath.Visibility = Visibility.Collapsed;
+            AnnotationCanvas.Children.Remove(_spotlightVeilPath);
+            return;
+        }
+
+        var group = new GeometryGroup { FillRule = FillRule.EvenOdd };
+        group.Children.Add(new RectangleGeometry(_selectionRect));
+        foreach (var s in spots)
+        {
+            double x = Canvas.GetLeft(s);
+            double y = Canvas.GetTop(s);
+            double radius = Math.Min(8.0, Math.Min(s.Width, s.Height) * 0.25);
+            group.Children.Add(new RectangleGeometry(new Rect(x, y, s.Width, s.Height), radius, radius));
+        }
+
+        _spotlightVeilPath.Data = group;
+        _spotlightVeilPath.Visibility = Visibility.Visible;
+        Panel.SetZIndex(_spotlightVeilPath, -1);
+        if (!AnnotationCanvas.Children.Contains(_spotlightVeilPath))
+        {
+            AnnotationCanvas.Children.Insert(0, _spotlightVeilPath);
+        }
+    }
+
+    private static string FormatSampledColor(byte r, byte g, byte b, int formatIndex)
+    {
+        if (formatIndex == 1)
+        {
+            return $"rgb({r}, {g}, {b})";
+        }
+        if (formatIndex == 2)
+        {
+            double rf = r / 255.0, gf = g / 255.0, bf = b / 255.0;
+            double maxC = Math.Max(rf, Math.Max(gf, bf));
+            double minC = Math.Min(rf, Math.Min(gf, bf));
+            double l = (maxC + minC) / 2.0;
+            double d = maxC - minC;
+            if (d < 1e-6)
+            {
+                return $"hsl(0, 0%, {(int)Math.Round(l * 100.0)}%)";
+            }
+            double s = l > 0.5 ? d / (2.0 - maxC - minC) : d / (maxC + minC);
+            double h = maxC == rf
+                ? (gf - bf) / d + (gf < bf ? 6.0 : 0.0)
+                : maxC == gf
+                    ? (bf - rf) / d + 2.0
+                    : (rf - gf) / d + 4.0;
+            h /= 6.0;
+            return $"hsl({(int)Math.Round(h * 360.0) % 360}, {(int)Math.Round(s * 100.0)}%, {(int)Math.Round(l * 100.0)}%)";
+        }
+        return $"#{r:X2}{g:X2}{b:X2}";
     }
 
     private void PlaceInlineTextInput(Point pos)
@@ -1201,12 +1341,13 @@ public partial class ScreenshotOverlayWindow : Window
         AnnotationCanvas.Children.Clear();
         _undoStack.Clear();
         _redoStack.Clear();
+        _spotlightVeilPath.Visibility = Visibility.Collapsed;
         UpdateToolButtonHighlight();
     }
 
     // MARK: - Full-Resolution PNG Export & Direct Actions
 
-    private (BitmapSource Bitmap, uint PixelW, uint PixelH)? RenderSelectionBitmap()
+    private (BitmapSource Bitmap, uint PixelW, uint PixelH)? RenderSelectionBitmap(bool allowBeautify = true)
     {
         CommitInlineTextIfActive();
         if (_sourceBitmap is null || _selectionRect.IsEmpty || _selectionRect.Width < 4 || _selectionRect.Height < 4)
@@ -1257,12 +1398,75 @@ public partial class ScreenshotOverlayWindow : Window
             finalBitmap = rtb;
         }
 
+        if (allowBeautify && _beautifyEnabled)
+        {
+            finalBitmap = ApplyBeautifyFrame(finalBitmap);
+            pw = finalBitmap.PixelWidth;
+            ph = finalBitmap.PixelHeight;
+        }
+
         return (finalBitmap, (uint)pw, (uint)ph);
     }
 
-    private (string Path, uint PixelW, uint PixelH)? ExportSelectionPng()
+    private static BitmapSource ApplyBeautifyFrame(BitmapSource source)
     {
-        var rendered = RenderSelectionBitmap();
+        int srcW = source.PixelWidth;
+        int srcH = source.PixelHeight;
+        int pad = (int)Math.Round(Math.Clamp(Math.Min(srcW, srcH) * 0.065, 24.0, 64.0));
+        int outW = srcW + pad * 2;
+        int outH = srcH + pad * 2;
+        double radius = 14.0;
+
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            var bgGrad = new LinearGradientBrush(
+                new GradientStopCollection
+                {
+                    new(MediaColor.FromRgb(0x29, 0x73, 0xFC), 0.0),
+                    new(MediaColor.FromRgb(0x4F, 0x66, 0xF2), 0.52),
+                    new(MediaColor.FromRgb(0x8B, 0x5C, 0xF6), 1.0)
+                },
+                new Point(0, 0),
+                new Point(1, 1));
+            dc.DrawRectangle(bgGrad, null, new Rect(0, 0, outW, outH));
+            dc.DrawRectangle(new SolidColorBrush(MediaColor.FromArgb(0xBD, 0xFF, 0xFF, 0xFF)), null, new Rect(0, 0, outW, outH));
+
+            var imgRect = new Rect(pad, pad, srcW, srcH);
+            // Soft layered shadow under rounded screenshot card
+            for (int i = 3; i >= 1; i--)
+            {
+                var shadowRect = new Rect(pad - i * 2, pad + i * 3, srcW + i * 4, srcH + i * 4);
+                dc.DrawRoundedRectangle(
+                    new SolidColorBrush(MediaColor.FromArgb((byte)(22 / i), 0x00, 0x00, 0x00)),
+                    null,
+                    shadowRect,
+                    radius + i * 2,
+                    radius + i * 2);
+            }
+
+            var clip = new RectangleGeometry(imgRect, radius, radius);
+            dc.PushClip(clip);
+            dc.DrawImage(source, imgRect);
+            dc.Pop();
+
+            dc.DrawRoundedRectangle(
+                null,
+                new System.Windows.Media.Pen(new SolidColorBrush(MediaColor.FromArgb(0xA6, 0xFF, 0xFF, 0xFF)), 1.2),
+                imgRect,
+                radius,
+                radius);
+        }
+
+        var rtb = new RenderTargetBitmap(outW, outH, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(dv);
+        rtb.Freeze();
+        return rtb;
+    }
+
+    private (string Path, uint PixelW, uint PixelH)? ExportSelectionPng(bool allowBeautify = true)
+    {
+        var rendered = RenderSelectionBitmap(allowBeautify);
         if (rendered is not { } res) return null;
 
         var outPath = System.IO.Path.Combine(
@@ -1388,7 +1592,7 @@ public partial class ScreenshotOverlayWindow : Window
     private void PerformOcrCopy()
     {
         if (_isClosing) return;
-        var exported = ExportSelectionPng();
+        var exported = ExportSelectionPng(allowBeautify: false);
         PlayConfirmFlashThen(() =>
         {
             Close();
@@ -1399,10 +1603,24 @@ public partial class ScreenshotOverlayWindow : Window
         });
     }
 
+    private void PerformQrScan()
+    {
+        if (_isClosing) return;
+        var exported = ExportSelectionPng(allowBeautify: false);
+        PlayConfirmFlashThen(() =>
+        {
+            Close();
+            if (exported is { } res)
+            {
+                QrScanRequested?.Invoke(res.Path);
+            }
+        });
+    }
+
     private void PerformTranslate()
     {
         if (_isClosing) return;
-        var exported = ExportSelectionPng();
+        var exported = ExportSelectionPng(allowBeautify: false);
         PlayConfirmFlashThen(() =>
         {
             Close();
@@ -1440,6 +1658,7 @@ public partial class ScreenshotOverlayWindow : Window
         var el = _undoStack.Pop();
         AnnotationCanvas.Children.Remove(el);
         _redoStack.Push(el);
+        RebuildSpotlightVeil();
         UpdateToolButtonHighlight();
     }
 
@@ -1453,9 +1672,16 @@ public partial class ScreenshotOverlayWindow : Window
         var el = _redoStack.Pop();
         AnnotationCanvas.Children.Add(el);
         _undoStack.Push(el);
+        RebuildSpotlightVeil();
         UpdateToolButtonHighlight();
     }
 
+    private void BeautifyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _beautifyEnabled = !_beautifyEnabled;
+        UpdateToolButtonHighlight();
+    }
+    private void QrBtn_Click(object sender, RoutedEventArgs e) => PerformQrScan();
     private void PinBtn_Click(object sender, RoutedEventArgs e) => PerformPin();
     private void OcrBtn_Click(object sender, RoutedEventArgs e) => PerformOcrCopy();
     private void TranslateBtn_Click(object sender, RoutedEventArgs e) => PerformTranslate();
@@ -1486,7 +1712,17 @@ public partial class ScreenshotOverlayWindow : Window
             return;
         }
 
-        // 'C' in Hovering/Dragging/Resizing copies sampled HEX color directly
+        // Shift in Hovering/Dragging/Resizing cycles color format (HEX / RGB / HSL)
+        if ((e.Key == Key.LeftShift || e.Key == Key.RightShift) && !e.IsRepeat
+            && _phase is OverlayPhase.Hovering or OverlayPhase.DraggingNew or OverlayPhase.ResizingSelection)
+        {
+            e.Handled = true;
+            _colorFormatIndex = (_colorFormatIndex + 1) % 3;
+            UpdateMagnifier(_cursorPt);
+            return;
+        }
+
+        // 'C' in Hovering/Dragging/Resizing copies sampled color directly
         if (e.Key == Key.C && mods == ModifierKeys.None && _phase is OverlayPhase.Hovering or OverlayPhase.DraggingNew or OverlayPhase.ResizingSelection)
         {
             e.Handled = true;
@@ -1507,9 +1743,13 @@ public partial class ScreenshotOverlayWindow : Window
                 case Key.D3: e.Handled = true; ToggleTool("pen"); break;
                 case Key.D4: e.Handled = true; ToggleTool("mosaic"); break;
                 case Key.D5: e.Handled = true; ToggleTool("text"); break;
+                case Key.D6: e.Handled = true; ToggleTool("step"); break;
+                case Key.D7: e.Handled = true; ToggleTool("spotlight"); break;
                 case Key.Enter: e.Handled = true; PerformCopy(); break;
+                case Key.B: e.Handled = true; BeautifyBtn_Click(sender, e); break;
                 case Key.P: e.Handled = true; PerformPin(); break;
                 case Key.O: e.Handled = true; PerformOcrCopy(); break;
+                case Key.Q: e.Handled = true; PerformQrScan(); break;
                 case Key.T: e.Handled = true; PerformTranslate(); break;
                 case Key.S: e.Handled = true; PerformSave(); break;
             }

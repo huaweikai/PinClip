@@ -35,6 +35,126 @@ enum AnnotationRenderer {
         return ctx.makeImage()
     }
 
+    /// Draws all annotations in proper z-order:
+    /// 1. Unified spotlight dim veil (if any `.spotlight` items exist), keeping spotlight regions crisp.
+    /// 2. All other annotations (rect, arrow, pen, mosaic, text, step badges) on top.
+    static func drawAll(
+        _ items: [AnnotationItem],
+        in ctx: CGContext,
+        canvasBounds: CGRect,
+        mosaicImage: CGImage?,
+        mosaicBounds: CGRect
+    ) {
+        let spotlights: [CGRect] = items.compactMap { item in
+            if case .spotlight(let r) = item {
+                let s = r.standardized
+                return (s.width >= 2 && s.height >= 2) ? s : nil
+            }
+            return nil
+        }
+
+        if !spotlights.isEmpty {
+            ctx.saveGState()
+            let maskPath = CGMutablePath()
+            maskPath.addRect(canvasBounds)
+            for rect in spotlights {
+                let radius = min(8, min(rect.width, rect.height) * 0.25)
+                maskPath.addRoundedRect(in: rect, cornerWidth: radius, cornerHeight: radius)
+            }
+            ctx.setFillColor(NSColor.black.withAlphaComponent(0.52).cgColor)
+            ctx.addPath(maskPath)
+            ctx.fillPath(using: .evenOdd)
+
+            // Crisp bright hairline around each spotlight cutout
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.85).cgColor)
+            ctx.setLineWidth(1.5)
+            for rect in spotlights {
+                let radius = min(8, min(rect.width, rect.height) * 0.25)
+                let border = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+                ctx.addPath(border)
+            }
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+
+        for item in items {
+            if case .spotlight = item { continue }
+            draw(item, in: ctx, mosaicImage: mosaicImage, mosaicBounds: mosaicBounds)
+        }
+    }
+
+    /// Wraps a cropped screenshot in a Vivid Glass rounded-corner card with soft shadow and subtle aurora-tinted frame.
+    static func beautifyImage(_ source: CGImage, backingScale: CGFloat) -> CGImage? {
+        let srcW = CGFloat(source.width)
+        let srcH = CGFloat(source.height)
+        guard srcW >= 4, srcH >= 4 else { return nil }
+
+        let scale = max(1.0, backingScale)
+        let pad = round(min(max(min(srcW, srcH) * 0.065, 24 * scale), 64 * scale))
+        let outW = Int(srcW + pad * 2)
+        let outH = Int(srcH + pad * 2)
+        let cornerRadius = round(12 * scale)
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: outW,
+            height: outH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        // Subtle Vivid Glass aurora-tinted backdrop gradient (derived from DesignTokens.Aurora)
+        let c1 = DesignTokens.Aurora.start.cgColor(isDark: false)
+        let c2 = DesignTokens.Aurora.mid.cgColor(isDark: false)
+        let c3 = DesignTokens.Aurora.end.cgColor(isDark: false)
+        if let grad = CGGradient(colorsSpace: colorSpace, colors: [c1, c2, c3] as CFArray, locations: [0.0, 0.52, 1.0]) {
+            ctx.drawLinearGradient(
+                grad,
+                start: CGPoint(x: 0, y: CGFloat(outH)),
+                end: CGPoint(x: CGFloat(outW), y: 0),
+                options: []
+            )
+        }
+        // Soft frosted overlay veil to keep the screenshot focal and restrained
+        ctx.setFillColor(NSColor.white.withAlphaComponent(0.74).cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: outW, height: outH))
+
+        let imgRect = CGRect(x: pad, y: pad, width: srcW, height: srcH)
+        let cardPath = CGPath(roundedRect: imgRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+
+        // Elevated soft drop shadow
+        ctx.saveGState()
+        ctx.setShadow(
+            offset: CGSize(width: 0, height: -8 * scale),
+            blur: 22 * scale,
+            color: NSColor.black.withAlphaComponent(0.28).cgColor
+        )
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.addPath(cardPath)
+        ctx.fillPath()
+        ctx.restoreGState()
+
+        // Clipped rounded screenshot
+        ctx.saveGState()
+        ctx.addPath(cardPath)
+        ctx.clip()
+        ctx.draw(source, in: imgRect)
+        ctx.restoreGState()
+
+        // Crisp hairline inner highlight border
+        ctx.saveGState()
+        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.65).cgColor)
+        ctx.setLineWidth(1.0 * scale)
+        ctx.addPath(cardPath)
+        ctx.strokePath()
+        ctx.restoreGState()
+
+        return ctx.makeImage()
+    }
+
     /// Draws a single `AnnotationItem` into a flipped (top-left origin) CoreGraphics context.
     /// - Parameters:
     ///   - item: The annotation item whose coordinates are in the context's current user space.
@@ -137,6 +257,47 @@ enum AnnotationRenderer {
             NSGraphicsContext.current = nsCtx
             (string as NSString).draw(at: origin, withAttributes: attrs)
             NSGraphicsContext.restoreGraphicsState()
+
+        case .step(let center, let number, let color, let diameter):
+            let r = max(10, diameter / 2)
+            let circleRect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
+            ctx.saveGState()
+            ctx.setShadow(
+                offset: CGSize(width: 0, height: 1.5),
+                blur: 4,
+                color: NSColor.black.withAlphaComponent(0.32).cgColor
+            )
+            ctx.setFillColor(color.cgColor)
+            ctx.fillEllipse(in: circleRect)
+            ctx.restoreGState()
+
+            ctx.setStrokeColor(NSColor.white.cgColor)
+            ctx.setLineWidth(max(1.6, diameter * 0.075))
+            ctx.strokeEllipse(in: circleRect)
+
+            let text = "\(number)"
+            let fontSize = max(11, diameter * 0.56)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .bold),
+                .foregroundColor: NSColor.white
+            ]
+            let sz = (text as NSString).size(withAttributes: attrs)
+            let textOrigin = CGPoint(x: center.x - sz.width / 2, y: center.y - sz.height / 2)
+            NSGraphicsContext.saveGraphicsState()
+            let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: true)
+            NSGraphicsContext.current = nsCtx
+            (text as NSString).draw(at: textOrigin, withAttributes: attrs)
+            NSGraphicsContext.restoreGraphicsState()
+
+        case .spotlight(let rect):
+            let s = rect.standardized
+            guard s.width >= 2, s.height >= 2 else { break }
+            let radius = min(8, min(s.width, s.height) * 0.25)
+            let path = CGPath(roundedRect: s, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.9).cgColor)
+            ctx.setLineWidth(1.5)
+            ctx.addPath(path)
+            ctx.strokePath()
         }
 
         ctx.restoreGState()

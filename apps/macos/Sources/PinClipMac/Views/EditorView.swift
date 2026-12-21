@@ -19,7 +19,9 @@ struct EditorView: View {
             PinSegmentedOption(value: .arrow, icon: PinClipIcons.toolArrow, help: locale.str(L10n.Editor.toolArrow)),
             PinSegmentedOption(value: .pen, icon: PinClipIcons.toolPen, help: locale.str(L10n.Editor.toolPen)),
             PinSegmentedOption(value: .mosaic, icon: PinClipIcons.toolMosaic, help: locale.str(L10n.Editor.toolMosaic)),
-            PinSegmentedOption(value: .text, icon: PinClipIcons.toolText, help: locale.str(L10n.Editor.toolText))
+            PinSegmentedOption(value: .text, icon: PinClipIcons.toolText, help: locale.str(L10n.Editor.toolText)),
+            PinSegmentedOption(value: .step, icon: PinClipIcons.toolStep, help: locale.str(L10n.Editor.toolStep)),
+            PinSegmentedOption(value: .spotlight, icon: PinClipIcons.toolSpotlight, help: locale.str(L10n.Editor.toolSpotlight))
         ]
     }
 
@@ -131,6 +133,8 @@ struct EditorView: View {
                 Button("") { selectTool(.pen) }.keyboardShortcut("3", modifiers: [])
                 Button("") { selectTool(.mosaic) }.keyboardShortcut("4", modifiers: [])
                 Button("") { selectTool(.text) }.keyboardShortcut("5", modifiers: [])
+                Button("") { selectTool(.step) }.keyboardShortcut("6", modifiers: [])
+                Button("") { selectTool(.spotlight) }.keyboardShortcut("7", modifiers: [])
             }
             .frame(width: 0, height: 0)
             .opacity(0)

@@ -109,6 +109,13 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
             return
         }
 
+        if vm.activeTool == .step {
+            let scaleToImg = CGFloat(vm.imageWidth) / max(imgRect.width, 1)
+            let diameter = max(24, vm.activeStrokeWidth * 7.2) * scaleToImg
+            vm.commit(.step(imgPt, vm.nextStepNumber, vm.activeColor, diameter))
+            return
+        }
+
         dragStartImgPt = imgPt
         dragPointsImg = [imgPt]
         activePreviewItem = nil
@@ -151,7 +158,16 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
             }
             activePreviewItem = .mosaic(dragPointsImg, pixelStroke * 4.2)
 
-        case .text:
+        case .spotlight:
+            let rect = CGRect(
+                x: min(start.x, imgPt.x),
+                y: min(start.y, imgPt.y),
+                width: abs(imgPt.x - start.x),
+                height: abs(imgPt.y - start.y)
+            )
+            activePreviewItem = .spotlight(rect)
+
+        case .text, .step:
             break
         }
 

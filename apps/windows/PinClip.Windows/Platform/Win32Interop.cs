@@ -337,6 +337,18 @@ public static class Win32Interop
         _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
     }
 
+    public static void SetWindowClickThrough(Window window, bool enabled)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+        int nextStyle = enabled ? (exStyle | WS_EX_TRANSPARENT) : (exStyle & ~WS_EX_TRANSPARENT);
+        if (nextStyle != exStyle)
+        {
+            _ = SetWindowLong(hwnd, GWL_EXSTYLE, nextStyle);
+        }
+    }
+
     public static bool IsSystemDarkTheme()
     {
         try

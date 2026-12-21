@@ -55,6 +55,7 @@ public partial class ClipboardWindow : Window
     public event Action<string>? TranslateTextRequested;
     public event Action<string, uint, uint, bool>? TranslateImageRequested;
     public event Action<string, double, double, bool>? PinImageRequested;
+    public event Action<string, bool>? PinTextRequested;
 
     public ClipboardWindow(PinClipClient core)
     {
@@ -682,7 +683,8 @@ public partial class ClipboardWindow : Window
         PreviewFullImage.Source = null;
 
         PreviewOpenUrlBtn.Visibility = card.IsUrl ? Visibility.Visible : Visibility.Collapsed;
-        PreviewPinScreenBtn.Visibility = card.PinToScreenVisibility;
+        PreviewPinScreenBtn.Content = L10n.ClipboardPinText;
+        PreviewPinScreenBtn.Visibility = card.IsImage ? card.PinToScreenVisibility : Visibility.Visible;
         PreviewCopyBtn.Content = L10n.CommonCopy;
         PreviewCopyBtn.Visibility = card.IsImage ? Visibility.Collapsed : Visibility.Visible;
         PreviewTranslateBtn.Visibility = (!card.IsImage || !string.IsNullOrEmpty(card.BestImagePath))
@@ -1239,7 +1241,21 @@ public partial class ClipboardWindow : Window
     private void QuickLookBackdrop_MouseDown(object sender, MouseButtonEventArgs e) => ClosePreview();
     private void ClosePreviewBtn_Click(object sender, RoutedEventArgs e) => ClosePreview();
     private void PreviewOpenUrlBtn_Click(object sender, RoutedEventArgs e) => OpenCardUrl(_previewCard);
-    private void PreviewPinScreenBtn_Click(object sender, RoutedEventArgs e) => PinCardToScreen(_previewCard);
+    private void PreviewPinScreenBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_previewCard is null) return;
+        if (_previewCard.IsImage)
+        {
+            PinCardToScreen(_previewCard);
+            return;
+        }
+        string text = GetActivePreviewText();
+        if (string.IsNullOrWhiteSpace(text)) return;
+        bool isCode = _previewActiveTransformId is not null || _previewCard.IsMonoText;
+        ClosePreview();
+        HidePanel();
+        PinTextRequested?.Invoke(text, isCode);
+    }
     private void PreviewTranslateBtn_Click(object sender, RoutedEventArgs e) => TranslateCard(_previewCard);
 
     private void PreviewCopyBtn_Click(object sender, RoutedEventArgs e)

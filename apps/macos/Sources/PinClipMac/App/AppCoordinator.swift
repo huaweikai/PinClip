@@ -22,6 +22,8 @@ final class AppCoordinator: NSObject {
     private var screenshotController: ScreenshotOverlayController?
     private var isCapturingScreenshot = false
     private var pinControllers: [UUID: PinPanelController] = [:]
+    private var textPinControllers: [UUID: TextPinPanelController] = [:]
+    private var clickThroughPinIds: Set<UUID> = []
     private var memoryTrimWorkItem: DispatchWorkItem?
     private var autoBackupTimer: DispatchSourceTimer?
     private var transientHudPanel: NSPanel?
@@ -127,6 +129,11 @@ final class AppCoordinator: NSObject {
             pin.closeAndCleanup()
         }
         pinControllers.removeAll()
+        for (_, textPin) in textPinControllers {
+            textPin.closeAndCleanup()
+        }
+        textPinControllers.removeAll()
+        clickThroughPinIds.removeAll()
         ThumbnailCache.shared.clearAll()
         client?.shutdown()
     }
@@ -247,6 +254,11 @@ final class AppCoordinator: NSObject {
         let shotPinKey = HotKeyManager.formatDisplay(sc.screenshot)
 
         let menu = NSMenu()
+        if !clickThroughPinIds.isEmpty {
+            let unlockTitle = "\(themeLocale.str(L10n.Menu.unlockPinPassthrough)) (\(clickThroughPinIds.count))"
+            menu.addItem(withTitle: unlockTitle, action: #selector(menuUnlockPinPassthrough), keyEquivalent: "")
+            menu.addItem(.separator())
+        }
         menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.clipboard)) (\(clipKey))", action: #selector(menuClipboard), keyEquivalent: "")
         menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.translate)) (\(transKey))", action: #selector(menuTranslate), keyEquivalent: "")
         menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.screenshotPin)) (\(shotPinKey))", action: #selector(menuScreenshotPin), keyEquivalent: "")
@@ -260,6 +272,7 @@ final class AppCoordinator: NSObject {
     }
 
     @objc private func menuClipboard() { toggleClipboardPanel() }
+    @objc private func menuUnlockPinPassthrough() { unlockAllClickThroughPins() }
     @objc private func menuTranslate() { openTranslate(text: "") }
     @objc private func menuScreenshotTranslate() { triggerNativeMacScreenshot(forTranslate: true) }
     @objc private func menuScreenshotPin() { triggerNativeMacScreenshot(forTranslate: false) }
@@ -297,6 +310,9 @@ final class AppCoordinator: NSObject {
                 },
                 onTranslateImage: { [weak self] path in
                     self?.openTranslate(imagePath: path, isOwnedTempFile: false)
+                },
+                onPinText: { [weak self] text, isCode in
+                    self?.openTextPin(text: text, isCode: isCode)
                 },
                 onTeardown: { [weak self] in
                     self?.clipboardController = nil
@@ -413,7 +429,8 @@ final class AppCoordinator: NSObject {
                 localRect: payload.rect,
                 viewSize: viewSize,
                 annotations: payload.annotations,
-                mosaicImage: payload.mosaicImage
+                mosaicImage: payload.mosaicImage,
+                beautify: payload.beautify
             ) else { return }
             // Convert flipped top-left local overlay rect into AppKit bottom-left global screen rect for seamless in-place pinning
             let appKitRect = NSRect(
@@ -423,6 +440,62 @@ final class AppCoordinator: NSObject {
                 height: payload.rect.height
             )
             openPinPanel(imagePath: path, isOwnedTempFile: true, anchorScreenRect: appKitRect)
+
+        case .qr(let payload):
+            guard let path = ScreenFreezeCapture.exportCroppedPNG(
+                from: snapshot,
+                localRect: payload.rect,
+                viewSize: viewSize,
+                annotations: [],
+                mosaicImage: nil,
+                beautify: false
+            ) else { return }
+            guard let clientRef = client else { return }
+            let targetScreenFrame = screenFrame
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                defer {
+                    try? FileManager.default.removeItem(atPath: path)
+                }
+                do {
+                    let payloads = try clientRef.detectQrInImageFile(path)
+                    let joined = payloads.joined(separator: "\n")
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        if joined.isEmpty {
+                            self.showTransientHud(
+                                text: self.themeLocale.str(L10n.Capture.qrEmpty),
+                                symbol: "exclamationmark.circle.fill",
+                                tint: DesignTokens.Theme.Status.warning.dynamic,
+                                screenFrame: targetScreenFrame
+                            )
+                        } else {
+                            let pb = NSPasteboard.general
+                            pb.clearContents()
+                            pb.setString(joined, forType: .string)
+                            PinMotion.haptic(.levelChange)
+                            let preview = joined.count > 28 ? String(joined.prefix(27)) + "…" : joined
+                            self.showTransientHud(
+                                text: "\(self.themeLocale.str(L10n.Capture.qrCopied)): \(preview)",
+                                symbol: PinClipIcons.qrCode,
+                                tint: DesignTokens.Theme.Status.success.dynamic,
+                                screenFrame: targetScreenFrame
+                            )
+                        }
+                        self.scheduleMemoryTrim(delay: 0.4)
+                    }
+                } catch {
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.showTransientHud(
+                            text: self.themeLocale.str(L10n.Capture.qrFailed),
+                            symbol: "xmark.circle.fill",
+                            tint: DesignTokens.Theme.Status.danger.dynamic,
+                            screenFrame: targetScreenFrame
+                        )
+                        self.scheduleMemoryTrim(delay: 0.4)
+                    }
+                }
+            }
 
         case .ocr(let payload):
             guard let path = ScreenFreezeCapture.exportCroppedPNG(
@@ -497,7 +570,8 @@ final class AppCoordinator: NSObject {
                 localRect: payload.rect,
                 viewSize: viewSize,
                 annotations: payload.annotations,
-                mosaicImage: payload.mosaicImage
+                mosaicImage: payload.mosaicImage,
+                beautify: payload.beautify
             ) else { return }
             defer {
                 try? FileManager.default.removeItem(atPath: path)
@@ -511,7 +585,8 @@ final class AppCoordinator: NSObject {
                 localRect: payload.rect,
                 viewSize: viewSize,
                 annotations: payload.annotations,
-                mosaicImage: payload.mosaicImage
+                mosaicImage: payload.mosaicImage,
+                beautify: payload.beautify
             ) else { return }
             defer {
                 try? FileManager.default.removeItem(atPath: path)
@@ -600,11 +675,15 @@ final class AppCoordinator: NSObject {
             imagePath: imagePath,
             isOwnedTempFile: isOwnedTempFile,
             anchorScreenRect: anchorScreenRect,
+            onClickThroughChanged: { [weak self] pinId, enabled in
+                self?.handlePinClickThroughChanged(id: pinId, enabled: enabled)
+            },
             onTranslate: { [weak self] transPath, owned in
                 self?.openTranslate(imagePath: transPath, isOwnedTempFile: owned)
             },
             onClose: { [weak self] closedId in
                 self?.pinControllers[closedId] = nil
+                self?.handlePinClickThroughChanged(id: closedId, enabled: false)
                 self?.scheduleMemoryTrim()
             }
         ) else {
@@ -615,6 +694,48 @@ final class AppCoordinator: NSObject {
         }
         pinControllers[id] = pin
         pin.show()
+    }
+
+    private func openTextPin(text: String, isCode: Bool) {
+        let id = UUID()
+        let controller = TextPinPanelController(
+            id: id,
+            text: text,
+            isCode: isCode,
+            locale: themeLocale,
+            onClickThroughChanged: { [weak self] pinId, enabled in
+                self?.handlePinClickThroughChanged(id: pinId, enabled: enabled)
+            },
+            onClose: { [weak self] closedId in
+                self?.textPinControllers[closedId] = nil
+                self?.handlePinClickThroughChanged(id: closedId, enabled: false)
+                self?.scheduleMemoryTrim()
+            }
+        )
+        textPinControllers[id] = controller
+        controller.show()
+    }
+
+    private func handlePinClickThroughChanged(id: UUID, enabled: Bool) {
+        let changed: Bool
+        if enabled {
+            changed = clickThroughPinIds.insert(id).inserted
+        } else {
+            changed = clickThroughPinIds.remove(id) != nil
+        }
+        if changed {
+            refreshStatusMenu()
+        }
+    }
+
+    private func unlockAllClickThroughPins() {
+        let ids = clickThroughPinIds
+        for id in ids {
+            pinControllers[id]?.setClickThrough(false)
+            textPinControllers[id]?.setClickThrough(false)
+        }
+        clickThroughPinIds.removeAll()
+        refreshStatusMenu()
     }
 
     func openSettings(section: SettingsSection? = nil) {
@@ -675,6 +796,7 @@ private final class ClipboardPanelController {
         idleTeardownSeconds: TimeInterval,
         onTranslateText: @escaping (String) -> Void,
         onTranslateImage: @escaping (String) -> Void,
+        onPinText: @escaping (String, Bool) -> Void,
         onTeardown: @escaping () -> Void
     ) {
         self.client = client
@@ -688,7 +810,8 @@ private final class ClipboardPanelController {
                 self?.hide(restoreFocus: restoreFocus)
             },
             onTranslateText: onTranslateText,
-            onTranslateImage: onTranslateImage
+            onTranslateImage: onTranslateImage,
+            onPinText: onPinText
         )
         self.viewModel = vm
 
@@ -840,6 +963,9 @@ private final class ClipboardPanelController {
                 return nil
             case kVK_Space where mods.isEmpty && vm.query.isEmpty:
                 vm.togglePreviewForSelected()
+                return nil
+            case kVK_ANSI_P where mods == [.command, .shift]:
+                vm.pinSelectedTextToScreen()
                 return nil
             case kVK_ANSI_P where mods.contains(.command):
                 vm.togglePinSelected()
@@ -993,6 +1119,7 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         imagePath: String,
         isOwnedTempFile: Bool,
         anchorScreenRect: NSRect? = nil,
+        onClickThroughChanged: @escaping (UUID, Bool) -> Void,
         onTranslate: @escaping (_ pngPath: String, _ isOwnedTempFile: Bool) -> Void,
         onClose: @escaping (UUID) -> Void
     ) {
@@ -1061,6 +1188,10 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
             },
             onOpacityChanged: { [weak floatingPanel] alpha in
                 floatingPanel?.alphaValue = alpha
+            },
+            onClickThroughChanged: { [weak floatingPanel] enabled in
+                floatingPanel?.ignoresMouseEvents = enabled
+                onClickThroughChanged(id, enabled)
             },
             onTranslate: onTranslate,
             onClose: { [weak floatingPanel] in
@@ -1155,6 +1286,10 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         })
     }
 
+    func setClickThrough(_ enabled: Bool) {
+        viewModel.setClickThrough(enabled)
+    }
+
     func closeAndCleanup() {
         panel.close()
     }
@@ -1179,6 +1314,9 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
                 return nil
             case kVK_ANSI_O where mods.isEmpty:
                 self.viewModel.toggleOcr()
+                return nil
+            case kVK_ANSI_X where mods.isEmpty:
+                self.viewModel.toggleClickThrough()
                 return nil
             case kVK_ANSI_0 where mods.contains(.command):
                 self.viewModel.resetZoom()

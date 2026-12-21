@@ -59,6 +59,7 @@ enum L10n {
         static let settings = L10nText(zh: "设置...", en: "Settings...")
         static let about = L10nText(zh: "关于 PinClip", en: "About PinClip")
         static let quit = L10nText(zh: "退出 PinClip", en: "Quit PinClip")
+        static let unlockPinPassthrough = L10nText(zh: "解除贴图鼠标穿透", en: "Unlock Pin Click-through")
     }
 
     enum Settings {
@@ -284,6 +285,7 @@ enum L10n {
         static let emptyHint = L10nText(zh: "复制任意内容，历史记录会出现在这里", en: "Copy anything — your history shows up here")
         static let noResult = L10nText(zh: "没有匹配的记录", en: "No matching items")
         static let noResultHint = L10nText(zh: "没有匹配的记录，换个关键词试试", en: "No matching items — try another keyword")
+        static let pinText = L10nText(zh: "贴到屏幕", en: "Pin to Screen")
     }
 
     enum Translate {
@@ -351,6 +353,10 @@ enum L10n {
         static let ocrDonePrefix = L10nText(zh: "已识别 ", en: "Recognized ")
         static let ocrDoneSuffix = L10nText(zh: " 段文字（可直接选中复制）", en: " blocks (select to copy)")
         static let savedPrefix = L10nText(zh: "已保存: ", en: "Saved: ")
+        static let toolStepShort = L10nText(zh: "序号", en: "Step")
+        static let toolStep = L10nText(zh: "序号气泡 (6)", en: "Step Badge (6)")
+        static let toolSpotlightShort = L10nText(zh: "聚焦", en: "Focus")
+        static let toolSpotlight = L10nText(zh: "聚焦遮罩 (7)", en: "Spotlight (7)")
     }
 
     enum Pin {
@@ -368,6 +374,12 @@ enum L10n {
         static let toastSaveFailed = L10nText(zh: "保存失败", en: "Save failed")
         static let toastOcrFailed = L10nText(zh: "OCR 失败", en: "OCR failed")
         static let toastTranslateFailed = L10nText(zh: "启动翻译失败", en: "Translate failed")
+        static let clickThrough = L10nText(zh: "鼠标穿透 (X)", en: "Click-through (X)")
+        static let clickThroughOn = L10nText(zh: "已开启鼠标穿透 · 菜单栏可解除", en: "Click-through on · Unlock in menu bar")
+        static let clickThroughOnWin = L10nText(zh: "已开启鼠标穿透 · 托盘菜单可解除", en: "Click-through on · Unlock in tray menu")
+        static let clickThroughOff = L10nText(zh: "已解除鼠标穿透", en: "Click-through off")
+        static let textTitle = L10nText(zh: "文本贴图", en: "Pinned Note")
+        static let textCopied = L10nText(zh: "已复制文本", en: "Text copied")
     }
 
     enum Capture {
@@ -387,6 +399,14 @@ enum L10n {
         static let ocrCopied = L10nText(zh: "已提取文字并复制", en: "OCR text copied")
         static let ocrEmpty = L10nText(zh: "未识别到文字", en: "No text recognized")
         static let ocrFailed = L10nText(zh: "OCR 提取失败", en: "OCR failed")
+        static let actionQr = L10nText(zh: "识别二维码 (Q)", en: "Scan QR (Q)")
+        static let qrCopied = L10nText(zh: "已识别二维码并复制", en: "QR code copied")
+        static let qrEmpty = L10nText(zh: "未识别到二维码", en: "No QR code found")
+        static let qrFailed = L10nText(zh: "二维码识别失败", en: "QR scan failed")
+        static let loupeHint = L10nText(zh: "C 复制 · Shift 切换", en: "C copy · Shift fmt")
+        static let actionBeautify = L10nText(zh: "美化边距 (B)", en: "Beautify Frame (B)")
+        static let beautifyOn = L10nText(zh: "已开启美化边距", en: "Beautify frame on")
+        static let beautifyOff = L10nText(zh: "已关闭美化边距", en: "Beautify frame off")
     }
 
     enum About {
@@ -754,6 +774,11 @@ enum PinClipIcons {
     static let toolPen = "scribble.variable"
     static let toolMosaic = "checkerboard.rectangle"
     static let toolText = "t.square"
+    static let toolStep = "1.circle"
+    static let toolSpotlight = "viewfinder.circle"
+    static let beautify = "sparkles"
+    static let qrCode = "qrcode.viewfinder"
+    static let clickThrough = "cursorarrow.rays"
     static let undo = "arrow.uturn.backward"
     static let redo = "arrow.uturn.forward"
     static let reset = "arrow.counterclockwise"
@@ -975,6 +1000,15 @@ enum PinVectorIcons {
         basePaths: [],
         accentPaths: ["M 6 9 L 12 15 L 18 9"],
         motion: .nudgeDown,
+        filledAccent: false
+    )
+    static let clickThrough = PinVectorIconSpec(
+        id: "click_through",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 5 5 L 11 19 L 13.4 13.4 L 19 11 Z"],
+        accentPaths: ["M 15.5 4.5 L 17.5 2.5", "M 19.5 6.5 L 21.5 5.5", "M 15.5 16.5 L 20.5 21.5"],
+        motion: .bounce,
         filledAccent: false
     )
     static let brandMenubar = PinVectorIconSpec(

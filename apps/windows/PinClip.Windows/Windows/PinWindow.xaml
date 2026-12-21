@@ -123,6 +123,9 @@
                         <Button x:Name="OpacityBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="OpacityBtn_Click">
                             <controls:PinVectorIcon IconName="opacity" IconSize="13" />
                         </Button>
+                        <Button x:Name="ClickThroughBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="ClickThroughBtn_Click">
+                            <controls:PinVectorIcon IconName="click_through" IconSize="13" />
+                        </Button>
                         <Button x:Name="OcrBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="OcrBtn_Click">
                             <controls:PinVectorIcon IconName="ocr" IconSize="13" />
                         </Button>

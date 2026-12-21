@@ -4,6 +4,7 @@ import Foundation
 struct PinCallbacks {
     let onZoomChanged: (_ zoom: CGFloat) -> Void
     let onOpacityChanged: (_ alpha: CGFloat) -> Void
+    let onClickThroughChanged: (_ enabled: Bool) -> Void
     let onTranslate: (_ pngPath: String, _ isOwnedTempFile: Bool) -> Void
     let onClose: () -> Void
 }
@@ -11,6 +12,7 @@ struct PinCallbacks {
 final class PinViewModel: ObservableObject {
     @Published private(set) var zoom: CGFloat = 1.0
     @Published private(set) var isSemiTransparent: Bool = false
+    @Published private(set) var isClickThrough: Bool = false
     @Published private(set) var isOcrActive: Bool = false
     @Published private(set) var isOcrLoading: Bool = false
     @Published private(set) var ocrBlocks: [OcrBlock] = []
@@ -78,6 +80,24 @@ final class PinViewModel: ObservableObject {
         let alpha: CGFloat = isSemiTransparent ? 0.62 : 1.0
         callbacks.onOpacityChanged(alpha)
         showToast(isSemiTransparent ? "62%" : "100%")
+    }
+
+    func toggleClickThrough() {
+        setClickThrough(!isClickThrough)
+    }
+
+    func setClickThrough(_ enabled: Bool) {
+        guard isClickThrough != enabled else { return }
+        isClickThrough = enabled
+        if enabled && !isSemiTransparent {
+            isSemiTransparent = true
+            callbacks.onOpacityChanged(0.62)
+        }
+        callbacks.onClickThroughChanged(enabled)
+        showToast(
+            locale.str(enabled ? L10n.Pin.clickThroughOn : L10n.Pin.clickThroughOff),
+            icon: PinClipIcons.clickThrough
+        )
     }
 
     func toggleOcr() {

@@ -159,16 +159,16 @@
             <!-- Live 11x9 Pixel Magnifier Loupe + Color Picker -->
             <Border x:Name="MagnifierPanel"
                     Visibility="Collapsed"
-                    Width="136"
+                    Width="168"
                     CornerRadius="8"
                     Background="#E811151E"
                     BorderBrush="#40FFFFFF"
                     BorderThickness="1"
                     ClipToBounds="True">
                 <StackPanel>
-                    <Grid Width="134" Height="108" ClipToBounds="True">
+                    <Grid Width="166" Height="108" ClipToBounds="True">
                         <Image x:Name="MagnifierImage"
-                               Width="134"
+                               Width="166"
                                Height="108"
                                Stretch="Fill"
                                RenderOptions.BitmapScalingMode="NearestNeighbor" />
@@ -243,6 +243,12 @@
                     <Button x:Name="ToolTextBtn" Style="{StaticResource HudToolButtonStyle}" Tag="text" Click="ToolBtn_Click">
                         <TextBlock Text="&#xE8D2;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
                     </Button>
+                    <Button x:Name="ToolStepBtn" Style="{StaticResource HudToolButtonStyle}" Tag="step" Click="ToolBtn_Click">
+                        <TextBlock Text="&#xF146;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
+                    </Button>
+                    <Button x:Name="ToolSpotlightBtn" Style="{StaticResource HudToolButtonStyle}" Tag="spotlight" Click="ToolBtn_Click">
+                        <TextBlock Text="&#xE754;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
+                    </Button>
 
                     <Border Width="1" Height="16" Background="#2EFFFFFF" Margin="5,0" />
 
@@ -257,6 +263,12 @@
                     <Border Width="1" Height="16" Background="#2EFFFFFF" Margin="5,0" />
 
                     <!-- Direct Output Actions -->
+                    <Button x:Name="BeautifyBtn" Style="{StaticResource HudToolButtonStyle}" Click="BeautifyBtn_Click">
+                        <TextBlock Text="&#xE734;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
+                    </Button>
+                    <Button x:Name="QrBtn" Style="{StaticResource HudToolButtonStyle}" Click="QrBtn_Click">
+                        <TextBlock Text="&#xED14;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
+                    </Button>
                     <Button x:Name="PinBtn" Style="{StaticResource HudToolButtonStyle}" Click="PinBtn_Click">
                         <TextBlock Text="&#xE718;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
                     </Button>

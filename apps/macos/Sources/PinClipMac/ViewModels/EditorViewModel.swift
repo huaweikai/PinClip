@@ -9,6 +9,8 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
     case pen
     case mosaic
     case text
+    case step
+    case spotlight
 
     var id: String { rawValue }
 }
@@ -19,6 +21,8 @@ enum AnnotationItem {
     case pen([CGPoint], NSColor, CGFloat)
     case mosaic([CGPoint], CGFloat)
     case text(CGPoint, String, NSColor, CGFloat)
+    case step(CGPoint, Int, NSColor, CGFloat)
+    case spotlight(CGRect)
 }
 
 struct EditorCallbacks {
@@ -116,6 +120,13 @@ final class EditorViewModel: ObservableObject {
 
     // MARK: - Annotation History & Offscreen Compositing
 
+    var nextStepNumber: Int {
+        committedItems.reduce(0) { acc, item in
+            if case .step = item { return acc + 1 }
+            return acc
+        } + 1
+    }
+
     func commit(_ item: AnnotationItem) {
         committedItems.append(item)
         redoStack.removeAll()
@@ -179,9 +190,18 @@ final class EditorViewModel: ObservableObject {
         ctx.saveGState()
         ctx.translateBy(x: 0, y: CGFloat(imageHeight))
         ctx.scaleBy(x: 1, y: -1)
-        for item in committedItems {
-            drawAnnotation(item, in: ctx)
-        }
+        let imgBounds = CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight)
+        let mosaic = committedItems.contains(where: {
+            if case .mosaic = $0 { return true }
+            return false
+        }) ? ensureMosaicImage() : nil
+        AnnotationRenderer.drawAll(
+            committedItems,
+            in: ctx,
+            canvasBounds: imgBounds,
+            mosaicImage: mosaic,
+            mosaicBounds: imgBounds
+        )
         ctx.restoreGState()
 
         committedComposite = ctx.makeImage()
@@ -196,99 +216,18 @@ final class EditorViewModel: ObservableObject {
 
     /// Renders a single annotation into a flipped (top-left origin) CoreGraphics context in image-pixel coordinates.
     func drawAnnotation(_ item: AnnotationItem, in ctx: CGContext) {
-        ctx.saveGState()
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
-
-        switch item {
-        case .rect(let rect, let color, let lineWidth):
-            ctx.setStrokeColor(color.cgColor)
-            ctx.setLineWidth(lineWidth)
-            ctx.stroke(rect.standardized)
-
-        case .arrow(let start, let end, let color, let lineWidth):
-            let dx = end.x - start.x
-            let dy = end.y - start.y
-            let length = hypot(dx, dy)
-            guard length > 2 else { break }
-
-            let headLen = max(lineWidth * 4.2, 16)
-            let headAngle: CGFloat = .pi / 6.5
-            let angle = atan2(dy, dx)
-            let shaftEnd = CGPoint(
-                x: end.x - cos(angle) * (headLen * 0.72),
-                y: end.y - sin(angle) * (headLen * 0.72)
-            )
-
-            ctx.setStrokeColor(color.cgColor)
-            ctx.setLineWidth(lineWidth)
-            ctx.move(to: start)
-            ctx.addLine(to: shaftEnd)
-            ctx.strokePath()
-
-            let p1 = CGPoint(
-                x: end.x - headLen * cos(angle - headAngle),
-                y: end.y - headLen * sin(angle - headAngle)
-            )
-            let p2 = CGPoint(
-                x: end.x - headLen * cos(angle + headAngle),
-                y: end.y - headLen * sin(angle + headAngle)
-            )
-            ctx.setFillColor(color.cgColor)
-            ctx.beginPath()
-            ctx.move(to: end)
-            ctx.addLine(to: p1)
-            ctx.addLine(to: p2)
-            ctx.closePath()
-            ctx.fillPath()
-
-        case .pen(let points, let color, let lineWidth):
-            guard points.count >= 2 else { break }
-            ctx.setStrokeColor(color.cgColor)
-            ctx.setLineWidth(lineWidth)
-            ctx.move(to: points[0])
-            for pt in points.dropFirst() {
-                ctx.addLine(to: pt)
-            }
-            ctx.strokePath()
-
-        case .mosaic(let points, let brushWidth):
-            guard points.count >= 2, let mosaicImg = ensureMosaicImage() else { break }
-            let path = CGMutablePath()
-            path.move(to: points[0])
-            for pt in points.dropFirst() {
-                path.addLine(to: pt)
-            }
-            let stroked = path.copy(
-                strokingWithWidth: brushWidth,
-                lineCap: .round,
-                lineJoin: .round,
-                miterLimit: 4
-            )
-            ctx.addPath(stroked)
-            ctx.clip()
-            // Flip back and draw tiny mosaic image with nearest-neighbor scaling for crisp pixel blocks
-            ctx.interpolationQuality = .none
-            ctx.translateBy(x: 0, y: CGFloat(imageHeight))
-            ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(mosaicImg, in: CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight))
-
-        case .text(let origin, let string, let color, let fontSize):
-            guard !string.isEmpty else { break }
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
-                .foregroundColor: color,
-                .strokeColor: NSColor.black.withAlphaComponent(0.55),
-                .strokeWidth: -2.0
-            ]
-            NSGraphicsContext.saveGraphicsState()
-            let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: true)
-            NSGraphicsContext.current = nsCtx
-            (string as NSString).draw(at: origin, withAttributes: attrs)
-            NSGraphicsContext.restoreGraphicsState()
+        let imgBounds = CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight)
+        let mosaic: CGImage?
+        if case .mosaic = item {
+            mosaic = ensureMosaicImage()
+        } else {
+            mosaic = nil
         }
-
-        ctx.restoreGState()
+        if case .spotlight = item {
+            AnnotationRenderer.drawAll([item], in: ctx, canvasBounds: imgBounds, mosaicImage: nil, mosaicBounds: imgBounds)
+        } else {
+            AnnotationRenderer.draw(item, in: ctx, mosaicImage: mosaic, mosaicBounds: imgBounds)
+        }
     }
 
     // MARK: - OCR & Export Actions
