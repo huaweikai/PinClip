@@ -38,6 +38,7 @@ enum ClipboardFeedbackEvent {
     case pinned(id: Int64, nowPinned: Bool)
     case deleted
     case cleared
+    case devCopied
 }
 
 final class ClipboardViewModel: ObservableObject {
@@ -68,6 +69,7 @@ final class ClipboardViewModel: ObservableObject {
     @Published private(set) var previewRow: ClipRowPresentation?
     @Published private(set) var previewFullImage: NSImage?
     @Published private(set) var previewFullText: String?
+    @Published private(set) var previewDevInspect: DevInspectResult?
 
     // UI animation hooks (pure AppKit panel subscribes without SwiftUI overhead)
     var onColdStartLoaded: (() -> Void)?
@@ -263,6 +265,7 @@ final class ClipboardViewModel: ObservableObject {
         previewRow = row
         previewFullImage = nil
         previewFullText = row.item.isImage ? nil : row.item.content
+        previewDevInspect = nil
         let targetId = row.id
         if row.item.isImage, let path = row.item.image_path ?? row.item.thumbnail_path {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -272,14 +275,21 @@ final class ClipboardViewModel: ObservableObject {
                     self.previewFullImage = img
                 }
             }
-        } else if !row.item.isImage && row.item.isContentTruncated {
+        } else if !row.item.isImage {
             let clientRef = client
+            let isTruncated = row.item.isContentTruncated
+            let fallbackText = row.item.content
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                if let full = try? clientRef.getClipboardContent(id: targetId) {
-                    DispatchQueue.main.async {
-                        guard let self, self.previewRow?.id == targetId else { return }
+                let full = isTruncated
+                    ? ((try? clientRef.getClipboardContent(id: targetId)) ?? fallbackText)
+                    : fallbackText
+                let inspect = clientRef.devInspectText(full)
+                DispatchQueue.main.async {
+                    guard let self, self.previewRow?.id == targetId else { return }
+                    if isTruncated {
                         self.previewFullText = full
                     }
+                    self.previewDevInspect = inspect
                 }
             }
         }
@@ -289,6 +299,18 @@ final class ClipboardViewModel: ObservableObject {
         previewRow = nil
         previewFullImage = nil
         previewFullText = nil
+        previewDevInspect = nil
+    }
+
+    /// Copies transformed text to system clipboard without writing back to history.
+    func copyTransformedText(_ text: String) {
+        guard !text.isEmpty else { return }
+        PinMotion.haptic(.levelChange)
+        let clientRef = client
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = try? clientRef.copyClipboardText(text, autoPaste: false)
+        }
+        onFeedback?(.devCopied)
     }
 
     func openURL(_ url: URL) {

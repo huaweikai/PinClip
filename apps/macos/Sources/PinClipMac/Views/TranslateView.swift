@@ -266,6 +266,50 @@ struct TranslateView: View {
                             .id(vm.resultRevision)
                             .pinStaggerReveal(index: 0, maxAnimated: 1, yOffset: 4)
                     }
+
+                    if !vm.identifierVariants.isEmpty {
+                        Divider()
+                            .overlay(DesignTokens.Theme.Border.divider.color)
+                            .padding(.top, 2)
+
+                        HStack(spacing: DesignTokens.Space.s2) {
+                            HStack(spacing: 4) {
+                                Image(systemName: PinClipIcons.code)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.Aurora.swiftUIGradient)
+                                Text(locale.str(L10n.Translate.namingLabel))
+                                    .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                                    .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                            }
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(vm.identifierVariants) { variant in
+                                        Button {
+                                            vm.copyIdentifier(variant)
+                                        } label: {
+                                            Text(variant.value)
+                                                .font(DesignTokens.TypeScale.mono.swiftUIFont)
+                                                .foregroundColor(DesignTokens.Theme.Text.primary.color)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 3.5)
+                                                .background(
+                                                    DesignTokens.Theme.Control.track.color,
+                                                    in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control - 2, style: .continuous)
+                                                )
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: DesignTokens.Radius.control - 2, style: .continuous)
+                                                        .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 0.75)
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help(variant.style)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
                 }
             }
             .padding(DesignTokens.Space.s3)

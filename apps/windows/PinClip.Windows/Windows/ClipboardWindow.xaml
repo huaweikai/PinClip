@@ -546,6 +546,20 @@
                                     BorderBrush="{DynamicResource PinBorderStrongBrush}"
                                     BorderThickness="1"
                                     Margin="0,0,0,12" />
+                            <StackPanel x:Name="PreviewDevInsightsPanel"
+                                        DockPanel.Dock="Top"
+                                        Visibility="Collapsed"
+                                        Margin="0,0,0,8" />
+                            <ScrollViewer x:Name="PreviewDevTransformsScroll"
+                                          DockPanel.Dock="Bottom"
+                                          Visibility="Collapsed"
+                                          HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Disabled"
+                                          Margin="0,8,0,0">
+                                <StackPanel x:Name="PreviewDevTransformsPanel"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center" />
+                            </ScrollViewer>
                             <TextBox x:Name="PreviewContentTextBox"
                                      Style="{StaticResource SeamlessTextBoxStyle}"
                                      IsReadOnly="True"
@@ -588,6 +602,13 @@
                                         FontSize="11.5"
                                         Margin="0,0,6,0"
                                         Click="PreviewTranslateBtn_Click" />
+                                <Button x:Name="PreviewCopyBtn"
+                                        Visibility="Collapsed"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="10,4"
+                                        FontSize="11.5"
+                                        Margin="0,0,6,0"
+                                        Click="PreviewCopyBtn_Click" />
                                 <Button x:Name="PreviewPasteBtn"
                                         Style="{StaticResource PrimaryButtonStyle}"
                                         Padding="12,4"

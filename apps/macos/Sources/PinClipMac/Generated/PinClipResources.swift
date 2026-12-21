@@ -319,6 +319,8 @@ enum L10n {
         static let langDe = L10nText(zh: "德语", en: "German")
         static let langEs = L10nText(zh: "西班牙语", en: "Spanish")
         static let langRu = L10nText(zh: "俄语", en: "Russian")
+        static let namingLabel = L10nText(zh: "变量命名", en: "Naming")
+        static let namingCopied = L10nText(zh: "已复制命名", en: "Identifier copied")
     }
 
     enum Editor {
@@ -381,6 +383,10 @@ enum L10n {
         static let textPlaceholder = L10nText(zh: "输入文字，回车确认", en: "Type text, Enter to confirm")
         static let permissionTitle = L10nText(zh: "需要录屏权限", en: "Screen Recording Permission Required")
         static let permissionDesc = L10nText(zh: "请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中开启 PinClip 权限后重试。", en: "Please enable PinClip in System Settings → Privacy & Security → Screen & System Audio Recording.")
+        static let actionOcr = L10nText(zh: "提取文字 (O)", en: "Copy Text (O)")
+        static let ocrCopied = L10nText(zh: "已提取文字并复制", en: "OCR text copied")
+        static let ocrEmpty = L10nText(zh: "未识别到文字", en: "No text recognized")
+        static let ocrFailed = L10nText(zh: "OCR 提取失败", en: "OCR failed")
     }
 
     enum About {
@@ -400,6 +406,40 @@ enum L10n {
         static let hlScreenshot = L10nText(zh: "丝滑截图与置顶贴图", en: "Smooth Screenshot & Pin")
         static let hlTranslate = L10nText(zh: "本地 OCR 与插件翻译", en: "Local OCR & Translations")
         static let copyright = L10nText(zh: "用 Rust · Swift · WPF 匠心打造", en: "Crafted with Rust · Swift · WPF")
+    }
+
+    enum Dev {
+        static let insightJwt = L10nText(zh: "JWT", en: "JWT")
+        static let insightJwtValid = L10nText(zh: "有效", en: "Valid")
+        static let insightJwtExpired = L10nText(zh: "已过期", en: "Expired")
+        static let insightTimestamp = L10nText(zh: "时间戳", en: "Timestamp")
+        static let insightDatetime = L10nText(zh: "时间", en: "Datetime")
+        static let insightJsonEscaped = L10nText(zh: "转义 JSON", en: "Escaped JSON")
+        static let insightUrlQuery = L10nText(zh: "URL 参数", en: "Query Params")
+        static let insightUrlDecoded = L10nText(zh: "URL 解码", en: "URL Decoded")
+        static let insightBase64 = L10nText(zh: "Base64", en: "Base64")
+        static let tfOriginal = L10nText(zh: "原文", en: "Original")
+        static let tfJwtDecode = L10nText(zh: "解码 JWT", en: "Decode JWT")
+        static let tfTimestampLocal = L10nText(zh: "本地时间", en: "Local Time")
+        static let tfTimestampUtc = L10nText(zh: "UTC 时间", en: "UTC Time")
+        static let tfDatetimeUnixS = L10nText(zh: "Unix 秒", en: "Unix (s)")
+        static let tfDatetimeUnixMs = L10nText(zh: "Unix 毫秒", en: "Unix (ms)")
+        static let tfJsonPretty = L10nText(zh: "格式化 JSON", en: "Pretty JSON")
+        static let tfJsonMinify = L10nText(zh: "压缩 JSON", en: "Minify JSON")
+        static let tfJsonUnescape = L10nText(zh: "反转义 JSON", en: "Unescape JSON")
+        static let tfUrlDecode = L10nText(zh: "URL 解码", en: "URL Decode")
+        static let tfUrlEncode = L10nText(zh: "URL 编码", en: "URL Encode")
+        static let tfUrlQueryJson = L10nText(zh: "参数转 JSON", en: "Query → JSON")
+        static let tfBase64Decode = L10nText(zh: "Base64 解码", en: "Base64 Decode")
+        static let tfBase64Encode = L10nText(zh: "Base64 编码", en: "Base64 Encode")
+        static let tfRedactSecrets = L10nText(zh: "脱敏打码", en: "Redact Secrets")
+        static let tfSingleLine = L10nText(zh: "合并单行", en: "Single Line")
+        static let tfCaseCamel = L10nText(zh: "camelCase", en: "camelCase")
+        static let tfCaseSnake = L10nText(zh: "snake_case", en: "snake_case")
+        static let tfCasePascal = L10nText(zh: "PascalCase", en: "PascalCase")
+        static let tfCaseKebab = L10nText(zh: "kebab-case", en: "kebab-case")
+        static let tfCaseUpperSnake = L10nText(zh: "UPPER_SNAKE", en: "UPPER_SNAKE")
+        static let transformedCopied = L10nText(zh: "已复制转换结果", en: "Transformed result copied")
     }
 
 }

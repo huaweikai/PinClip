@@ -113,6 +113,7 @@ public partial class TranslateWindow : Window
         TitleHeaderText.Text = Title;
         SourceHeading.Text = L10n.TranslateSourceHeadingWin;
         ResultHeading.Text = L10n.TranslateResultLabel;
+        NamingLabel.Text = L10n.TranslateNamingLabel;
         ClearSourceBtn.Content = L10n.TranslateClear;
         CopyResultLabel.Text = L10n.TranslateCopyAll;
         RetranslateBtnLabel.Text = L10n.TranslateAction;
@@ -183,6 +184,7 @@ public partial class TranslateWindow : Window
         _resolvedTargetLang = null;
         _statusNoticeProvider = null;
         _isBusy = false;
+        ClearNamingChips();
         UpdateDetectionAndStatusUi();
     }
 
@@ -343,6 +345,7 @@ public partial class TranslateWindow : Window
         ClearError();
         _statusNoticeProvider = null;
         _isBusy = true;
+        ClearNamingChips();
         ResultTextBox.Visibility = Visibility.Collapsed;
         ResultSkeletonPanel.Visibility = Visibility.Visible;
         StatusLabel.Text = L10n.TranslateLoadingText;
@@ -367,6 +370,19 @@ public partial class TranslateWindow : Window
             _detectedSourceLang = resp.DetectedSourceLang;
             _resolvedTargetLang = resp.ResolvedTargetLang;
             UpdateDetectionAndStatusUi();
+
+            try
+            {
+                var variants = await _core.DevIdentifierCasesAsync(resp.TranslatedText);
+                if (jobId == _activeJobId)
+                {
+                    RenderNamingChips(variants);
+                }
+            }
+            catch
+            {
+                // Naming suggestions are best-effort.
+            }
         }
         catch (Exception ex)
         {
@@ -753,6 +769,61 @@ public partial class TranslateWindow : Window
             e.Handled = true;
             Close();
         }
+    }
+
+    private void ClearNamingChips()
+    {
+        NamingChipsPanel.Children.Clear();
+        NamingBarBorder.Visibility = Visibility.Collapsed;
+    }
+
+    private void RenderNamingChips(List<IdentifierVariant> variants)
+    {
+        NamingChipsPanel.Children.Clear();
+        if (variants.Count == 0)
+        {
+            NamingBarBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        NamingLabel.Text = L10n.TranslateNamingLabel;
+        var chipStyle = TryFindResource("SecondaryButtonStyle") as Style;
+        var monoFont = TryFindResource("PinMonoFont") as System.Windows.Media.FontFamily;
+
+        foreach (var variant in variants)
+        {
+            var captured = variant;
+            var btn = new System.Windows.Controls.Button
+            {
+                Content = captured.Value,
+                ToolTip = captured.Style,
+                FontSize = 11.5,
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(0, 0, 6, 0),
+                Cursor = System.Windows.Input.Cursors.Hand,
+            };
+            if (chipStyle is not null) btn.Style = chipStyle;
+            if (monoFont is not null) btn.FontFamily = monoFont;
+            btn.Click += (_, _) =>
+            {
+                try
+                {
+                    System.Windows.Clipboard.SetText(captured.Value);
+                }
+                catch (Exception ex)
+                {
+                    ShowError(ex.Message);
+                    return;
+                }
+                HudLayer.Show(L10n.TranslateNamingCopied, "\uE73E");
+                _statusNoticeProvider = () => L10n.TranslateNamingCopied;
+                UpdateDetectionAndStatusUi();
+                ScheduleAutoCloseAfterCopy();
+            };
+            NamingChipsPanel.Children.Add(btn);
+        }
+
+        NamingBarBorder.Visibility = Visibility.Visible;
     }
 
     private void ShowError(string msg)

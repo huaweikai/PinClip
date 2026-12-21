@@ -24,6 +24,8 @@ final class AppCoordinator: NSObject {
     private var pinControllers: [UUID: PinPanelController] = [:]
     private var memoryTrimWorkItem: DispatchWorkItem?
     private var autoBackupTimer: DispatchSourceTimer?
+    private var transientHudPanel: NSPanel?
+    private var transientHudDismissWorkItem: DispatchWorkItem?
 
     func start() {
         URLCache.shared.memoryCapacity = 0
@@ -422,6 +424,63 @@ final class AppCoordinator: NSObject {
             )
             openPinPanel(imagePath: path, isOwnedTempFile: true, anchorScreenRect: appKitRect)
 
+        case .ocr(let payload):
+            guard let path = ScreenFreezeCapture.exportCroppedPNG(
+                from: snapshot,
+                localRect: payload.rect,
+                viewSize: viewSize,
+                annotations: payload.annotations,
+                mosaicImage: payload.mosaicImage
+            ) else { return }
+            guard let clientRef = client else { return }
+            let targetScreenFrame = screenFrame
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                defer {
+                    try? FileManager.default.removeItem(atPath: path)
+                }
+                do {
+                    let blocks = try clientRef.ocrImageFile(path)
+                    let joined = blocks
+                        .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: "\n")
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        if joined.isEmpty {
+                            self.showTransientHud(
+                                text: self.themeLocale.str(L10n.Capture.ocrEmpty),
+                                symbol: "exclamationmark.circle.fill",
+                                tint: DesignTokens.Theme.Status.warning.dynamic,
+                                screenFrame: targetScreenFrame
+                            )
+                        } else {
+                            let pb = NSPasteboard.general
+                            pb.clearContents()
+                            pb.setString(joined, forType: .string)
+                            PinMotion.haptic(.levelChange)
+                            self.showTransientHud(
+                                text: "\(self.themeLocale.str(L10n.Capture.ocrCopied)) (\(joined.count))",
+                                symbol: "checkmark.circle.fill",
+                                tint: DesignTokens.Theme.Status.success.dynamic,
+                                screenFrame: targetScreenFrame
+                            )
+                        }
+                        self.scheduleMemoryTrim(delay: 0.4)
+                    }
+                } catch {
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.showTransientHud(
+                            text: self.themeLocale.str(L10n.Capture.ocrFailed),
+                            symbol: "xmark.circle.fill",
+                            tint: DesignTokens.Theme.Status.danger.dynamic,
+                            screenFrame: targetScreenFrame
+                        )
+                        self.scheduleMemoryTrim(delay: 0.4)
+                    }
+                }
+            }
+
         case .translate(let payload):
             guard let path = ScreenFreezeCapture.exportCroppedPNG(
                 from: snapshot,
@@ -460,6 +519,58 @@ final class AppCoordinator: NSObject {
             }
             _ = try? client.saveImageFileToDesktop(path)
         }
+    }
+
+    private func showTransientHud(
+        text: String,
+        symbol: String,
+        tint: NSColor,
+        screenFrame: NSRect
+    ) {
+        transientHudDismissWorkItem?.cancel()
+        transientHudPanel?.orderOut(nil)
+        transientHudPanel = nil
+
+        let hudView = PinHUDAppKitView(frame: .zero)
+        hudView.translatesAutoresizingMaskIntoConstraints = false
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 44))
+        host.addSubview(hudView)
+        NSLayoutConstraint.activate([
+            hudView.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            hudView.centerYAnchor.constraint(equalTo: host.centerYAnchor)
+        ])
+
+        let panelW: CGFloat = 320
+        let panelH: CGFloat = 44
+        let origin = NSPoint(
+            x: screenFrame.midX - panelW / 2,
+            y: screenFrame.minY + 72
+        )
+        let panel = NSPanel(
+            contentRect: NSRect(origin: origin, size: NSSize(width: panelW, height: panelH)),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.contentView = host
+        panel.orderFrontRegardless()
+        transientHudPanel = panel
+
+        hudView.show(text: text, symbol: symbol, tint: tint, duration: 1.6)
+
+        let dismiss = DispatchWorkItem { [weak self] in
+            self?.transientHudDismissWorkItem = nil
+            self?.transientHudPanel?.orderOut(nil)
+            self?.transientHudPanel = nil
+        }
+        transientHudDismissWorkItem = dismiss
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.9, execute: dismiss)
     }
 
     private func showScreenRecordingPermissionAlert() {

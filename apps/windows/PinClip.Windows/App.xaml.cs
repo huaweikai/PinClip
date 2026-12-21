@@ -334,6 +334,7 @@ public partial class App : System.Windows.Application
                         ScheduleMemoryTrim(delayMs: 250, compactLoh: true);
                     };
                     _screenshotOverlay.PinRequested += OpenPinWindow;
+                    _screenshotOverlay.OcrCopyRequested += RunQuickOcrCopy;
                     _screenshotOverlay.TranslateRequested += OpenTranslateWithImageFile;
                     _screenshotOverlay.SaveCompleted += savedPath =>
                         Tray.ShowBalloon("PinClip", $"{L10n.EditorSavedPrefix}{savedPath}");
@@ -355,6 +356,51 @@ public partial class App : System.Windows.Application
             catch (Exception ex)
             {
                 Dispatcher.Invoke(() => Tray.ShowBalloon("PinClip", ex.Message));
+            }
+        });
+    }
+
+    private void RunQuickOcrCopy(string pngPath)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var blocks = await Core.OcrImageFileAsync(pngPath);
+                var joined = string.Join(
+                    Environment.NewLine,
+                    blocks
+                        .Select(b => b.Text.Trim())
+                        .Where(t => !string.IsNullOrEmpty(t)));
+
+                Dispatcher.Invoke(() =>
+                {
+                    if (string.IsNullOrEmpty(joined))
+                    {
+                        Tray.ShowBalloon("PinClip", L10n.CaptureOcrEmpty);
+                    }
+                    else
+                    {
+                        try
+                        {
+                            System.Windows.Clipboard.SetText(joined);
+                            Tray.ShowBalloon("PinClip", $"{L10n.CaptureOcrCopied} ({joined.Length})");
+                        }
+                        catch
+                        {
+                            Tray.ShowBalloon("PinClip", L10n.CaptureOcrFailed);
+                        }
+                    }
+                });
+            }
+            catch
+            {
+                Dispatcher.Invoke(() => Tray.ShowBalloon("PinClip", L10n.CaptureOcrFailed));
+            }
+            finally
+            {
+                Win32Interop.TryDeleteFile(pngPath);
+                ScheduleMemoryTrim(delayMs: 350, compactLoh: false);
             }
         });
     }

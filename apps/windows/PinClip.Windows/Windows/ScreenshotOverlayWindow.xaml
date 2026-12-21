@@ -260,6 +260,9 @@
                     <Button x:Name="PinBtn" Style="{StaticResource HudToolButtonStyle}" Click="PinBtn_Click">
                         <TextBlock Text="&#xE718;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
                     </Button>
+                    <Button x:Name="OcrBtn" Style="{StaticResource HudToolButtonStyle}" Click="OcrBtn_Click">
+                        <TextBlock Text="&#xE8B4;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
+                    </Button>
                     <Button x:Name="TranslateBtn" Style="{StaticResource HudToolButtonStyle}" Click="TranslateBtn_Click">
                         <TextBlock Text="&#xE8C1;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
                     </Button>

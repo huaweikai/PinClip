@@ -37,6 +37,9 @@ public partial class ClipboardWindow : Window
     private bool _hasPlayedEntrance;
     private ClipCardItem? _previewCard;
     private long _previewGeneration;
+    private string _previewOriginalText = string.Empty;
+    private DevInspectResult? _previewDevInspect;
+    private string? _previewActiveTransformId;
     private long _reloadGeneration;
     private HashSet<long> _knownIds = [];
 
@@ -680,9 +683,16 @@ public partial class ClipboardWindow : Window
 
         PreviewOpenUrlBtn.Visibility = card.IsUrl ? Visibility.Visible : Visibility.Collapsed;
         PreviewPinScreenBtn.Visibility = card.PinToScreenVisibility;
+        PreviewCopyBtn.Content = L10n.CommonCopy;
+        PreviewCopyBtn.Visibility = card.IsImage ? Visibility.Collapsed : Visibility.Visible;
         PreviewTranslateBtn.Visibility = (!card.IsImage || !string.IsNullOrEmpty(card.BestImagePath))
             ? Visibility.Visible
             : Visibility.Collapsed;
+
+        _previewOriginalText = string.Empty;
+        _previewDevInspect = null;
+        _previewActiveTransformId = null;
+        ClearPreviewDevTools();
 
         if (card.IsImage)
         {
@@ -746,26 +756,38 @@ public partial class ClipboardWindow : Window
             PreviewContentTextBox.FontFamily = (System.Windows.Media.FontFamily)FindResource(
                 card.IsMonoText ? "PinMonoFont" : "PinUiFont");
             PreviewContentTextBox.FontSize = card.IsMonoText ? 12.5 : 13.5;
-            PreviewContentTextBox.Text = card.Item.Content;
+            _previewOriginalText = card.Item.Content;
+            PreviewContentTextBox.Text = _previewOriginalText;
 
-            if (card.Item.ContentTruncated)
+            long id = card.Id;
+            bool truncated = card.Item.ContentTruncated;
+            string initialText = _previewOriginalText;
+            _ = Task.Run(async () =>
             {
-                long id = card.Id;
-                _ = _core.GetClipboardContentAsync(id).ContinueWith(t =>
+                string fullText = truncated ? await _core.GetClipboardContentAsync(id) : initialText;
+                DevInspectResult inspect;
+                try
                 {
-                    if (t.IsCompletedSuccessfully)
-                    {
-                        var fullText = t.Result;
-                        Dispatcher.BeginInvoke(() =>
-                        {
-                            if (_previewGeneration == gen && _previewCard?.Id == id)
-                            {
-                                PreviewContentTextBox.Text = fullText;
-                            }
-                        });
-                    }
-                }, TaskScheduler.Default);
-            }
+                    inspect = await _core.DevInspectTextAsync(fullText);
+                }
+                catch
+                {
+                    inspect = new DevInspectResult();
+                }
+                return (fullText, inspect);
+            }).ContinueWith(t =>
+            {
+                if (!t.IsCompletedSuccessfully) return;
+                var (fullText, inspect) = t.Result;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (_previewGeneration != gen || _previewCard?.Id != id) return;
+                    _previewOriginalText = fullText;
+                    _previewDevInspect = inspect;
+                    RenderPreviewDevTools(inspect);
+                    ApplyPreviewTextState();
+                });
+            }, TaskScheduler.Default);
         }
 
         QuickLookOverlay.Visibility = Visibility.Visible;
@@ -775,10 +797,214 @@ public partial class ClipboardWindow : Window
     {
         _previewGeneration++;
         _previewCard = null;
+        _previewOriginalText = string.Empty;
+        _previewDevInspect = null;
+        _previewActiveTransformId = null;
+        ClearPreviewDevTools();
         PreviewFullImage.Source = null;
         PreviewContentTextBox.Text = string.Empty;
         QuickLookOverlay.Visibility = Visibility.Collapsed;
     }
+
+    private void ClearPreviewDevTools()
+    {
+        PreviewDevInsightsPanel.Children.Clear();
+        PreviewDevInsightsPanel.Visibility = Visibility.Collapsed;
+        PreviewDevTransformsPanel.Children.Clear();
+        PreviewDevTransformsScroll.Visibility = Visibility.Collapsed;
+    }
+
+    private string GetActivePreviewText()
+    {
+        if (_previewActiveTransformId is { } id && _previewDevInspect is not null)
+        {
+            var found = _previewDevInspect.Transforms.FirstOrDefault(t => t.Id == id);
+            if (found is not null) return found.Output;
+        }
+        return _previewOriginalText;
+    }
+
+    private void ApplyPreviewTextState()
+    {
+        if (_previewCard is null || _previewCard.IsImage) return;
+        string display = GetActivePreviewText();
+        bool useMono = _previewActiveTransformId is not null || _previewCard.IsMonoText;
+        PreviewContentTextBox.FontFamily = (System.Windows.Media.FontFamily)FindResource(
+            useMono ? "PinMonoFont" : "PinUiFont");
+        PreviewContentTextBox.FontSize = useMono ? 12.5 : 13.5;
+        PreviewContentTextBox.Text = display;
+        int charCount = _previewActiveTransformId is null ? _previewCard.CharCount : display.Length;
+        PreviewMetaText.Text = $"{charCount} {L10n.ClipboardUnitChars}";
+        UpdateTransformChipSelection();
+    }
+
+    private void RenderPreviewDevTools(DevInspectResult inspect)
+    {
+        ClearPreviewDevTools();
+
+        if (inspect.Insights.Count > 0)
+        {
+            var monoFont = TryFindResource("PinMonoFont") as System.Windows.Media.FontFamily;
+            foreach (var insight in inspect.Insights.Take(2))
+            {
+                var rowBorder = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(8, 5, 8, 5),
+                    Margin = new Thickness(0, 0, 0, 5),
+                    BorderThickness = new Thickness(1),
+                };
+                rowBorder.SetResourceReference(Border.BackgroundProperty, "PinCardBrush");
+                rowBorder.SetResourceReference(Border.BorderBrushProperty, "PinBorderBrush");
+
+                var dock = new DockPanel();
+                var badgeBorder = new Border
+                {
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Margin = new Thickness(0, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                DockPanel.SetDock(badgeBorder, Dock.Left);
+
+                var badgeText = new TextBlock
+                {
+                    Text = FormatInsightLabel(insight),
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                };
+                if (insight.Status == "expired")
+                {
+                    badgeBorder.SetResourceReference(Border.BackgroundProperty, "PinDangerSoftBrush");
+                    badgeText.SetResourceReference(TextBlock.ForegroundProperty, "PinDangerBrush");
+                }
+                else if (insight.Status == "valid")
+                {
+                    badgeBorder.SetResourceReference(Border.BackgroundProperty, "PinSuccessSoftBrush");
+                    badgeText.SetResourceReference(TextBlock.ForegroundProperty, "PinSuccessBrush");
+                }
+                else
+                {
+                    badgeBorder.SetResourceReference(Border.BackgroundProperty, "PinAccentSoftBrush");
+                    badgeText.SetResourceReference(TextBlock.ForegroundProperty, "PinAccentBrush");
+                }
+                badgeBorder.Child = badgeText;
+                dock.Children.Add(badgeBorder);
+
+                var valueText = new TextBox
+                {
+                    Text = insight.Value,
+                    IsReadOnly = true,
+                    BorderThickness = new Thickness(0),
+                    Background = System.Windows.Media.Brushes.Transparent,
+                    FontSize = 11.5,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                if (monoFont is not null) valueText.FontFamily = monoFont;
+                valueText.SetResourceReference(TextBox.ForegroundProperty, "PinTextPrimaryBrush");
+                dock.Children.Add(valueText);
+
+                rowBorder.Child = dock;
+                PreviewDevInsightsPanel.Children.Add(rowBorder);
+            }
+            PreviewDevInsightsPanel.Visibility = Visibility.Visible;
+        }
+
+        if (inspect.Transforms.Count > 0)
+        {
+            PreviewDevTransformsPanel.Children.Add(CreateTransformChip(null, L10n.DevTfOriginal));
+            foreach (var tf in inspect.Transforms)
+            {
+                PreviewDevTransformsPanel.Children.Add(CreateTransformChip(tf.Id, FormatTransformLabel(tf.Id)));
+            }
+            PreviewDevTransformsScroll.Visibility = Visibility.Visible;
+            UpdateTransformChipSelection();
+        }
+    }
+
+    private System.Windows.Controls.Button CreateTransformChip(string? transformId, string label)
+    {
+        var btn = new System.Windows.Controls.Button
+        {
+            Content = label,
+            Tag = transformId,
+            FontSize = 11,
+            Padding = new Thickness(9, 3, 9, 3),
+            Margin = new Thickness(0, 0, 6, 0),
+            Cursor = System.Windows.Input.Cursors.Hand,
+        };
+        if (TryFindResource("SecondaryButtonStyle") is Style s) btn.Style = s;
+        btn.Click += (_, _) =>
+        {
+            _previewActiveTransformId = transformId is null
+                ? null
+                : (_previewActiveTransformId == transformId ? null : transformId);
+            ApplyPreviewTextState();
+        };
+        return btn;
+    }
+
+    private void UpdateTransformChipSelection()
+    {
+        foreach (var child in PreviewDevTransformsPanel.Children)
+        {
+            if (child is not System.Windows.Controls.Button btn) continue;
+            string? id = btn.Tag as string;
+            bool selected = id == _previewActiveTransformId;
+            if (selected)
+            {
+                btn.SetResourceReference(System.Windows.Controls.Control.BorderBrushProperty, "PinAccentBrush");
+                btn.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "PinAccentBrush");
+            }
+            else
+            {
+                btn.ClearValue(System.Windows.Controls.Control.BorderBrushProperty);
+                btn.ClearValue(System.Windows.Controls.Control.ForegroundProperty);
+            }
+        }
+    }
+
+    private static string FormatInsightLabel(DevInsight insight) => insight.LabelKey switch
+    {
+        "jwt" => insight.Status switch
+        {
+            "expired" => $"{L10n.DevInsightJwt} · {L10n.DevInsightJwtExpired}",
+            "valid" => $"{L10n.DevInsightJwt} · {L10n.DevInsightJwtValid}",
+            _ => L10n.DevInsightJwt,
+        },
+        "timestamp" => L10n.DevInsightTimestamp,
+        "datetime" => L10n.DevInsightDatetime,
+        "json_escaped" => L10n.DevInsightJsonEscaped,
+        "url_query" => L10n.DevInsightUrlQuery,
+        "url_decoded" => L10n.DevInsightUrlDecoded,
+        "base64" => L10n.DevInsightBase64,
+        _ => insight.LabelKey,
+    };
+
+    private static string FormatTransformLabel(string id) => id switch
+    {
+        "jwt_decode" => L10n.DevTfJwtDecode,
+        "timestamp_local" => L10n.DevTfTimestampLocal,
+        "timestamp_utc" => L10n.DevTfTimestampUtc,
+        "datetime_unix_s" => L10n.DevTfDatetimeUnixS,
+        "datetime_unix_ms" => L10n.DevTfDatetimeUnixMs,
+        "json_pretty" => L10n.DevTfJsonPretty,
+        "json_minify" => L10n.DevTfJsonMinify,
+        "json_unescape" => L10n.DevTfJsonUnescape,
+        "url_decode" => L10n.DevTfUrlDecode,
+        "url_encode" => L10n.DevTfUrlEncode,
+        "url_query_json" => L10n.DevTfUrlQueryJson,
+        "base64_decode" => L10n.DevTfBase64Decode,
+        "base64_encode" => L10n.DevTfBase64Encode,
+        "redact_secrets" => L10n.DevTfRedactSecrets,
+        "single_line" => L10n.DevTfSingleLine,
+        "case_camel" => L10n.DevTfCaseCamel,
+        "case_snake" => L10n.DevTfCaseSnake,
+        "case_pascal" => L10n.DevTfCasePascal,
+        "case_kebab" => L10n.DevTfCaseKebab,
+        "case_upper_snake" => L10n.DevTfCaseUpperSnake,
+        _ => id,
+    };
 
     // MARK: - Card Action Button Handlers
 
@@ -1015,7 +1241,44 @@ public partial class ClipboardWindow : Window
     private void PreviewOpenUrlBtn_Click(object sender, RoutedEventArgs e) => OpenCardUrl(_previewCard);
     private void PreviewPinScreenBtn_Click(object sender, RoutedEventArgs e) => PinCardToScreen(_previewCard);
     private void PreviewTranslateBtn_Click(object sender, RoutedEventArgs e) => TranslateCard(_previewCard);
-    private void PreviewPasteBtn_Click(object sender, RoutedEventArgs e) => PasteCard(_previewCard, autoPaste: true);
+
+    private void PreviewCopyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_previewCard is null || _previewCard.IsImage) return;
+        string text = GetActivePreviewText();
+        if (string.IsNullOrEmpty(text)) return;
+        _ = Task.Run(() =>
+        {
+            try { _core.CopyClipboardText(text, autoPaste: false); }
+            catch { /* ignore transient clipboard lock */ }
+        });
+        HudLayer.Show(_previewActiveTransformId is null ? L10n.ClipboardCopied : L10n.DevTransformedCopied, "\uE73E");
+    }
+
+    private void PreviewPasteBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_previewActiveTransformId is not null)
+        {
+            string text = GetActivePreviewText();
+            if (string.IsNullOrEmpty(text)) return;
+            ClosePreview();
+            if (PinMotion.IsOff)
+            {
+                HidePanel();
+                _ = Task.Run(() =>
+                {
+                    try { _core.CopyClipboardText(text, autoPaste: true); }
+                    catch { /* ignore transient clipboard lock */ }
+                });
+                return;
+            }
+            _pendingPaste = (-1, true, text);
+            _pasteHideTimer.Stop();
+            _pasteHideTimer.Start();
+            return;
+        }
+        PasteCard(_previewCard, autoPaste: true);
+    }
 
     // MARK: - Keyboard Navigation
 

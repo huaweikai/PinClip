@@ -531,3 +531,45 @@ public sealed class BackupRestoreResult
     [JsonPropertyName("safety_path")]
     public string? SafetyPath { get; set; }
 }
+
+public sealed class DevInsight
+{
+    [JsonPropertyName("kind")]
+    public string Kind { get; set; } = string.Empty;
+
+    [JsonPropertyName("status")]
+    public string? Status { get; set; }
+
+    [JsonPropertyName("label_key")]
+    public string LabelKey { get; set; } = string.Empty;
+
+    [JsonPropertyName("value")]
+    public string Value { get; set; } = string.Empty;
+}
+
+public sealed class DevTransform
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("output")]
+    public string Output { get; set; } = string.Empty;
+}
+
+public sealed class DevInspectResult
+{
+    [JsonPropertyName("insights")]
+    public List<DevInsight> Insights { get; set; } = [];
+
+    [JsonPropertyName("transforms")]
+    public List<DevTransform> Transforms { get; set; } = [];
+}
+
+public sealed class IdentifierVariant
+{
+    [JsonPropertyName("style")]
+    public string Style { get; set; } = string.Empty;
+
+    [JsonPropertyName("value")]
+    public string Value { get; set; } = string.Empty;
+}

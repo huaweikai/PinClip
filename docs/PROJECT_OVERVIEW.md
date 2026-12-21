@@ -33,6 +33,7 @@ PinClip/
 │   ├── pinclip-core/src/
 │   │   ├── lib.rs                        # PinClipCore 门面（settings / shortcuts / clipboard / translate / backup）
 │   │   ├── backup.rs                     # WebDAV 手动备份/恢复（zip 打包 + AES-256-GCM + 最小 WebDAV 客户端）
+│   │   ├── dev_tools.rs                  # 开发者离线解析/转换（JWT/时间戳/JSON/URL/Base64/脱敏）与变量命名生成
 │   │   ├── settings.rs                   # 应用设置（语言 / 主题 / 动效 / 贴图光边 / 剪贴板策略）
 │   │   ├── shortcuts.rs                  # 全局快捷键配置校验与持久化
 │   │   ├── imaging.rs                    # 截屏权限、裁切与图片辅助
@@ -89,11 +90,12 @@ PinClip/
 - **搜索与筛选**：空格分词多关键词 AND、`type:image|text|link|code|color|pinned` 与 `app:<名称/标识>` 过滤词、命中词高亮；支持拼音首字母与全拼检索（`sfz` / `shenfen` 命中「身份证」，索引列 `pinyin_index` 仅取前 2000 字）。
 - **来源 App**：录制时记录剪贴板来源（Windows 进程 / macOS 前台 App），行内展示应用图标与名称并支持 `app:` 检索；旧库自动迁移补列。
 - **拖出与编辑后粘贴**：条目可拖出（图片为文件、文本为纯文本）；文本条目按 `⌘E`（macOS）/ `Ctrl+E`（Windows）在面板内编辑后直接粘贴到原应用（不写回历史，核心 `clipboard_copy_text`）。
+- **开发者快速解析与一键转换**：在文本快速预览浮层中离线自动识别 JWT（含 `exp` 有效/过期状态）、Unix 时间戳 / 日期、转义 JSON、URL Query、Base64 与敏感信息，提供横向一键转换条（格式化/压缩/反转义 JSON、解码 JWT、时间戳互转、URL/Base64 编解码、脱敏打码、单行清洗、命名风格转换），支持直接复制或粘贴转换结果而不污染历史。
 - **低内存**：macOS 端面板使用纯 AppKit 物理复用 `NSTableView`（120fps、无 SwiftUI 常驻），窗口关闭 / 空闲后释放视图模型与缩略图缓存。
 
 ### 3.2 截图、标注与置顶贴图（默认 `Alt/Option + A`）
 - **截屏捕获**：macOS 使用系统 `/usr/sbin/screencapture`；Windows 使用 `xcap` / BitBlt 链路并打开全屏选区遮罩。
-- **标注编辑器**：矩形、箭头、画笔、马赛克、文字；撤销 / 重做、复制、保存 PNG、一键置顶贴图、转截图翻译与 OCR 选字。
+- **标注编辑器**：矩形、箭头、画笔、马赛克、文字；撤销 / 重做、复制、保存 PNG、一键置顶贴图、转截图翻译、纯 OCR 提取文字直拷（`O`）与 OCR 选字。
 - **置顶贴图（Pin）**：多个无边框置顶悬浮窗，拖拽、滚轮缩放、半透明、边缘磁吸、悬停工具条、OCR 选字、复制与翻译；关闭即释放资源与临时文件。
 
 ### 3.3 插件式翻译（划词 `Alt/Option + T` / 截图翻译 `Alt/Option + S`）
@@ -101,7 +103,7 @@ PinClip/
 - **截图翻译**：框选区域 → 本地 OCR 识别文字块与配色采样 → 批量调用当前默认翻译插件 → 支持 **原位覆盖译文 / 原图 Live-Text 选字 / 双语对照** 三种视图，切换引擎 / 目标语言可直接重译。
 - **语言自动策略（`auto`）**：按文本文字系统判断源语言，中 → 英、其余 → 简中智能互翻，显式目标语言与检测结果一致时自动翻转。
 - **插件体系**：内置 `google-free`（默认启用）与 `volcengine`（火山引擎 V4 签名）；支持从设置页模板（OpenAI / DeepSeek、Ollama、DeepLX、空白）或 `plugins/<id>.json` 安装自定义 HTTP 插件，详见 [TRANSLATOR_PLUGIN_SPEC.md](./TRANSLATOR_PLUGIN_SPEC.md)。
-- **翻译动作反馈**：复制按钮对勾变形 + `PinHUD` 提示；文本翻译点「复制译文」后约 0.7 秒自动关闭翻译弹窗（重新翻译 / 重新打开会取消）。
+- **翻译动作反馈**：复制按钮对勾变形 + `PinHUD` 提示；文本翻译点「复制译文」后约 0.7 秒自动关闭翻译弹窗（重新翻译 / 重新打开会取消）；译文为简洁英文短语时自动展示「变量命名」条（`camelCase` / `snake_case` / `PascalCase` / `kebab-case` / `UPPER_SNAKE`），一键复制命名并自动关窗。
 
 ### 3.4 翻译历史（设置页）
 - **记录范围**：仅文本翻译；`TranslateManager::translate()` 成功返回前最佳努力写入（写失败不影响翻译）。
@@ -145,6 +147,7 @@ PinClip/
 - 翻译历史：`translate_history_list`、`translate_history_delete`、`translate_history_clear`
 - 备份：`backup_get_config`、`backup_save_config`（可带 `passphrase` 存入系统安全存储）、`backup_icloud_status`（macOS iCloud 云盘可用性与备份目录）、`backup_run`、`backup_restore`（按 `provider` 路由 WebDAV / iCloud，可带 `version`）、`backup_auto_tick`、`backup_list_versions`、`backup_get_state`
 - 图片：`capture_monitor`、`crop_image_file`、`ocr_image_file`、`copy_image_file_to_clipboard`、`save_image_file_to_desktop`
+- 开发者工具：`dev_inspect_text`、`dev_identifier_cases`
 
 ### 4.2 本地持久化数据
 

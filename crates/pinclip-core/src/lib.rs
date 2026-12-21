@@ -1,5 +1,6 @@
 pub mod backup;
 pub mod clipboard;
+pub mod dev_tools;
 pub mod imaging;
 mod secret_store;
 pub mod settings;

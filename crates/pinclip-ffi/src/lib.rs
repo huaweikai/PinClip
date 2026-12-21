@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use pinclip_core::backup::BackupConfig;
 use pinclip_core::clipboard::{paste, ClipQuery};
+use pinclip_core::dev_tools;
 use pinclip_core::imaging::{self, CropRect};
 use pinclip_core::settings::{AppSettings, ClipboardSettings};
 use pinclip_core::shortcuts::ShortcutConfig;
@@ -745,6 +746,24 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             Ok(json!(saved))
         }
 
+        "dev_inspect_text" => {
+            #[derive(Deserialize)]
+            struct Req {
+                text: String,
+            }
+            let req: Req = parse_payload(payload)?;
+            Ok(json!(dev_tools::inspect_text(&req.text)))
+        }
+
+        "dev_identifier_cases" => {
+            #[derive(Deserialize)]
+            struct Req {
+                text: String,
+            }
+            let req: Req = parse_payload(payload)?;
+            Ok(json!(dev_tools::generate_identifier_cases(&req.text)))
+        }
+
         "trim_memory" => {
             core.trim_memory();
             Ok(Value::Null)
@@ -803,6 +822,16 @@ mod tests {
         unsafe { pinclip_string_free(trim_resp_ptr) };
         let trim_parsed: Value = serde_json::from_str(&trim_resp_str).unwrap();
         assert_eq!(trim_parsed["ok"], true);
+
+        let dev_action = CString::new("dev_identifier_cases").unwrap();
+        let dev_payload = CString::new(r#"{"text":"Order timeout cancel"}"#).unwrap();
+        let dev_ptr = unsafe { pinclip_invoke(handle, dev_action.as_ptr(), dev_payload.as_ptr()) };
+        assert!(!dev_ptr.is_null());
+        let dev_str = unsafe { CStr::from_ptr(dev_ptr) }.to_str().unwrap().to_string();
+        unsafe { pinclip_string_free(dev_ptr) };
+        let dev_parsed: Value = serde_json::from_str(&dev_str).unwrap();
+        assert_eq!(dev_parsed["ok"], true);
+        assert_eq!(dev_parsed["data"][0]["value"], "orderTimeoutCancel");
 
         unsafe { pinclip_destroy(handle) };
         let _ = fs::remove_dir_all(dir);

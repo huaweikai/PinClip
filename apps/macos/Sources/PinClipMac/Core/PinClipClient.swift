@@ -158,6 +158,29 @@ struct BackupRestoreResult: Codable {
     let safety_path: String?
 }
 
+struct DevInsight: Codable, Equatable {
+    let kind: String
+    let status: String?
+    let label_key: String
+    let value: String
+}
+
+struct DevTransform: Codable, Identifiable, Equatable {
+    let id: String
+    let output: String
+}
+
+struct DevInspectResult: Codable, Equatable {
+    let insights: [DevInsight]
+    let transforms: [DevTransform]
+}
+
+struct IdentifierVariant: Codable, Identifiable, Equatable {
+    let style: String
+    let value: String
+    var id: String { style }
+}
+
 struct PluginSelectOption: Codable, Equatable {
     let label: String
     let value: String
@@ -676,6 +699,15 @@ final class PinClipClient: ObservableObject {
 
     func saveImageFileToDesktop(_ pngPath: String) throws -> String {
         try invoke("save_image_file_to_desktop", payload: ["png_path": pngPath])
+    }
+
+    func devInspectText(_ text: String) -> DevInspectResult {
+        (try? invoke("dev_inspect_text", payload: ["text": text]))
+            ?? DevInspectResult(insights: [], transforms: [])
+    }
+
+    func devIdentifierCases(_ text: String) -> [IdentifierVariant] {
+        (try? invoke("dev_identifier_cases", payload: ["text": text])) ?? []
     }
 
     func trimMemory() {

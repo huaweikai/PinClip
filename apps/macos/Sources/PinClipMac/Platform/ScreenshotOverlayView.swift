@@ -11,6 +11,7 @@ struct ScreenshotCapturePayload {
 
 enum ScreenshotOverlayAction {
     case pin(ScreenshotCapturePayload)
+    case ocr(ScreenshotCapturePayload)
     case translate(ScreenshotCapturePayload)
     case save(ScreenshotCapturePayload)
     case copy(ScreenshotCapturePayload)
@@ -412,9 +413,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         actionBar.addSubview(makeDivider(x: xCursor, y: 9, height: 20))
         xCursor += 7
 
-        // 3. Output actions: Pin, Translate, Save, Copy, Cancel
+        // 3. Output actions: Pin, OCR Copy, Translate, Save, Copy, Cancel
         let outputSpecs: [(icon: String, title: String, tip: L10nText, primary: Bool, selector: Selector)] = [
             (PinClipIcons.pin, L10n.Capture.actionPin.resolve(isChinese: isChinese), L10n.Capture.actionPin, false, #selector(tapPin)),
+            (PinClipIcons.ocrTranslate, "OCR", L10n.Capture.actionOcr, false, #selector(tapOcr)),
             (PinClipIcons.translate, L10n.Capture.actionTranslate.resolve(isChinese: isChinese), L10n.Capture.actionTranslate, false, #selector(tapTranslate)),
             (PinClipIcons.save, L10n.Capture.actionSave.resolve(isChinese: isChinese), L10n.Capture.actionSave, false, #selector(tapSave)),
             (PinClipIcons.copy, L10n.Capture.actionCopy.resolve(isChinese: isChinese), L10n.Capture.actionCopy, true, #selector(tapCopy))
@@ -1125,6 +1127,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         case kVK_ANSI_P where mods.isEmpty:
             if case .selected = phase { emitSelectedAction { .pin($0) } }
 
+        case kVK_ANSI_O where mods.isEmpty:
+            if case .selected = phase { emitSelectedAction { .ocr($0) } }
+
         case kVK_ANSI_T where mods.isEmpty:
             if case .selected = phase { emitSelectedAction { .translate($0) } }
 
@@ -1371,6 +1376,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     @objc private func tapUndo() { undoAnnotation() }
     @objc private func tapRedo() { redoAnnotation() }
     @objc private func tapPin() { emitSelectedAction { .pin($0) } }
+    @objc private func tapOcr() { emitSelectedAction { .ocr($0) } }
     @objc private func tapTranslate() { emitSelectedAction { .translate($0) } }
     @objc private func tapSave() { emitSelectedAction { .save($0) } }
     @objc private func tapCopy() { emitSelectedAction { .copy($0) } }

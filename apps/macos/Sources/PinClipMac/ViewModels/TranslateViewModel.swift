@@ -15,6 +15,7 @@ final class TranslateViewModel: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var errorCounter: Int = 0
     @Published private(set) var resultRevision: Int = 0
+    @Published private(set) var identifierVariants: [IdentifierVariant] = []
     @Published private(set) var hudL10n: L10nText?
 
     @Published private(set) var imagePath: String?
@@ -69,6 +70,7 @@ final class TranslateViewModel: ObservableObject {
         errorMessage = nil
         sourceText = text
         translatedText = ""
+        identifierVariants = []
         detectedSourceLang = nil
         resolvedTargetLang = nil
         lastProviderId = nil
@@ -86,6 +88,7 @@ final class TranslateViewModel: ObservableObject {
         }
         sourceText = ""
         translatedText = ""
+        identifierVariants = []
         imagePath = path
         imageResult = nil
         errorMessage = nil
@@ -115,6 +118,7 @@ final class TranslateViewModel: ObservableObject {
         requestGeneration &+= 1
         let gen = requestGeneration
         isLoading = true
+        identifierVariants = []
         errorMessage = nil
         noticeL10n = nil
         let provider = selectedProviderId
@@ -124,10 +128,12 @@ final class TranslateViewModel: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
                 let res = try clientRef.translateText(text, providerId: provider, targetLang: target)
+                let variants = clientRef.devIdentifierCases(res.translated_text)
                 DispatchQueue.main.async {
                     guard let self, self.requestGeneration == gen else { return }
                     self.isLoading = false
                     self.translatedText = res.translated_text
+                    self.identifierVariants = variants
                     self.resultRevision &+= 1
                     self.lastProviderId = res.provider_id
                     self.detectedSourceLang = res.detected_source_lang
@@ -148,6 +154,7 @@ final class TranslateViewModel: ObservableObject {
         requestGeneration &+= 1
         let gen = requestGeneration
         isLoading = true
+        identifierVariants = []
         errorMessage = nil
         noticeL10n = nil
         let provider = selectedProviderId
@@ -188,6 +195,7 @@ final class TranslateViewModel: ObservableObject {
         requestGeneration &+= 1
         let gen = requestGeneration
         isLoading = true
+        identifierVariants = []
         errorMessage = nil
         noticeL10n = nil
         let provider = selectedProviderId
@@ -231,6 +239,15 @@ final class TranslateViewModel: ObservableObject {
         NSPasteboard.general.setString(translatedText, forType: .string)
         noticeL10n = L10n.Translate.copiedSingle
         showHud(L10n.Translate.copiedSingle)
+        scheduleAutoClose()
+    }
+
+    func copyIdentifier(_ variant: IdentifierVariant) {
+        guard !variant.value.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(variant.value, forType: .string)
+        noticeL10n = L10n.Translate.namingCopied
+        showHud(L10n.Translate.namingCopied)
         scheduleAutoClose()
     }
 

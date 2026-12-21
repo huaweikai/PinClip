@@ -218,6 +218,8 @@ public sealed class PinClipClient : IDisposable
         => InvokeAsync<ImageTranslateFileResult>("translate_image_file", new { png_path = pngPath, provider_id = providerId, target_lang = targetLang });
     public void CopyImageFileToClipboard(string pngPath) => InvokeVoid("copy_image_file_to_clipboard", new { png_path = pngPath });
     public string SaveImageFileToDesktop(string pngPath) => Invoke<string>("save_image_file_to_desktop", new { png_path = pngPath });
+    public Task<DevInspectResult> DevInspectTextAsync(string text) => InvokeAsync<DevInspectResult>("dev_inspect_text", new { text });
+    public Task<List<IdentifierVariant>> DevIdentifierCasesAsync(string text) => InvokeAsync<List<IdentifierVariant>>("dev_identifier_cases", new { text });
     public void TrimMemory() => InvokeVoid("trim_memory");
 
     public void Dispose()

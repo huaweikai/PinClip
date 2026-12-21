@@ -364,6 +364,43 @@ public static class L10n
     public static string AboutHlScreenshot => I18n.T("丝滑截图与置顶贴图", "Smooth Screenshot & Pin");
     public static string AboutHlTranslate => I18n.T("本地 OCR 与插件翻译", "Local OCR & Translations");
     public static string AboutCopyright => I18n.T("用 Rust · Swift · WPF 匠心打造", "Crafted with Rust · Swift · WPF");
+    public static string TranslateNamingLabel => I18n.T("变量命名", "Naming");
+    public static string TranslateNamingCopied => I18n.T("已复制命名", "Identifier copied");
+    public static string CaptureActionOcr => I18n.T("提取文字 (O)", "Copy Text (O)");
+    public static string CaptureOcrCopied => I18n.T("已提取文字并复制", "OCR text copied");
+    public static string CaptureOcrEmpty => I18n.T("未识别到文字", "No text recognized");
+    public static string CaptureOcrFailed => I18n.T("OCR 提取失败", "OCR failed");
+    public static string DevInsightJwt => I18n.T("JWT", "JWT");
+    public static string DevInsightJwtValid => I18n.T("有效", "Valid");
+    public static string DevInsightJwtExpired => I18n.T("已过期", "Expired");
+    public static string DevInsightTimestamp => I18n.T("时间戳", "Timestamp");
+    public static string DevInsightDatetime => I18n.T("时间", "Datetime");
+    public static string DevInsightJsonEscaped => I18n.T("转义 JSON", "Escaped JSON");
+    public static string DevInsightUrlQuery => I18n.T("URL 参数", "Query Params");
+    public static string DevInsightUrlDecoded => I18n.T("URL 解码", "URL Decoded");
+    public static string DevInsightBase64 => I18n.T("Base64", "Base64");
+    public static string DevTfOriginal => I18n.T("原文", "Original");
+    public static string DevTfJwtDecode => I18n.T("解码 JWT", "Decode JWT");
+    public static string DevTfTimestampLocal => I18n.T("本地时间", "Local Time");
+    public static string DevTfTimestampUtc => I18n.T("UTC 时间", "UTC Time");
+    public static string DevTfDatetimeUnixS => I18n.T("Unix 秒", "Unix (s)");
+    public static string DevTfDatetimeUnixMs => I18n.T("Unix 毫秒", "Unix (ms)");
+    public static string DevTfJsonPretty => I18n.T("格式化 JSON", "Pretty JSON");
+    public static string DevTfJsonMinify => I18n.T("压缩 JSON", "Minify JSON");
+    public static string DevTfJsonUnescape => I18n.T("反转义 JSON", "Unescape JSON");
+    public static string DevTfUrlDecode => I18n.T("URL 解码", "URL Decode");
+    public static string DevTfUrlEncode => I18n.T("URL 编码", "URL Encode");
+    public static string DevTfUrlQueryJson => I18n.T("参数转 JSON", "Query → JSON");
+    public static string DevTfBase64Decode => I18n.T("Base64 解码", "Base64 Decode");
+    public static string DevTfBase64Encode => I18n.T("Base64 编码", "Base64 Encode");
+    public static string DevTfRedactSecrets => I18n.T("脱敏打码", "Redact Secrets");
+    public static string DevTfSingleLine => I18n.T("合并单行", "Single Line");
+    public static string DevTfCaseCamel => I18n.T("camelCase", "camelCase");
+    public static string DevTfCaseSnake => I18n.T("snake_case", "snake_case");
+    public static string DevTfCasePascal => I18n.T("PascalCase", "PascalCase");
+    public static string DevTfCaseKebab => I18n.T("kebab-case", "kebab-case");
+    public static string DevTfCaseUpperSnake => I18n.T("UPPER_SNAKE", "UPPER_SNAKE");
+    public static string DevTransformedCopied => I18n.T("已复制转换结果", "Transformed result copied");
 }
 
 public static class DesignTokens

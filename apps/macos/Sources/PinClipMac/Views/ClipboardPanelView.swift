@@ -288,6 +288,12 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         previewOverlay.onPaste = { [weak self] item in
             self?.vm?.paste(item: item)
         }
+        previewOverlay.onPasteText = { [weak self] text in
+            self?.vm?.pasteEditedText(text)
+        }
+        previewOverlay.onCopyText = { [weak self] text in
+            self?.vm?.copyTransformedText(text)
+        }
         addSubview(previewOverlay)
     }
 
@@ -453,12 +459,17 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             }
             .store(in: &cancellables)
 
-        Publishers.CombineLatest3(vm.$previewRow, vm.$previewFullImage, vm.$previewFullText)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] row, image, text in
-                self?.syncPreviewOverlay(row: row, fullImage: image, fullText: text)
-            }
-            .store(in: &cancellables)
+        Publishers.CombineLatest4(
+            vm.$previewRow,
+            vm.$previewFullImage,
+            vm.$previewFullText,
+            vm.$previewDevInspect
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] row, image, text, devInspect in
+            self?.syncPreviewOverlay(row: row, fullImage: image, fullText: text, devInspect: devInspect)
+        }
+        .store(in: &cancellables)
 
         vm.$isEditing
             .receive(on: DispatchQueue.main)
@@ -531,6 +542,12 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
                 symbol: "checkmark.circle.fill",
                 tint: DesignTokens.Theme.Status.success.dynamic
             )
+        case .devCopied:
+            hudToast.show(
+                text: locale.str(L10n.Dev.transformedCopied),
+                symbol: "checkmark.circle.fill",
+                tint: DesignTokens.Theme.Status.success.dynamic
+            )
         }
     }
 
@@ -539,7 +556,12 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         syncSearchField(query: vm.query)
         syncFilterPills(activeFilter: vm.filter)
         syncListAndCounts()
-        syncPreviewOverlay(row: vm.previewRow, fullImage: vm.previewFullImage, fullText: vm.previewFullText)
+        syncPreviewOverlay(
+            row: vm.previewRow,
+            fullImage: vm.previewFullImage,
+            fullText: vm.previewFullText,
+            devInspect: vm.previewDevInspect
+        )
     }
 
     private func syncSearchField(query: String) {
@@ -621,13 +643,24 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         }
     }
 
-    private func syncPreviewOverlay(row: ClipRowPresentation?, fullImage: NSImage?, fullText: String?) {
+    private func syncPreviewOverlay(
+        row: ClipRowPresentation?,
+        fullImage: NSImage?,
+        fullText: String?,
+        devInspect: DevInspectResult?
+    ) {
         guard let row else {
             previewOverlay.isHidden = true
             previewOverlay.clear()
             return
         }
-        previewOverlay.update(row: row, fullImage: fullImage, fullText: fullText, locale: locale)
+        previewOverlay.update(
+            row: row,
+            fullImage: fullImage,
+            fullText: fullText,
+            devInspect: devInspect,
+            locale: locale
+        )
         previewOverlay.isHidden = false
     }
 
@@ -1032,8 +1065,15 @@ private final class QuickPreviewOverlayView: NSView {
     var onClose: (() -> Void)?
     var onTranslate: ((ClipItem) -> Void)?
     var onPaste: ((ClipItem) -> Void)?
+    var onPasteText: ((String) -> Void)?
+    var onCopyText: ((String) -> Void)?
 
     private var currentRow: ClipRowPresentation?
+    private var originalFullText: String = ""
+    private var currentDevInspect: DevInspectResult?
+    private var activeTransformId: String?
+    private var currentLocale: ThemeLocaleService?
+    private var lastIsChinese: Bool?
 
     private let scrimView = NSView()
     private let cardBackdrop = NSVisualEffectView()
@@ -1046,10 +1086,16 @@ private final class QuickPreviewOverlayView: NSView {
     private let bodyHost = NSView()
     private let imageView = NonExpandingImageView()
     private let spinner = NSProgressIndicator()
+    private let textColumnStack = NSStackView()
+    private let insightStack = NSStackView()
     private let textScrollView = NSScrollView()
     private let textView = NSTextView()
+    private let transformScrollView = NSScrollView()
+    private let transformBarStack = NSStackView()
+    private var transformButtons: [(id: String?, button: NSButton)] = []
 
     private let metaLabel = NSTextField(labelWithString: "")
+    private let copyTextButton = NSButton()
     private let translateButton = NSButton()
     private let pasteButton = NSButton()
 
@@ -1133,6 +1179,20 @@ private final class QuickPreviewOverlayView: NSView {
         spinner.translatesAutoresizingMaskIntoConstraints = false
         bodyHost.addSubview(spinner)
 
+        // Text column stack: [Insights] + [Main text scroll] + [Dev Transform Bar]
+        textColumnStack.orientation = .vertical
+        textColumnStack.alignment = .leading
+        textColumnStack.spacing = 0
+        textColumnStack.translatesAutoresizingMaskIntoConstraints = false
+        bodyHost.addSubview(textColumnStack)
+
+        insightStack.orientation = .vertical
+        insightStack.alignment = .leading
+        insightStack.spacing = 6
+        insightStack.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 6, right: 10)
+        insightStack.isHidden = true
+        insightStack.translatesAutoresizingMaskIntoConstraints = false
+
         textScrollView.drawsBackground = false
         textScrollView.hasVerticalScroller = true
         textScrollView.autohidesScrollers = true
@@ -1143,7 +1203,7 @@ private final class QuickPreviewOverlayView: NSView {
         textView.isSelectable = true
         textView.drawsBackground = false
         textView.textColor = DesignTokens.Theme.Text.primary.dynamic
-        textView.textContainerInset = NSSize(width: 10, height: 12)
+        textView.textContainerInset = NSSize(width: 10, height: 10)
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
@@ -1152,7 +1212,24 @@ private final class QuickPreviewOverlayView: NSView {
         textView.textContainer?.containerSize = NSSize(width: 400, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainer?.widthTracksTextView = true
         textScrollView.documentView = textView
-        bodyHost.addSubview(textScrollView)
+
+        transformBarStack.orientation = .horizontal
+        transformBarStack.alignment = .centerY
+        transformBarStack.spacing = 6
+        transformBarStack.edgeInsets = NSEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
+        transformBarStack.translatesAutoresizingMaskIntoConstraints = true
+
+        transformScrollView.drawsBackground = false
+        transformScrollView.hasHorizontalScroller = false
+        transformScrollView.hasVerticalScroller = false
+        transformScrollView.borderType = .noBorder
+        transformScrollView.documentView = transformBarStack
+        transformScrollView.isHidden = true
+        transformScrollView.translatesAutoresizingMaskIntoConstraints = false
+
+        textColumnStack.addArrangedSubview(insightStack)
+        textColumnStack.addArrangedSubview(textScrollView)
+        textColumnStack.addArrangedSubview(transformScrollView)
 
         footerDivider.wantsLayer = true
         footerDivider.translatesAutoresizingMaskIntoConstraints = false
@@ -1164,6 +1241,12 @@ private final class QuickPreviewOverlayView: NSView {
         metaLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         metaLabel.textColor = DesignTokens.Theme.Text.secondary.dynamic
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        copyTextButton.bezelStyle = .rounded
+        copyTextButton.controlSize = .small
+        copyTextButton.target = self
+        copyTextButton.action = #selector(handleCopyTextTap)
+        copyTextButton.translatesAutoresizingMaskIntoConstraints = false
 
         translateButton.bezelStyle = .rounded
         translateButton.controlSize = .small
@@ -1179,6 +1262,7 @@ private final class QuickPreviewOverlayView: NSView {
         pasteButton.translatesAutoresizingMaskIntoConstraints = false
 
         footer.addSubview(metaLabel)
+        footer.addSubview(copyTextButton)
         footer.addSubview(translateButton)
         footer.addSubview(pasteButton)
         cardBackdrop.addSubview(footer)
@@ -1226,10 +1310,15 @@ private final class QuickPreviewOverlayView: NSView {
             spinner.centerXAnchor.constraint(equalTo: bodyHost.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: bodyHost.centerYAnchor),
 
-            textScrollView.topAnchor.constraint(equalTo: bodyHost.topAnchor),
-            textScrollView.leadingAnchor.constraint(equalTo: bodyHost.leadingAnchor),
-            textScrollView.trailingAnchor.constraint(equalTo: bodyHost.trailingAnchor),
-            textScrollView.bottomAnchor.constraint(equalTo: bodyHost.bottomAnchor),
+            textColumnStack.topAnchor.constraint(equalTo: bodyHost.topAnchor),
+            textColumnStack.leadingAnchor.constraint(equalTo: bodyHost.leadingAnchor),
+            textColumnStack.trailingAnchor.constraint(equalTo: bodyHost.trailingAnchor),
+            textColumnStack.bottomAnchor.constraint(equalTo: bodyHost.bottomAnchor),
+
+            insightStack.widthAnchor.constraint(equalTo: textColumnStack.widthAnchor),
+            textScrollView.widthAnchor.constraint(equalTo: textColumnStack.widthAnchor),
+            transformScrollView.widthAnchor.constraint(equalTo: textColumnStack.widthAnchor),
+            transformScrollView.heightAnchor.constraint(equalToConstant: 34),
 
             footerDivider.leadingAnchor.constraint(equalTo: cardBackdrop.leadingAnchor),
             footerDivider.trailingAnchor.constraint(equalTo: cardBackdrop.trailingAnchor),
@@ -1245,21 +1334,38 @@ private final class QuickPreviewOverlayView: NSView {
             metaLabel.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
             pasteButton.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -14),
             pasteButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
-            translateButton.trailingAnchor.constraint(equalTo: pasteButton.leadingAnchor, constant: -8),
+            copyTextButton.trailingAnchor.constraint(equalTo: pasteButton.leadingAnchor, constant: -6),
+            copyTextButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
+            translateButton.trailingAnchor.constraint(equalTo: copyTextButton.leadingAnchor, constant: -6),
             translateButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
         ])
     }
 
-    func update(row: ClipRowPresentation, fullImage: NSImage?, fullText: String?, locale: ThemeLocaleService) {
+    func update(
+        row: ClipRowPresentation,
+        fullImage: NSImage?,
+        fullText: String?,
+        devInspect: DevInspectResult?,
+        locale: ThemeLocaleService
+    ) {
+        let rowChanged = currentRow?.id != row.id
         currentRow = row
+        currentLocale = locale
+        if rowChanged {
+            activeTransformId = nil
+        }
+
         titleLabel.stringValue = locale.str(L10n.Clipboard.previewTitle)
         timeLabel.stringValue = locale.isChinese ? row.relativeTimeZh : row.relativeTimeEn
+        copyTextButton.title = locale.str(L10n.Common.copy)
         translateButton.title = locale.str(L10n.Translate.action)
         pasteButton.title = locale.str(L10n.Clipboard.pasteEnter)
 
         if row.item.isImage {
-            textScrollView.isHidden = true
+            textColumnStack.isHidden = true
+            copyTextButton.isHidden = true
             translateButton.isHidden = true
+            currentDevInspect = nil
             if let img = fullImage {
                 spinner.stopAnimation(nil)
                 imageView.image = img
@@ -1278,25 +1384,232 @@ private final class QuickPreviewOverlayView: NSView {
             spinner.stopAnimation(nil)
             imageView.image = nil
             imageView.isHidden = true
-            textScrollView.isHidden = false
+            textColumnStack.isHidden = false
+            copyTextButton.isHidden = false
             translateButton.isHidden = false
-            textView.font = row.visualKind == .code
-                ? .monospacedSystemFont(ofSize: 12, weight: .regular)
-                : .systemFont(ofSize: 13)
-            let displayText = fullText ?? row.item.content
-            if textView.string != displayText {
-                textView.string = displayText
-                textView.scrollToBeginningOfDocument(nil)
+
+            originalFullText = fullText ?? row.item.content
+            let localeChanged = lastIsChinese != locale.isChinese
+            lastIsChinese = locale.isChinese
+            if currentDevInspect != devInspect || rowChanged || localeChanged {
+                currentDevInspect = devInspect
+                if let activeId = activeTransformId,
+                   devInspect?.transforms.contains(where: { $0.id == activeId }) != true {
+                    activeTransformId = nil
+                }
+                rebuildDevInsights(devInspect?.insights ?? [], locale: locale)
+                rebuildDevTransformBar(devInspect?.transforms ?? [], locale: locale)
             }
-            metaLabel.stringValue = "\(row.charCount) \(locale.str(L10n.Clipboard.unitChars))"
+            applyDisplayedText(row: row, locale: locale)
+        }
+    }
+
+    private func activeDisplayText() -> String {
+        if let activeId = activeTransformId,
+           let tf = currentDevInspect?.transforms.first(where: { $0.id == activeId }) {
+            return tf.output
+        }
+        return originalFullText
+    }
+
+    private func applyDisplayedText(row: ClipRowPresentation, locale: ThemeLocaleService) {
+        let displayText = activeDisplayText()
+        let useMono = activeTransformId != nil || row.visualKind == .code
+        textView.font = useMono
+            ? DesignTokens.TypeScale.mono.font
+            : .systemFont(ofSize: 13)
+        if textView.string != displayText {
+            textView.string = displayText
+            textView.scrollToBeginningOfDocument(nil)
+        }
+        let count = activeTransformId == nil ? row.charCount : displayText.count
+        metaLabel.stringValue = "\(count) \(locale.str(L10n.Clipboard.unitChars))"
+        refreshTransformButtonStyles()
+    }
+
+    private func rebuildDevInsights(_ insights: [DevInsight], locale: ThemeLocaleService) {
+        for sub in insightStack.arrangedSubviews {
+            insightStack.removeArrangedSubview(sub)
+            sub.removeFromSuperview()
+        }
+        guard !insights.isEmpty else {
+            insightStack.isHidden = true
+            return
+        }
+        let isDark = ThemeColor.isDark(effectiveAppearance)
+        for insight in insights.prefix(2) {
+            let pill = NSView()
+            pill.wantsLayer = true
+            pill.layer?.cornerRadius = DesignTokens.Radius.control
+            pill.layer?.cornerCurve = .continuous
+            pill.layer?.borderWidth = 0.75
+            pill.layer?.backgroundColor = DesignTokens.Theme.Card.rest.cgColor(isDark: isDark)
+            pill.layer?.borderColor = DesignTokens.Theme.Border.hairline.cgColor(isDark: isDark)
+            pill.translatesAutoresizingMaskIntoConstraints = false
+
+            let badge = NSTextField(labelWithString: Self.insightLabel(for: insight, locale: locale))
+            badge.font = .systemFont(ofSize: 10.5, weight: .semibold)
+            badge.wantsLayer = true
+            badge.layer?.cornerRadius = 4
+            badge.layer?.masksToBounds = true
+            badge.translatesAutoresizingMaskIntoConstraints = false
+
+            let badgeBg: CGColor
+            if insight.status == "expired" {
+                badge.textColor = DesignTokens.Theme.Status.danger.dynamic
+                badgeBg = DesignTokens.Theme.Status.dangerSoft.cgColor(isDark: isDark)
+            } else if insight.status == "valid" {
+                badge.textColor = DesignTokens.Theme.Status.success.dynamic
+                badgeBg = DesignTokens.Theme.Status.successSoft.cgColor(isDark: isDark)
+            } else {
+                badge.textColor = DesignTokens.Theme.Accent.fg.dynamic
+                badgeBg = DesignTokens.Theme.Accent.soft.cgColor(isDark: isDark)
+            }
+            badge.layer?.backgroundColor = badgeBg
+
+            let valueField = NSTextField(labelWithString: insight.value)
+            valueField.font = DesignTokens.TypeScale.mono.font
+            valueField.textColor = DesignTokens.Theme.Text.primary.dynamic
+            valueField.isSelectable = true
+            valueField.lineBreakMode = .byTruncatingTail
+            valueField.translatesAutoresizingMaskIntoConstraints = false
+
+            pill.addSubview(badge)
+            pill.addSubview(valueField)
+            NSLayoutConstraint.activate([
+                badge.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 8),
+                badge.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+                valueField.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: 8),
+                valueField.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -8),
+                valueField.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+                pill.heightAnchor.constraint(equalToConstant: 26)
+            ])
+            insightStack.addArrangedSubview(pill)
+            pill.widthAnchor.constraint(equalTo: insightStack.widthAnchor, constant: -20).isActive = true
+        }
+        insightStack.isHidden = false
+    }
+
+    private func rebuildDevTransformBar(_ transforms: [DevTransform], locale: ThemeLocaleService) {
+        for sub in transformBarStack.arrangedSubviews {
+            transformBarStack.removeArrangedSubview(sub)
+            sub.removeFromSuperview()
+        }
+        transformButtons.removeAll()
+        guard !transforms.isEmpty else {
+            transformScrollView.isHidden = true
+            return
+        }
+
+        let origBtn = makeTransformButton(title: locale.str(L10n.Dev.tfOriginal), tag: -1)
+        transformBarStack.addArrangedSubview(origBtn)
+        transformButtons.append((nil, origBtn))
+
+        for (idx, tf) in transforms.enumerated() {
+            let btn = makeTransformButton(title: Self.transformLabel(for: tf.id, locale: locale), tag: idx)
+            transformBarStack.addArrangedSubview(btn)
+            transformButtons.append((tf.id, btn))
+        }
+        transformBarStack.layoutSubtreeIfNeeded()
+        let fitting = transformBarStack.fittingSize
+        let minWidth = max(transformScrollView.bounds.width, 200)
+        transformBarStack.frame = NSRect(x: 0, y: 0, width: max(fitting.width, minWidth), height: 34)
+        transformScrollView.contentView.scroll(to: .zero)
+        transformScrollView.reflectScrolledClipView(transformScrollView.contentView)
+        transformScrollView.isHidden = false
+        refreshTransformButtonStyles()
+    }
+
+    private func makeTransformButton(title: String, tag: Int) -> NSButton {
+        let btn = NSButton()
+        btn.isBordered = false
+        btn.bezelStyle = .regularSquare
+        btn.wantsLayer = true
+        btn.layer?.cornerRadius = DesignTokens.Radius.control - 2
+        btn.layer?.cornerCurve = .continuous
+        btn.layer?.borderWidth = 0.75
+        btn.tag = tag
+        btn.target = self
+        btn.action = #selector(handleTransformTap(_:))
+        btn.title = "  \(title)  "
+        btn.font = .systemFont(ofSize: 11, weight: .medium)
+        btn.translatesAutoresizingMaskIntoConstraints = false
+        btn.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        return btn
+    }
+
+    private func refreshTransformButtonStyles() {
+        let isDark = ThemeColor.isDark(effectiveAppearance)
+        for entry in transformButtons {
+            let selected = entry.id == activeTransformId
+            entry.button.contentTintColor = selected
+                ? DesignTokens.Theme.Accent.fg.dynamic
+                : DesignTokens.Theme.Text.secondary.dynamic
+            entry.button.layer?.backgroundColor = selected
+                ? DesignTokens.Theme.Accent.soft.cgColor(isDark: isDark)
+                : DesignTokens.Theme.Control.track.cgColor(isDark: isDark)
+            entry.button.layer?.borderColor = selected
+                ? DesignTokens.Theme.Accent.fg.cgColor(isDark: isDark)
+                : DesignTokens.Theme.Border.hairline.cgColor(isDark: isDark)
+        }
+    }
+
+    private static func insightLabel(for insight: DevInsight, locale: ThemeLocaleService) -> String {
+        switch insight.label_key {
+        case "jwt":
+            let base = locale.str(L10n.Dev.insightJwt)
+            if insight.status == "expired" {
+                return " \(base) · \(locale.str(L10n.Dev.insightJwtExpired)) "
+            } else if insight.status == "valid" {
+                return " \(base) · \(locale.str(L10n.Dev.insightJwtValid)) "
+            }
+            return " \(base) "
+        case "timestamp": return " \(locale.str(L10n.Dev.insightTimestamp)) "
+        case "datetime": return " \(locale.str(L10n.Dev.insightDatetime)) "
+        case "json_escaped": return " \(locale.str(L10n.Dev.insightJsonEscaped)) "
+        case "url_query": return " \(locale.str(L10n.Dev.insightUrlQuery)) "
+        case "url_decoded": return " \(locale.str(L10n.Dev.insightUrlDecoded)) "
+        case "base64": return " \(locale.str(L10n.Dev.insightBase64)) "
+        default: return " \(insight.label_key) "
+        }
+    }
+
+    private static func transformLabel(for id: String, locale: ThemeLocaleService) -> String {
+        switch id {
+        case "jwt_decode": return locale.str(L10n.Dev.tfJwtDecode)
+        case "timestamp_local": return locale.str(L10n.Dev.tfTimestampLocal)
+        case "timestamp_utc": return locale.str(L10n.Dev.tfTimestampUtc)
+        case "datetime_unix_s": return locale.str(L10n.Dev.tfDatetimeUnixS)
+        case "datetime_unix_ms": return locale.str(L10n.Dev.tfDatetimeUnixMs)
+        case "json_pretty": return locale.str(L10n.Dev.tfJsonPretty)
+        case "json_minify": return locale.str(L10n.Dev.tfJsonMinify)
+        case "json_unescape": return locale.str(L10n.Dev.tfJsonUnescape)
+        case "url_decode": return locale.str(L10n.Dev.tfUrlDecode)
+        case "url_encode": return locale.str(L10n.Dev.tfUrlEncode)
+        case "url_query_json": return locale.str(L10n.Dev.tfUrlQueryJson)
+        case "base64_decode": return locale.str(L10n.Dev.tfBase64Decode)
+        case "base64_encode": return locale.str(L10n.Dev.tfBase64Encode)
+        case "redact_secrets": return locale.str(L10n.Dev.tfRedactSecrets)
+        case "single_line": return locale.str(L10n.Dev.tfSingleLine)
+        case "case_camel": return locale.str(L10n.Dev.tfCaseCamel)
+        case "case_snake": return locale.str(L10n.Dev.tfCaseSnake)
+        case "case_pascal": return locale.str(L10n.Dev.tfCasePascal)
+        case "case_kebab": return locale.str(L10n.Dev.tfCaseKebab)
+        case "case_upper_snake": return locale.str(L10n.Dev.tfCaseUpperSnake)
+        default: return id
         }
     }
 
     func clear() {
         currentRow = nil
+        originalFullText = ""
+        currentDevInspect = nil
+        activeTransformId = nil
         spinner.stopAnimation(nil)
         imageView.image = nil
         textView.string = ""
+        insightStack.isHidden = true
+        transformScrollView.isHidden = true
     }
 
     func refreshAppearance() {
@@ -1306,6 +1619,22 @@ private final class QuickPreviewOverlayView: NSView {
         cardBackdrop.layer?.borderColor = DesignTokens.Theme.Border.strong.cgColor(isDark: isDark)
         headerDivider.layer?.backgroundColor = DesignTokens.Theme.Border.divider.cgColor(isDark: isDark)
         footerDivider.layer?.backgroundColor = DesignTokens.Theme.Border.divider.cgColor(isDark: isDark)
+        if let locale = currentLocale, let insights = currentDevInspect?.insights {
+            rebuildDevInsights(insights, locale: locale)
+        }
+        refreshTransformButtonStyles()
+    }
+
+    @objc private func handleTransformTap(_ sender: NSButton) {
+        if sender.tag < 0 {
+            activeTransformId = nil
+        } else if let transforms = currentDevInspect?.transforms, sender.tag < transforms.count {
+            let tappedId = transforms[sender.tag].id
+            activeTransformId = (activeTransformId == tappedId) ? nil : tappedId
+        }
+        if let row = currentRow, let locale = currentLocale {
+            applyDisplayedText(row: row, locale: locale)
+        }
     }
 
     @objc private func handleScrimClick() {
@@ -1316,6 +1645,12 @@ private final class QuickPreviewOverlayView: NSView {
         onClose?()
     }
 
+    @objc private func handleCopyTextTap() {
+        let text = activeDisplayText()
+        guard !text.isEmpty else { return }
+        onCopyText?(text)
+    }
+
     @objc private func handleTranslateTap() {
         if let item = currentRow?.item {
             onTranslate?(item)
@@ -1323,7 +1658,12 @@ private final class QuickPreviewOverlayView: NSView {
     }
 
     @objc private func handlePasteTap() {
-        if let item = currentRow?.item {
+        if activeTransformId != nil {
+            let text = activeDisplayText()
+            if !text.isEmpty {
+                onPasteText?(text)
+            }
+        } else if let item = currentRow?.item {
             onPaste?(item)
         }
     }

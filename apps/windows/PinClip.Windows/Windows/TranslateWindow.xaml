@@ -182,6 +182,30 @@
                             </StackPanel>
                         </Button>
                     </DockPanel>
+                    <Border x:Name="NamingBarBorder"
+                            DockPanel.Dock="Bottom"
+                            Visibility="Collapsed"
+                            BorderBrush="{DynamicResource PinDividerBrush}"
+                            BorderThickness="0,1,0,0"
+                            Padding="0,8,0,0"
+                            Margin="0,8,0,0">
+                        <DockPanel>
+                            <TextBlock x:Name="NamingLabel"
+                                       DockPanel.Dock="Left"
+                                       Text="变量命名"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0"
+                                       Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                            <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="NamingChipsPanel"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center" />
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
                     <Grid>
                         <TextBox x:Name="ResultTextBox"
                                  Style="{StaticResource SeamlessTextBoxStyle}"
