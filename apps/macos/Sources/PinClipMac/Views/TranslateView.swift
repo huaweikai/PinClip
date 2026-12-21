@@ -226,12 +226,11 @@ struct TranslateView: View {
                         vm.copyTranslatedText()
                         textCopyMorph.trigger()
                     } label: {
-                        HStack(spacing: 4) {
-                            PinCheckMorphIcon(
-                                icon: PinClipIcons.copy,
+                        HStack(spacing: 5) {
+                            PinCheckMorphVectorIcon(
+                                spec: PinVectorIcons.copy,
                                 isChecked: textCopyMorph.isChecked,
-                                size: 11,
-                                weight: .medium,
+                                size: 12.5,
                                 normalColor: DesignTokens.Theme.Text.secondary.color
                             )
                             Text(locale.str(L10n.Common.copy))
@@ -301,12 +300,11 @@ struct TranslateView: View {
                         vm.copyAllImageText(translated: true)
                         imageCopyMorph.trigger()
                     } label: {
-                        HStack(spacing: 4) {
-                            PinCheckMorphIcon(
-                                icon: PinClipIcons.copy,
+                        HStack(spacing: 5) {
+                            PinCheckMorphVectorIcon(
+                                spec: PinVectorIcons.copy,
                                 isChecked: imageCopyMorph.isChecked,
-                                size: 11.5,
-                                weight: .medium,
+                                size: 12.5,
                                 normalColor: DesignTokens.Theme.Text.primary.color
                             )
                             Text(locale.str(L10n.Translate.copyAll))

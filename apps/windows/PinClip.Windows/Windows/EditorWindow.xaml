@@ -84,15 +84,15 @@
                     <Border Width="1" Height="18" Background="{DynamicResource PinDividerBrush}" Margin="8,0,6,0" />
 
                     <Button x:Name="UndoBtn" Style="{StaticResource GhostIconButtonStyle}" Width="28" Height="28" ToolTip="撤销 (Ctrl+Z)" Click="UndoBtn_Click">
-                        <TextBlock Text="&#xE7A7;" FontFamily="{StaticResource PinIconFont}" FontSize="12.5" />
+                        <controls:PinVectorIcon IconName="undo" IconSize="13.5" />
                     </Button>
                     <Button x:Name="RedoBtn" Style="{StaticResource GhostIconButtonStyle}" Width="28" Height="28" ToolTip="重做 (Ctrl+Shift+Z)" Margin="2,0,4,0" Click="RedoBtn_Click">
-                        <TextBlock Text="&#xE7A6;" FontFamily="{StaticResource PinIconFont}" FontSize="12.5" />
+                        <controls:PinVectorIcon IconName="redo" IconSize="13.5" />
                     </Button>
                     <Button x:Name="ResetBtn" Style="{StaticResource SecondaryButtonStyle}" Content="重置" Padding="9,4" Margin="0,0,5,0" FontSize="11.5" Click="ResetBtn_Click" />
                     <ToggleButton x:Name="OcrToggleBtn" Style="{StaticResource FluentToggleButtonStyle}" Padding="9,4" Checked="OcrToggleBtn_Changed" Unchecked="OcrToggleBtn_Changed">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE8B4;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,4,0" />
+                            <controls:PinVectorIcon IconName="ocr" IconSize="12.5" Margin="0,0,4,0" />
                             <TextBlock Text="OCR" FontSize="11.5" VerticalAlignment="Center" />
                         </StackPanel>
                     </ToggleButton>
@@ -105,25 +105,25 @@
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="TranslateBtn" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="TranslateBtn_Click">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE8C1;" FontFamily="{StaticResource PinIconFont}" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <controls:PinVectorIcon IconName="translate" IconSize="13.5" Margin="0,0,6,0" />
                         <TextBlock x:Name="TranslateBtnLabel" Text="截图翻译" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="PinBtn" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="PinBtn_Click">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE718;" FontFamily="{StaticResource PinIconFont}" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <controls:PinVectorIcon IconName="pin" IconSize="13" Margin="0,0,6,0" />
                         <TextBlock x:Name="PinBtnLabel" Text="置顶贴图 (P)" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="SaveBtn" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="SaveBtn_Click">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE74E;" FontFamily="{StaticResource PinIconFont}" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <controls:PinVectorIcon IconName="save" IconSize="13" Margin="0,0,6,0" />
                         <TextBlock x:Name="SaveBtnLabel" Text="保存桌面" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="CopyBtn" Style="{StaticResource PrimaryButtonStyle}" Click="CopyBtn_Click">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="CopyBtnIcon" Text="&#xE8C8;" FontFamily="{StaticResource PinIconFont}" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <controls:PinVectorIcon x:Name="CopyBtnIcon" IconName="copy" IconSize="13" Margin="0,0,6,0" />
                         <TextBlock x:Name="CopyBtnLabel" Text="复制并完成" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>

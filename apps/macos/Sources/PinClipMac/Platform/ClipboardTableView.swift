@@ -495,13 +495,48 @@ private final class ClipboardCardCellView: NSTableCellView {
     private let metaLabel = makeLabel(size: 10.5, weight: .regular)
     private let quickKeycap = makeLabel(size: 10, weight: .medium, mono: true)
 
-    // Action micro-buttons (shown on hover / selection)
-    private let previewBtn = makeIconButton(symbol: PinClipIcons.preview)
-    private let openUrlBtn = makeIconButton(symbol: PinClipIcons.openExternal)
-    private let translateBtn = makeIconButton(symbol: PinClipIcons.translate)
-    private let editBtn = makeIconButton(symbol: "pencil")
-    private let pinBtn = makeIconButton(symbol: PinClipIcons.pin)
-    private let deleteBtn = makeIconButton(symbol: PinClipIcons.trash)
+    // Action micro-buttons (shown on hover / selection; pure CALayer multi-part animations)
+    private let previewBtn = PinAppKitIconButton(
+        spec: PinVectorIcons.preview,
+        iconSize: 13.5,
+        restingTint: DesignTokens.Theme.Text.secondary.dynamic,
+        hoverTint: DesignTokens.Theme.Text.primary.dynamic
+    )
+    private let openUrlBtn = PinAppKitIconButton(
+        spec: PinVectorIcons.openExternal,
+        iconSize: 13,
+        restingTint: DesignTokens.Theme.Text.secondary.dynamic,
+        hoverTint: DesignTokens.Theme.Accent.fg.dynamic,
+        hoverBackground: DesignTokens.Theme.Accent.soft
+    )
+    private let translateBtn = PinAppKitIconButton(
+        spec: PinVectorIcons.translate,
+        iconSize: 13.5,
+        restingTint: DesignTokens.Theme.Text.secondary.dynamic,
+        hoverTint: DesignTokens.Theme.Accent.fg.dynamic,
+        hoverBackground: DesignTokens.Theme.Accent.soft
+    )
+    private let editBtn = PinAppKitIconButton(
+        spec: PinVectorIcons.edit,
+        iconSize: 13,
+        restingTint: DesignTokens.Theme.Text.secondary.dynamic,
+        hoverTint: DesignTokens.Theme.Accent.fg.dynamic,
+        hoverBackground: DesignTokens.Theme.Accent.soft
+    )
+    private let pinBtn = PinAppKitIconButton(
+        spec: PinVectorIcons.pin,
+        iconSize: 13,
+        restingTint: DesignTokens.Theme.Text.secondary.dynamic,
+        hoverTint: DesignTokens.Theme.Status.warning.dynamic,
+        hoverBackground: DesignTokens.Theme.Status.warningSoft
+    )
+    private let deleteBtn = PinAppKitIconButton(
+        spec: PinVectorIcons.trash,
+        iconSize: 13,
+        restingTint: DesignTokens.Theme.Text.secondary.dynamic,
+        hoverTint: DesignTokens.Theme.Status.danger.dynamic,
+        hoverBackground: DesignTokens.Theme.Status.dangerSoft
+    )
 
     // Content body views (mutually toggled without reallocation)
     private let codeBgView = FlippedLayerView()
@@ -563,21 +598,28 @@ private final class ClipboardCardCellView: NSTableCellView {
         cardView.addSubview(quickKeycap)
 
         // Action buttons
-        previewBtn.target = self
-        previewBtn.action = #selector(tapPreview)
-        openUrlBtn.target = self
-        openUrlBtn.action = #selector(tapOpenUrl)
-        translateBtn.target = self
-        translateBtn.action = #selector(tapTranslate)
-        editBtn.target = self
-        editBtn.action = #selector(tapEdit)
-        pinBtn.target = self
-        pinBtn.action = #selector(tapPin)
-        deleteBtn.target = self
-        deleteBtn.action = #selector(tapDelete)
+        previewBtn.onTap = { [weak self] in
+            if let row = self?.currentRow { self?.actions?.onPreview(row) }
+        }
+        openUrlBtn.onTap = { [weak self] in
+            if case .url(_, let url) = self?.currentRow?.visualKind {
+                self?.actions?.onOpenURL(url)
+            }
+        }
+        translateBtn.onTap = { [weak self] in
+            if let item = self?.currentRow?.item { self?.actions?.onTranslate(item) }
+        }
+        editBtn.onTap = { [weak self] in
+            if let row = self?.currentRow { self?.actions?.onEdit(row) }
+        }
+        pinBtn.onTap = { [weak self] in
+            if let item = self?.currentRow?.item { self?.actions?.onPin(item) }
+        }
+        deleteBtn.onTap = { [weak self] in
+            if let item = self?.currentRow?.item { self?.actions?.onDelete(item) }
+        }
 
         for btn in [previewBtn, openUrlBtn, translateBtn, editBtn, pinBtn, deleteBtn] {
-            btn.wantsLayer = true
             cardView.addSubview(btn)
         }
 
@@ -637,7 +679,9 @@ private final class ClipboardCardCellView: NSTableCellView {
         cardView.layer?.transform = CATransform3DIdentity
         cardView.layer?.opacity = 1.0
         pinBadge.layer?.removeAllAnimations()
-        pinBtn.layer?.removeAllAnimations()
+        for btn in [previewBtn, openUrlBtn, translateBtn, editBtn, pinBtn, deleteBtn] {
+            btn.resetAnimations()
+        }
     }
 
     func playEntrance(delay: TimeInterval, slideDistance: CGFloat, flashAurora: Bool) {
@@ -808,12 +852,16 @@ private final class ClipboardCardCellView: NSTableCellView {
         translateBtn.toolTip = L10n.Translate.action.resolve(isChinese: isChinese)
         editBtn.toolTip = L10n.Clipboard.tooltipEdit.resolve(isChinese: isChinese)
         pinBtn.toolTip = L10n.Clipboard.tooltipPin.resolve(isChinese: isChinese)
-        pinBtn.image = NSImage(systemSymbolName: row.item.pinned ? PinClipIcons.pinFilled : PinClipIcons.pin, accessibilityDescription: nil)
-        pinBtn.contentTintColor = row.item.pinned
-            ? DesignTokens.Theme.Status.warning.dynamic
-            : DesignTokens.Theme.Text.secondary.dynamic
+        pinBtn.update(
+            spec: row.item.pinned ? PinVectorIcons.pinFilled : PinVectorIcons.pin,
+            restingTint: row.item.pinned
+                ? DesignTokens.Theme.Status.warning.dynamic
+                : DesignTokens.Theme.Text.secondary.dynamic,
+            hoverTint: DesignTokens.Theme.Status.warning.dynamic,
+            hoverBackground: DesignTokens.Theme.Status.warningSoft,
+            activeBackground: row.item.pinned ? DesignTokens.Theme.Status.warningSoft : nil
+        )
         deleteBtn.toolTip = L10n.Clipboard.tooltipDelete.resolve(isChinese: isChinese)
-        deleteBtn.contentTintColor = DesignTokens.Theme.Status.danger.dynamic
 
         // Toggle body views cleanly
         codeBgView.isHidden = true
@@ -978,8 +1026,8 @@ private final class ClipboardCardCellView: NSTableCellView {
         if !deleteBtn.isHidden {
             let btns = [deleteBtn, pinBtn, editBtn, translateBtn, openUrlBtn, previewBtn].filter { !$0.isHidden }
             for btn in btns {
-                rightEdge -= 22
-                btn.frame = NSRect(x: rightEdge, y: topY - 1, width: 21, height: 20)
+                rightEdge -= 23
+                btn.frame = NSRect(x: rightEdge, y: topY - 2, width: 22, height: 21)
                 rightEdge -= 2
             }
         } else if !quickKeycap.isHidden {
@@ -1012,34 +1060,6 @@ private final class ClipboardCardCellView: NSTableCellView {
         } else if !bodyLabel.isHidden {
             bodyLabel.frame = NSRect(x: innerX, y: bodyY, width: innerW, height: bodyH)
         }
-    }
-
-    // MARK: - Actions
-
-    @objc private func tapPreview() {
-        if let row = currentRow { actions?.onPreview(row) }
-    }
-
-    @objc private func tapOpenUrl() {
-        if case .url(_, let url) = currentRow?.visualKind {
-            actions?.onOpenURL(url)
-        }
-    }
-
-    @objc private func tapTranslate() {
-        if let item = currentRow?.item { actions?.onTranslate(item) }
-    }
-
-    @objc private func tapEdit() {
-        if let row = currentRow { actions?.onEdit(row) }
-    }
-
-    @objc private func tapPin() {
-        if let item = currentRow?.item { actions?.onPin(item) }
-    }
-
-    @objc private func tapDelete() {
-        if let item = currentRow?.item { actions?.onDelete(item) }
     }
 
     // MARK: - Helpers
@@ -1092,16 +1112,6 @@ private final class ClipboardCardCellView: NSTableCellView {
         tf.isBezeled = false
         tf.drawsBackground = false
         return tf
-    }
-
-    private static func makeIconButton(symbol: String) -> NSButton {
-        let btn = NSButton()
-        btn.isBordered = false
-        btn.bezelStyle = .inline
-        btn.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        btn.imageScaling = .scaleProportionallyDown
-        btn.contentTintColor = DesignTokens.Theme.Text.secondary.dynamic
-        return btn
     }
 }
 

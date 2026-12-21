@@ -228,7 +228,9 @@ final class AppCoordinator: NSObject {
     private func setupStatusBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "paperclip", accessibilityDescription: "PinClip")
+            let icon = PinVectorIconRenderer.menuBarTemplateImage(pointSize: 18)
+            icon.accessibilityDescription = "PinClip"
+            button.image = icon
         }
     }
 

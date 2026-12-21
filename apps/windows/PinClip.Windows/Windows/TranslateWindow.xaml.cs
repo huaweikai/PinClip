@@ -686,7 +686,7 @@ public partial class TranslateWindow : Window
                 ShowError(ex.Message);
                 return;
             }
-            CheckMorph.Play(CopyResultBtn, CopyResultIcon, "\uE8C8", CopyResultLabel, L10n.TranslateCopyAll, L10n.ClipboardCopied);
+            CheckMorph.Play(CopyResultBtn, CopyResultIcon, PinVectorIcons.Copy, CopyResultLabel, L10n.TranslateCopyAll, L10n.ClipboardCopied);
             HudLayer.Show(L10n.TranslateCopiedSingle, "\uE73E");
             _statusNoticeProvider = () => L10n.TranslateCopiedSingle;
             UpdateDetectionAndStatusUi();

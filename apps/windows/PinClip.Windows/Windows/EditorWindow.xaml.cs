@@ -609,7 +609,7 @@ public partial class EditorWindow : Window
             }
             else
             {
-                CheckMorph.Play(CopyBtn, CopyBtnIcon, "\uE8C8");
+                CheckMorph.Play(CopyBtn, CopyBtnIcon, PinVectorIcons.Copy);
                 HudLayer.Show(L10n.PinToastCopied, "\uE73E");
                 _copyCloseTimer.Stop();
                 _copyCloseTimer.Start();

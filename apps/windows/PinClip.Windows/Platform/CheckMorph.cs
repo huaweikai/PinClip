@@ -5,6 +5,8 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using PinClip.Windows.Controls;
+using PinClip.Windows.Generated;
 
 namespace PinClip.Windows.Platform;
 
@@ -81,6 +83,87 @@ public static class CheckMorph
                 else if (prevFg is Brush b)
                 {
                     iconBlock.Foreground = b;
+                }
+            }
+
+            if (labelBlock is not null && originalLabel is not null)
+            {
+                labelBlock.Text = originalLabel;
+            }
+        }
+
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            Active.Remove(host);
+            host.Unloaded -= Host_Unloaded;
+            Restore();
+        };
+
+        Active[host] = new MorphState { Timer = timer, Restore = Restore };
+        timer.Start();
+    }
+
+    /// <summary>Vector icon overload of ⭐5 Check Morph for <see cref="PinVectorIcon"/>.</summary>
+    public static void Play(
+        FrameworkElement host,
+        PinVectorIcon? vectorIcon,
+        PinVectorIconSpec originalSpec,
+        TextBlock? labelBlock = null,
+        string? originalLabel = null,
+        string? copiedLabel = null)
+    {
+        if (Active.TryGetValue(host, out var existing))
+        {
+            existing.Timer.Stop();
+            existing.Restore();
+        }
+        else
+        {
+            host.Unloaded += Host_Unloaded;
+        }
+
+        object? prevBrush = vectorIcon?.ReadLocalValue(PinVectorIcon.IconBrushProperty);
+
+        if (vectorIcon is not null)
+        {
+            vectorIcon.IconSpec = PinVectorIcons.Check;
+            vectorIcon.SetResourceReference(PinVectorIcon.IconBrushProperty, "PinSuccessBrush");
+        }
+
+        if (labelBlock is not null && !string.IsNullOrEmpty(copiedLabel))
+        {
+            labelBlock.Text = copiedLabel;
+        }
+
+        if (PinMotion.AllowsTransform)
+        {
+            var animTarget = (FrameworkElement?)vectorIcon ?? host;
+            var (scale, _) = PinMotion.EnsureTransforms(animTarget);
+            animTarget.RenderTransformOrigin = new Point(0.5, 0.5);
+            scale.ScaleX = 1.0;
+            scale.ScaleY = 1.0;
+
+            var curve = PinMotion.Bouncy();
+            var kfX = BuildMorphKeyframes(curve);
+            var kfY = BuildMorphKeyframes(curve);
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, kfX);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, kfY);
+        }
+
+        void Restore()
+        {
+            if (vectorIcon is not null)
+            {
+                vectorIcon.IconSpec = originalSpec;
+                if (prevBrush == DependencyProperty.UnsetValue)
+                {
+                    vectorIcon.ClearValue(PinVectorIcon.IconBrushProperty);
+                }
+                else if (prevBrush is Brush b)
+                {
+                    vectorIcon.IconBrush = b;
                 }
             }
 

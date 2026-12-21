@@ -177,7 +177,7 @@
                                 Padding="9,3"
                                 Click="CopyResultBtn_Click">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock x:Name="CopyResultIcon" Text="&#xE8C8;" FontFamily="{StaticResource PinIconFont}" FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0" />
+                                <controls:PinVectorIcon x:Name="CopyResultIcon" IconName="copy" IconSize="12" Margin="0,0,5,0" />
                                 <TextBlock x:Name="CopyResultLabel" Text="复制译文" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>

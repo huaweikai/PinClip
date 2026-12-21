@@ -261,6 +261,43 @@ def validate_tokens(tokens: dict[str, Any]) -> list[str]:
     return errors
 
 
+VALID_ICON_MOTIONS = (
+    "bounce",
+    "copy",
+    "blink",
+    "wiggle",
+    "tilt",
+    "pin",
+    "trash",
+    "launch",
+    "drop",
+    "tiltLeft",
+    "tiltRight",
+    "spin",
+    "flip",
+    "nudgeUp",
+    "nudgeDown",
+)
+
+
+def validate_vectors(vectors: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    for name, spec in vectors.items():
+        if not isinstance(spec, dict):
+            errors.append(f"vectors.{name}: must be an object")
+            continue
+        motion = spec.get("motion", "bounce")
+        if motion not in VALID_ICON_MOTIONS:
+            errors.append(f"vectors.{name}: unknown motion '{motion}'")
+        base = spec.get("base", [])
+        accent = spec.get("accent", [])
+        if not isinstance(base, list) or not isinstance(accent, list):
+            errors.append(f"vectors.{name}: base and accent must be lists of SVG path strings")
+        elif not base and not accent:
+            errors.append(f"vectors.{name}: must contain at least one path in base or accent")
+    return errors
+
+
 # ---------------------------------------------------------------------------
 # Swift
 # ---------------------------------------------------------------------------
@@ -272,6 +309,7 @@ def generate_swift(
     en: dict[str, str],
     tokens: dict[str, Any],
     icons: dict[str, dict[str, str]],
+    vectors: dict[str, dict[str, Any]],
     templates: list[dict[str, Any]],
     animations: list[str],
 ) -> str:
@@ -468,6 +506,42 @@ def generate_swift(
     lines.append("}")
     lines.append("")
 
+    # Cross-platform Geometric Vector Icons (shared/icons/vectors.json)
+    lines.append("enum PinIconMotionKind: String, Equatable {")
+    for m in VALID_ICON_MOTIONS:
+        lines.append(f"    case {m}")
+    lines.append("}")
+    lines.append("")
+    lines.append("struct PinVectorIconSpec: Equatable {")
+    lines.append("    let id: String")
+    lines.append("    let viewBox: CGFloat")
+    lines.append("    let strokeWidth: CGFloat")
+    lines.append("    let basePaths: [String]")
+    lines.append("    let accentPaths: [String]")
+    lines.append("    let motion: PinIconMotionKind")
+    lines.append("    let filledAccent: Bool")
+    lines.append("}")
+    lines.append("")
+    lines.append("enum PinVectorIcons {")
+    for key, spec in vectors.items():
+        vb = float(spec.get("view_box", 24))
+        sw = float(spec.get("stroke_width", 1.85))
+        motion = spec.get("motion", "bounce")
+        filled = "true" if spec.get("filled_accent", False) else "false"
+        base_lit = ", ".join(f'"{swift_escape(p)}"' for p in spec.get("base", []))
+        accent_lit = ", ".join(f'"{swift_escape(p)}"' for p in spec.get("accent", []))
+        lines.append(f"    static let {swift_ident(to_camel(key))} = PinVectorIconSpec(")
+        lines.append(f'        id: "{swift_escape(key)}",')
+        lines.append(f"        viewBox: {vb:g},")
+        lines.append(f"        strokeWidth: {sw:g},")
+        lines.append(f"        basePaths: [{base_lit}],")
+        lines.append(f"        accentPaths: [{accent_lit}],")
+        lines.append(f"        motion: .{motion},")
+        lines.append(f"        filledAccent: {filled}")
+        lines.append("    )")
+    lines.append("}")
+    lines.append("")
+
     # Plugin Templates
     lines.append("enum SharedPluginTemplates {")
     lines.append("    static let presets: [PluginTemplateItem] = [")
@@ -544,6 +618,7 @@ def generate_csharp(
     en: dict[str, str],
     tokens: dict[str, Any],
     icons: dict[str, dict[str, str]],
+    vectors: dict[str, dict[str, Any]],
     templates: list[dict[str, Any]],
     animations: list[str],
 ) -> str:
@@ -683,6 +758,51 @@ def generate_csharp(
     lines.append("{")
     for key, mapping in icons.items():
         lines.append(f'    public const string {to_pascal(key)} = "{csharp_escape(mapping["windows"])}";')
+    lines.append("}")
+    lines.append("")
+
+    lines.append("public enum PinIconMotionKind")
+    lines.append("{")
+    for m in VALID_ICON_MOTIONS:
+        pascal_m = m[0].upper() + m[1:]
+        lines.append(f"    {pascal_m},")
+    lines.append("}")
+    lines.append("")
+    lines.append("public sealed record PinVectorIconSpec(")
+    lines.append("    string Id,")
+    lines.append("    double ViewBox,")
+    lines.append("    double StrokeWidth,")
+    lines.append("    string BasePath,")
+    lines.append("    string AccentPath,")
+    lines.append("    PinIconMotionKind Motion,")
+    lines.append("    bool FilledAccent = false")
+    lines.append(");")
+    lines.append("")
+    lines.append("public static class PinVectorIcons")
+    lines.append("{")
+    for key, spec in vectors.items():
+        vb = float(spec.get("view_box", 24))
+        sw = float(spec.get("stroke_width", 1.85))
+        motion = spec.get("motion", "bounce")
+        pascal_m = motion[0].upper() + motion[1:]
+        filled = "true" if spec.get("filled_accent", False) else "false"
+        base_joined = " ".join(spec.get("base", []))
+        accent_joined = " ".join(spec.get("accent", []))
+        lines.append(f"    public static readonly PinVectorIconSpec {to_pascal(key)} = new(")
+        lines.append(f'        "{csharp_escape(key)}", {vb:g}, {sw:g},')
+        lines.append(f'        "{csharp_escape(base_joined)}",')
+        lines.append(f'        "{csharp_escape(accent_joined)}",')
+        lines.append(f"        PinIconMotionKind.{pascal_m}, {filled}")
+        lines.append("    );")
+    lines.append("")
+    lines.append("    private static readonly Dictionary<string, PinVectorIconSpec> Lookup = new(StringComparer.OrdinalIgnoreCase)")
+    lines.append("    {")
+    for key in vectors:
+        lines.append(f'        ["{csharp_escape(key)}"] = {to_pascal(key)},')
+    lines.append("    };")
+    lines.append("")
+    lines.append("    public static PinVectorIconSpec? ByName(string? name) =>")
+    lines.append("        string.IsNullOrWhiteSpace(name) ? null : (Lookup.TryGetValue(name.Trim(), out var spec) ? spec : null);")
     lines.append("}")
     lines.append("")
 
@@ -891,13 +1011,19 @@ def main() -> int:
         return 1
 
     icons = load_json("icons/icons.json")
+    vectors = load_json("icons/vectors.json")
+    vector_errors = validate_vectors(vectors)
+    if vector_errors:
+        for err in vector_errors:
+            print(f"[gen-resources] vector icon error: {err}", file=sys.stderr)
+        return 1
     templates = load_json("design/plugin_templates.json")
     animations = scan_animations()
 
     outputs = [
         (CARGO_TOML, cargo_toml_content, "Cargo.toml"),
-        (SWIFT_OUT, generate_swift(version, zh, en, tokens, icons, templates, animations), "Swift"),
-        (CSHARP_OUT, generate_csharp(version, zh, en, tokens, icons, templates, animations), "C#"),
+        (SWIFT_OUT, generate_swift(version, zh, en, tokens, icons, vectors, templates, animations), "Swift"),
+        (CSHARP_OUT, generate_csharp(version, zh, en, tokens, icons, vectors, templates, animations), "C#"),
         (XAML_OUT, generate_theme_xaml(tokens), "ThemeBrushes.xaml"),
         (TOKENS_XAML_OUT, generate_tokens_xaml(tokens), "Tokens.xaml"),
     ]

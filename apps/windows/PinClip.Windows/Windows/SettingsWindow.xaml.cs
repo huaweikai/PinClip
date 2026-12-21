@@ -757,8 +757,8 @@ public partial class SettingsWindow : Window
             controls.Children.Add(toggleCfgBtn);
         }
 
-        controls.Children.Add(MakeIconBtn(PinClipIcons.MoveUp, L10n.SettingsPluginMoveUp, () => RenderPlugins(_core.MovePlugin(plugin.Id, "up"))));
-        controls.Children.Add(MakeIconBtn(PinClipIcons.MoveDown, L10n.SettingsPluginMoveDown, () => RenderPlugins(_core.MovePlugin(plugin.Id, "down"))));
+        controls.Children.Add(MakeVectorIconBtn(PinVectorIcons.MoveUp, L10n.SettingsPluginMoveUp, () => RenderPlugins(_core.MovePlugin(plugin.Id, "up"))));
+        controls.Children.Add(MakeVectorIconBtn(PinVectorIcons.MoveDown, L10n.SettingsPluginMoveDown, () => RenderPlugins(_core.MovePlugin(plugin.Id, "down"))));
 
         var testBtn = new System.Windows.Controls.Button
         {
@@ -784,11 +784,11 @@ public partial class SettingsWindow : Window
 
         if (!plugin.Builtin)
         {
-            controls.Children.Add(MakeIconBtn(PinClipIcons.Trash, L10n.SettingsPluginDelete, () =>
+            controls.Children.Add(MakeVectorIconBtn(PinVectorIcons.Trash, L10n.SettingsPluginDelete, () =>
             {
                 try { RenderPlugins(_core.DeleteCustomPlugin(plugin.Id)); ShowStatus(L10n.SettingsPluginDeleted); }
                 catch (Exception ex) { ShowError(ex.Message); }
-            }));
+            }, isDanger: true));
         }
 
         header.Children.Add(controls);
@@ -953,22 +953,35 @@ public partial class SettingsWindow : Window
         }
     };
 
-    private System.Windows.Controls.Button MakeIconBtn(string glyph, string tooltip, Action onClick)
+    private System.Windows.Controls.Button MakeVectorIconBtn(
+        PinVectorIconSpec spec,
+        string tooltip,
+        Action onClick,
+        bool isDanger = false,
+        bool checkMorphOnClick = false)
     {
+        var icon = new PinVectorIcon(spec, size: 13.5);
         var btn = new System.Windows.Controls.Button
         {
             Style = (Style)FindResource("GhostIconButtonStyle"),
             ToolTip = tooltip,
             Width = 28,
             Height = 28,
-            Content = new TextBlock
+            Content = icon
+        };
+        if (isDanger)
+        {
+            btn.MouseEnter += (_, _) => icon.SetResourceReference(PinVectorIcon.IconBrushProperty, "PinDangerBrush");
+            btn.MouseLeave += (_, _) => icon.ClearValue(PinVectorIcon.IconBrushProperty);
+        }
+        btn.Click += (_, _) =>
+        {
+            onClick();
+            if (checkMorphOnClick)
             {
-                Text = glyph,
-                FontFamily = (System.Windows.Media.FontFamily)FindResource("PinIconFont"),
-                FontSize = 12
+                CheckMorph.Play(btn, icon, spec);
             }
         };
-        btn.Click += (_, _) => onClick();
         return btn;
     }
 
@@ -1416,18 +1429,18 @@ public partial class SettingsWindow : Window
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(10, 0, 0, 0)
         };
-        actions.Children.Add(MakeIconBtn(PinClipIcons.Preview, L10n.SettingsHistoryPreview, () =>
+        actions.Children.Add(MakeVectorIconBtn(PinVectorIcons.Preview, L10n.SettingsHistoryPreview, () =>
             OpenHistoryPreview(item)));
-        actions.Children.Add(MakeIconBtn(PinClipIcons.Copy, L10n.SettingsHistoryCopyTrans, () =>
-            CopyHistoryText(item.TranslatedText, translated: true)));
-        actions.Children.Add(MakeIconBtn(PinClipIcons.Copy, L10n.SettingsHistoryCopyOrig, () =>
-            CopyHistoryText(item.SourceText, translated: false)));
-        actions.Children.Add(MakeIconBtn(PinClipIcons.Translate, L10n.SettingsHistoryOpenTranslate, () =>
+        actions.Children.Add(MakeVectorIconBtn(PinVectorIcons.Copy, L10n.SettingsHistoryCopyTrans, () =>
+            CopyHistoryText(item.TranslatedText, translated: true), checkMorphOnClick: true));
+        actions.Children.Add(MakeVectorIconBtn(PinVectorIcons.CopySource, L10n.SettingsHistoryCopyOrig, () =>
+            CopyHistoryText(item.SourceText, translated: false), checkMorphOnClick: true));
+        actions.Children.Add(MakeVectorIconBtn(PinVectorIcons.Translate, L10n.SettingsHistoryOpenTranslate, () =>
         {
             try { App.CurrentApp.OpenTranslateWithText(item.SourceText); }
             catch (Exception ex) { ShowError(ex.Message); }
         }));
-        actions.Children.Add(MakeIconBtn(PinClipIcons.Trash, L10n.CommonDelete, () =>
+        actions.Children.Add(MakeVectorIconBtn(PinVectorIcons.Trash, L10n.CommonDelete, () =>
         {
             try
             {
@@ -1437,7 +1450,7 @@ public partial class SettingsWindow : Window
                 ShowStatus(L10n.SettingsHistoryDeleted);
             }
             catch (Exception ex) { ShowError(ex.Message); }
-        }));
+        }, isDanger: true));
         Grid.SetColumn(actions, 1);
         grid.Children.Add(actions);
 

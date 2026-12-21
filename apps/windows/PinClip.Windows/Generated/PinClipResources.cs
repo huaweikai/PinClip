@@ -624,6 +624,7 @@ public static class PinClipIcons
     public const string MoveUp = "\uE74A";
     public const string MoveDown = "\uE74B";
     public const string Preview = "\uE7B3";
+    public const string Edit = "\uE70F";
     public const string OpenExternal = "\uE8A7";
     public const string Code = "\uE943";
     public const string Link = "\uE71B";
@@ -635,6 +636,200 @@ public static class PinClipIcons
     public const string Undo = "\uE7A7";
     public const string Redo = "\uE7A6";
     public const string Reset = "\uE777";
+}
+
+public enum PinIconMotionKind
+{
+    Bounce,
+    Copy,
+    Blink,
+    Wiggle,
+    Tilt,
+    Pin,
+    Trash,
+    Launch,
+    Drop,
+    TiltLeft,
+    TiltRight,
+    Spin,
+    Flip,
+    NudgeUp,
+    NudgeDown,
+}
+
+public sealed record PinVectorIconSpec(
+    string Id,
+    double ViewBox,
+    double StrokeWidth,
+    string BasePath,
+    string AccentPath,
+    PinIconMotionKind Motion,
+    bool FilledAccent = false
+);
+
+public static class PinVectorIcons
+{
+    public static readonly PinVectorIconSpec Copy = new(
+        "copy", 24, 1.85,
+        "M 4 16 C 2.9 16 2 15.1 2 14 V 4 C 2 2.9 2.9 2 4 2 H 14 C 15.1 2 16 2.9 16 4",
+        "M 10 8 H 20 C 21.1 8 22 8.9 22 10 V 20 C 22 21.1 21.1 22 20 22 H 10 C 8.9 22 8 21.1 8 20 V 10 C 8 8.9 8.9 8 10 8 Z",
+        PinIconMotionKind.Copy, false
+    );
+    public static readonly PinVectorIconSpec CopySource = new(
+        "copy_source", 24, 1.85,
+        "M 14 2 H 6 C 4.9 2 4 2.9 4 4 V 20 C 4 21.1 4.9 22 6 22 H 18 C 19.1 22 20 21.1 20 20 V 8 Z M 14 2 V 8 H 20",
+        "M 8 13 H 16 M 8 17 H 13",
+        PinIconMotionKind.Copy, false
+    );
+    public static readonly PinVectorIconSpec Paste = new(
+        "paste", 24, 1.85,
+        "M 16 4 H 18 C 19.1 4 20 4.9 20 6 V 20 C 20 21.1 19.1 22 18 22 H 6 C 4.9 22 4 21.1 4 20 V 6 C 4 4.9 4.9 4 6 4 H 8",
+        "M 9 2 H 15 C 15.55 2 16 2.45 16 3 V 5 C 16 5.55 15.55 6 15 6 H 9 C 8.45 6 8 5.55 8 5 V 3 C 8 2.45 8.45 2 9 2 Z M 9 13 H 15 M 9 17 H 13",
+        PinIconMotionKind.Bounce, false
+    );
+    public static readonly PinVectorIconSpec Check = new(
+        "check", 24, 2.3,
+        "",
+        "M 4.5 12.5 L 9.5 17.5 L 19.5 7",
+        PinIconMotionKind.Bounce, false
+    );
+    public static readonly PinVectorIconSpec Preview = new(
+        "preview", 24, 1.85,
+        "M 2.2 12 C 4.2 7.4 7.8 5 12 5 C 16.2 5 19.8 7.4 21.8 12 C 19.8 16.6 16.2 19 12 19 C 7.8 19 4.2 16.6 2.2 12 Z",
+        "M 12 9 C 13.66 9 15 10.34 15 12 C 15 13.66 13.66 15 12 15 C 10.34 15 9 13.66 9 12 C 9 10.34 10.34 9 12 9 Z",
+        PinIconMotionKind.Blink, false
+    );
+    public static readonly PinVectorIconSpec Edit = new(
+        "edit", 24, 1.85,
+        "M 12 3 H 5 C 3.9 3 3 3.9 3 5 V 19 C 3 20.1 3.9 21 5 21 H 19 C 20.1 21 21 20.1 21 19 V 12",
+        "M 18.4 2.6 C 19.2 1.8 20.5 1.8 21.3 2.6 C 22.1 3.4 22.1 4.7 21.3 5.5 L 12 14.8 L 8 16 L 9.2 12 Z",
+        PinIconMotionKind.Wiggle, false
+    );
+    public static readonly PinVectorIconSpec Translate = new(
+        "translate", 24, 1.85,
+        "M 4 6 H 13 M 8.5 3.5 V 6 M 5.5 6 C 6.2 9.8 8.6 12.6 12 14 M 11.2 6 C 10.3 9.7 7.9 12.6 4.5 14",
+        "M 12.5 20 L 16.5 10.5 L 20.5 20 M 14 17 H 19",
+        PinIconMotionKind.Tilt, false
+    );
+    public static readonly PinVectorIconSpec Ocr = new(
+        "ocr", 24, 1.85,
+        "M 4 8 V 6 C 4 4.9 4.9 4 6 4 H 8 M 16 4 H 18 C 19.1 4 20 4.9 20 6 V 8 M 20 16 V 18 C 20 19.1 19.1 20 18 20 H 16 M 8 20 H 6 C 4.9 20 4 19.1 4 18 V 16",
+        "M 8 10 H 16 M 8 14 H 13.5",
+        PinIconMotionKind.Bounce, false
+    );
+    public static readonly PinVectorIconSpec Pin = new(
+        "pin", 24, 1.85,
+        "M 12 17 V 22",
+        "M 9 3 H 15 M 10 3 V 9 L 6.5 12.5 C 6.1 12.9 6 13.4 6 14 V 15 C 6 15.55 6.45 16 7 16 H 17 C 17.55 16 18 15.55 18 15 V 14 C 18 13.4 17.9 12.9 17.5 12.5 L 14 9 V 3",
+        PinIconMotionKind.Pin, false
+    );
+    public static readonly PinVectorIconSpec PinFilled = new(
+        "pin_filled", 24, 1.85,
+        "M 12 16 V 22",
+        "M 9.2 3 H 14.8 V 9 L 17.8 12.2 C 18.2 12.6 18.4 13.2 18.4 13.8 V 15 C 18.4 15.55 17.95 16 17.4 16 H 6.6 C 6.05 16 5.6 15.55 5.6 15 V 13.8 C 5.6 13.2 5.8 12.6 6.2 12.2 L 9.2 9 Z",
+        PinIconMotionKind.Pin, true
+    );
+    public static readonly PinVectorIconSpec PinScreen = new(
+        "pin_screen", 24, 1.85,
+        "M 4 6 C 4 4.9 4.9 4 6 4 H 18 C 19.1 4 20 4.9 20 6 V 14 C 20 15.1 19.1 16 18 16 H 6 C 4.9 16 4 15.1 4 14 Z M 8 20 H 16 M 12 16 V 20",
+        "M 12 8 V 12.5 M 10 10 H 14",
+        PinIconMotionKind.Bounce, false
+    );
+    public static readonly PinVectorIconSpec Trash = new(
+        "trash", 24, 1.85,
+        "M 19 6 V 20 C 19 21.1 18.1 22 17 22 H 7 C 5.9 22 5 21.1 5 20 V 6 M 10 11 V 17 M 14 11 V 17",
+        "M 3 6 H 21 M 8 6 V 4 C 8 2.9 8.9 2 10 2 H 14 C 15.1 2 16 2.9 16 4 V 6",
+        PinIconMotionKind.Trash, false
+    );
+    public static readonly PinVectorIconSpec OpenExternal = new(
+        "open_external", 24, 1.85,
+        "M 18 13 V 19 C 18 20.1 17.1 21 16 21 H 5 C 3.9 21 3 20.1 3 19 V 8 C 3 6.9 3.9 6 5 6 H 11",
+        "M 15 3 H 21 V 9 M 10 14 L 21 3",
+        PinIconMotionKind.Launch, false
+    );
+    public static readonly PinVectorIconSpec Save = new(
+        "save", 24, 1.85,
+        "M 21 15 V 19 C 21 20.1 20.1 21 19 21 H 5 C 3.9 21 3 20.1 3 19 V 15",
+        "M 12 3 V 15 M 7.5 10.5 L 12 15 L 16.5 10.5",
+        PinIconMotionKind.Drop, false
+    );
+    public static readonly PinVectorIconSpec Undo = new(
+        "undo", 24, 1.85,
+        "",
+        "M 9 14 L 4 9 L 9 4 M 4 9 H 14.5 C 17.5 9 20 11.5 20 14.5 C 20 17.5 17.5 20 14.5 20 H 11",
+        PinIconMotionKind.TiltLeft, false
+    );
+    public static readonly PinVectorIconSpec Redo = new(
+        "redo", 24, 1.85,
+        "",
+        "M 15 14 L 20 9 L 15 4 M 20 9 H 9.5 C 6.5 9 4 11.5 4 14.5 C 4 17.5 6.5 20 9.5 20 H 13",
+        PinIconMotionKind.TiltRight, false
+    );
+    public static readonly PinVectorIconSpec Reset = new(
+        "reset", 24, 1.85,
+        "",
+        "M 3 12 C 3 7.03 7.03 3 12 3 C 15.3 3 18.2 4.8 19.7 7.5 M 21 4 V 8 H 17 M 21 12 C 21 16.97 16.97 21 12 21 C 8.7 21 5.8 19.2 4.3 16.5 M 3 20 V 16 H 7",
+        PinIconMotionKind.Spin, false
+    );
+    public static readonly PinVectorIconSpec Opacity = new(
+        "opacity", 24, 1.85,
+        "M 12 3 C 16.97 3 21 7.03 21 12 C 21 16.97 16.97 21 12 21 C 7.03 21 3 16.97 3 12 C 3 7.03 7.03 3 12 3 Z",
+        "M 12 3 C 7.03 3 3 7.03 3 12 C 3 16.97 7.03 21 12 21 Z",
+        PinIconMotionKind.Flip, true
+    );
+    public static readonly PinVectorIconSpec Close = new(
+        "close", 24, 2,
+        "",
+        "M 6 6 L 18 18 M 18 6 L 6 18",
+        PinIconMotionKind.Bounce, false
+    );
+    public static readonly PinVectorIconSpec MoveUp = new(
+        "move_up", 24, 2,
+        "",
+        "M 6 15 L 12 9 L 18 15",
+        PinIconMotionKind.NudgeUp, false
+    );
+    public static readonly PinVectorIconSpec MoveDown = new(
+        "move_down", 24, 2,
+        "",
+        "M 6 9 L 12 15 L 18 9",
+        PinIconMotionKind.NudgeDown, false
+    );
+    public static readonly PinVectorIconSpec BrandMenubar = new(
+        "brand_menubar", 24, 2,
+        "M 8.5 4.2 H 6.2 C 5.0 4.2 4.0 5.2 4.0 6.4 V 19.2 C 4.0 20.4 5.0 21.4 6.2 21.4 H 17.8 C 19.0 21.4 20.0 20.4 20.0 19.2 V 6.4 C 20.0 5.2 19.0 4.2 17.8 4.2 H 15.5 M 12.0 13.8 V 17.4",
+        "M 9.2 2.4 H 14.8 C 15.5 2.4 16.0 2.9 16.0 3.6 V 4.8 C 16.0 5.5 15.5 6.0 14.8 6.0 H 9.2 C 8.5 6.0 8.0 5.5 8.0 4.8 V 3.6 C 8.0 2.9 8.5 2.4 9.2 2.4 Z M 12.0 8.8 C 13.55 8.8 14.8 10.05 14.8 11.6 C 14.8 13.15 13.55 14.4 12.0 14.4 C 10.45 14.4 9.2 13.15 9.2 11.6 C 9.2 10.05 10.45 8.8 12.0 8.8 Z",
+        PinIconMotionKind.Bounce, true
+    );
+
+    private static readonly Dictionary<string, PinVectorIconSpec> Lookup = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["copy"] = Copy,
+        ["copy_source"] = CopySource,
+        ["paste"] = Paste,
+        ["check"] = Check,
+        ["preview"] = Preview,
+        ["edit"] = Edit,
+        ["translate"] = Translate,
+        ["ocr"] = Ocr,
+        ["pin"] = Pin,
+        ["pin_filled"] = PinFilled,
+        ["pin_screen"] = PinScreen,
+        ["trash"] = Trash,
+        ["open_external"] = OpenExternal,
+        ["save"] = Save,
+        ["undo"] = Undo,
+        ["redo"] = Redo,
+        ["reset"] = Reset,
+        ["opacity"] = Opacity,
+        ["close"] = Close,
+        ["move_up"] = MoveUp,
+        ["move_down"] = MoveDown,
+        ["brand_menubar"] = BrandMenubar,
+    };
+
+    public static PinVectorIconSpec? ByName(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? null : (Lookup.TryGetValue(name.Trim(), out var spec) ? spec : null);
 }
 
 public static class SharedPluginTemplates

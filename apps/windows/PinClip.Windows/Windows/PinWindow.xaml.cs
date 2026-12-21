@@ -499,12 +499,12 @@ public partial class PinWindow : Window
         {
             if (PinImage.Source is BitmapSource bmp && Win32Interop.TrySetClipboardImage(bmp))
             {
-                CheckMorph.Play(CopyBtn, CopyBtnIcon, "\uE8C8");
+                CheckMorph.Play(CopyBtn, CopyBtnIcon, PinVectorIcons.Copy);
                 ShowToast(L10n.PinToastCopied, "\uE73E");
                 return;
             }
             _core.CopyImageFileToClipboard(_pngPath);
-            CheckMorph.Play(CopyBtn, CopyBtnIcon, "\uE8C8");
+            CheckMorph.Play(CopyBtn, CopyBtnIcon, PinVectorIcons.Copy);
             ShowToast(L10n.PinToastCopied, "\uE73E");
         }
         catch

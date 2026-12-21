@@ -195,52 +195,59 @@ struct PinImageView: View {
     }
 
     private func hoverToolbar(compact: Bool) -> some View {
-        HStack(spacing: compact ? 2 : 4) {
-            PinToolbarIconButton(
-                icon: vm.isSemiTransparent ? "circle.lefthalf.filled" : "circle.fill",
+        let iconSz: CGFloat = compact ? 11.5 : 13
+        let hitSz: CGFloat = compact ? 20 : 24
+        return HStack(spacing: compact ? 2 : 3) {
+            PinActionIconButton(
+                spec: PinVectorIcons.opacity,
+                size: iconSz,
+                hitSize: hitSz,
+                cornerRadius: hitSz * 0.5,
+                tone: .darkGlass,
                 active: vm.isSemiTransparent,
-                compact: compact,
                 help: locale.str(L10n.Pin.toggleOpacity)
             ) { vm.toggleOpacity() }
 
-            PinToolbarIconButton(
-                icon: PinClipIcons.ocrTranslate,
+            PinActionIconButton(
+                spec: PinVectorIcons.ocr,
+                size: iconSz,
+                hitSize: hitSz,
+                cornerRadius: hitSz * 0.5,
+                tone: .darkGlass,
                 active: vm.isOcrActive,
                 isLoading: vm.isOcrLoading,
-                compact: compact,
                 help: locale.str(L10n.Pin.toggleOcr)
             ) { vm.toggleOcr() }
 
             if !compact {
-                PinToolbarIconButton(
-                    icon: PinClipIcons.translate,
-                    active: false,
-                    compact: compact,
+                PinActionIconButton(
+                    spec: PinVectorIcons.translate,
+                    size: iconSz,
+                    hitSize: hitSz,
+                    cornerRadius: hitSz * 0.5,
+                    tone: .darkGlass,
                     help: locale.str(L10n.Pin.translate)
                 ) { vm.sendToTranslate() }
             }
 
-            // ⭐5 Copy button with Check Morph
-            Button {
-                vm.copyImage()
-            } label: {
-                PinCheckMorphIcon(
-                    icon: PinClipIcons.copy,
-                    isChecked: copyMorph.isChecked,
-                    size: compact ? 10.5 : 11.5,
-                    weight: .semibold,
-                    normalColor: Color.white.opacity(0.92)
-                )
-                .frame(width: compact ? 19 : 22, height: compact ? 19 : 22)
-            }
-            .buttonStyle(.plain)
-            .help(locale.str(L10n.Pin.copy))
+            // ⭐5 Copy button with Vector Check Morph
+            PinActionIconButton(
+                spec: PinVectorIcons.copy,
+                size: iconSz,
+                hitSize: hitSz,
+                cornerRadius: hitSz * 0.5,
+                tone: .darkGlass,
+                isChecked: copyMorph.isChecked,
+                help: locale.str(L10n.Pin.copy)
+            ) { vm.copyImage() }
 
             if !compact {
-                PinToolbarIconButton(
-                    icon: PinClipIcons.save,
-                    active: false,
-                    compact: compact,
+                PinActionIconButton(
+                    spec: PinVectorIcons.save,
+                    size: iconSz,
+                    hitSize: hitSz,
+                    cornerRadius: hitSz * 0.5,
+                    tone: .darkGlass,
                     help: locale.str(L10n.Pin.save)
                 ) { vm.saveToDesktop() }
             }
@@ -249,10 +256,12 @@ struct PinImageView: View {
                 .frame(height: 11)
                 .background(Color.white.opacity(0.25))
 
-            PinToolbarIconButton(
-                icon: "xmark",
-                active: false,
-                compact: compact,
+            PinActionIconButton(
+                spec: PinVectorIcons.close,
+                size: compact ? 10.5 : 11.5,
+                hitSize: hitSz,
+                cornerRadius: hitSz * 0.5,
+                tone: .darkGlass,
                 help: locale.str(L10n.Pin.close)
             ) { vm.close() }
         }
@@ -347,34 +356,5 @@ private final class PinDragNSView: NSView {
             let snapped = NSRect(origin: NSPoint(x: round(origin.x), y: round(origin.y)), size: window.frame.size)
             window.setFrame(snapped, display: true, animate: PinMotion.allowsTransform)
         }
-    }
-}
-
-private struct PinToolbarIconButton: View {
-    let icon: String
-    let active: Bool
-    var isLoading: Bool = false
-    var compact: Bool = false
-    let help: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Group {
-                if isLoading {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .colorScheme(.dark)
-                } else {
-                    Image(systemName: icon)
-                        .font(.system(size: compact ? 10.5 : 11.5, weight: .semibold))
-                        .foregroundColor(active ? DesignTokens.Aurora.end.color : .white.opacity(0.92))
-                }
-            }
-            .frame(width: compact ? 19 : 22, height: compact ? 19 : 22)
-            .background(active ? Color.white.opacity(0.18) : Color.clear, in: Circle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
     }
 }

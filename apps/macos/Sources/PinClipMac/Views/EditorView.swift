@@ -194,8 +194,11 @@ struct EditorView: View {
                     if vm.isOcrLoading {
                         ProgressView().controlSize(.mini)
                     } else {
-                        Image(systemName: PinClipIcons.ocrTranslate)
-                            .font(.system(size: 12.5, weight: .medium))
+                        PinVectorIconView(
+                            spec: PinVectorIcons.ocr,
+                            size: 13.5,
+                            color: vm.isOcrActive ? DesignTokens.Theme.Text.onAccent.color : DesignTokens.Theme.Text.primary.color
+                        )
                     }
                     Text("OCR")
                         .font(.system(size: 11.5, weight: .semibold))
@@ -223,7 +226,12 @@ struct EditorView: View {
 
             // Undo / Redo (empty triggers shake) / Reset
             HStack(spacing: 2) {
-                Button {
+                PinActionIconButton(
+                    spec: PinVectorIcons.undo,
+                    size: 13.5,
+                    hitSize: 26,
+                    help: locale.str(L10n.Editor.undo)
+                ) {
                     if vm.canUndo {
                         vm.undo()
                     } else {
@@ -231,19 +239,17 @@ struct EditorView: View {
                             undoShake += 1
                         }
                     }
-                } label: {
-                    Image(systemName: PinClipIcons.undo)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundColor(vm.canUndo ? DesignTokens.Theme.Text.primary.color : DesignTokens.Theme.Text.tertiary.color)
-                        .frame(width: 26, height: 26)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .opacity(vm.canUndo ? 1 : 0.4)
                 .modifier(PinShakeEffect(amplitude: 4, shakesPerUnit: 3, animatableData: undoShake))
                 .keyboardShortcut("z", modifiers: .command)
-                .help(locale.str(L10n.Editor.undo))
 
-                Button {
+                PinActionIconButton(
+                    spec: PinVectorIcons.redo,
+                    size: 13.5,
+                    hitSize: 26,
+                    help: locale.str(L10n.Editor.redo)
+                ) {
                     if vm.canRedo {
                         vm.redo()
                     } else {
@@ -251,30 +257,21 @@ struct EditorView: View {
                             redoShake += 1
                         }
                     }
-                } label: {
-                    Image(systemName: PinClipIcons.redo)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundColor(vm.canRedo ? DesignTokens.Theme.Text.primary.color : DesignTokens.Theme.Text.tertiary.color)
-                        .frame(width: 26, height: 26)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .opacity(vm.canRedo ? 1 : 0.4)
                 .modifier(PinShakeEffect(amplitude: 4, shakesPerUnit: 3, animatableData: redoShake))
                 .keyboardShortcut("z", modifiers: [.command, .shift])
-                .help(locale.str(L10n.Editor.redo))
 
-                Button {
+                PinActionIconButton(
+                    spec: PinVectorIcons.reset,
+                    size: 13,
+                    hitSize: 26,
+                    help: locale.str(L10n.Editor.reset)
+                ) {
                     vm.resetAnnotations()
-                } label: {
-                    Image(systemName: PinClipIcons.reset)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundColor(vm.canUndo ? DesignTokens.Theme.Text.primary.color : DesignTokens.Theme.Text.tertiary.color)
-                        .frame(width: 26, height: 26)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .opacity(vm.canUndo ? 1 : 0.4)
                 .disabled(!vm.canUndo)
-                .help(locale.str(L10n.Editor.reset))
             }
         }
         .padding(.horizontal, DesignTokens.Space.s3)
@@ -346,11 +343,10 @@ struct EditorView: View {
                 vm.copyAndClose()
             } label: {
                 HStack(spacing: 5) {
-                    PinCheckMorphIcon(
-                        icon: PinClipIcons.copy,
+                    PinCheckMorphVectorIcon(
+                        spec: PinVectorIcons.copy,
                         isChecked: copyMorph.isChecked,
-                        size: 12,
-                        weight: .semibold,
+                        size: 13,
                         normalColor: DesignTokens.Theme.Text.onAccent.color
                     )
                     Text(locale.str(L10n.Editor.btnCopyDone))

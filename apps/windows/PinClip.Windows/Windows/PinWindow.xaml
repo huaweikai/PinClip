@@ -121,23 +121,23 @@
                         Panel.ZIndex="10">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="OpacityBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="OpacityBtn_Click">
-                            <TextBlock Text="&#xE793;" FontFamily="{StaticResource PinIconFont}" FontSize="12" />
+                            <controls:PinVectorIcon IconName="opacity" IconSize="13" />
                         </Button>
                         <Button x:Name="OcrBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="OcrBtn_Click">
-                            <TextBlock Text="&#xE8B4;" FontFamily="{StaticResource PinIconFont}" FontSize="12" />
+                            <controls:PinVectorIcon IconName="ocr" IconSize="13" />
                         </Button>
                         <Button x:Name="TranslateBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="TranslateBtn_Click">
-                            <TextBlock Text="&#xE8C1;" FontFamily="{StaticResource PinIconFont}" FontSize="12" />
+                            <controls:PinVectorIcon IconName="translate" IconSize="13" />
                         </Button>
                         <Button x:Name="CopyBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="CopyBtn_Click">
-                            <TextBlock x:Name="CopyBtnIcon" Text="&#xE8C8;" FontFamily="{StaticResource PinIconFont}" FontSize="12" />
+                            <controls:PinVectorIcon x:Name="CopyBtnIcon" IconName="copy" IconSize="13" />
                         </Button>
                         <Button x:Name="SaveBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="SaveBtn_Click">
-                            <TextBlock Text="&#xE74E;" FontFamily="{StaticResource PinIconFont}" FontSize="12" />
+                            <controls:PinVectorIcon IconName="save" IconSize="13" />
                         </Button>
                         <Border Width="1" Height="12" Background="#38FFFFFF" Margin="3,0" />
                         <Button x:Name="CloseBtn" Style="{StaticResource PinHudIconButtonStyle}" Width="24" Foreground="#F87171" Click="CloseBtn_Click">
-                            <TextBlock Text="&#xE8BB;" FontFamily="{StaticResource PinIconFont}" FontSize="10.5" />
+                            <controls:PinVectorIcon IconName="close" IconSize="11.5" />
                         </Button>
                     </StackPanel>
                 </Border>

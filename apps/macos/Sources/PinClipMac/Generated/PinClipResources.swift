@@ -705,6 +705,7 @@ enum PinClipIcons {
     static let moveUp = "arrow.up"
     static let moveDown = "arrow.down"
     static let preview = "eye"
+    static let edit = "square.and.pencil"
     static let openExternal = "arrow.up.right.square"
     static let code = "chevron.left.forwardslash.chevron.right"
     static let link = "link"
@@ -716,6 +717,235 @@ enum PinClipIcons {
     static let undo = "arrow.uturn.backward"
     static let redo = "arrow.uturn.forward"
     static let reset = "arrow.counterclockwise"
+}
+
+enum PinIconMotionKind: String, Equatable {
+    case bounce
+    case copy
+    case blink
+    case wiggle
+    case tilt
+    case pin
+    case trash
+    case launch
+    case drop
+    case tiltLeft
+    case tiltRight
+    case spin
+    case flip
+    case nudgeUp
+    case nudgeDown
+}
+
+struct PinVectorIconSpec: Equatable {
+    let id: String
+    let viewBox: CGFloat
+    let strokeWidth: CGFloat
+    let basePaths: [String]
+    let accentPaths: [String]
+    let motion: PinIconMotionKind
+    let filledAccent: Bool
+}
+
+enum PinVectorIcons {
+    static let copy = PinVectorIconSpec(
+        id: "copy",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 4 16 C 2.9 16 2 15.1 2 14 V 4 C 2 2.9 2.9 2 4 2 H 14 C 15.1 2 16 2.9 16 4"],
+        accentPaths: ["M 10 8 H 20 C 21.1 8 22 8.9 22 10 V 20 C 22 21.1 21.1 22 20 22 H 10 C 8.9 22 8 21.1 8 20 V 10 C 8 8.9 8.9 8 10 8 Z"],
+        motion: .copy,
+        filledAccent: false
+    )
+    static let copySource = PinVectorIconSpec(
+        id: "copy_source",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 14 2 H 6 C 4.9 2 4 2.9 4 4 V 20 C 4 21.1 4.9 22 6 22 H 18 C 19.1 22 20 21.1 20 20 V 8 Z", "M 14 2 V 8 H 20"],
+        accentPaths: ["M 8 13 H 16", "M 8 17 H 13"],
+        motion: .copy,
+        filledAccent: false
+    )
+    static let paste = PinVectorIconSpec(
+        id: "paste",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 16 4 H 18 C 19.1 4 20 4.9 20 6 V 20 C 20 21.1 19.1 22 18 22 H 6 C 4.9 22 4 21.1 4 20 V 6 C 4 4.9 4.9 4 6 4 H 8"],
+        accentPaths: ["M 9 2 H 15 C 15.55 2 16 2.45 16 3 V 5 C 16 5.55 15.55 6 15 6 H 9 C 8.45 6 8 5.55 8 5 V 3 C 8 2.45 8.45 2 9 2 Z", "M 9 13 H 15", "M 9 17 H 13"],
+        motion: .bounce,
+        filledAccent: false
+    )
+    static let check = PinVectorIconSpec(
+        id: "check",
+        viewBox: 24,
+        strokeWidth: 2.3,
+        basePaths: [],
+        accentPaths: ["M 4.5 12.5 L 9.5 17.5 L 19.5 7"],
+        motion: .bounce,
+        filledAccent: false
+    )
+    static let preview = PinVectorIconSpec(
+        id: "preview",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 2.2 12 C 4.2 7.4 7.8 5 12 5 C 16.2 5 19.8 7.4 21.8 12 C 19.8 16.6 16.2 19 12 19 C 7.8 19 4.2 16.6 2.2 12 Z"],
+        accentPaths: ["M 12 9 C 13.66 9 15 10.34 15 12 C 15 13.66 13.66 15 12 15 C 10.34 15 9 13.66 9 12 C 9 10.34 10.34 9 12 9 Z"],
+        motion: .blink,
+        filledAccent: false
+    )
+    static let edit = PinVectorIconSpec(
+        id: "edit",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 12 3 H 5 C 3.9 3 3 3.9 3 5 V 19 C 3 20.1 3.9 21 5 21 H 19 C 20.1 21 21 20.1 21 19 V 12"],
+        accentPaths: ["M 18.4 2.6 C 19.2 1.8 20.5 1.8 21.3 2.6 C 22.1 3.4 22.1 4.7 21.3 5.5 L 12 14.8 L 8 16 L 9.2 12 Z"],
+        motion: .wiggle,
+        filledAccent: false
+    )
+    static let translate = PinVectorIconSpec(
+        id: "translate",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 4 6 H 13", "M 8.5 3.5 V 6", "M 5.5 6 C 6.2 9.8 8.6 12.6 12 14", "M 11.2 6 C 10.3 9.7 7.9 12.6 4.5 14"],
+        accentPaths: ["M 12.5 20 L 16.5 10.5 L 20.5 20", "M 14 17 H 19"],
+        motion: .tilt,
+        filledAccent: false
+    )
+    static let ocr = PinVectorIconSpec(
+        id: "ocr",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 4 8 V 6 C 4 4.9 4.9 4 6 4 H 8", "M 16 4 H 18 C 19.1 4 20 4.9 20 6 V 8", "M 20 16 V 18 C 20 19.1 19.1 20 18 20 H 16", "M 8 20 H 6 C 4.9 20 4 19.1 4 18 V 16"],
+        accentPaths: ["M 8 10 H 16", "M 8 14 H 13.5"],
+        motion: .bounce,
+        filledAccent: false
+    )
+    static let pin = PinVectorIconSpec(
+        id: "pin",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 12 17 V 22"],
+        accentPaths: ["M 9 3 H 15", "M 10 3 V 9 L 6.5 12.5 C 6.1 12.9 6 13.4 6 14 V 15 C 6 15.55 6.45 16 7 16 H 17 C 17.55 16 18 15.55 18 15 V 14 C 18 13.4 17.9 12.9 17.5 12.5 L 14 9 V 3"],
+        motion: .pin,
+        filledAccent: false
+    )
+    static let pinFilled = PinVectorIconSpec(
+        id: "pin_filled",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 12 16 V 22"],
+        accentPaths: ["M 9.2 3 H 14.8 V 9 L 17.8 12.2 C 18.2 12.6 18.4 13.2 18.4 13.8 V 15 C 18.4 15.55 17.95 16 17.4 16 H 6.6 C 6.05 16 5.6 15.55 5.6 15 V 13.8 C 5.6 13.2 5.8 12.6 6.2 12.2 L 9.2 9 Z"],
+        motion: .pin,
+        filledAccent: true
+    )
+    static let pinScreen = PinVectorIconSpec(
+        id: "pin_screen",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 4 6 C 4 4.9 4.9 4 6 4 H 18 C 19.1 4 20 4.9 20 6 V 14 C 20 15.1 19.1 16 18 16 H 6 C 4.9 16 4 15.1 4 14 Z", "M 8 20 H 16", "M 12 16 V 20"],
+        accentPaths: ["M 12 8 V 12.5", "M 10 10 H 14"],
+        motion: .bounce,
+        filledAccent: false
+    )
+    static let trash = PinVectorIconSpec(
+        id: "trash",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 19 6 V 20 C 19 21.1 18.1 22 17 22 H 7 C 5.9 22 5 21.1 5 20 V 6", "M 10 11 V 17", "M 14 11 V 17"],
+        accentPaths: ["M 3 6 H 21", "M 8 6 V 4 C 8 2.9 8.9 2 10 2 H 14 C 15.1 2 16 2.9 16 4 V 6"],
+        motion: .trash,
+        filledAccent: false
+    )
+    static let openExternal = PinVectorIconSpec(
+        id: "open_external",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 18 13 V 19 C 18 20.1 17.1 21 16 21 H 5 C 3.9 21 3 20.1 3 19 V 8 C 3 6.9 3.9 6 5 6 H 11"],
+        accentPaths: ["M 15 3 H 21 V 9", "M 10 14 L 21 3"],
+        motion: .launch,
+        filledAccent: false
+    )
+    static let save = PinVectorIconSpec(
+        id: "save",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 21 15 V 19 C 21 20.1 20.1 21 19 21 H 5 C 3.9 21 3 20.1 3 19 V 15"],
+        accentPaths: ["M 12 3 V 15", "M 7.5 10.5 L 12 15 L 16.5 10.5"],
+        motion: .drop,
+        filledAccent: false
+    )
+    static let undo = PinVectorIconSpec(
+        id: "undo",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: [],
+        accentPaths: ["M 9 14 L 4 9 L 9 4", "M 4 9 H 14.5 C 17.5 9 20 11.5 20 14.5 C 20 17.5 17.5 20 14.5 20 H 11"],
+        motion: .tiltLeft,
+        filledAccent: false
+    )
+    static let redo = PinVectorIconSpec(
+        id: "redo",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: [],
+        accentPaths: ["M 15 14 L 20 9 L 15 4", "M 20 9 H 9.5 C 6.5 9 4 11.5 4 14.5 C 4 17.5 6.5 20 9.5 20 H 13"],
+        motion: .tiltRight,
+        filledAccent: false
+    )
+    static let reset = PinVectorIconSpec(
+        id: "reset",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: [],
+        accentPaths: ["M 3 12 C 3 7.03 7.03 3 12 3 C 15.3 3 18.2 4.8 19.7 7.5", "M 21 4 V 8 H 17", "M 21 12 C 21 16.97 16.97 21 12 21 C 8.7 21 5.8 19.2 4.3 16.5", "M 3 20 V 16 H 7"],
+        motion: .spin,
+        filledAccent: false
+    )
+    static let opacity = PinVectorIconSpec(
+        id: "opacity",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 12 3 C 16.97 3 21 7.03 21 12 C 21 16.97 16.97 21 12 21 C 7.03 21 3 16.97 3 12 C 3 7.03 7.03 3 12 3 Z"],
+        accentPaths: ["M 12 3 C 7.03 3 3 7.03 3 12 C 3 16.97 7.03 21 12 21 Z"],
+        motion: .flip,
+        filledAccent: true
+    )
+    static let close = PinVectorIconSpec(
+        id: "close",
+        viewBox: 24,
+        strokeWidth: 2,
+        basePaths: [],
+        accentPaths: ["M 6 6 L 18 18", "M 18 6 L 6 18"],
+        motion: .bounce,
+        filledAccent: false
+    )
+    static let moveUp = PinVectorIconSpec(
+        id: "move_up",
+        viewBox: 24,
+        strokeWidth: 2,
+        basePaths: [],
+        accentPaths: ["M 6 15 L 12 9 L 18 15"],
+        motion: .nudgeUp,
+        filledAccent: false
+    )
+    static let moveDown = PinVectorIconSpec(
+        id: "move_down",
+        viewBox: 24,
+        strokeWidth: 2,
+        basePaths: [],
+        accentPaths: ["M 6 9 L 12 15 L 18 9"],
+        motion: .nudgeDown,
+        filledAccent: false
+    )
+    static let brandMenubar = PinVectorIconSpec(
+        id: "brand_menubar",
+        viewBox: 24,
+        strokeWidth: 2,
+        basePaths: ["M 8.5 4.2 H 6.2 C 5.0 4.2 4.0 5.2 4.0 6.4 V 19.2 C 4.0 20.4 5.0 21.4 6.2 21.4 H 17.8 C 19.0 21.4 20.0 20.4 20.0 19.2 V 6.4 C 20.0 5.2 19.0 4.2 17.8 4.2 H 15.5", "M 12.0 13.8 V 17.4"],
+        accentPaths: ["M 9.2 2.4 H 14.8 C 15.5 2.4 16.0 2.9 16.0 3.6 V 4.8 C 16.0 5.5 15.5 6.0 14.8 6.0 H 9.2 C 8.5 6.0 8.0 5.5 8.0 4.8 V 3.6 C 8.0 2.9 8.5 2.4 9.2 2.4 Z", "M 12.0 8.8 C 13.55 8.8 14.8 10.05 14.8 11.6 C 14.8 13.15 13.55 14.4 12.0 14.4 C 10.45 14.4 9.2 13.15 9.2 11.6 C 9.2 10.05 10.45 8.8 12.0 8.8 Z"],
+        motion: .bounce,
+        filledAccent: true
+    )
 }
 
 enum SharedPluginTemplates {

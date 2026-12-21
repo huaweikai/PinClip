@@ -369,7 +369,7 @@
                                         Width="24" Height="24" Margin="1,0"
                                         ToolTip="{Binding TooltipOpenUrl}"
                                         Click="CardOpenUrl_Click">
-                                    <TextBlock Text="&#xE8A7;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                                    <controls:PinVectorIcon IconName="open_external" IconSize="13" />
                                 </Button>
 
                                 <Button Visibility="{Binding EditVisibility}"
@@ -377,14 +377,14 @@
                                         Width="24" Height="24" Margin="1,0"
                                         ToolTip="{Binding TooltipEdit}"
                                         Click="CardEdit_Click">
-                                    <TextBlock Text="&#xE70F;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                                    <controls:PinVectorIcon IconName="edit" IconSize="13" />
                                 </Button>
 
                                 <Button Style="{StaticResource GhostIconButtonStyle}"
                                         Width="24" Height="24" Margin="1,0"
                                         ToolTip="{Binding TooltipPreview}"
                                         Click="CardPreview_Click">
-                                    <TextBlock Text="&#xE7B3;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                                    <controls:PinVectorIcon IconName="preview" IconSize="13.5" />
                                 </Button>
 
                                 <Button Visibility="{Binding PinToScreenVisibility}"
@@ -392,39 +392,40 @@
                                         Width="24" Height="24" Margin="1,0"
                                         ToolTip="{Binding TooltipPinScreen}"
                                         Click="CardPinToScreen_Click">
-                                    <TextBlock Text="&#xF406;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                                    <controls:PinVectorIcon IconName="pin_screen" IconSize="13" />
                                 </Button>
 
                                 <Button Style="{StaticResource GhostIconButtonStyle}"
                                         Width="24" Height="24" Margin="1,0"
                                         ToolTip="{Binding TooltipTranslate}"
                                         Click="CardTranslate_Click">
-                                    <TextBlock Text="&#xE8C1;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                                    <controls:PinVectorIcon IconName="translate" IconSize="13.5" />
                                 </Button>
 
                                 <Button Style="{StaticResource GhostIconButtonStyle}"
                                         Width="24" Height="24" Margin="1,0"
                                         ToolTip="{Binding TooltipPin}"
                                         Click="CardTogglePin_Click">
-                                    <TextBlock Text="&#xE718;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="{DynamicResource PinTextSecondaryBrush}" />
+                                    <controls:PinVectorIcon IconSize="13">
+                                        <controls:PinVectorIcon.Style>
+                                            <Style TargetType="controls:PinVectorIcon">
+                                                <Setter Property="IconName" Value="pin" />
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsPinned}" Value="True">
-                                                        <Setter Property="Foreground" Value="{DynamicResource PinAccentBrush}" />
+                                                        <Setter Property="IconName" Value="pin_filled" />
+                                                        <Setter Property="IconBrush" Value="{DynamicResource PinAccentBrush}" />
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
+                                        </controls:PinVectorIcon.Style>
+                                    </controls:PinVectorIcon>
                                 </Button>
 
                                 <Button Style="{StaticResource GhostIconButtonStyle}"
                                         Width="24" Height="24" Margin="1,0"
                                         ToolTip="{Binding TooltipDelete}"
                                         Click="CardDelete_Click">
-                                    <TextBlock Text="&#xE74D;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                                    <controls:PinVectorIcon IconName="trash" IconSize="13" />
                                 </Button>
                             </StackPanel>
                         </Grid>

@@ -1559,50 +1559,51 @@ private struct TranslateHistoryRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            HStack(spacing: 2) {
-                actionIcon(
-                    PinClipIcons.preview,
+            HStack(spacing: 3) {
+                PinActionIconButton(
+                    spec: PinVectorIcons.preview,
+                    size: 13.5,
+                    hitSize: 25,
                     help: locale.str(L10n.Settings.historyPreview),
-                    onTap: onPreview
+                    action: onPreview
                 )
-                actionIcon(
-                    PinClipIcons.copy,
-                    help: locale.str(L10n.Settings.historyCopyTrans),
+                PinActionIconButton(
+                    spec: PinVectorIcons.copy,
+                    size: 13,
+                    hitSize: 25,
                     isChecked: transCopyMorph.isChecked,
-                    onTap: {
-                        onCopyTranslated()
-                        transCopyMorph.trigger()
-                    }
-                )
-                actionIcon(
-                    PinClipIcons.copy,
-                    help: locale.str(L10n.Settings.historyCopyOrig),
-                    isChecked: origCopyMorph.isChecked,
-                    onTap: {
-                        onCopyOriginal()
-                        origCopyMorph.trigger()
-                    }
-                )
-                actionIcon(
-                    PinClipIcons.translate,
-                    help: locale.str(L10n.Settings.historyOpenTranslate),
-                    onTap: onOpenTranslate
-                )
-                Button(action: onDelete) {
-                    Image(systemName: PinClipIcons.trash)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(
-                            hovered
-                                ? DesignTokens.Theme.Status.danger.color
-                                : DesignTokens.Theme.Text.secondary.color
-                        )
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
+                    help: locale.str(L10n.Settings.historyCopyTrans)
+                ) {
+                    onCopyTranslated()
+                    transCopyMorph.trigger()
                 }
-                .buttonStyle(.plain)
-                .help(locale.str(L10n.Common.delete))
-                .opacity(hovered ? 1 : 0.55)
+                PinActionIconButton(
+                    spec: PinVectorIcons.copySource,
+                    size: 13,
+                    hitSize: 25,
+                    isChecked: origCopyMorph.isChecked,
+                    help: locale.str(L10n.Settings.historyCopyOrig)
+                ) {
+                    onCopyOriginal()
+                    origCopyMorph.trigger()
+                }
+                PinActionIconButton(
+                    spec: PinVectorIcons.translate,
+                    size: 13.5,
+                    hitSize: 25,
+                    help: locale.str(L10n.Settings.historyOpenTranslate),
+                    action: onOpenTranslate
+                )
+                PinActionIconButton(
+                    spec: PinVectorIcons.trash,
+                    size: 13,
+                    hitSize: 25,
+                    tone: .danger,
+                    help: locale.str(L10n.Common.delete),
+                    action: onDelete
+                )
             }
+            .opacity(hovered ? 1 : 0.72)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -1613,30 +1614,6 @@ private struct TranslateHistoryRow: View {
             in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
         )
         .onHover { hovered = $0 }
-    }
-
-    private func actionIcon(
-        _ icon: String,
-        help: String,
-        isChecked: Bool = false,
-        onTap: @escaping () -> Void
-    ) -> some View {
-        Button(action: onTap) {
-            PinCheckMorphIcon(
-                icon: icon,
-                isChecked: isChecked,
-                size: 12,
-                weight: .medium,
-                normalColor: hovered
-                    ? DesignTokens.Theme.Text.primary.color
-                    : DesignTokens.Theme.Text.secondary.color
-            )
-            .frame(width: 24, height: 24)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .opacity(hovered ? 1 : 0.55)
     }
 
     private var metaText: String {
@@ -1681,15 +1658,13 @@ private struct HistoryPreviewSheet: View {
                 Text(locale.str(L10n.Settings.historyPreviewTitle))
                     .font(.system(size: 15, weight: .semibold))
                 Spacer()
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(DesignTokens.Theme.Text.secondary.color)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(locale.str(L10n.Common.close))
+                PinActionIconButton(
+                    spec: PinVectorIcons.close,
+                    size: 12,
+                    hitSize: 24,
+                    help: locale.str(L10n.Common.close),
+                    action: onClose
+                )
             }
             Text(metaText)
                 .font(DesignTokens.TypeScale.caption.swiftUIFont)
@@ -1712,6 +1687,7 @@ private struct HistoryPreviewSheet: View {
                 Spacer()
                 previewCopyButton(
                     title: locale.str(L10n.Settings.historyCopyOrig),
+                    spec: PinVectorIcons.copySource,
                     morph: origCopyMorph
                 ) {
                     onCopyOriginal()
@@ -1719,6 +1695,7 @@ private struct HistoryPreviewSheet: View {
                 }
                 previewCopyButton(
                     title: locale.str(L10n.Settings.historyCopyTrans),
+                    spec: PinVectorIcons.copy,
                     morph: transCopyMorph
                 ) {
                     onCopyTranslated()
@@ -1760,16 +1737,16 @@ private struct HistoryPreviewSheet: View {
 
     private func previewCopyButton(
         title: String,
+        spec: PinVectorIconSpec,
         morph: PinCheckMorphState,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                PinCheckMorphIcon(
-                    icon: PinClipIcons.copy,
+                PinCheckMorphVectorIcon(
+                    spec: spec,
                     isChecked: morph.isChecked,
-                    size: 11.5,
-                    weight: .medium,
+                    size: 12.5,
                     normalColor: DesignTokens.Theme.Text.secondary.color
                 )
                 Text(title)
