@@ -35,7 +35,7 @@ public partial class TextPinWindow : Window
         var lines = text.Split('\n');
         int maxLineChars = lines.Length > 0 ? lines.Max(l => l.Length) : 20;
         Width = Math.Round(Math.Clamp(maxLineChars * (isCode ? 7.6 : 8.2) + 56, 280, 560));
-        Height = Math.Round(Math.Clamp(lines.Length * 19 + 72, 128, 420));
+        Height = Math.Clamp(lines.Length * 19 + 72, 128, 420);
 
         var (workArea, _, _) = Win32Interop.GetMonitorInfoAtCursor(this);
         Left = Math.Round(workArea.Left + (workArea.Width - Width) / 2.0);
