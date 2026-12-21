@@ -391,17 +391,16 @@ final class ClipboardListContainerView: NSView {
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow rowIndex: Int) -> NSPasteboardWriting? {
             guard rowIndex >= 0 && rowIndex < rows.count else { return nil }
             let row = rows[rowIndex]
-            let pbItem = NSPasteboardItem()
             if row.item.isImage {
                 guard let path = row.item.image_path, FileManager.default.fileExists(atPath: path) else { return nil }
-                _ = pbItem.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
-                return pbItem
+                return URL(fileURLWithPath: path) as NSURL
             }
             var text = row.item.content
             if row.item.isContentTruncated, let full = actions.onRequestFullText(row.item), !full.isEmpty {
                 text = full
             }
             guard !text.isEmpty else { return nil }
+            let pbItem = NSPasteboardItem()
             _ = pbItem.setString(text, forType: .string)
             return pbItem
         }
@@ -858,23 +857,38 @@ private final class ClipboardCardCellView: NSTableCellView {
             urlIconBg.isHidden = false
             urlHostLabel.isHidden = false
             urlPathLabel.isHidden = false
-            urlHostLabel.stringValue = host
-            urlPathLabel.stringValue = row.previewText
+            let hostFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+            urlHostLabel.attributedStringValue = Self.highlightedPreview(
+                host,
+                terms: row.highlightTerms,
+                font: hostFont,
+                boldFont: NSFont.systemFont(ofSize: 12.5, weight: .bold)
+            )
+            let pathFont = NSFont.systemFont(ofSize: 11, weight: .regular)
+            urlPathLabel.attributedStringValue = Self.highlightedPreview(
+                row.previewText,
+                terms: row.highlightTerms,
+                font: pathFont,
+                boldFont: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                baseColor: DesignTokens.Theme.Text.secondary.dynamic
+            )
 
         case .code:
             codeBgView.isHidden = false
             bodyLabel.isHidden = false
             let font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+            let boldFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .semibold)
             bodyLabel.font = font
             bodyLabel.textColor = DesignTokens.Theme.Text.primary.dynamic
-            bodyLabel.attributedStringValue = Self.highlightedPreview(row.previewText, terms: row.highlightTerms, font: font)
+            bodyLabel.attributedStringValue = Self.highlightedPreview(row.previewText, terms: row.highlightTerms, font: font, boldFont: boldFont)
 
         case .text:
             bodyLabel.isHidden = false
             let font = NSFont.systemFont(ofSize: 13, weight: .regular)
+            let boldFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
             bodyLabel.font = font
             bodyLabel.textColor = DesignTokens.Theme.Text.primary.dynamic
-            bodyLabel.attributedStringValue = Self.highlightedPreview(row.previewText, terms: row.highlightTerms, font: font)
+            bodyLabel.attributedStringValue = Self.highlightedPreview(row.previewText, terms: row.highlightTerms, font: font, boldFont: boldFont)
         }
 
         applyVisualChrome()
@@ -921,6 +935,7 @@ private final class ClipboardCardCellView: NSTableCellView {
 
         let showActions = isHoveredState || isSelectedState
         let isImage = currentRow?.item.isImage == true
+        let canTranslate = !isImage || !(currentRow?.item.image_path?.isEmpty ?? true)
         let isUrl: Bool = {
             if case .url = currentRow?.visualKind { return true }
             return false
@@ -928,7 +943,7 @@ private final class ClipboardCardCellView: NSTableCellView {
 
         previewBtn.isHidden = !showActions
         openUrlBtn.isHidden = !(showActions && isUrl)
-        translateBtn.isHidden = !(showActions && !isImage)
+        translateBtn.isHidden = !(showActions && canTranslate)
         editBtn.isHidden = !(showActions && !isImage)
         pinBtn.isHidden = !showActions
         deleteBtn.isHidden = !showActions
@@ -1039,16 +1054,21 @@ private final class ClipboardCardCellView: NSTableCellView {
         layer.add(anim, forKey: "hover." + keyPath)
     }
 
-    /// Renders search-hit terms in the accent color + semibold, mirroring the Windows panel.
-    private static func highlightedPreview(_ text: String, terms: [String], font: NSFont) -> NSAttributedString {
+    /// Renders search-hit terms in the accent color + bold variant of the card's font, mirroring the Windows panel.
+    private static func highlightedPreview(
+        _ text: String,
+        terms: [String],
+        font: NSFont,
+        boldFont: NSFont,
+        baseColor: NSColor = DesignTokens.Theme.Text.primary.dynamic
+    ) -> NSAttributedString {
         let attributed = NSMutableAttributedString(
             string: text,
-            attributes: [.font: font, .foregroundColor: DesignTokens.Theme.Text.primary.dynamic]
+            attributes: [.font: font, .foregroundColor: baseColor]
         )
         guard !terms.isEmpty else { return attributed }
         let nsText = text as NSString
         let accent = DesignTokens.Theme.Accent.fg.dynamic
-        let boldFont = NSFont.systemFont(ofSize: font.pointSize, weight: .semibold)
         for term in terms where !term.isEmpty {
             var searchRange = NSRange(location: 0, length: nsText.length)
             while searchRange.location < nsText.length {

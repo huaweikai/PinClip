@@ -53,9 +53,14 @@ fi
 
 echo "==> [2/3] Building PinClipMac ($CONFIGURATION)..."
 cd "$MACOS_DIR"
-swift build -c "$CONFIGURATION"
-
 BIN_PATH="$(swift build -c "$CONFIGURATION" --show-bin-path)/PinClipMac"
+# SwiftPM does not track static libraries passed via unsafeFlags linkerSettings,
+# so force a fast relink whenever Vendor/libpinclip_ffi.a is newer than the binary.
+if [[ -f "$BIN_PATH" && "$VENDOR_LIB" -nt "$BIN_PATH" ]]; then
+    echo "==> Detected updated libpinclip_ffi.a; forcing PinClipMac relink..."
+    rm -f "$BIN_PATH"
+fi
+swift build -c "$CONFIGURATION"
 
 if [[ "$BUILD_ONLY" -eq 1 ]]; then
     echo "==> Build complete: $BIN_PATH"

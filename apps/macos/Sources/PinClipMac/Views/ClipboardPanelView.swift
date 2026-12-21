@@ -97,6 +97,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         vm?.onAnimatePaste = nil
         vm?.onFeedback = nil
         vm?.onRequestEdit = nil
+        vm?.onCancelEdit = nil
         searchField.delegate = nil
         listView?.teardown()
         hudToast.dismiss()
@@ -501,6 +502,9 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             DispatchQueue.main.async {
                 self?.beginEdit(row: row)
             }
+        }
+        vm.onCancelEdit = { [weak self] in
+            self?.cancelEdit()
         }
     }
 

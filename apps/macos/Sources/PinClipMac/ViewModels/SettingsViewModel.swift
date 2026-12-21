@@ -729,11 +729,6 @@ final class SettingsViewModel: ObservableObject {
     func setBackupSavePassphrase(_ enabled: Bool) {
         backupSavePassphrase = enabled
         persistBackupPreferences()
-        if enabled && !backupPassphrase.isEmpty && backupSavePassphrase {
-            // Secret is now in OS secure storage; clear the field so the UI shows the saved state.
-            backupPassphrase = ""
-            refreshBackupState()
-        }
     }
 
     private func persistBackupPreferences() {
@@ -762,6 +757,10 @@ final class SettingsViewModel: ObservableObject {
         )
         let pass = backupPassphrase.isEmpty ? nil : backupPassphrase
         let saved = try client.saveBackupConfig(cfg, passphrase: pass)
+        if saved.save_passphrase && pass != nil {
+            // Secret is now in OS secure storage; clear the field so the UI shows the saved state.
+            backupPassphrase = ""
+        }
         backupProvider = saved.provider
         backupUrl = saved.url
         backupRemoteDir = saved.remote_dir
@@ -795,6 +794,7 @@ final class SettingsViewModel: ObservableObject {
 
     func runBackup() {
         guard !backupBusy else { return }
+        let pass = backupPassphrase.isEmpty ? nil : backupPassphrase
         let saved: BackupConfig
         do {
             saved = try persistBackupConfig()
@@ -807,7 +807,6 @@ final class SettingsViewModel: ObservableObject {
         guard validateBackupConfig(saved) else { return }
         backupBusy = true
         backupStatus = locale.str(L10n.Settings.backupStatusRunning)
-        let pass = backupPassphrase.isEmpty ? nil : backupPassphrase
         let clientRef = client
         let doneText = locale.str(L10n.Settings.backupStatusDone)
         let encText = locale.str(L10n.Settings.backupEncryptedBadge)
@@ -877,6 +876,7 @@ final class SettingsViewModel: ObservableObject {
 
     func restoreBackup(version: String? = nil) {
         guard !backupBusy else { return }
+        let pass = backupPassphrase.isEmpty ? nil : backupPassphrase
         let saved: BackupConfig
         do {
             saved = try persistBackupConfig()
@@ -889,7 +889,6 @@ final class SettingsViewModel: ObservableObject {
         guard validateBackupConfig(saved) else { return }
         backupBusy = true
         backupStatus = locale.str(L10n.Settings.backupStatusRestoring)
-        let pass = backupPassphrase.isEmpty ? nil : backupPassphrase
         let clientRef = client
         let doneText = locale.str(L10n.Settings.backupStatusRestoreDone)
         let errPrefix = locale.str(L10n.Settings.backupRestoreErrorPrefix)

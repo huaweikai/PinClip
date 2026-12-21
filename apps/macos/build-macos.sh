@@ -82,8 +82,18 @@ if [[ "$MODE" == "universal" ]]; then
 
     echo "==> [3/4] Building PinClipMac (Swift Universal: arm64 + x86_64)..."
     cd "$MACOS_DIR"
-    swift build -c release --arch arm64 --arch x86_64
     BUILT_BIN="$MACOS_DIR/.build/apple/Products/Release/PinClipMac"
+    # SwiftPM does not track static libraries passed via unsafeFlags linkerSettings,
+    # so force a relink whenever Vendor/libpinclip_ffi.a is newer than existing binaries.
+    for candidate in \
+        "$BUILT_BIN" \
+        "$MACOS_DIR/.build/arm64-apple-macosx/release/PinClipMac" \
+        "$MACOS_DIR/.build/x86_64-apple-macosx/release/PinClipMac"; do
+        if [[ -f "$candidate" && "$VENDOR_LIB" -nt "$candidate" ]]; then
+            rm -f "$candidate"
+        fi
+    done
+    swift build -c release --arch arm64 --arch x86_64
 else
     HOST_ARCH="$(uname -m)"
     echo "==> [1/4] Building pinclip-ffi ($HOST_ARCH, macOS >= $MACOSX_DEPLOYMENT_TARGET)..."
@@ -93,8 +103,11 @@ else
     echo "==> [2/4] Skipping lipo (--host mode)..."
     echo "==> [3/4] Building PinClipMac ($HOST_ARCH release)..."
     cd "$MACOS_DIR"
-    swift build -c release
     BUILT_BIN="$(swift build -c release --show-bin-path)/PinClipMac"
+    if [[ -f "$BUILT_BIN" && "$VENDOR_LIB" -nt "$BUILT_BIN" ]]; then
+        rm -f "$BUILT_BIN"
+    fi
+    swift build -c release
 fi
 
 if [[ ! -f "$BUILT_BIN" ]]; then

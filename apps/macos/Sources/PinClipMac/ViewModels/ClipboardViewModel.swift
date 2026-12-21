@@ -76,6 +76,7 @@ final class ClipboardViewModel: ObservableObject {
     var onAnimatePaste: ((_ itemId: Int64, _ commit: @escaping () -> Void) -> Void)?
     var onFeedback: ((ClipboardFeedbackEvent) -> Void)?
     var onRequestEdit: ((ClipRowPresentation) -> Void)?
+    var onCancelEdit: (() -> Void)?
 
     private let client: PinClipClient
     private let onDismiss: (_ restoreFocus: Bool) -> Void
@@ -409,7 +410,13 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func handleEscape() {
-        if previewRow != nil {
+        if isEditing {
+            if let onCancelEdit {
+                onCancelEdit()
+            } else {
+                endEditing()
+            }
+        } else if previewRow != nil {
             closePreview()
         } else {
             onDismiss(true)
