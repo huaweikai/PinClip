@@ -74,7 +74,7 @@ PinClip/
 │   ├── PROJECT_OVERVIEW.md               # 本文档
 │   ├── design-overhaul.md                # Vivid Glass 视觉与动效规范 + 决策记录
 │   ├── TRANSLATOR_PLUGIN_SPEC.md         # 自定义翻译插件 JSON Schema (v1)
-│   └── releases/v0.2.0.md                # 当前版本更新日志
+│   └── releases/v0.3.0.md                # 当前版本更新日志
 └── src-tauri/ & src/                     # 旧版 Tauri v2 实现（仅作参考，不再作为开发目标）
 ```
 
@@ -218,6 +218,6 @@ CI（[.github/workflows/build.yml](../.github/workflows/build.yml)）运行共�
 
 - [docs/design-overhaul.md](./design-overhaul.md) — Vivid Glass 视觉与动效规范、Token 体系与决策记录
 - [docs/TRANSLATOR_PLUGIN_SPEC.md](./TRANSLATOR_PLUGIN_SPEC.md) — 自定义翻译插件 JSON Schema (v1)
-- [docs/releases/v0.2.0.md](./releases/v0.2.0.md) — v0.2.0 更新日志
+- [docs/releases/v0.3.0.md](./releases/v0.3.0.md) — v0.3.0 更新日志
 - [shared/README.md](../shared/README.md) — 共享资源结构与生成器说明
 - [AGENTS.md](../AGENTS.md) — 工程约束与协作规范

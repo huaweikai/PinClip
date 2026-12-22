@@ -1703,7 +1703,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinclip-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes-gcm",
  "arboard",
@@ -1731,7 +1731,7 @@ dependencies = [
 
 [[package]]
 name = "pinclip-ffi"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "image",
  "pinclip-core",
