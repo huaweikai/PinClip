@@ -519,6 +519,10 @@ public partial class EditorWindow : Window
         OcrCanvas.Children.Clear();
         if (_cachedOcr is null || OcrCanvas.Width <= 0 || OcrCanvas.Height <= 0) return;
 
+        var seamlessStyle = TryFindResource("SeamlessTextBoxStyle") as Style;
+        var selBrush = new SolidColorBrush(MediaColor.FromArgb(0xFF, 0x3B, 0x82, 0xF6));
+        selBrush.Freeze();
+
         for (int i = 0; i < _cachedOcr.Count; i++)
         {
             var blk = _cachedOcr[i];
@@ -526,25 +530,23 @@ public partial class EditorWindow : Window
             {
                 Text = blk.Text,
                 IsReadOnly = true,
-                Background = new SolidColorBrush(MediaColor.FromArgb(0x28, 0x3B, 0x82, 0xF6)),
+                Background = System.Windows.Media.Brushes.Transparent,
                 Foreground = System.Windows.Media.Brushes.Transparent,
-                SelectionBrush = new SolidColorBrush(MediaColor.FromArgb(0x70, 0x25, 0x63, 0xEB)),
-                BorderBrush = new SolidColorBrush(MediaColor.FromArgb(0x66, 0x60, 0xA5, 0xFA)),
-                BorderThickness = new Thickness(0.8),
-                Padding = new Thickness(1, 0, 1, 0),
+                CaretBrush = System.Windows.Media.Brushes.Transparent,
+                SelectionBrush = selBrush,
+                SelectionOpacity = 0.30,
+                BorderBrush = System.Windows.Media.Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(0),
+                Cursor = System.Windows.Input.Cursors.IBeam,
                 FontSize = Math.Clamp(blk.Height * OcrCanvas.Height * 0.72, 9, 26),
                 Width = Math.Max(16, blk.Width * OcrCanvas.Width),
-                Height = Math.Max(12, blk.Height * OcrCanvas.Height),
-                ToolTip = blk.Text
+                Height = Math.Max(12, blk.Height * OcrCanvas.Height)
             };
+            if (seamlessStyle is not null) tb.Style = seamlessStyle;
             Canvas.SetLeft(tb, blk.X * OcrCanvas.Width);
             Canvas.SetTop(tb, blk.Y * OcrCanvas.Height);
             OcrCanvas.Children.Add(tb);
-
-            if (animate && i < 20)
-            {
-                PinMotion.FadeInDelayed(tb, TimeSpan.FromMilliseconds(i * DesignTokens.Motion.StaggerMs), PinMotion.Fast);
-            }
         }
     }
 

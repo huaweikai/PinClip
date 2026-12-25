@@ -303,6 +303,8 @@
 
   "pin_toggle_opacity": "半透明切换 (62%)",
   "pin_toggle_ocr": "OCR 选字 (O)",
+  "pin_ocr_rescan": "精细重扫",
+  "pin_ocr_rescan_help": "右键菜单或 Shift+O 精细重扫",
   "pin_translate": "翻译此图",
   "pin_copy": "复制图片 (⌘C)",
   "pin_save": "保存桌面 (⌘S)",
@@ -368,7 +370,8 @@
   "translate_naming_label": "变量命名",
   "translate_naming_copied": "已复制命名",
 
-  "capture_action_ocr": "提取文字 (O)",
+  "capture_action_ocr": "OCR 选字 (O)",
+  "capture_action_ocr_copy": "提取并复制文字 (O)",
   "capture_ocr_copied": "已提取文字并复制",
   "capture_ocr_empty": "未识别到文字",
   "capture_ocr_failed": "OCR 提取失败",
@@ -427,5 +430,14 @@
   "editor_tool_spotlight": "聚焦遮罩 (7)",
   "capture_action_beautify": "美化边距 (B)",
   "capture_beautify_on": "已开启美化边距",
-  "capture_beautify_off": "已关闭美化边距"
+  "capture_beautify_off": "已关闭美化边距",
+
+  "pin_copy_all_text": "复制全部文字 (O)",
+  "pin_ocr_ready": "文字已就绪 · 可直接在图上框选",
+  "pin_ocr_empty": "未识别到文字",
+  "pin_translate_toggle": "翻译此图 (T)",
+  "pin_translate_original": "原图",
+  "pin_translate_translated": "译文",
+  "pin_translate_close": "退出翻译",
+  "pin_select_all": "全选文字"
 }

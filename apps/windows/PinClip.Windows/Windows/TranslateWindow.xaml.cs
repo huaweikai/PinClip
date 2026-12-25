@@ -531,21 +531,27 @@ public partial class TranslateWindow : Window
 
             if (isOriginalLiveText)
             {
+                var seamlessStyle = TryFindResource("SeamlessTextBoxStyle") as Style;
+                var selBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xFF, 0x3B, 0x82, 0xF6));
+                selBrush.Freeze();
                 var tb = new System.Windows.Controls.TextBox
                 {
                     Text = blk.Original,
                     IsReadOnly = true,
-                    Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x28, 0x3B, 0x82, 0xF6)),
+                    Background = System.Windows.Media.Brushes.Transparent,
                     Foreground = System.Windows.Media.Brushes.Transparent,
-                    SelectionBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x70, 0x25, 0x63, 0xEB)),
-                    BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x55, 0x60, 0xA5, 0xFA)),
-                    BorderThickness = new Thickness(0.8),
-                    Padding = new Thickness(1, 0, 1, 0),
+                    CaretBrush = System.Windows.Media.Brushes.Transparent,
+                    SelectionBrush = selBrush,
+                    SelectionOpacity = 0.30,
+                    BorderBrush = System.Windows.Media.Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Padding = new Thickness(0),
+                    Cursor = System.Windows.Input.Cursors.IBeam,
                     FontSize = Math.Clamp(bh * 0.72, 9, 28),
                     Width = bw,
-                    Height = bh,
-                    ToolTip = blk.Original
+                    Height = bh
                 };
+                if (seamlessStyle is not null) tb.Style = seamlessStyle;
                 Canvas.SetLeft(tb, bx);
                 Canvas.SetTop(tb, by);
                 OverlayCanvas.Children.Add(tb);

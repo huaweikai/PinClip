@@ -212,7 +212,7 @@ public partial class ScreenshotOverlayWindow : Window
         BeautifyBtn.ToolTip = L10n.CaptureActionBeautify;
         QrBtn.ToolTip = L10n.CaptureActionQr;
         PinBtn.ToolTip = $"{L10n.CaptureActionPin} (P)";
-        OcrBtn.ToolTip = L10n.CaptureActionOcr;
+        OcrBtn.ToolTip = L10n.CaptureActionOcrCopy;
         TranslateBtn.ToolTip = $"{L10n.CaptureActionTranslate} (T)";
         SaveBtn.ToolTip = $"{L10n.CaptureActionSave} (Ctrl+S)";
         CancelBtn.ToolTip = $"{L10n.CaptureActionCancel} (Esc)";

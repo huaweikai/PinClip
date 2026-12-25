@@ -34,7 +34,14 @@ final class AppCoordinator: NSObject {
         URLCache.shared.diskCapacity = 0
 
         do {
+            #if DEBUG
+            let debugDataDir = Self.resolveDebugDataDir()
+            Self.seedDebugShortcutsIfNeeded(dataDir: debugDataDir)
+            Self.seedDebugPluginsFromReleaseIfNeeded(dataDir: debugDataDir)
+            client = try PinClipClient(dataDir: debugDataDir)
+            #else
             client = try PinClipClient()
+            #endif
         } catch {
             let alert = NSAlert()
             alert.messageText = "PinClip 启动失败"
@@ -153,6 +160,9 @@ final class AppCoordinator: NSObject {
         case .pluginsChanged:
             translateController?.viewModel.refreshPlugins()
             settingsController?.viewModel.loadAll()
+            for pin in pinControllers.values {
+                pin.refreshPlugins()
+            }
         case .historyChanged:
             settingsController?.viewModel.handleHistoryChanged()
         case .shortcutsChanged:
@@ -232,14 +242,94 @@ final class AppCoordinator: NSObject {
         NSApp.mainMenu = mainMenu
     }
 
+    #if DEBUG
+    private static func resolveDebugDataDir() -> String {
+        let bundleId = Bundle.main.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folderName = (bundleId?.isEmpty == false && bundleId != "com.pinclip.app")
+            ? bundleId!
+            : "com.pinclip.app.debug"
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        return base.appendingPathComponent(folderName, isDirectory: true).path
+    }
+
+    /// Seeds non-conflicting default hotkeys (⌃⌥V / ⌃⌥A / ⌃⌥T) on first Debug launch
+    /// so Debug and Release instances can run side-by-side without Carbon hotkey collisions.
+    private static func seedDebugShortcutsIfNeeded(dataDir: String) {
+        let dirURL = URL(fileURLWithPath: dataDir, isDirectory: true)
+        let shortcutsURL = dirURL.appendingPathComponent("shortcuts.json")
+        guard !FileManager.default.fileExists(atPath: shortcutsURL.path) else { return }
+        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        let defaultDebugJson = """
+        {
+          "clipboard": "Ctrl+Alt+V",
+          "screenshot": "Ctrl+Alt+A",
+          "translate": "Ctrl+Alt+T"
+        }
+        """
+        try? defaultDebugJson.write(to: shortcutsURL, atomically: true, encoding: .utf8)
+    }
+
+    /// One-time copy of translator plugin configs (`plugin_state.json` + `plugins/*.json`)
+    /// from the Release data dir into the isolated Debug data dir before Debug has saved
+    /// plugin state, so API keys (e.g. Volcengine / custom LLM plugins) work out of the box
+    /// without mutating Release state.
+    private static func seedDebugPluginsFromReleaseIfNeeded(dataDir: String) {
+        let fm = FileManager.default
+        let debugDir = URL(fileURLWithPath: dataDir, isDirectory: true)
+        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? debugDir.deletingLastPathComponent()
+        let releaseDir = appSupport.appendingPathComponent("com.pinclip.app", isDirectory: true)
+        guard releaseDir.standardizedFileURL != debugDir.standardizedFileURL else { return }
+
+        let releaseState = releaseDir.appendingPathComponent("plugin_state.json")
+        guard fm.fileExists(atPath: releaseState.path) else { return }
+
+        let debugState = debugDir.appendingPathComponent("plugin_state.json")
+        guard !fm.fileExists(atPath: debugState.path) else { return }
+        try? fm.createDirectory(at: debugDir, withIntermediateDirectories: true)
+
+        // Copy custom plugin JSON specs first
+        let releasePluginsDir = releaseDir.appendingPathComponent("plugins", isDirectory: true)
+        let debugPluginsDir = debugDir.appendingPathComponent("plugins", isDirectory: true)
+        if let entries = try? fm.contentsOfDirectory(at: releasePluginsDir, includingPropertiesForKeys: nil) {
+            try? fm.createDirectory(at: debugPluginsDir, withIntermediateDirectories: true)
+            for src in entries where src.pathExtension.lowercased() == "json" {
+                let dst = debugPluginsDir.appendingPathComponent(src.lastPathComponent)
+                if !fm.fileExists(atPath: dst.path) {
+                    try? fm.copyItem(at: src, to: dst)
+                }
+            }
+        }
+
+        // Copy plugin_state.json (preserve 0600 permissions)
+        try? fm.copyItem(at: releaseState, to: debugState)
+    }
+    #endif
+
     // MARK: - Status Bar
 
     private func setupStatusBar() {
+        #if DEBUG
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        #else
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        #endif
         if let button = statusItem.button {
             let icon = PinVectorIconRenderer.menuBarTemplateImage(pointSize: 18)
             icon.accessibilityDescription = "PinClip"
             button.image = icon
+            #if DEBUG
+            button.imagePosition = .imageLeading
+            button.attributedTitle = NSAttributedString(
+                string: "DEV",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 9, weight: .semibold),
+                    .foregroundColor: NSColor.labelColor
+                ]
+            )
+            button.toolTip = "PinClip Debug (com.pinclip.app.debug)"
+            #endif
         }
     }
 
@@ -309,7 +399,7 @@ final class AppCoordinator: NSObject {
                     self?.openTranslate(text: text)
                 },
                 onTranslateImage: { [weak self] path in
-                    self?.openTranslate(imagePath: path, isOwnedTempFile: false)
+                    self?.openClipboardImageTranslation(imagePath: path)
                 },
                 onPinText: { [weak self] text, isCode in
                     self?.openTextPin(text: text, isCode: isCode)
@@ -503,56 +593,21 @@ final class AppCoordinator: NSObject {
                 localRect: payload.rect,
                 viewSize: viewSize,
                 annotations: payload.annotations,
-                mosaicImage: payload.mosaicImage
+                mosaicImage: payload.mosaicImage,
+                beautify: payload.beautify
             ) else { return }
-            guard let clientRef = client else { return }
-            let targetScreenFrame = screenFrame
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                defer {
-                    try? FileManager.default.removeItem(atPath: path)
-                }
-                do {
-                    let blocks = try clientRef.ocrImageFile(path)
-                    let joined = blocks
-                        .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty }
-                        .joined(separator: "\n")
-                    DispatchQueue.main.async {
-                        guard let self else { return }
-                        if joined.isEmpty {
-                            self.showTransientHud(
-                                text: self.themeLocale.str(L10n.Capture.ocrEmpty),
-                                symbol: "exclamationmark.circle.fill",
-                                tint: DesignTokens.Theme.Status.warning.dynamic,
-                                screenFrame: targetScreenFrame
-                            )
-                        } else {
-                            let pb = NSPasteboard.general
-                            pb.clearContents()
-                            pb.setString(joined, forType: .string)
-                            PinMotion.haptic(.levelChange)
-                            self.showTransientHud(
-                                text: "\(self.themeLocale.str(L10n.Capture.ocrCopied)) (\(joined.count))",
-                                symbol: "checkmark.circle.fill",
-                                tint: DesignTokens.Theme.Status.success.dynamic,
-                                screenFrame: targetScreenFrame
-                            )
-                        }
-                        self.scheduleMemoryTrim(delay: 0.4)
-                    }
-                } catch {
-                    DispatchQueue.main.async {
-                        guard let self else { return }
-                        self.showTransientHud(
-                            text: self.themeLocale.str(L10n.Capture.ocrFailed),
-                            symbol: "xmark.circle.fill",
-                            tint: DesignTokens.Theme.Status.danger.dynamic,
-                            screenFrame: targetScreenFrame
-                        )
-                        self.scheduleMemoryTrim(delay: 0.4)
-                    }
-                }
-            }
+            let appKitRect = NSRect(
+                x: screenFrame.origin.x + payload.rect.minX,
+                y: screenFrame.maxY - payload.rect.maxY,
+                width: payload.rect.width,
+                height: payload.rect.height
+            )
+            openPinPanel(
+                imagePath: path,
+                isOwnedTempFile: true,
+                anchorScreenRect: appKitRect,
+                initialMode: .ocr
+            )
 
         case .translate(let payload):
             guard let path = ScreenFreezeCapture.exportCroppedPNG(
@@ -562,7 +617,18 @@ final class AppCoordinator: NSObject {
                 annotations: payload.annotations,
                 mosaicImage: payload.mosaicImage
             ) else { return }
-            openTranslate(imagePath: path, isOwnedTempFile: true)
+            let appKitRect = NSRect(
+                x: screenFrame.origin.x + payload.rect.minX,
+                y: screenFrame.maxY - payload.rect.maxY,
+                width: payload.rect.width,
+                height: payload.rect.height
+            )
+            openPinPanel(
+                imagePath: path,
+                isOwnedTempFile: true,
+                anchorScreenRect: appKitRect,
+                initialMode: .translate
+            )
 
         case .copy(let payload):
             guard let path = ScreenFreezeCapture.exportCroppedPNG(
@@ -662,10 +728,30 @@ final class AppCoordinator: NSObject {
         }
     }
 
+    private func openClipboardImageTranslation(imagePath: String) {
+        let fileManager = FileManager.default
+        let snapshot = fileManager.temporaryDirectory.appendingPathComponent("pinclip_pin_\(UUID().uuidString).png")
+        do {
+            try fileManager.copyItem(at: URL(fileURLWithPath: imagePath), to: snapshot)
+            openPinPanel(imagePath: snapshot.path, isOwnedTempFile: true, initialMode: .translate)
+        } catch {
+            try? fileManager.removeItem(at: snapshot)
+            let cursor = NSEvent.mouseLocation
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main else { return }
+            showTransientHud(
+                text: themeLocale.str(L10n.Pin.toastTranslateFailed),
+                symbol: "exclamationmark.triangle.fill",
+                tint: DesignTokens.Theme.Status.danger.dynamic,
+                screenFrame: screen.visibleFrame
+            )
+        }
+    }
+
     private func openPinPanel(
         imagePath: String,
         isOwnedTempFile: Bool,
-        anchorScreenRect: NSRect? = nil
+        anchorScreenRect: NSRect? = nil,
+        initialMode: PinInitialMode = .pin
     ) {
         let id = UUID()
         guard let pin = PinPanelController(
@@ -675,11 +761,9 @@ final class AppCoordinator: NSObject {
             imagePath: imagePath,
             isOwnedTempFile: isOwnedTempFile,
             anchorScreenRect: anchorScreenRect,
+            initialMode: initialMode,
             onClickThroughChanged: { [weak self] pinId, enabled in
                 self?.handlePinClickThroughChanged(id: pinId, enabled: enabled)
-            },
-            onTranslate: { [weak self] transPath, owned in
-                self?.openTranslate(imagePath: transPath, isOwnedTempFile: owned)
             },
             onClose: { [weak self] closedId in
                 self?.pinControllers[closedId] = nil
@@ -1070,7 +1154,11 @@ private final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.onClose = onClose
         super.init()
 
+        #if DEBUG
+        window.title = "\(locale.str(L10n.Settings.windowTitle)) [Debug]"
+        #else
         window.title = locale.str(L10n.Settings.windowTitle)
+        #endif
         window.toolbarStyle = .unified
         window.minSize = NSSize(width: 780, height: 540)
         window.isReleasedWhenClosed = false
@@ -1107,10 +1195,12 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
     private let locale: ThemeLocaleService
     private let viewModel: PinViewModel
     private let panel: FloatingPanel
-    private let baseSize: NSSize
+    private let baseImgW: CGFloat
+    private let baseImgH: CGFloat
     private let onClose: (UUID) -> Void
     private var clickThroughPill: PinClickThroughControlPanel?
     private var keyMonitor: Any?
+    private var isTranslateBarVisible: Bool
     private var didClose = false
     private var isClosing = false
 
@@ -1121,13 +1211,14 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         imagePath: String,
         isOwnedTempFile: Bool,
         anchorScreenRect: NSRect? = nil,
+        initialMode: PinInitialMode = .pin,
         onClickThroughChanged: @escaping (UUID, Bool) -> Void,
-        onTranslate: @escaping (_ pngPath: String, _ isOwnedTempFile: Bool) -> Void,
         onClose: @escaping (UUID) -> Void
     ) {
         self.id = id
         self.locale = locale
         self.onClose = onClose
+        self.isTranslateBarVisible = (initialMode == .translate)
 
         // Decode image once and compute true 1:1 logical display size (using real pixel dims / screen scale)
         guard let nsImg = NSImage(contentsOfFile: imagePath) else { return nil }
@@ -1150,48 +1241,47 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         var logicalH = pixelH / screenScale
         let visibleFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let maxInitialW = visibleFrame.width * 0.88
-        let maxInitialH = visibleFrame.height * 0.88
+        let maxInitialH = visibleFrame.height * 0.84
         let fitScale = min(1.0, min(maxInitialW / max(logicalW, 1), maxInitialH / max(logicalH, 1)))
         logicalW = round(logicalW * fitScale)
         logicalH = round(logicalH * fitScale)
 
         // Include transparent outer padding for PixPin-style diffused luminous halo (no clipping)
         let glowPadTotal = PinImageView.glowPadding * 2
-        let baseImgW = max(60, logicalW)
-        let baseImgH = max(40, logicalH)
+        let imgW = max(60, logicalW)
+        let imgH = max(40, logicalH)
+        self.baseImgW = imgW
+        self.baseImgH = imgH
+
+        let translateActive = (initialMode == .translate)
+        let initialContentW = translateActive ? max(imgW, PinImageView.minTranslateWidth) : imgW
+        let initialContentH = imgH + (translateActive ? PinImageView.translateBarTotalHeight : 0)
         let initialSize = NSSize(
-            width: baseImgW + glowPadTotal,
-            height: baseImgH + glowPadTotal
+            width: initialContentW + glowPadTotal,
+            height: initialContentH + glowPadTotal
         )
-        self.baseSize = initialSize
 
         // Prevent shrinking into an unusable speck while preserving exact image aspect ratio
-        let minZoomByW = min(1.0, 200.0 / max(baseImgW, 1))
-        let minZoomByH = min(1.0, 120.0 / max(baseImgH, 1))
+        let minZoomByW = min(1.0, 200.0 / max(imgW, 1))
+        let minZoomByH = min(1.0, 120.0 / max(imgH, 1))
         let computedMinZoom = min(1.0, max(0.35, max(minZoomByW, minZoomByH)))
 
         let floatingPanel = FloatingPanel(
             contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.borderless, .nonactivatingPanel]
         )
-        // Use our custom PixPin diffused luminous halo instead of AppKit's generic grey shadow
+        // Use our custom PixPin diffused luminous halo instead of AppKit's generic grey shadow,
+        // and let `PinLiveTextContainerView` handle blank-area drags without fighting Live Text.
         floatingPanel.hasShadow = false
+        floatingPanel.isMovableByWindowBackground = false
 
         final class WeakControllerBox {
             weak var controller: PinPanelController?
         }
         let weakBox = WeakControllerBox()
         let callbacks = PinCallbacks(
-            onZoomChanged: { [weak floatingPanel] zoom in
-                guard let panel = floatingPanel else { return }
-                let oldFrame = panel.frame
-                let newW = round(baseImgW * zoom) + glowPadTotal
-                let newH = round(baseImgH * zoom) + glowPadTotal
-                let newOrigin = NSPoint(
-                    x: round(oldFrame.midX - newW / 2),
-                    y: round(oldFrame.midY - newH / 2)
-                )
-                panel.setFrame(NSRect(origin: newOrigin, size: NSSize(width: newW, height: newH)), display: true)
+            onZoomChanged: { zoom in
+                weakBox.controller?.resizePanelForCurrentState(zoom: zoom, anchorImageBottom: false)
             },
             onOpacityChanged: { [weak floatingPanel] alpha in
                 floatingPanel?.alphaValue = alpha
@@ -1201,7 +1291,9 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
                 weakBox.controller?.syncClickThroughPill(enabled: enabled)
                 onClickThroughChanged(id, enabled)
             },
-            onTranslate: onTranslate,
+            onTranslateBarChanged: { active in
+                weakBox.controller?.setTranslateBarVisible(active)
+            },
             onClose: { [weak floatingPanel] in
                 if let escape = floatingPanel?.onEscape {
                     escape()
@@ -1216,8 +1308,10 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
             locale: locale,
             image: nsImg,
             imagePath: imagePath,
+            baseImageSize: NSSize(width: imgW, height: imgH),
             minZoom: computedMinZoom,
             isOwnedTempFile: isOwnedTempFile,
+            initialMode: initialMode,
             callbacks: callbacks
         )
 
@@ -1235,14 +1329,64 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
             self?.viewModel.adjustZoom(deltaY: deltaY)
         }
         if let anchor = anchorScreenRect {
-            let panelOrigin = NSPoint(
-                x: round(anchor.midX - initialSize.width / 2),
-                y: round(anchor.midY - initialSize.height / 2)
+            // Keep the image itself aligned right over the screenshot selection rect,
+            // with any top translation bar extending cleanly above it (clamped to screen).
+            let rawOriginX = round(anchor.midX - initialSize.width / 2)
+            let rawOriginY = round(anchor.minY - PinImageView.glowPadding)
+            let clampedX = min(
+                max(rawOriginX, visibleFrame.minX - PinImageView.glowPadding),
+                max(visibleFrame.minX - PinImageView.glowPadding, visibleFrame.maxX - initialSize.width + PinImageView.glowPadding)
             )
-            panel.setFrameOrigin(panelOrigin)
+            let clampedY = min(
+                max(rawOriginY, visibleFrame.minY - PinImageView.glowPadding),
+                max(visibleFrame.minY - PinImageView.glowPadding, visibleFrame.maxY - initialSize.height + PinImageView.glowPadding)
+            )
+            panel.setFrameOrigin(NSPoint(x: clampedX, y: clampedY))
         } else {
             panel.centerOnCursorScreen()
         }
+    }
+
+    func refreshPlugins() {
+        let previousProviderId = viewModel.selectedProviderId
+        viewModel.refreshPlugins()
+        if previousProviderId != viewModel.selectedProviderId {
+            viewModel.handleProviderOrLanguageChanged()
+        }
+    }
+
+    private func setTranslateBarVisible(_ visible: Bool) {
+        guard isTranslateBarVisible != visible else { return }
+        isTranslateBarVisible = visible
+        resizePanelForCurrentState(zoom: viewModel.zoom, anchorImageBottom: true)
+    }
+
+    private func resizePanelForCurrentState(zoom: CGFloat, anchorImageBottom: Bool) {
+        let glowPadTotal = PinImageView.glowPadding * 2
+        let scaledW = round(baseImgW * zoom)
+        let scaledH = round(baseImgH * zoom)
+        let contentW = isTranslateBarVisible ? max(scaledW, PinImageView.minTranslateWidth) : scaledW
+        let contentH = scaledH + (isTranslateBarVisible ? PinImageView.translateBarTotalHeight : 0)
+        let newW = contentW + glowPadTotal
+        let newH = contentH + glowPadTotal
+
+        let oldFrame = panel.frame
+        var newX = round(oldFrame.midX - newW / 2)
+        var newY = anchorImageBottom ? oldFrame.minY : round(oldFrame.midY - newH / 2)
+
+        if let visible = (panel.screen ?? NSScreen.main)?.visibleFrame {
+            let minX = visible.minX - PinImageView.glowPadding
+            let maxX = max(minX, visible.maxX - newW + PinImageView.glowPadding)
+            let minY = visible.minY - PinImageView.glowPadding
+            let maxY = max(minY, visible.maxY - newH + PinImageView.glowPadding)
+            newX = min(max(newX, minX), maxX)
+            newY = min(max(newY, minY), maxY)
+        }
+
+        panel.setFrame(
+            NSRect(origin: NSPoint(x: newX, y: newY), size: NSSize(width: newW, height: newH)),
+            display: true
+        )
     }
 
     deinit {
@@ -1258,8 +1402,9 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
                 onUnlock: { [weak self] in self?.setClickThrough(false) },
                 onClose: { [weak self] in self?.closeAnimated() }
             )
-            let inset = PinImageView.glowPadding + 7
-            pill.attach(to: panel, insetTopRight: CGPoint(x: inset, y: inset))
+            let insetX = PinImageView.glowPadding + 7
+            let insetY = PinImageView.glowPadding + 7 + (isTranslateBarVisible ? PinImageView.translateBarTotalHeight : 0)
+            pill.attach(to: panel, insetTopRight: CGPoint(x: insetX, y: insetY))
             clickThroughPill = pill
         } else {
             clickThroughPill?.detach()
@@ -1341,8 +1486,16 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
             case kVK_Escape:
                 self.closeAnimated()
                 return nil
+            case kVK_ANSI_O where mods == .shift:
+                if !event.isARepeat {
+                    self.viewModel.rescanOcr()
+                }
+                return nil
             case kVK_ANSI_O where mods.isEmpty:
-                self.viewModel.toggleOcr()
+                self.viewModel.toggleOcrSelectMode()
+                return nil
+            case kVK_ANSI_T where mods.isEmpty:
+                self.viewModel.toggleTranslate()
                 return nil
             case kVK_ANSI_X where mods.isEmpty:
                 self.viewModel.toggleClickThrough()
@@ -1350,7 +1503,17 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
             case kVK_ANSI_0 where mods.contains(.command):
                 self.viewModel.resetZoom()
                 return nil
-            case kVK_ANSI_C where mods.contains(.command) && !self.viewModel.isOcrActive:
+            case kVK_ANSI_C where mods.contains(.command):
+                if self.viewModel.isTranslateActive, self.viewModel.showTranslatedOverlay,
+                   self.viewModel.translationResult?.blocks.isEmpty == false {
+                    return event
+                }
+                if self.viewModel.hasActiveTextSelection {
+                    if self.viewModel.copySelectedText() {
+                        return nil
+                    }
+                    return event
+                }
                 self.viewModel.copyImage()
                 return nil
             case kVK_ANSI_S where mods.contains(.command):

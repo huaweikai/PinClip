@@ -424,7 +424,6 @@ struct TranslateView: View {
                             OcrTextOverlayView(
                                 blocks: vm.ocrBlocksForLiveText,
                                 imageRect: fitRect,
-                                showSelectionHighlight: true,
                                 isChinese: locale.isChinese
                             )
                         } else if let res = vm.imageResult {

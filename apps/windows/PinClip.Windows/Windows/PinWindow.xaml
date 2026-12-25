@@ -127,6 +127,11 @@
                             <controls:PinVectorIcon IconName="click_through" IconSize="13" />
                         </Button>
                         <Button x:Name="OcrBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="OcrBtn_Click">
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem x:Name="OcrRescanMenuItem" InputGestureText="Shift+O" Click="OcrRescanMenuItem_Click" />
+                                </ContextMenu>
+                            </Button.ContextMenu>
                             <controls:PinVectorIcon IconName="ocr" IconSize="13" />
                         </Button>
                         <Button x:Name="TranslateBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="TranslateBtn_Click">

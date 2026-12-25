@@ -4,7 +4,11 @@ import Foundation
 /// POSIX `flock`-based single-instance guard with DistributedNotification wakeup.
 /// Ensures only one PinClip process owns the clipboard watcher & global hotkeys.
 final class SingleInstanceGuard {
+    #if DEBUG
+    private static let wakeupNotification = Notification.Name("com.pinclip.app.debug.native.wakeup")
+    #else
     private static let wakeupNotification = Notification.Name("com.pinclip.app.native.wakeup")
+    #endif
 
     private var lockFd: Int32 = -1
     private var observer: NSObjectProtocol?

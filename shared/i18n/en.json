@@ -303,6 +303,8 @@
 
   "pin_toggle_opacity": "Toggle Opacity (62%)",
   "pin_toggle_ocr": "Live-Text OCR (O)",
+  "pin_ocr_rescan": "Detailed Rescan",
+  "pin_ocr_rescan_help": "Right-click or press Shift+O for a detailed rescan",
   "pin_translate": "Translate Image",
   "pin_copy": "Copy Image (⌘C)",
   "pin_save": "Save to Desktop (⌘S)",
@@ -368,7 +370,8 @@
   "translate_naming_label": "Naming",
   "translate_naming_copied": "Identifier copied",
 
-  "capture_action_ocr": "Copy Text (O)",
+  "capture_action_ocr": "OCR Select (O)",
+  "capture_action_ocr_copy": "Copy Text (O)",
   "capture_ocr_copied": "OCR text copied",
   "capture_ocr_empty": "No text recognized",
   "capture_ocr_failed": "OCR failed",
@@ -427,5 +430,14 @@
   "editor_tool_spotlight": "Spotlight (7)",
   "capture_action_beautify": "Beautify Frame (B)",
   "capture_beautify_on": "Beautify frame on",
-  "capture_beautify_off": "Beautify frame off"
+  "capture_beautify_off": "Beautify frame off",
+
+  "pin_copy_all_text": "Copy All Text (O)",
+  "pin_ocr_ready": "Text ready · Drag on image to select",
+  "pin_ocr_empty": "No text detected",
+  "pin_translate_toggle": "Translate Image (T)",
+  "pin_translate_original": "Original",
+  "pin_translate_translated": "Translated",
+  "pin_translate_close": "Exit Translation",
+  "pin_select_all": "Select All Text"
 }

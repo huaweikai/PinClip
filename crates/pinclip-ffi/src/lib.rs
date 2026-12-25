@@ -686,10 +686,16 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             #[derive(Deserialize)]
             struct Req {
                 png_path: String,
+                #[serde(default)]
+                detailed: bool,
             }
             let req: Req = parse_payload(payload)?;
             let png_bytes = fs::read(&req.png_path).map_err(|e| format!("读取图片失败: {e}"))?;
-            let blocks = ocr::recognize_png_text_only(&png_bytes)?;
+            let blocks = if req.detailed {
+                ocr::recognize_png_detailed(&png_bytes)?
+            } else {
+                ocr::recognize_png_text_only(&png_bytes)?
+            };
             serde_json::to_value(blocks).map_err(|e| e.to_string())
         }
 

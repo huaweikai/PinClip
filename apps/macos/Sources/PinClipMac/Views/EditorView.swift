@@ -83,7 +83,6 @@ struct EditorView: View {
                     OcrTextOverlayView(
                         blocks: vm.ocrBlocks,
                         imageRect: shiftedRect,
-                        showSelectionHighlight: true,
                         isChinese: locale.isChinese
                     )
                 }

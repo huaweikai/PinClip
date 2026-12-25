@@ -76,7 +76,12 @@ final class HotKeyManager {
                 continue
             }
             var ref: EventHotKeyRef?
-            let hotKeyID = EventHotKeyID(signature: OSType(0x50434C50), id: action.rawValue) // 'PCLP'
+            #if DEBUG
+            let signature = OSType(0x50434C44) // 'PCLD'
+            #else
+            let signature = OSType(0x50434C50) // 'PCLP'
+            #endif
+            let hotKeyID = EventHotKeyID(signature: signature, id: action.rawValue)
             let status = RegisterEventHotKey(
                 parsed.keyCode,
                 parsed.modifiers,

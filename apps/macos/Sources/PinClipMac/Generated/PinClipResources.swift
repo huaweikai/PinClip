@@ -362,6 +362,8 @@ enum L10n {
     enum Pin {
         static let toggleOpacity = L10nText(zh: "半透明切换 (62%)", en: "Toggle Opacity (62%)")
         static let toggleOcr = L10nText(zh: "OCR 选字 (O)", en: "Live-Text OCR (O)")
+        static let ocrRescan = L10nText(zh: "精细重扫", en: "Detailed Rescan")
+        static let ocrRescanHelp = L10nText(zh: "右键菜单或 Shift+O 精细重扫", en: "Right-click or press Shift+O for a detailed rescan")
         static let translate = L10nText(zh: "翻译此图", en: "Translate Image")
         static let copy = L10nText(zh: "复制图片 (⌘C)", en: "Copy Image (⌘C)")
         static let save = L10nText(zh: "保存桌面 (⌘S)", en: "Save to Desktop (⌘S)")
@@ -381,6 +383,14 @@ enum L10n {
         static let clickThroughOff = L10nText(zh: "已解除鼠标穿透", en: "Click-through off")
         static let textTitle = L10nText(zh: "文本贴图", en: "Pinned Note")
         static let textCopied = L10nText(zh: "已复制文本", en: "Text copied")
+        static let copyAllText = L10nText(zh: "复制全部文字 (O)", en: "Copy All Text (O)")
+        static let ocrReady = L10nText(zh: "文字已就绪 · 可直接在图上框选", en: "Text ready · Drag on image to select")
+        static let ocrEmpty = L10nText(zh: "未识别到文字", en: "No text detected")
+        static let translateToggle = L10nText(zh: "翻译此图 (T)", en: "Translate Image (T)")
+        static let translateOriginal = L10nText(zh: "原图", en: "Original")
+        static let translateTranslated = L10nText(zh: "译文", en: "Translated")
+        static let translateClose = L10nText(zh: "退出翻译", en: "Exit Translation")
+        static let selectAll = L10nText(zh: "全选文字", en: "Select All Text")
     }
 
     enum Capture {
@@ -396,7 +406,8 @@ enum L10n {
         static let textPlaceholder = L10nText(zh: "输入文字，回车确认", en: "Type text, Enter to confirm")
         static let permissionTitle = L10nText(zh: "需要录屏权限", en: "Screen Recording Permission Required")
         static let permissionDesc = L10nText(zh: "请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中开启 PinClip 权限后重试。", en: "Please enable PinClip in System Settings → Privacy & Security → Screen & System Audio Recording.")
-        static let actionOcr = L10nText(zh: "提取文字 (O)", en: "Copy Text (O)")
+        static let actionOcr = L10nText(zh: "OCR 选字 (O)", en: "OCR Select (O)")
+        static let actionOcrCopy = L10nText(zh: "提取并复制文字 (O)", en: "Copy Text (O)")
         static let ocrCopied = L10nText(zh: "已提取文字并复制", en: "OCR text copied")
         static let ocrEmpty = L10nText(zh: "未识别到文字", en: "No text recognized")
         static let ocrFailed = L10nText(zh: "OCR 提取失败", en: "OCR failed")

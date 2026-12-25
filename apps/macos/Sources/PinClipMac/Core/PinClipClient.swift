@@ -671,8 +671,8 @@ final class PinClipClient: ObservableObject {
         return try invoke("translate_retranslate_blocks", payload: payload)
     }
 
-    func ocrImageFile(_ pngPath: String) throws -> [OcrBlock] {
-        try invoke("ocr_image_file", payload: ["png_path": pngPath])
+    func ocrImageFile(_ pngPath: String, detailed: Bool = false) throws -> [OcrBlock] {
+        try invoke("ocr_image_file", payload: ["png_path": pngPath, "detailed": detailed])
     }
 
     func detectQrInImageFile(_ pngPath: String) throws -> [String] {

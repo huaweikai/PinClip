@@ -1,4 +1,4 @@
-use image::RgbaImage;
+use image::{imageops, RgbaImage};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,6 +27,7 @@ extern "C" {
     fn pinclip_core_vision_ocr_png(
         data: *const u8,
         len: usize,
+        keep_resolution: bool,
         out_error: *mut *mut std::ffi::c_char,
     ) -> *mut std::ffi::c_char;
     fn pinclip_core_vision_qr_png(
@@ -42,12 +43,19 @@ fn recognize_raw_blocks(
     _img_width: u32,
     _img_height: u32,
     png_bytes: &[u8],
+    keep_resolution: bool,
 ) -> Result<Vec<RawOcrBlock>, String> {
     use std::ffi::CStr;
 
     let mut err_ptr: *mut std::ffi::c_char = std::ptr::null_mut();
-    let json_ptr =
-        unsafe { pinclip_core_vision_ocr_png(png_bytes.as_ptr(), png_bytes.len(), &mut err_ptr) };
+    let json_ptr = unsafe {
+        pinclip_core_vision_ocr_png(
+            png_bytes.as_ptr(),
+            png_bytes.len(),
+            keep_resolution,
+            &mut err_ptr,
+        )
+    };
 
     if json_ptr.is_null() {
         let msg = if !err_ptr.is_null() {
@@ -76,6 +84,7 @@ fn recognize_raw_blocks(
     img_width: u32,
     img_height: u32,
     png_bytes: &[u8],
+    _keep_resolution: bool,
 ) -> Result<Vec<RawOcrBlock>, String> {
     use windows::Graphics::Imaging::{BitmapDecoder, BitmapPixelFormat, SoftwareBitmap};
     use windows::Media::Ocr::OcrEngine;
@@ -154,9 +163,12 @@ fn recognize_raw_blocks(
     _img_width: u32,
     _img_height: u32,
     _png_bytes: &[u8],
+    _keep_resolution: bool,
 ) -> Result<Vec<RawOcrBlock>, String> {
-    Err("Local OCR is currently supported on macOS (Apple Vision) and Windows (WinRT OCR)"
-        .to_string())
+    Err(
+        "Local OCR is currently supported on macOS (Apple Vision) and Windows (WinRT OCR)"
+            .to_string(),
+    )
 }
 
 fn sort_blocks_reading_order(mut blocks: Vec<RawOcrBlock>) -> Vec<RawOcrBlock> {
@@ -185,17 +197,107 @@ fn sort_blocks_reading_order(mut blocks: Vec<RawOcrBlock>) -> Vec<RawOcrBlock> {
 
 pub fn recognize_png_text_only(png_bytes: &[u8]) -> Result<Vec<OcrBlock>, String> {
     #[cfg(target_os = "macos")]
-    let raw_blocks = recognize_raw_blocks(0, 0, png_bytes)?;
+    let raw_blocks = recognize_raw_blocks(0, 0, png_bytes, false)?;
 
     #[cfg(not(target_os = "macos"))]
     let raw_blocks = {
         let dyn_img =
             image::load_from_memory(png_bytes).map_err(|e| format!("解析图片失败: {e}"))?;
-        recognize_raw_blocks(dyn_img.width(), dyn_img.height(), png_bytes)?
+        recognize_raw_blocks(dyn_img.width(), dyn_img.height(), png_bytes, false)?
     };
 
-    let ordered = sort_blocks_reading_order(raw_blocks);
-    let blocks = ordered
+    Ok(text_only_blocks(raw_blocks))
+}
+
+/// Rescans a pinned image in overlapping tiles and maps the text back to the full image.
+pub fn recognize_png_detailed(png_bytes: &[u8]) -> Result<Vec<OcrBlock>, String> {
+    const MAX_TILE_EDGE: u32 = 5120;
+    const MAX_TILE_PIXELS: u32 = 4 * 1024 * 1024;
+
+    #[cfg(target_os = "windows")]
+    let max_edge = windows::Media::Ocr::OcrEngine::MaxImageDimension()
+        .map_err(|e| format!("Failed to read the OCR image size limit: {e}"))?
+        .min(MAX_TILE_EDGE);
+    #[cfg(not(target_os = "windows"))]
+    let max_edge = MAX_TILE_EDGE;
+
+    let image = image::load_from_memory(png_bytes)
+        .map_err(|e| format!("解析图片失败: {e}"))?
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    if width == 0 || height == 0 || max_edge == 0 {
+        return Err("Invalid image dimensions for detailed OCR".into());
+    }
+
+    // Enlarge small images within the same pixel budget to give the recognizer more pixels per glyph.
+    let image = if width.max(height) <= max_edge / 2 && width * height <= MAX_TILE_PIXELS / 4 {
+        imageops::resize(
+            &image,
+            width * 2,
+            height * 2,
+            imageops::FilterType::CatmullRom,
+        )
+    } else {
+        image
+    };
+    let (width, height) = image.dimensions();
+    let tile_width = width.min(max_edge);
+    let tile_height = height.min(max_edge).min(MAX_TILE_PIXELS / tile_width);
+    let mut blocks: Vec<RawOcrBlock> = Vec::new();
+
+    for (top, overlap_y) in ocr_tiles(height, tile_height) {
+        for (left, overlap_x) in ocr_tiles(width, tile_width) {
+            let w = tile_width.min(width - left);
+            let h = tile_height.min(height - top);
+            let tile = imageops::crop_imm(&image, left, top, w, h).to_image();
+            let tile_png = crate::imaging::encode_fast_png(&tile)?;
+
+            let earlier_blocks = blocks.len();
+            for mut block in recognize_raw_blocks(w, h, &tile_png, true)? {
+                let x = f64::from(left) + block.x * f64::from(w);
+                let y = f64::from(top) + block.y * f64::from(h);
+                block.x = x / f64::from(width);
+                block.y = y / f64::from(height);
+                block.width *= f64::from(w) / f64::from(width);
+                block.height *= f64::from(h) / f64::from(height);
+
+                let overlaps_earlier_tile = (overlap_x > 0 && x < f64::from(left + overlap_x))
+                    || (overlap_y > 0 && y < f64::from(top + overlap_y));
+                if overlaps_earlier_tile {
+                    if let Some(existing) = blocks[..earlier_blocks]
+                        .iter_mut()
+                        .rev()
+                        .find(|other| same_text_region(other, &block))
+                    {
+                        if block.text.chars().count() > existing.text.chars().count() {
+                            *existing = block;
+                        }
+                        continue;
+                    }
+                }
+                blocks.push(block);
+            }
+        }
+    }
+
+    Ok(text_only_blocks(blocks))
+}
+
+fn ocr_tiles(length: u32, span: u32) -> impl Iterator<Item = (u32, u32)> {
+    let overlap = (span / 4).min(192);
+    std::iter::successors(Some((0, 0)), move |&(offset, _)| {
+        (length - offset > span).then(|| (offset + span - overlap, overlap))
+    })
+}
+
+fn same_text_region(a: &RawOcrBlock, b: &RawOcrBlock) -> bool {
+    let overlap_x = (a.x + a.width).min(b.x + b.width) - a.x.max(b.x);
+    let overlap_y = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
+    overlap_x > a.width.min(b.width) * 0.8 && overlap_y > a.height.min(b.height) * 0.6
+}
+
+fn text_only_blocks(raw_blocks: Vec<RawOcrBlock>) -> Vec<OcrBlock> {
+    sort_blocks_reading_order(raw_blocks)
         .into_iter()
         .filter(|b| !b.text.trim().is_empty())
         .map(|b| {
@@ -214,14 +316,16 @@ pub fn recognize_png_text_only(png_bytes: &[u8]) -> Result<Vec<OcrBlock>, String
                 text_color: "transparent".to_string(),
             }
         })
-        .collect();
-
-    Ok(blocks)
+        .collect()
 }
 
 pub fn recognize_image(img: &RgbaImage, png_bytes: &[u8]) -> Result<Vec<OcrBlock>, String> {
-    let raw_blocks =
-        sort_blocks_reading_order(recognize_raw_blocks(img.width(), img.height(), png_bytes)?);
+    let raw_blocks = sort_blocks_reading_order(recognize_raw_blocks(
+        img.width(),
+        img.height(),
+        png_bytes,
+        false,
+    )?);
     let img_w = img.width().max(1) as f64;
     let img_h = img.height().max(1) as f64;
 

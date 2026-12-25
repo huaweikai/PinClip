@@ -55,6 +55,8 @@ public partial class PinWindow : Window
     private bool _isHovered;
     private bool _isClosing;
     private List<OcrBlock>? _cachedOcr;
+    private Task<List<OcrBlock>>? _ocrTask;
+    private bool _isRescanningOcr;
 
     public event Action<string, uint, uint, bool>? TranslateRequested;
     public event Action<PinWindow, bool>? ClickThroughChanged;
@@ -155,6 +157,7 @@ public partial class PinWindow : Window
             ThemeService.ThemeChanged += RefreshFocusGlow;
             RefreshFocusGlow();
             PlayPinDropEntrance();
+            _ = StartSilentLiveTextAsync();
         };
 
         Activated += (_, _) => RefreshFocusGlow();
@@ -163,6 +166,7 @@ public partial class PinWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _isClosing = true;
         _hwndSource?.RemoveHook(WndProc);
         _hwndSource = null;
         if (_clickThrough)
@@ -190,7 +194,8 @@ public partial class PinWindow : Window
         ClickThroughBtn.ToolTip = L10n.PinClickThrough;
         UnlockClickThroughBtn.ToolTip = L10n.PinUnlockClickThrough;
         ClickThroughCloseBtn.ToolTip = L10n.PinClose;
-        OcrBtn.ToolTip = L10n.PinToggleOcr;
+        OcrBtn.ToolTip = $"{L10n.PinToggleOcr}\n{L10n.PinOcrRescanHelp}";
+        OcrRescanMenuItem.Header = L10n.PinOcrRescan;
         TranslateBtn.ToolTip = L10n.PinTranslate;
         CopyBtn.ToolTip = L10n.PinCopyWin;
         SaveBtn.ToolTip = L10n.PinSaveWin;
@@ -436,38 +441,106 @@ public partial class PinWindow : Window
         await ToggleOcrAsync();
     }
 
+    private async void OcrRescanMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        await RescanOcrAsync();
+    }
+
+    private async Task StartSilentLiveTextAsync()
+    {
+        try
+        {
+            await EnsureOcrAsync();
+        }
+        catch
+        {
+            // Silent background Live Text best-effort; explicit OCR button will retry and surface errors.
+        }
+    }
+
     private async Task ToggleOcrAsync()
     {
-        if (_ocrActive)
-        {
-            _ocrActive = false;
-            OcrOverlayCanvas.Visibility = Visibility.Collapsed;
-            OcrBtn.Foreground = System.Windows.Media.Brushes.White;
-            return;
-        }
-
+        if (_isClosing || _isRescanningOcr) return;
         bool needsScan = _cachedOcr is null;
         if (needsScan) OcrScanBeam.Start();
 
         try
         {
-            _cachedOcr ??= await _core.OcrImageFileAsync(_pngPath);
-            if (_isClosing) return;
-            _ocrActive = true;
-            OcrOverlayCanvas.Visibility = Visibility.Visible;
-            OcrBtn.Foreground = (System.Windows.Media.Brush)FindResource("PinAccentBrush");
-            RenderOcrBlocks(animate: needsScan);
+            await EnsureOcrAsync();
+            if (_isClosing || _isRescanningOcr || _cachedOcr is null) return;
+            ShowOcrFeedback(_cachedOcr.Count);
         }
         catch
         {
-            _ocrActive = false;
-            OcrBtn.Foreground = System.Windows.Media.Brushes.White;
-            ShowToast(L10n.PinToastOcrFailed, "\uE783");
+            if (!_isClosing && !_isRescanningOcr) ShowToast(L10n.PinToastOcrFailed, "\uE783");
         }
         finally
         {
+            if (needsScan && !_isRescanningOcr) OcrScanBeam.Stop();
+        }
+    }
+
+    private async Task RescanOcrAsync()
+    {
+        if (_isClosing || _clickThrough || _isRescanningOcr) return;
+        _isRescanningOcr = true;
+        OcrScanBeam.Start();
+
+        try
+        {
+            if (_ocrTask is { } pending)
+            {
+                try { await pending; }
+                catch { /* A failed background scan can still be retried in detailed mode. */ }
+            }
+            if (_isClosing) return;
+
+            var blocks = await _core.OcrImageFileAsync(_pngPath, detailed: true);
+            if (_isClosing) return;
+            if (blocks.Count > 0 || _cachedOcr is null) ShowOcrBlocks(blocks);
+            ShowOcrFeedback(blocks.Count);
+        }
+        catch
+        {
+            if (!_isClosing) ShowToast(L10n.PinToastOcrFailed, "\uE783");
+        }
+        finally
+        {
+            _isRescanningOcr = false;
             OcrScanBeam.Stop();
         }
+    }
+
+    private async Task EnsureOcrAsync()
+    {
+        if (_isClosing || _isRescanningOcr || _cachedOcr is not null) return;
+        var task = _ocrTask ??= _core.OcrImageFileAsync(_pngPath);
+        try
+        {
+            var blocks = await task;
+            if (_isClosing || _cachedOcr is not null) return;
+            ShowOcrBlocks(blocks);
+        }
+        finally
+        {
+            if (ReferenceEquals(_ocrTask, task)) _ocrTask = null;
+        }
+    }
+
+    private void ShowOcrBlocks(List<OcrBlock> blocks)
+    {
+        _cachedOcr = blocks;
+        _ocrActive = true;
+        OcrOverlayCanvas.Visibility = Visibility.Visible;
+        RenderOcrBlocks(animate: false);
+    }
+
+    private void ShowOcrFeedback(int count)
+    {
+        if (count == 0)
+            ShowToast(L10n.PinOcrEmpty, "\uE783");
+        else
+            ShowToast(L10n.PinOcrReady, "\uE73E");
     }
 
     private void RenderOcrBlocks(bool animate)
@@ -476,6 +549,8 @@ public partial class PinWindow : Window
         if (_cachedOcr is null) return;
         double cw = Math.Max(1, Width - HaloPadTotal);
         double ch = Math.Max(1, Height - HaloPadTotal);
+        var seamlessStyle = TryFindResource("SeamlessTextBoxStyle") as Style;
+        var selectionBrush = CreateFrozenBrush(MediaColor.FromArgb(0xFF, 0x3B, 0x82, 0xF6));
 
         for (int i = 0; i < _cachedOcr.Count; i++)
         {
@@ -489,26 +564,23 @@ public partial class PinWindow : Window
             {
                 Text = blk.Text,
                 IsReadOnly = true,
-                Background = new SolidColorBrush(MediaColor.FromArgb(0x28, 0x3B, 0x82, 0xF6)),
+                Background = System.Windows.Media.Brushes.Transparent,
                 Foreground = System.Windows.Media.Brushes.Transparent,
-                SelectionBrush = new SolidColorBrush(MediaColor.FromArgb(0x70, 0x25, 0x63, 0xEB)),
-                BorderBrush = new SolidColorBrush(MediaColor.FromArgb(0x66, 0x60, 0xA5, 0xFA)),
-                BorderThickness = new Thickness(0.8),
-                Padding = new Thickness(1, 0, 1, 0),
+                CaretBrush = System.Windows.Media.Brushes.Transparent,
+                SelectionBrush = selectionBrush,
+                SelectionOpacity = 0.30,
+                BorderBrush = System.Windows.Media.Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(0),
+                Cursor = System.Windows.Input.Cursors.IBeam,
                 FontSize = Math.Clamp(bh * 0.72, 9, 26),
                 Width = bw,
-                Height = bh,
-                ToolTip = blk.Text
+                Height = bh
             };
+            if (seamlessStyle is not null) tb.Style = seamlessStyle;
             Canvas.SetLeft(tb, bx);
             Canvas.SetTop(tb, by);
             OcrOverlayCanvas.Children.Add(tb);
-
-            // Stagger-fade first 20 recognized boxes in reading order (§4.5).
-            if (animate && i < 20)
-            {
-                PinMotion.FadeInDelayed(tb, TimeSpan.FromMilliseconds(i * DesignTokens.Motion.StaggerMs), PinMotion.Fast);
-            }
         }
     }
 
@@ -631,6 +703,11 @@ public partial class PinWindow : Window
             e.Handled = true;
             CloseAnimated();
         }
+        else if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Shift)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) await RescanOcrAsync();
+        }
         else if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.None)
         {
             e.Handled = true;
@@ -641,10 +718,15 @@ public partial class PinWindow : Window
             e.Handled = true;
             SetClickThrough(!_clickThrough);
         }
-        else if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && !_ocrActive)
+        else if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control)
         {
-            e.Handled = true;
-            CopyBtn_Click(sender, e);
+            bool hasTextSelection = Keyboard.FocusedElement is System.Windows.Controls.TextBox focusedTb
+                && focusedTb.SelectionLength > 0;
+            if (!hasTextSelection)
+            {
+                e.Handled = true;
+                CopyBtn_Click(sender, e);
+            }
         }
         else if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control)
         {

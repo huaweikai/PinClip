@@ -307,6 +307,8 @@ public static class L10n
     public static string EditorSavedPrefix => I18n.T("已保存: ", "Saved: ");
     public static string PinToggleOpacity => I18n.T("半透明切换 (62%)", "Toggle Opacity (62%)");
     public static string PinToggleOcr => I18n.T("OCR 选字 (O)", "Live-Text OCR (O)");
+    public static string PinOcrRescan => I18n.T("精细重扫", "Detailed Rescan");
+    public static string PinOcrRescanHelp => I18n.T("右键菜单或 Shift+O 精细重扫", "Right-click or press Shift+O for a detailed rescan");
     public static string PinTranslate => I18n.T("翻译此图", "Translate Image");
     public static string PinCopy => I18n.T("复制图片 (⌘C)", "Copy Image (⌘C)");
     public static string PinSave => I18n.T("保存桌面 (⌘S)", "Save to Desktop (⌘S)");
@@ -366,7 +368,8 @@ public static class L10n
     public static string AboutCopyright => I18n.T("用 Rust · Swift · WPF 匠心打造", "Crafted with Rust · Swift · WPF");
     public static string TranslateNamingLabel => I18n.T("变量命名", "Naming");
     public static string TranslateNamingCopied => I18n.T("已复制命名", "Identifier copied");
-    public static string CaptureActionOcr => I18n.T("提取文字 (O)", "Copy Text (O)");
+    public static string CaptureActionOcr => I18n.T("OCR 选字 (O)", "OCR Select (O)");
+    public static string CaptureActionOcrCopy => I18n.T("提取并复制文字 (O)", "Copy Text (O)");
     public static string CaptureOcrCopied => I18n.T("已提取文字并复制", "OCR text copied");
     public static string CaptureOcrEmpty => I18n.T("未识别到文字", "No text recognized");
     public static string CaptureOcrFailed => I18n.T("OCR 提取失败", "OCR failed");
@@ -422,6 +425,14 @@ public static class L10n
     public static string CaptureActionBeautify => I18n.T("美化边距 (B)", "Beautify Frame (B)");
     public static string CaptureBeautifyOn => I18n.T("已开启美化边距", "Beautify frame on");
     public static string CaptureBeautifyOff => I18n.T("已关闭美化边距", "Beautify frame off");
+    public static string PinCopyAllText => I18n.T("复制全部文字 (O)", "Copy All Text (O)");
+    public static string PinOcrReady => I18n.T("文字已就绪 · 可直接在图上框选", "Text ready · Drag on image to select");
+    public static string PinOcrEmpty => I18n.T("未识别到文字", "No text detected");
+    public static string PinTranslateToggle => I18n.T("翻译此图 (T)", "Translate Image (T)");
+    public static string PinTranslateOriginal => I18n.T("原图", "Original");
+    public static string PinTranslateTranslated => I18n.T("译文", "Translated");
+    public static string PinTranslateClose => I18n.T("退出翻译", "Exit Translation");
+    public static string PinSelectAll => I18n.T("全选文字", "Select All Text");
 }
 
 public static class DesignTokens

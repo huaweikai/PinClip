@@ -212,8 +212,8 @@ public sealed class PinClipClient : IDisposable
         => Invoke<CapturedMonitorInfo>("capture_monitor", new { cursor_x = cursorX, cursor_y = cursorY });
     public CropResult CropImageFile(string pngPath, double x, double y, double width, double height)
         => Invoke<CropResult>("crop_image_file", new { png_path = pngPath, rect = new { x, y, width, height } });
-    public Task<List<OcrBlock>> OcrImageFileAsync(string pngPath)
-        => InvokeAsync<List<OcrBlock>>("ocr_image_file", new { png_path = pngPath });
+    public Task<List<OcrBlock>> OcrImageFileAsync(string pngPath, bool detailed = false)
+        => InvokeAsync<List<OcrBlock>>("ocr_image_file", new { png_path = pngPath, detailed });
     public Task<List<string>> DetectQrInImageFileAsync(string pngPath)
         => InvokeAsync<List<string>>("detect_qr_in_image_file", new { png_path = pngPath });
     public Task<ImageTranslateFileResult> TranslateImageFileAsync(string pngPath, string? providerId = null, string? targetLang = null)

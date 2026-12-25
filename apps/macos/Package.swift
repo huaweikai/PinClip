@@ -36,6 +36,7 @@ let package = Package(
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("Carbon"),
                 .linkedFramework("Vision"),
+                .linkedFramework("VisionKit"),
                 .linkedFramework("ImageIO"),
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("ScreenCaptureKit"),
