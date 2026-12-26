@@ -94,6 +94,9 @@
         <!-- 3. Dark Scrim Outside Active Selection / Snap Candidate -->
         <Path x:Name="ScrimPath" Fill="#7A000000" IsHitTestVisible="False" />
 
+        <!-- 3.5 Annotation Selection Chrome (not exported) -->
+        <Canvas x:Name="AnnotationHandleCanvas" IsHitTestVisible="False" />
+
         <!-- 4. Mouse Hit-Testing Layer (Sits BELOW Interactive Toolbars) -->
         <Grid x:Name="CanvasHitLayer"
               Background="Transparent"

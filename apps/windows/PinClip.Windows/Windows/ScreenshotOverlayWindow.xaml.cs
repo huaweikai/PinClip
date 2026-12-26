@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using PinClip.Windows.Controls;
 using PinClip.Windows.Core;
 using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
@@ -28,7 +29,9 @@ public partial class ScreenshotOverlayWindow : Window
         Selected,
         MovingSelection,
         ResizingSelection,
-        DrawingAnnotation
+        DrawingAnnotation,
+        MovingAnnotation,
+        ResizingAnnotation
     }
 
     private enum ResizeHandle
@@ -104,8 +107,12 @@ public partial class ScreenshotOverlayWindow : Window
     };
     private MediaColor _activeColor = DesignTokens.AnnotationPalette[0];
     private double _strokeSize = 4.5;
-    private readonly Stack<UIElement> _undoStack = new();
-    private readonly Stack<UIElement> _redoStack = new();
+    private Stack<UIElement> _undoStack = new();
+    private Stack<UIElement> _redoStack = new();
+    private UIElement? _selectedAnnotation;
+    private AnnotationTransform.Snapshot? _annotationDragSnapshot;
+    private ResizeHandle _annotationHandle = ResizeHandle.None;
+    private Point _annotationDragAnchor;
     private UIElement? _activeElement;
     private Polyline? _activePolyline;
     private Canvas? _activeMosaicGroup;
@@ -175,6 +182,8 @@ public partial class ScreenshotOverlayWindow : Window
             BackdropImage.Source = null;
             MagnifierImage.Source = null;
             AnnotationCanvas.Children.Clear();
+            AnnotationHandleCanvas.Children.Clear();
+            _selectedAnnotation = null;
             ScrimPath.Data = null;
             _undoStack.Clear();
             _redoStack.Clear();
@@ -378,6 +387,8 @@ public partial class ScreenshotOverlayWindow : Window
                 break;
 
             case OverlayPhase.Selected:
+            case OverlayPhase.MovingAnnotation:
+            case OverlayPhase.ResizingAnnotation:
                 HintPill.Visibility = Visibility.Collapsed;
                 cutout = _selectionRect;
                 showHandles = true;
@@ -457,6 +468,7 @@ public partial class ScreenshotOverlayWindow : Window
         }
 
         UpdateToolButtonHighlight();
+        UpdateAnnotationAdorner();
     }
 
     private void UpdateResizeHandles(Rect rect)
@@ -664,6 +676,263 @@ public partial class ScreenshotOverlayWindow : Window
         return ResizeHandle.None;
     }
 
+    private static readonly ResizeHandle[] AnnotationHandleKinds =
+    [
+        ResizeHandle.TopLeft,
+        ResizeHandle.Top,
+        ResizeHandle.TopRight,
+        ResizeHandle.Right,
+        ResizeHandle.BottomRight,
+        ResizeHandle.Bottom,
+        ResizeHandle.BottomLeft,
+        ResizeHandle.Left
+    ];
+
+    private static Point AnnotationHandlePoint(Rect rect, ResizeHandle handle) => handle switch
+    {
+        ResizeHandle.TopLeft => new Point(rect.Left, rect.Top),
+        ResizeHandle.Top => new Point(rect.Left + rect.Width / 2, rect.Top),
+        ResizeHandle.TopRight => new Point(rect.Right, rect.Top),
+        ResizeHandle.Right => new Point(rect.Right, rect.Top + rect.Height / 2),
+        ResizeHandle.BottomRight => new Point(rect.Right, rect.Bottom),
+        ResizeHandle.Bottom => new Point(rect.Left + rect.Width / 2, rect.Bottom),
+        ResizeHandle.BottomLeft => new Point(rect.Left, rect.Bottom),
+        ResizeHandle.Left => new Point(rect.Left, rect.Top + rect.Height / 2),
+        _ => new Point(rect.Left, rect.Top),
+    };
+
+    private static Cursor CursorForResizeHandle(ResizeHandle handle) => handle switch
+    {
+        ResizeHandle.TopLeft or ResizeHandle.BottomRight => Cursors.SizeNWSE,
+        ResizeHandle.TopRight or ResizeHandle.BottomLeft => Cursors.SizeNESW,
+        ResizeHandle.Top or ResizeHandle.Bottom => Cursors.SizeNS,
+        ResizeHandle.Left or ResizeHandle.Right => Cursors.SizeWE,
+        _ => Cursors.Cross,
+    };
+
+    private ResizeHandle HitTestAnnotationHandle(Point pt)
+    {
+        if (_selectedAnnotation is null) return ResizeHandle.None;
+        if (AnnotationTransform.GetBounds(_selectedAnnotation) is not { } bounds) return ResizeHandle.None;
+        const double hitRadius = 8.0;
+        foreach (var kind in AnnotationHandleKinds)
+        {
+            var hp = AnnotationHandlePoint(bounds, kind);
+            if (Math.Abs(pt.X - hp.X) <= hitRadius && Math.Abs(pt.Y - hp.Y) <= hitRadius) return kind;
+        }
+        return ResizeHandle.None;
+    }
+
+    private UIElement? HitTestAnnotationAt(Point pt)
+    {
+        for (int i = AnnotationCanvas.Children.Count - 1; i >= 0; i--)
+        {
+            var child = AnnotationCanvas.Children[i];
+            if (ReferenceEquals(child, _spotlightVeilPath)) continue;
+            if (AnnotationTransform.GetBounds(child) is { } bounds && bounds.Contains(pt)) return child;
+        }
+        return null;
+    }
+
+    private void SetSelectedAnnotation(UIElement? element)
+    {
+        _selectedAnnotation = element;
+        _annotationDragSnapshot = null;
+        _annotationHandle = ResizeHandle.None;
+        UpdateAnnotationAdorner();
+    }
+
+    private void ClearAnnotationSelection()
+    {
+        _selectedAnnotation = null;
+        _annotationDragSnapshot = null;
+        _annotationHandle = ResizeHandle.None;
+        AnnotationHandleCanvas.Children.Clear();
+    }
+
+    private void UpdateAnnotationAdorner()
+    {
+        AnnotationHandleCanvas.Children.Clear();
+        if (_selectedAnnotation is null || !AnnotationCanvas.Children.Contains(_selectedAnnotation)
+            || _phase is not (OverlayPhase.Selected or OverlayPhase.MovingAnnotation or OverlayPhase.ResizingAnnotation))
+        {
+            return;
+        }
+        if (AnnotationTransform.GetBounds(_selectedAnnotation) is not { } bounds || bounds.Width < 1 || bounds.Height < 1)
+        {
+            return;
+        }
+
+        var accent = CreateFrozenBrush(MediaColor.FromRgb(0x3B, 0x82, 0xF6));
+        var outline = new Rectangle
+        {
+            Width = bounds.Width + 8,
+            Height = bounds.Height + 8,
+            Stroke = accent,
+            StrokeThickness = 1.2,
+            StrokeDashArray = new DoubleCollection { 4, 3 },
+            Fill = System.Windows.Media.Brushes.Transparent,
+            RadiusX = 3,
+            RadiusY = 3,
+            IsHitTestVisible = false,
+        };
+        Canvas.SetLeft(outline, bounds.X - 4);
+        Canvas.SetTop(outline, bounds.Y - 4);
+        AnnotationHandleCanvas.Children.Add(outline);
+
+        foreach (var kind in AnnotationHandleKinds)
+        {
+            var hp = AnnotationHandlePoint(bounds, kind);
+            var dot = new Rectangle
+            {
+                Width = 8,
+                Height = 8,
+                Fill = System.Windows.Media.Brushes.White,
+                Stroke = accent,
+                StrokeThickness = 1.4,
+                RadiusX = 1.5,
+                RadiusY = 1.5,
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(dot, hp.X - 4);
+            Canvas.SetTop(dot, hp.Y - 4);
+            AnnotationHandleCanvas.Children.Add(dot);
+        }
+    }
+
+    private void BeginMovingAnnotation(Point pt)
+    {
+        if (_selectedAnnotation is null) return;
+        if (AnnotationTransform.GetBounds(_selectedAnnotation) is not { } bounds) return;
+        var snapshot = AnnotationTransform.Capture(_selectedAnnotation, bounds);
+        if (snapshot is null) return;
+        _annotationDragSnapshot = snapshot;
+        _annotationDragAnchor = pt;
+        _phase = OverlayPhase.MovingAnnotation;
+        CanvasHitLayer.CaptureMouse();
+        RenderOverlayState();
+    }
+
+    private void BeginResizingAnnotation(ResizeHandle handle, Point pt)
+    {
+        if (_selectedAnnotation is null) return;
+        if (AnnotationTransform.GetBounds(_selectedAnnotation) is not { } bounds) return;
+        var snapshot = AnnotationTransform.Capture(_selectedAnnotation, bounds);
+        if (snapshot is null) return;
+        _annotationDragSnapshot = snapshot;
+        _annotationHandle = handle;
+        _annotationDragAnchor = pt;
+        _phase = OverlayPhase.ResizingAnnotation;
+        CanvasHitLayer.CaptureMouse();
+        RenderOverlayState();
+    }
+
+    private void UpdateMovingAnnotation(Point pt)
+    {
+        if (_annotationDragSnapshot is null) return;
+        var delta = pt - _annotationDragAnchor;
+        var bounds = _annotationDragSnapshot.Bounds;
+        var moved = new Rect(bounds.X + delta.X, bounds.Y + delta.Y, bounds.Width, bounds.Height);
+        ApplyAnnotationBounds(_annotationDragSnapshot, ClampRectInto(moved, _selectionRect));
+    }
+
+    private void UpdateResizingAnnotation(Point pt)
+    {
+        if (_annotationDragSnapshot is null) return;
+        var target = ResizeAnnotationBounds(_annotationDragSnapshot.Bounds, _annotationHandle, pt - _annotationDragAnchor);
+        ApplyAnnotationBounds(_annotationDragSnapshot, target);
+    }
+
+    private void ApplyAnnotationBounds(AnnotationTransform.Snapshot snapshot, Rect target)
+    {
+        if (!AnnotationTransform.ApplyTransform(snapshot, target)) return;
+        if (AnnotationTransform.IsSpotlight(snapshot.Element)) RebuildSpotlightVeil();
+        UpdateAnnotationAdorner();
+    }
+
+    private static Rect ClampRectInto(Rect rect, Rect bounds)
+    {
+        double w = Math.Min(rect.Width, bounds.Width);
+        double h = Math.Min(rect.Height, bounds.Height);
+        double x = Math.Clamp(rect.X, bounds.Left, Math.Max(bounds.Left, bounds.Right - w));
+        double y = Math.Clamp(rect.Y, bounds.Top, Math.Max(bounds.Top, bounds.Bottom - h));
+        return new Rect(x, y, w, h);
+    }
+
+    private Rect ResizeAnnotationBounds(Rect initial, ResizeHandle handle, Vector delta)
+    {
+        double minX = initial.Left;
+        double minY = initial.Top;
+        double maxX = initial.Right;
+        double maxY = initial.Bottom;
+
+        switch (handle)
+        {
+            case ResizeHandle.TopLeft: minX += delta.X; minY += delta.Y; break;
+            case ResizeHandle.Top: minY += delta.Y; break;
+            case ResizeHandle.TopRight: maxX += delta.X; minY += delta.Y; break;
+            case ResizeHandle.Right: maxX += delta.X; break;
+            case ResizeHandle.BottomRight: maxX += delta.X; maxY += delta.Y; break;
+            case ResizeHandle.Bottom: maxY += delta.Y; break;
+            case ResizeHandle.BottomLeft: minX += delta.X; maxY += delta.Y; break;
+            case ResizeHandle.Left: minX += delta.X; break;
+        }
+
+        double left = Math.Clamp(Math.Min(minX, maxX), _selectionRect.Left, _selectionRect.Right);
+        double right = Math.Clamp(Math.Max(minX, maxX), _selectionRect.Left, _selectionRect.Right);
+        double top = Math.Clamp(Math.Min(minY, maxY), _selectionRect.Top, _selectionRect.Bottom);
+        double bottom = Math.Clamp(Math.Max(minY, maxY), _selectionRect.Top, _selectionRect.Bottom);
+        double minSize = Math.Min(16, Math.Min(_selectionRect.Width, _selectionRect.Height));
+
+        if (right - left < minSize)
+        {
+            if (handle is ResizeHandle.Left or ResizeHandle.TopLeft or ResizeHandle.BottomLeft)
+                left = Math.Max(_selectionRect.Left, right - minSize);
+            else
+                right = Math.Min(_selectionRect.Right, left + minSize);
+        }
+        if (bottom - top < minSize)
+        {
+            if (handle is ResizeHandle.Top or ResizeHandle.TopLeft or ResizeHandle.TopRight)
+                top = Math.Max(_selectionRect.Top, bottom - minSize);
+            else
+                bottom = Math.Min(_selectionRect.Bottom, top + minSize);
+        }
+
+        return new Rect(left, top, Math.Max(1, right - left), Math.Max(1, bottom - top));
+    }
+
+    private void NudgeSelectedAnnotation(Vector delta)
+    {
+        if (_selectedAnnotation is null) return;
+        if (AnnotationTransform.GetBounds(_selectedAnnotation) is not { } bounds) return;
+        var snapshot = AnnotationTransform.Capture(_selectedAnnotation, bounds);
+        if (snapshot is null) return;
+        var moved = new Rect(bounds.X + delta.X, bounds.Y + delta.Y, bounds.Width, bounds.Height);
+        ApplyAnnotationBounds(snapshot, ClampRectInto(moved, _selectionRect));
+    }
+
+    private void DeleteSelectedAnnotation()
+    {
+        if (_selectedAnnotation is null) return;
+        var element = _selectedAnnotation;
+        ClearAnnotationSelection();
+        AnnotationCanvas.Children.Remove(element);
+        _undoStack = WithoutAnnotation(_undoStack, element);
+        _redoStack = WithoutAnnotation(_redoStack, element);
+        RebuildSpotlightVeil();
+        UpdateToolButtonHighlight();
+        UpdateAnnotationAdorner();
+    }
+
+    private static Stack<UIElement> WithoutAnnotation(Stack<UIElement> source, UIElement element)
+    {
+        var remaining = source.Reverse().Where(e => !ReferenceEquals(e, element)).ToList();
+        var rebuilt = new Stack<UIElement>();
+        foreach (var item in remaining) rebuilt.Push(item);
+        return rebuilt;
+    }
+
     private void UpdateCursorForPoint(Point pt)
     {
         if (_phase is OverlayPhase.Hovering or OverlayPhase.DraggingNew)
@@ -674,28 +943,35 @@ public partial class ScreenshotOverlayWindow : Window
 
         if (_phase == OverlayPhase.Selected)
         {
+            var annotationHandle = HitTestAnnotationHandle(pt);
+            if (annotationHandle != ResizeHandle.None)
+            {
+                CanvasHitLayer.Cursor = CursorForResizeHandle(annotationHandle);
+                return;
+            }
+
             var handle = HitTestResizeHandle(pt, _selectionRect);
             if (handle != ResizeHandle.None)
             {
-                CanvasHitLayer.Cursor = handle switch
-                {
-                    ResizeHandle.TopLeft or ResizeHandle.BottomRight => Cursors.SizeNWSE,
-                    ResizeHandle.TopRight or ResizeHandle.BottomLeft => Cursors.SizeNESW,
-                    ResizeHandle.Top or ResizeHandle.Bottom => Cursors.SizeNS,
-                    ResizeHandle.Left or ResizeHandle.Right => Cursors.SizeWE,
-                    _ => Cursors.Cross
-                };
+                CanvasHitLayer.Cursor = CursorForResizeHandle(handle);
                 return;
             }
 
             if (_selectionRect.Contains(pt))
             {
-                CanvasHitLayer.Cursor = _activeTool switch
+                if (_activeTool == "text")
                 {
-                    null => Cursors.SizeAll,
-                    "text" => Cursors.IBeam,
-                    _ => Cursors.Cross
-                };
+                    CanvasHitLayer.Cursor = Cursors.IBeam;
+                    return;
+                }
+                if (_activeTool is not "step" && _selectedAnnotation is not null
+                    && AnnotationTransform.GetBounds(_selectedAnnotation) is { } selectedBounds
+                    && selectedBounds.Contains(pt))
+                {
+                    CanvasHitLayer.Cursor = Cursors.SizeAll;
+                    return;
+                }
+                CanvasHitLayer.Cursor = _activeTool is null ? Cursors.SizeAll : Cursors.Cross;
                 return;
             }
         }
@@ -722,10 +998,10 @@ public partial class ScreenshotOverlayWindow : Window
 
         if (_phase == OverlayPhase.Selected)
         {
-            // Double-click inside selection (when not annotating) -> instant Copy & Done
-            if (e.ClickCount == 2 && _activeTool is null && _selectionRect.Contains(pt))
+            var annotationHandle = HitTestAnnotationHandle(pt);
+            if (annotationHandle != ResizeHandle.None)
             {
-                PerformCopy();
+                BeginResizingAnnotation(annotationHandle, pt);
                 return;
             }
 
@@ -743,19 +1019,42 @@ public partial class ScreenshotOverlayWindow : Window
 
             if (_selectionRect.Contains(pt))
             {
+                if (_activeTool == "text")
+                {
+                    PlaceInlineTextInput(pt);
+                    return;
+                }
+                if (_activeTool == "step")
+                {
+                    PlaceStepBadge(pt);
+                    return;
+                }
+
+                if (_selectedAnnotation is not null
+                    && AnnotationTransform.GetBounds(_selectedAnnotation) is { } selectedBounds
+                    && selectedBounds.Contains(pt))
+                {
+                    BeginMovingAnnotation(pt);
+                    return;
+                }
+
                 if (_activeTool is not null)
                 {
-                    if (_activeTool == "text")
-                    {
-                        PlaceInlineTextInput(pt);
-                        return;
-                    }
-                    if (_activeTool == "step")
-                    {
-                        PlaceStepBadge(pt);
-                        return;
-                    }
                     BeginDrawingAnnotation(pt);
+                    return;
+                }
+
+                if (HitTestAnnotationAt(pt) is { } hitAnnotation)
+                {
+                    SetSelectedAnnotation(hitAnnotation);
+                    BeginMovingAnnotation(pt);
+                    return;
+                }
+
+                // Double-click inside selection (no annotation hit) -> instant Copy & Done
+                if (e.ClickCount == 2)
+                {
+                    PerformCopy();
                     return;
                 }
 
@@ -830,6 +1129,14 @@ public partial class ScreenshotOverlayWindow : Window
                 UpdateDrawingAnnotation(ClampToSelection(pt));
                 break;
 
+            case OverlayPhase.MovingAnnotation:
+                UpdateMovingAnnotation(pt);
+                break;
+
+            case OverlayPhase.ResizingAnnotation:
+                UpdateResizingAnnotation(pt);
+                break;
+
             case OverlayPhase.Selected:
                 UpdateCursorForPoint(pt);
                 break;
@@ -883,6 +1190,15 @@ public partial class ScreenshotOverlayWindow : Window
             case OverlayPhase.DrawingAnnotation:
                 FinishDrawingAnnotation();
                 break;
+
+            case OverlayPhase.MovingAnnotation:
+            case OverlayPhase.ResizingAnnotation:
+                _annotationDragSnapshot = null;
+                _annotationHandle = ResizeHandle.None;
+                _phase = OverlayPhase.Selected;
+                UpdateCursorForPoint(_cursorPt);
+                UpdateAnnotationAdorner();
+                break;
         }
     }
 
@@ -909,6 +1225,11 @@ public partial class ScreenshotOverlayWindow : Window
 
         if (_phase == OverlayPhase.Selected)
         {
+            if (_selectedAnnotation is not null)
+            {
+                ClearAnnotationSelection();
+                return;
+            }
             if (_activeTool is not null)
             {
                 _activeTool = null;
@@ -1019,7 +1340,7 @@ public partial class ScreenshotOverlayWindow : Window
                 break;
 
             case "mosaic":
-                var group = new Canvas { IsHitTestVisible = false };
+                var group = new Canvas { Tag = "mosaic", IsHitTestVisible = false };
                 AnnotationCanvas.Children.Add(group);
                 _activeMosaicGroup = group;
                 _activeElement = group;
@@ -1059,7 +1380,7 @@ public partial class ScreenshotOverlayWindow : Window
                 break;
 
             case "arrow" when _activeElement is Path path:
-                path.Data = BuildArrowGeometry(_dragAnchor, pt, _strokeSize * 3.4);
+                path.Data = AnnotationTransform.BuildArrowGeometry(_dragAnchor, pt, _strokeSize * 3.4);
                 break;
 
             case "pen" when _activePolyline is not null:
@@ -1083,10 +1404,14 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void FinishDrawingAnnotation()
     {
-        if (_activeElement is not null)
+        var finished = _activeElement;
+        if (finished is not null)
         {
-            _undoStack.Push(_activeElement);
+            _undoStack.Push(finished);
             _redoStack.Clear();
+            _selectedAnnotation = finished;
+            _annotationDragSnapshot = null;
+            _annotationHandle = ResizeHandle.None;
         }
         _activeElement = null;
         _activePolyline = null;
@@ -1125,7 +1450,11 @@ public partial class ScreenshotOverlayWindow : Window
         AnnotationCanvas.Children.Add(badge);
         _undoStack.Push(badge);
         _redoStack.Clear();
+        _selectedAnnotation = badge;
+        _annotationDragSnapshot = null;
+        _annotationHandle = ResizeHandle.None;
         UpdateToolButtonHighlight();
+        UpdateAnnotationAdorner();
     }
 
     private void RebuildSpotlightVeil()
@@ -1229,7 +1558,11 @@ public partial class ScreenshotOverlayWindow : Window
             AnnotationCanvas.Children.Add(label);
             _undoStack.Push(label);
             _redoStack.Clear();
+            _selectedAnnotation = label;
+            _annotationDragSnapshot = null;
+            _annotationHandle = ResizeHandle.None;
             UpdateToolButtonHighlight();
+            UpdateAnnotationAdorner();
         }
 
         tb.PreviewKeyDown += (_, ke) =>
@@ -1278,7 +1611,11 @@ public partial class ScreenshotOverlayWindow : Window
         AnnotationCanvas.Children.Add(label);
         _undoStack.Push(label);
         _redoStack.Clear();
+        _selectedAnnotation = label;
+        _annotationDragSnapshot = null;
+        _annotationHandle = ResizeHandle.None;
         UpdateToolButtonHighlight();
+        UpdateAnnotationAdorner();
     }
 
     private void CancelInlineTextInput()
@@ -1314,30 +1651,10 @@ public partial class ScreenshotOverlayWindow : Window
         _activeMosaicGroup.Children.Add(cell);
     }
 
-    private static Geometry BuildArrowGeometry(Point start, Point end, double headLen)
-    {
-        var group = new GeometryGroup();
-        group.Children.Add(new LineGeometry(start, end));
-
-        double dx = end.X - start.X;
-        double dy = end.Y - start.Y;
-        if (Math.Sqrt(dx * dx + dy * dy) < 4) return group;
-
-        double angle = Math.Atan2(dy, dx);
-        double wing = Math.PI / 7.0;
-        var p1 = new Point(end.X - headLen * Math.Cos(angle - wing), end.Y - headLen * Math.Sin(angle - wing));
-        var p2 = new Point(end.X - headLen * Math.Cos(angle + wing), end.Y - headLen * Math.Sin(angle + wing));
-
-        var fig = new PathFigure { StartPoint = end, IsClosed = true, IsFilled = true };
-        fig.Segments.Add(new LineSegment(p1, true));
-        fig.Segments.Add(new LineSegment(p2, true));
-        group.Children.Add(new PathGeometry([fig]));
-        return group;
-    }
-
     private void ClearAllAnnotations()
     {
         CancelInlineTextInput();
+        ClearAnnotationSelection();
         AnnotationCanvas.Children.Clear();
         _undoStack.Clear();
         _redoStack.Clear();
@@ -1647,7 +1964,15 @@ public partial class ScreenshotOverlayWindow : Window
     private void ToggleTool(string tool)
     {
         CommitInlineTextIfActive();
-        _activeTool = _activeTool == tool ? null : tool;
+        if (_activeTool == tool)
+        {
+            _activeTool = null;
+        }
+        else
+        {
+            _activeTool = tool;
+            ClearAnnotationSelection();
+        }
         RenderOverlayState();
     }
 
@@ -1661,6 +1986,7 @@ public partial class ScreenshotOverlayWindow : Window
         var el = _undoStack.Pop();
         AnnotationCanvas.Children.Remove(el);
         _redoStack.Push(el);
+        if (ReferenceEquals(el, _selectedAnnotation)) ClearAnnotationSelection();
         RebuildSpotlightVeil();
         UpdateToolButtonHighlight();
     }
@@ -1703,7 +2029,11 @@ public partial class ScreenshotOverlayWindow : Window
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            if (_phase == OverlayPhase.Selected && _activeTool is not null)
+            if (_phase == OverlayPhase.Selected && _selectedAnnotation is not null)
+            {
+                ClearAnnotationSelection();
+            }
+            else if (_phase == OverlayPhase.Selected && _activeTool is not null)
             {
                 _activeTool = null;
                 RenderOverlayState();
@@ -1736,6 +2066,28 @@ public partial class ScreenshotOverlayWindow : Window
         }
 
         if (_phase != OverlayPhase.Selected) return;
+
+        if (_selectedAnnotation is not null && (e.Key == Key.Delete || e.Key == Key.Back))
+        {
+            e.Handled = true;
+            DeleteSelectedAnnotation();
+            return;
+        }
+
+        if (_selectedAnnotation is not null && e.Key is Key.Left or Key.Up or Key.Right or Key.Down)
+        {
+            int step = (mods & ModifierKeys.Shift) != 0 ? 10 : 1;
+            var delta = e.Key switch
+            {
+                Key.Left => new Vector(-step, 0),
+                Key.Right => new Vector(step, 0),
+                Key.Up => new Vector(0, -step),
+                _ => new Vector(0, step),
+            };
+            e.Handled = true;
+            NudgeSelectedAnnotation(delta);
+            return;
+        }
 
         if (mods == ModifierKeys.None)
         {
