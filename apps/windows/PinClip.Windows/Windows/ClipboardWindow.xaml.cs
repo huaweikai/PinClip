@@ -286,8 +286,9 @@ public partial class ClipboardWindow : Window
                 SummaryOnly = true
             });
         }
-        catch
+        catch (Exception ex)
         {
+            System.Diagnostics.Debug.WriteLine($"[ClipboardWindow] ListClipboardAsync failed: {ex}");
             rawItems = [];
         }
 

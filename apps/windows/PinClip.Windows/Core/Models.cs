@@ -115,8 +115,10 @@ public sealed class ClipItem
     [JsonPropertyName("char_count")]
     public uint CharCount { get; set; }
 
+    // Rust serializes `[u8; 4]` as a JSON number array `[r, g, b, a]`;
+    // System.Text.Json treats `byte[]` as Base64 string, so deserialize as `int[]`.
     [JsonPropertyName("color_rgba")]
-    public byte[]? ColorRgba { get; set; }
+    public int[]? ColorRgba { get; set; }
 
     [JsonPropertyName("url_host")]
     public string? UrlHost { get; set; }

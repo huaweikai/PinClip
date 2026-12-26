@@ -230,7 +230,11 @@ public sealed class ClipCardItem : INotifyPropertyChanged
 
             if (item.VisualKind == "color" && item.ColorRgba is { Length: 4 } rgba)
             {
-                var c = MediaColor.FromArgb(rgba[3], rgba[0], rgba[1], rgba[2]);
+                var c = MediaColor.FromArgb(
+                    (byte)Math.Clamp(rgba[3], 0, 255),
+                    (byte)Math.Clamp(rgba[0], 0, 255),
+                    (byte)Math.Clamp(rgba[1], 0, 255),
+                    (byte)Math.Clamp(rgba[2], 0, 255));
                 var swatch = new SolidColorBrush(c);
                 swatch.Freeze();
                 return new ClipCardItem(
