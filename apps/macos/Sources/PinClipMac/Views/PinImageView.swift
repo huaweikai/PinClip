@@ -16,6 +16,7 @@ struct PinImageView: View {
     @State private var isHovering: Bool = false
     @State private var showToolbar: Bool = false
     @State private var toolbarHideWorkItem: DispatchWorkItem?
+    @State private var liveTextHoverWorkItem: DispatchWorkItem?
 
     // ⭐1 Pin Drop landing bounce & corner pin badge pop
     @State private var dropScale: CGFloat = 1.0
@@ -69,13 +70,14 @@ struct PinImageView: View {
             }
             .onDisappear {
                 toolbarHideWorkItem?.cancel()
+                liveTextHoverWorkItem?.cancel()
                 pinBadgeWorkItem?.cancel()
                 copyMorph.reset()
                 translateCopyMorph.reset()
                 vm.onDisappear()
             }
             .onChange(of: vm.isLiveTextInteractive) { isInteractive in
-                if isInteractive {
+                if isInteractive, vm.isOcrSelectMode || isHovering {
                     vm.startSilentLiveText()
                 }
             }
@@ -473,6 +475,8 @@ struct PinImageView: View {
         isHovering = hovering
         toolbarHideWorkItem?.cancel()
         toolbarHideWorkItem = nil
+        liveTextHoverWorkItem?.cancel()
+        liveTextHoverWorkItem = nil
 
         if hovering {
             if PinMotion.isOff {
@@ -481,6 +485,14 @@ struct PinImageView: View {
                 withAnimation(PinMotion.fast) {
                     showToolbar = true
                 }
+            }
+            if vm.isLiveTextInteractive && vm.liveTextTranscript == nil {
+                let liveWork = DispatchWorkItem { [weak vm] in
+                    guard let vm, vm.isLiveTextInteractive else { return }
+                    vm.startSilentLiveText()
+                }
+                liveTextHoverWorkItem = liveWork
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: liveWork)
             }
         } else {
             let work = DispatchWorkItem {

@@ -28,6 +28,7 @@ public partial class PinWindow : Window
     public static bool FocusGlowEnabled { get; set; } = true;
 
     private static readonly SolidColorBrush CalmBorderBrush = CreateFrozenBrush(MediaColor.FromArgb(0x44, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush OcrSelectionBrush = CreateFrozenBrush(MediaColor.FromArgb(0xFF, 0x3B, 0x82, 0xF6));
 
     private static SolidColorBrush CreateFrozenBrush(MediaColor c)
     {
@@ -45,6 +46,7 @@ public partial class PinWindow : Window
     private readonly uint _imageWidth;
     private readonly uint _imageHeight;
     private readonly DispatcherTimer _hoverLeaveTimer;
+    private readonly DispatcherTimer _liveTextHoverTimer;
     private readonly DispatcherTimer _pinBadgeTimer;
 
     private double _zoom = 1.0;
@@ -89,6 +91,18 @@ public partial class PinWindow : Window
                 {
                     if (!_isHovered) HoverToolbar.Visibility = Visibility.Collapsed;
                 });
+            }
+        };
+
+        // Defer silent Live Text until the cursor actually dwells on the pin so plain reference pins
+        // never wake up WinRT OCR or map/load the PP-OCR ONNX pack unnecessarily.
+        _liveTextHoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _liveTextHoverTimer.Tick += (_, _) =>
+        {
+            _liveTextHoverTimer.Stop();
+            if (_isHovered && !_isClosing && !_clickThrough)
+            {
+                _ = StartSilentLiveTextAsync();
             }
         };
 
@@ -161,7 +175,10 @@ public partial class PinWindow : Window
             ThemeService.ThemeChanged += RefreshFocusGlow;
             RefreshFocusGlow();
             PlayPinDropEntrance();
-            _ = _initialOcrMode ? ToggleOcrAsync() : StartSilentLiveTextAsync();
+            if (_initialOcrMode)
+            {
+                _ = ToggleOcrAsync();
+            }
         };
 
         Activated += (_, _) => RefreshFocusGlow();
@@ -180,10 +197,15 @@ public partial class PinWindow : Window
         }
         ThemeService.ThemeChanged -= RefreshFocusGlow;
         _hoverLeaveTimer.Stop();
+        _liveTextHoverTimer.Stop();
         _pinBadgeTimer.Stop();
         OcrScanBeam.Stop();
         HudToast.Teardown();
         PinMotion.Stop(RootGrid);
+        OcrOverlayCanvas.Children.Clear();
+        _cachedOcr = null;
+        _ocrTask = null;
+        PinContentGrid.Clip = null;
         PinImage.Source = null;
         if (_ownsTempFile)
         {
@@ -278,6 +300,7 @@ public partial class PinWindow : Window
         if (_isClosing) return;
         _isClosing = true;
         _hoverLeaveTimer.Stop();
+        _liveTextHoverTimer.Stop();
         _pinBadgeTimer.Stop();
         OcrScanBeam.Stop();
 
@@ -428,11 +451,17 @@ public partial class PinWindow : Window
         HoverToolbar.Visibility = Visibility.Visible;
         PinMotion.FadeIn(HoverToolbar, PinMotion.Fast, PinMotion.Gentle());
         RefreshFocusGlow();
+        if (!_isClosing && _cachedOcr is null && _ocrTask is null && !_isRescanningOcr)
+        {
+            _liveTextHoverTimer.Stop();
+            _liveTextHoverTimer.Start();
+        }
     }
 
     private void Window_MouseLeave(object sender, MouseEventArgs e)
     {
         _isHovered = false;
+        _liveTextHoverTimer.Stop();
         _hoverLeaveTimer.Stop();
         _hoverLeaveTimer.Start();
         RefreshFocusGlow();
@@ -563,12 +592,11 @@ public partial class PinWindow : Window
         double cw = Math.Max(1, Width - HaloPadTotal);
         double ch = Math.Max(1, Height - HaloPadTotal);
         var seamlessStyle = TryFindResource("SeamlessTextBoxStyle") as Style;
-        var selectionBrush = CreateFrozenBrush(MediaColor.FromArgb(0xFF, 0x3B, 0x82, 0xF6));
 
         var paragraphs = LiveTextParagraphs.Group(LiveTextParagraphs.FromOcrBlocks(_cachedOcr));
         foreach (var paragraph in paragraphs)
         {
-            var tb = PinLiveTextBox.Create(paragraph, cw, ch, seamlessStyle, selectionBrush);
+            var tb = PinLiveTextBox.Create(paragraph, cw, ch, seamlessStyle, OcrSelectionBrush);
             Canvas.SetLeft(tb, paragraph.X * cw);
             Canvas.SetTop(tb, paragraph.Y * ch);
             OcrOverlayCanvas.Children.Add(tb);
@@ -631,6 +659,7 @@ public partial class PinWindow : Window
         _clickThrough = enabled;
         if (enabled)
         {
+            _liveTextHoverTimer.Stop();
             if (!_semiTransparent)
             {
                 _semiTransparent = true;

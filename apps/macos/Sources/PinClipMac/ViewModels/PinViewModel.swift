@@ -126,7 +126,7 @@ final class PinViewModel: ObservableObject {
     }
 
     func onAppear() {
-        if isLiveTextInteractive {
+        if initialMode == .ocr, isLiveTextInteractive {
             startSilentLiveText()
         }
         if initialMode == .translate {
@@ -137,6 +137,9 @@ final class PinViewModel: ObservableObject {
     func onDisappear() {
         liveTextTask?.cancel()
         resetLiveTextAnalysis()
+        liveTextAnalysis = nil
+        fallbackOcrBlocks = nil
+        liveTextTranscript = nil
         toastClearWorkItem?.cancel()
         toastClearWorkItem = nil
     }

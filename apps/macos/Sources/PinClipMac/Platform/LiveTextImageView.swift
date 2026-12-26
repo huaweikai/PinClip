@@ -3,18 +3,57 @@ import CoreGraphics
 import SwiftUI
 import VisionKit
 
-/// Shared warm `ImageAnalyzer` service so VisionKit's Neural Engine / GPU models
-/// stay hot across captures (typical latency: 80-250ms, zero PNG disk round-trip).
+/// On-demand `ImageAnalyzer` service that stays warm across back-to-back captures
+/// (typical latency: 80-250ms, zero PNG disk round-trip) and releases VisionKit's
+/// ML resources automatically after 60s of idle time so idle RAM stays flat.
 enum LiveTextAnalyzerService {
-    private static let sharedAnalyzer = ImageAnalyzer()
+    private static let idleReleaseNanoseconds: UInt64 = 60 * 1_000_000_000
+
+    @MainActor private static var sharedAnalyzer: ImageAnalyzer?
+    @MainActor private static var inFlightCount: Int = 0
+    @MainActor private static var idleReleaseTask: Task<Void, Never>?
 
     static var isSupported: Bool {
         ImageAnalyzer.isSupported
     }
 
+    @MainActor
+    private static func acquireAnalyzer() -> ImageAnalyzer {
+        idleReleaseTask?.cancel()
+        idleReleaseTask = nil
+        inFlightCount += 1
+        if let existing = sharedAnalyzer {
+            return existing
+        }
+        let created = ImageAnalyzer()
+        sharedAnalyzer = created
+        return created
+    }
+
+    @MainActor
+    private static func releaseAnalyzerUse() {
+        inFlightCount = max(0, inFlightCount - 1)
+        guard inFlightCount == 0, sharedAnalyzer != nil else { return }
+        idleReleaseTask?.cancel()
+        idleReleaseTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: idleReleaseNanoseconds)
+            guard !Task.isCancelled, inFlightCount == 0 else { return }
+            sharedAnalyzer = nil
+            idleReleaseTask = nil
+        }
+    }
+
     static func analyze(cgImage: CGImage) async throws -> ImageAnalysis {
-        let config = ImageAnalyzer.Configuration([.text])
-        return try await sharedAnalyzer.analyze(cgImage, orientation: .up, configuration: config)
+        let analyzer = await acquireAnalyzer()
+        do {
+            let config = ImageAnalyzer.Configuration([.text])
+            let result = try await analyzer.analyze(cgImage, orientation: .up, configuration: config)
+            await releaseAnalyzerUse()
+            return result
+        } catch {
+            await releaseAnalyzerUse()
+            throw error
+        }
     }
 
     static func analyze(image: NSImage) async throws -> ImageAnalysis {
@@ -172,6 +211,11 @@ final class PinLiveTextContainerView: NSView, ImageAnalysisOverlayViewDelegate {
         visionOverlay?.trackingImageView = nil
         visionOverlay?.delegate = nil
         fallbackOverlay?.blocks = []
+        fallbackOverlay?.onCopyText = nil
+        fallbackOverlay?.onBlankAreaMouseDown = nil
+        onDoubleClick = nil
+        onDragChanged = nil
+        onCopyText = nil
         imageView.image = nil
         currentImage = nil
         currentAnalysisId = nil
@@ -229,8 +273,12 @@ final class PinLiveTextContainerView: NSView, ImageAnalysisOverlayViewDelegate {
     func setFallbackBlocks(_ blocks: [OcrBlock]?) {
         guard let blocks else { return }
         if fallbackOverlay == nil {
+            visionOverlay?.analysis = nil
+            visionOverlay?.trackingImageView = nil
+            visionOverlay?.delegate = nil
             visionOverlay?.removeFromSuperview()
             visionOverlay = nil
+            currentAnalysisId = nil
             installFallbackOverlay()
         }
         fallbackOverlay?.blocks = blocks

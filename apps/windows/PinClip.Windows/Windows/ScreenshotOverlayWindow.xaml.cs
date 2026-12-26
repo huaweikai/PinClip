@@ -58,6 +58,8 @@ public partial class ScreenshotOverlayWindow : Window
     ];
 
     private static readonly SolidColorBrush ActiveToolBgBrush = CreateFrozenBrush(MediaColor.FromArgb(0x66, 0x3B, 0x82, 0xF6));
+    private static readonly SolidColorBrush AnnotationAccentBrush = CreateFrozenBrush(MediaColor.FromRgb(0x3B, 0x82, 0xF6));
+    private static readonly DoubleCollection AnnotationDashArray = CreateFrozenDashArray();
     private readonly SolidColorBrush _magnifierSwatchBrush = new(MediaColor.FromRgb(0, 0, 0));
 
     private static SolidColorBrush CreateFrozenBrush(MediaColor c)
@@ -65,6 +67,13 @@ public partial class ScreenshotOverlayWindow : Window
         var b = new SolidColorBrush(c);
         b.Freeze();
         return b;
+    }
+
+    private static DoubleCollection CreateFrozenDashArray()
+    {
+        var d = new DoubleCollection { 4, 3 };
+        d.Freeze();
+        return d;
     }
 
     private readonly PinClipClient _core;
@@ -194,8 +203,13 @@ public partial class ScreenshotOverlayWindow : Window
             BackdropImage.Source = null;
             MagnifierImage.Source = null;
             AnnotationCanvas.Children.Clear();
+            AnnotationCanvas.Clip = null;
             AnnotationHandleCanvas.Children.Clear();
             _selectedAnnotation = null;
+            _annotationDragSnapshot = null;
+            _activeElement = null;
+            _activePolyline = null;
+            _activeMosaicGroup = null;
             ClearPrivacyCache();
             ScrimPath.Data = null;
             _undoStack.Clear();
@@ -433,6 +447,7 @@ public partial class ScreenshotOverlayWindow : Window
 
         // Update dark scrim cutout
         var fullGeom = new RectangleGeometry(new Rect(0, 0, fullW, fullH));
+        fullGeom.Freeze();
         if (cutout.IsEmpty || cutout.Width < 1 || cutout.Height < 1)
         {
             ScrimPath.Data = fullGeom;
@@ -442,13 +457,17 @@ public partial class ScreenshotOverlayWindow : Window
         }
         else
         {
-            ScrimPath.Data = new CombinedGeometry(GeometryCombineMode.Exclude, fullGeom, new RectangleGeometry(cutout));
+            var cutoutGeom = new RectangleGeometry(cutout);
+            cutoutGeom.Freeze();
+            var scrimGeom = new CombinedGeometry(GeometryCombineMode.Exclude, fullGeom, cutoutGeom);
+            scrimGeom.Freeze();
+            ScrimPath.Data = scrimGeom;
             SelectionBorder.Visibility = Visibility.Visible;
             Canvas.SetLeft(SelectionBorder, cutout.X);
             Canvas.SetTop(SelectionBorder, cutout.Y);
             SelectionBorder.Width = cutout.Width;
             SelectionBorder.Height = cutout.Height;
-            AnnotationCanvas.Clip = new RectangleGeometry(cutout);
+            AnnotationCanvas.Clip = cutoutGeom;
 
             int pxW = (int)Math.Round(cutout.Width / fullW * _imgWidth);
             int pxH = (int)Math.Round(cutout.Height / fullH * _imgHeight);
@@ -778,14 +797,13 @@ public partial class ScreenshotOverlayWindow : Window
             return;
         }
 
-        var accent = CreateFrozenBrush(MediaColor.FromRgb(0x3B, 0x82, 0xF6));
         var outline = new Rectangle
         {
             Width = bounds.Width + 8,
             Height = bounds.Height + 8,
-            Stroke = accent,
+            Stroke = AnnotationAccentBrush,
             StrokeThickness = 1.2,
-            StrokeDashArray = new DoubleCollection { 4, 3 },
+            StrokeDashArray = AnnotationDashArray,
             Fill = System.Windows.Media.Brushes.Transparent,
             RadiusX = 3,
             RadiusY = 3,
@@ -803,7 +821,7 @@ public partial class ScreenshotOverlayWindow : Window
                 Width = 8,
                 Height = 8,
                 Fill = System.Windows.Media.Brushes.White,
-                Stroke = accent,
+                Stroke = AnnotationAccentBrush,
                 StrokeThickness = 1.4,
                 RadiusX = 1.5,
                 RadiusY = 1.5,

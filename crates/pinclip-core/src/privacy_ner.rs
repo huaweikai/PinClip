@@ -85,8 +85,7 @@ fn ensure_idle_reaper(state: &mut EngineState) {
 }
 
 fn load_engine(pack: &ResolvedPack, data_dir: &Path) -> Result<LoadedNer, String> {
-    let lib_path = ort_runtime::prepare_runtime_library(&pack.dir, data_dir)?;
-    let env = ort_runtime::ensure_environment(&lib_path)?;
+    let env = ort_runtime::ensure_environment_for_pack(&pack.dir, data_dir)?;
 
     let tokenizer_path = pack.dir.join(TOKENIZER_FILE);
     let tokenizer =

@@ -162,8 +162,7 @@ fn build_session(
 }
 
 fn load_engine(pack: &ResolvedPack, data_dir: &Path) -> Result<LoadedOcr, String> {
-    let lib_path = ort_runtime::prepare_runtime_library(&pack.dir, data_dir)?;
-    let env = ort_runtime::ensure_environment(&lib_path)?;
+    let env = ort_runtime::ensure_environment_for_pack(&pack.dir, data_dir)?;
     let threads = ort_runtime::default_intra_threads();
 
     let (det_session, det_input_name, det_output_name) =
