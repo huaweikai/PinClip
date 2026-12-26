@@ -26,7 +26,7 @@ PPOCR_ASSETS = [
         "sha256": "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae",
         "urls": [
             f"https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/{RAPIDOCR_TAG}/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx",
-            f"https://huggingface.co/RapidAI/RapidOCR/resolve/main/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx",
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx",
         ],
     },
     {
@@ -35,7 +35,7 @@ PPOCR_ASSETS = [
         "sha256": "5825fc7ebf84ae7a412be049820b4d86d77620f204a041697b0494669b1742c5",
         "urls": [
             f"https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/{RAPIDOCR_TAG}/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile.onnx",
-            f"https://huggingface.co/RapidAI/RapidOCR/resolve/main/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile.onnx",
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile.onnx",
         ],
     },
     {
@@ -44,7 +44,7 @@ PPOCR_ASSETS = [
         "sha256": None,
         "urls": [
             f"https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/{RAPIDOCR_TAG}/paddle/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile/ppocrv5_dict.txt",
-            f"https://huggingface.co/RapidAI/RapidOCR/resolve/main/paddle/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile/ppocrv5_dict.txt",
+            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/paddle/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile/ppocrv5_dict.txt",
         ],
     },
 ]

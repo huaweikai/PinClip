@@ -5,8 +5,8 @@ import AppKit
 import SwiftUI
 
 enum AppInfo {
-    static let version = "0.3.0"
-    static let displayVersion = "v0.3.0"
+    static let version = "0.4.0"
+    static let displayVersion = "v0.4.0"
     static let repoUrl = "https://github.com/huaweikai/PinClip"
 }
 

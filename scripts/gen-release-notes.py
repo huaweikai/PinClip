@@ -156,10 +156,14 @@ def build_release_notes(tag: str, repo: str) -> str:
                 "",
                 "| Platform | File | Notes |",
                 "|---|---|---|",
-                f"| **macOS (Apple Silicon & Intel)** | `PinClip-{version}-macos-universal.dmg` | macOS 13.0+ Universal Binary (arm64 + x86_64) |",
-                f"| **Windows x64 (Installer)** | `PinClip-{version}-windows-x64-setup.exe` | Self-contained installer, no runtime required / 一键安装（内置运行时） |",
-                f"| **Windows x64 (Portable)** | `PinClip-{version}-windows-x64.zip` | Self-contained portable archive / 解压即用（内置运行时） |",
-                f"| **Windows x64 (Lite)** | `PinClip-{version}-windows-x64-lite.exe` | ~7 MB single-file EXE (requires .NET 10 Desktop Runtime) / 轻量单文件版 |",
+                f"| **macOS (Apple Silicon & Intel)** | `PinClip-{version}-macos-universal.dmg` | macOS 13.0+ Universal Binary (arm64 + x86_64), bundles `ocr-ppocr` & `privacy-ner` packs / 完整版（内置 OCR 与隐私增强能力包） |",
+                f"| **Windows x64 (Installer)** | `PinClip-{version}-windows-x64-setup.exe` | Self-contained installer with bundled capability packs / 一键安装（内置运行时与全部能力包） |",
+                f"| **Windows x64 (Portable)** | `PinClip-{version}-windows-x64.zip` | Self-contained portable archive with bundled capability packs / 解压即用（内置运行时与全部能力包） |",
+                f"| **Windows x64 (Lite)** | `PinClip-{version}-windows-x64-lite.exe` | ~7 MB single-file EXE (requires .NET 10 Desktop Runtime; import optional packs below as needed) / 轻量单文件版，可按需导入下方能力包 |",
+                f"| **Capability Pack · Local OCR (Win)** | `pinclip-ocr-ppocr-{version}-windows-x64.zip` | Optional PP-OCRv5 Mobile ONNX pack for Windows Lite / Windows Lite 本地高精度 OCR 能力包 |",
+                f"| **Capability Pack · Local OCR (macOS)** | `pinclip-ocr-ppocr-{version}-macos-universal.zip` | Optional PP-OCRv5 Mobile ONNX pack for macOS / macOS 本地高精度 OCR 能力包 |",
+                f"| **Capability Pack · Privacy NER (Win)** | `pinclip-privacy-ner-{version}-windows-x64.zip` | Optional AstrLink Guard int8 PII NER pack for Windows Lite / Windows Lite 隐私识别增强能力包 |",
+                f"| **Capability Pack · Privacy NER (macOS)** | `pinclip-privacy-ner-{version}-macos-universal.zip` | Optional AstrLink Guard int8 PII NER pack for macOS / macOS 隐私识别增强能力包 |",
                 "| **Checksums** | `SHA256SUMS.txt` | SHA-256 verification checksums |",
             ]
         )
