@@ -206,22 +206,31 @@ public partial class PinWindow : Window
         CloseBtn.ToolTip = L10n.PinClose;
     }
 
+    private void PinContentGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Width <= 0 || e.NewSize.Height <= 0) return;
+        double r = DesignTokens.Radius.PinWindow;
+        var clip = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), r, r);
+        clip.Freeze();
+        PinContentGrid.Clip = clip;
+    }
+
     /// <summary>Updates the aurora focus/hover border and luminous halo per user preference.</summary>
     public void RefreshFocusGlow()
     {
         bool auroraActive = FocusGlowEnabled && (IsActive || _isHovered);
         if (auroraActive)
         {
-            FrameBorder.BorderBrush = PinBrushes.Aurora();
-            FrameBorder.BorderThickness = new Thickness(1.5);
+            GlowRingBorder.BorderBrush = PinBrushes.Aurora();
+            GlowRingBorder.BorderThickness = new Thickness(1.5);
             HaloEffect.Color = ThemeService.IsDark ? DesignTokens.Aurora.GlowDark : DesignTokens.Aurora.GlowLight;
             HaloEffect.BlurRadius = _isHovered ? 16 : 14;
             HaloEffect.Opacity = _isHovered ? 0.58 : 0.45;
         }
         else
         {
-            FrameBorder.BorderBrush = CalmBorderBrush;
-            FrameBorder.BorderThickness = new Thickness(1.0);
+            GlowRingBorder.BorderBrush = CalmBorderBrush;
+            GlowRingBorder.BorderThickness = new Thickness(1.0);
             HaloEffect.Color = Colors.Black;
             HaloEffect.BlurRadius = 11;
             HaloEffect.Opacity = 0.28;

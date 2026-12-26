@@ -65,16 +65,13 @@
             </Border.Effect>
         </Border>
 
-        <!-- Sharp Pinned Image + Overlays (kept outside DropShadowEffect subtree) -->
+        <!-- Sharp Pinned Image + Overlays (clipped to true rounded rect; outside DropShadowEffect subtree) -->
         <Border x:Name="FrameBorder"
                 Margin="24"
                 CornerRadius="{StaticResource PinRadiusPinWindow}"
-                BorderBrush="#4860A5FA"
-                BorderThickness="1.2"
                 Background="Transparent"
-                ClipToBounds="True"
                 MouseLeftButtonDown="FrameBorder_MouseLeftButtonDown">
-            <Grid>
+            <Grid x:Name="PinContentGrid" SizeChanged="PinContentGrid_SizeChanged">
                 <Image x:Name="PinImage"
                        Stretch="Fill"
                        RenderOptions.BitmapScalingMode="HighQuality" />
@@ -179,5 +176,14 @@
                                  Panel.ZIndex="12" />
             </Grid>
         </Border>
+
+        <!-- Crisp Aurora Focus Border Ring above clipped image so all 4 rounded corners stay luminous -->
+        <Border x:Name="GlowRingBorder"
+                Margin="24"
+                CornerRadius="{StaticResource PinRadiusPinWindow}"
+                BorderBrush="#4860A5FA"
+                BorderThickness="1.2"
+                Background="Transparent"
+                IsHitTestVisible="False" />
     </Grid>
 </Window>
