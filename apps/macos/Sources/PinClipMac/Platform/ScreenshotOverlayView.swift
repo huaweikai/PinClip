@@ -132,6 +132,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private var annotationDrag: AnnotationDragState?
     private var isPrivacyScanning = false
     private var privacyToastHideWork: DispatchWorkItem?
+    private var cachedPrivacyRect: CGRect?
+    private var cachedPrivacyRegions: [PrivacyRegion]?
+    private var hiddenPrivacyItems: [AnnotationItem]?
     private var cachedMosaicImage: CGImage?
     private var isBeautifyEnabled: Bool = false
     private var colorSampleFormat: ColorSampleFormat = .hex
@@ -202,6 +205,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         if newWindow == nil {
             privacyToastHideWork?.cancel()
             privacyToastHideWork = nil
+            clearPrivacyCache()
             cancelInlineTextInput()
             dimLayer.removeAllAnimations()
             selectionBorderLayer.removeAllAnimations()
@@ -637,6 +641,16 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 ? DesignTokens.Aurora.end.dynamic
                 : NSColor.white.withAlphaComponent(0.9)
             beautifyButton.layer?.backgroundColor = isBeautifyEnabled
+                ? DesignTokens.Aurora.mid.cgColor(isDark: true).copy(alpha: 0.32)
+                : NSColor.clear.cgColor
+        }
+
+        if let privacyButton {
+            let active = hasActivePrivacyMasks
+            privacyButton.contentTintColor = active
+                ? DesignTokens.Aurora.end.dynamic
+                : NSColor.white.withAlphaComponent(0.9)
+            privacyButton.layer?.backgroundColor = active
                 ? DesignTokens.Aurora.mid.cgColor(isDark: true).copy(alpha: 0.32)
                 : NSColor.clear.cgColor
         }
@@ -1233,6 +1247,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 redoAnnotations.removeAll()
                 selectedAnnotationIndex = nil
                 annotationDrag = nil
+                clearPrivacyCache()
                 activePreviewAnnotation = nil
                 refreshToolbarState()
                 phase = .hovering
@@ -1373,6 +1388,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 self?.onAction(.translate(payload))
             }
             return
+        }
+        if cachedPrivacyRect != rect {
+            clearPrivacyCache()
         }
         selectedAnnotationIndex = nil
         annotationDrag = nil
@@ -1715,11 +1733,90 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         return CGRect(x: minX, y: minY, width: max(16, maxX - minX), height: max(16, maxY - minY))
     }
 
-    // MARK: - Privacy Redaction (Local OCR + Sensitive Pattern Detection)
+    // MARK: - Privacy Redaction (Local OCR + Sensitive Pattern Detection + Instant Toggle)
+
+    private var hasActivePrivacyMasks: Bool {
+        committedAnnotations.contains {
+            if case .redaction = $0 { return true }
+            return false
+        }
+    }
+
+    private func clearPrivacyCache() {
+        cachedPrivacyRect = nil
+        cachedPrivacyRegions = nil
+        hiddenPrivacyItems = nil
+    }
+
+    private func hideActivePrivacyMasks(in rect: CGRect) {
+        let active = committedAnnotations.filter {
+            if case .redaction = $0 { return true }
+            return false
+        }
+        guard !active.isEmpty else { return }
+        hiddenPrivacyItems = active
+        cachedPrivacyRect = rect
+        committedAnnotations.removeAll {
+            if case .redaction = $0 { return true }
+            return false
+        }
+        redoAnnotations.removeAll {
+            if case .redaction = $0 { return true }
+            return false
+        }
+        selectedAnnotationIndex = nil
+        annotationDrag = nil
+        PinMotion.haptic(.alignment)
+        refreshToolbarState()
+        refreshOverlayLayers()
+        showPrivacyToast(L10n.Capture.privacyHidden.resolve(isChinese: isChinese))
+    }
+
+    private func tryRestorePrivacyMasks(in rect: CGRect) -> Bool {
+        guard cachedPrivacyRect == rect else { return false }
+        if let saved = hiddenPrivacyItems, !saved.isEmpty {
+            ensureMosaicImage()
+            committedAnnotations.append(contentsOf: saved)
+            redoAnnotations.removeAll()
+            hiddenPrivacyItems = nil
+            selectedAnnotationIndex = nil
+            annotationDrag = nil
+            PinMotion.haptic(.alignment)
+            refreshToolbarState()
+            refreshOverlayLayers()
+            let text = L10n.Capture.privacyDonePrefix.resolve(isChinese: isChinese)
+                + "\(saved.count)"
+                + L10n.Capture.privacyDoneSuffix.resolve(isChinese: isChinese)
+            showPrivacyToast(text)
+            return true
+        }
+        if let cached = cachedPrivacyRegions, !cached.isEmpty {
+            let masked = applyPrivacyRegions(cached, in: rect)
+            if masked > 0 {
+                PinMotion.haptic(.alignment)
+                let text = L10n.Capture.privacyDonePrefix.resolve(isChinese: isChinese)
+                    + "\(masked)"
+                    + L10n.Capture.privacyDoneSuffix.resolve(isChinese: isChinese)
+                showPrivacyToast(text)
+                return true
+            }
+        }
+        return false
+    }
 
     private func performPrivacyRedaction() {
         guard !isPrivacyScanning, !isFinishing, inlineTextField == nil else { return }
         guard case .selected(let rect) = phase, rect.width >= 4, rect.height >= 4 else { return }
+
+        // Instant 0ms before/after comparison toggle when masks are already applied or cached.
+        if hasActivePrivacyMasks {
+            hideActivePrivacyMasks(in: rect)
+            return
+        }
+        if tryRestorePrivacyMasks(in: rect) {
+            return
+        }
+
         guard let pngPath = ScreenFreezeCapture.exportCroppedPNG(
             from: snapshot,
             localRect: rect,
@@ -1754,6 +1851,11 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 guard let regions else {
                     self.showPrivacyToast(L10n.Capture.privacyFailed.resolve(isChinese: self.isChinese))
                     return
+                }
+                if !regions.isEmpty {
+                    self.cachedPrivacyRect = rect
+                    self.cachedPrivacyRegions = regions
+                    self.hiddenPrivacyItems = nil
                 }
                 let masked = self.applyPrivacyRegions(regions, in: rect)
                 if regions.isEmpty || masked == 0 {

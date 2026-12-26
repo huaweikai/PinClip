@@ -438,10 +438,11 @@
   "capture_qr_failed": "QR scan failed",
   "capture_loupe_hint": "C copy · Shift fmt",
 
-  "capture_action_privacy": "Privacy Redact (M)",
+  "capture_action_privacy": "Privacy Redact / Toggle (M)",
   "capture_privacy_scanning": "Scanning for sensitive info...",
   "capture_privacy_done_prefix": "Masked ",
   "capture_privacy_done_suffix": " sensitive items",
+  "capture_privacy_hidden": "Privacy masks hidden (M to restore)",
   "capture_privacy_none": "No sensitive info found",
   "capture_privacy_failed": "Privacy scan failed",
 

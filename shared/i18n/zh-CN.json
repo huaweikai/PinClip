@@ -438,10 +438,11 @@
   "capture_qr_failed": "二维码识别失败",
   "capture_loupe_hint": "C 复制 · Shift 切换",
 
-  "capture_action_privacy": "隐私打码 (M)",
+  "capture_action_privacy": "隐私打码 / 对比 (M)",
   "capture_privacy_scanning": "正在检测敏感信息...",
   "capture_privacy_done_prefix": "已遮挡 ",
   "capture_privacy_done_suffix": " 处敏感信息",
+  "capture_privacy_hidden": "已隐藏隐私打码（按 M 恢复）",
   "capture_privacy_none": "未发现敏感信息",
   "capture_privacy_failed": "隐私检测失败",
 

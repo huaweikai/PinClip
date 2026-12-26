@@ -27,6 +27,9 @@ internal static class AnnotationTransform
     public static bool IsSpotlight(UIElement element) =>
         element is Rectangle rect && rect.Tag as string == "spotlight";
 
+    public static bool IsMosaicCanvas(UIElement element) =>
+        element is Canvas canvas && canvas.Tag is "mosaic" or "privacy";
+
     public static Rect? GetBounds(UIElement element)
     {
         switch (element)
@@ -60,7 +63,7 @@ internal static class AnnotationTransform
                     minY - half,
                     Math.Max(2, maxX - minX + half * 2),
                     Math.Max(2, maxY - minY + half * 2));
-            case Canvas mosaic when mosaic.Tag as string == "mosaic":
+            case Canvas mosaic when IsMosaicCanvas(mosaic):
                 return GetMosaicBounds(mosaic);
             case TextBlock text:
                 double left = Canvas.GetLeft(text);
@@ -113,7 +116,7 @@ internal static class AnnotationTransform
                     Bounds = bounds,
                     Points = polyline.Points.ToArray(),
                 };
-            case Canvas mosaic when mosaic.Tag as string == "mosaic":
+            case Canvas mosaic when IsMosaicCanvas(mosaic):
                 var cells = new List<(double X, double Y, double Width, double Height)>();
                 foreach (var child in mosaic.Children)
                 {

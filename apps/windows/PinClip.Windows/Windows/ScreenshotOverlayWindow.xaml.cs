@@ -123,6 +123,9 @@ public partial class ScreenshotOverlayWindow : Window
     private bool _styleBarShown;
     private bool _isClosing;
     private bool _privacyBusy;
+    private Rect _cachedPrivacyRect = Rect.Empty;
+    private List<PrivacyRegion>? _cachedPrivacyRegions;
+    private List<UIElement>? _hiddenPrivacyElements;
     private readonly DispatcherTimer _privacyToastTimer = new() { Interval = TimeSpan.FromSeconds(1.6) };
 
     // Output events (all PNG paths passed out are owned temp files)
@@ -193,6 +196,7 @@ public partial class ScreenshotOverlayWindow : Window
             AnnotationCanvas.Children.Clear();
             AnnotationHandleCanvas.Children.Clear();
             _selectedAnnotation = null;
+            ClearPrivacyCache();
             ScrimPath.Data = null;
             _undoStack.Clear();
             _redoStack.Clear();
@@ -334,6 +338,7 @@ public partial class ScreenshotOverlayWindow : Window
             btn.Background = selected ? ActiveToolBgBrush : idleBrush;
         }
         BeautifyBtn.Background = _beautifyEnabled ? ActiveToolBgBrush : idleBrush;
+        PrivacyBtn.Background = HasActivePrivacyMasks ? ActiveToolBgBrush : idleBrush;
 
         UndoBtn.IsEnabled = _undoStack.Count > 0;
         RedoBtn.IsEnabled = _redoStack.Count > 0;
@@ -1194,6 +1199,7 @@ public partial class ScreenshotOverlayWindow : Window
             case OverlayPhase.MovingSelection:
             case OverlayPhase.ResizingSelection:
                 ClearAnnotationSelection();
+                if (_selectionRect != _cachedPrivacyRect) ClearPrivacyCache();
                 _activeHandle = ResizeHandle.None;
                 _phase = OverlayPhase.Selected;
                 RenderOverlayState();
@@ -1675,6 +1681,7 @@ public partial class ScreenshotOverlayWindow : Window
     {
         CancelInlineTextInput();
         ClearAnnotationSelection();
+        ClearPrivacyCache();
         AnnotationCanvas.Children.Clear();
         _undoStack.Clear();
         _redoStack.Clear();
@@ -1971,7 +1978,17 @@ public partial class ScreenshotOverlayWindow : Window
         });
     }
 
-    // MARK: - Privacy Redaction (Local OCR + Sensitive Pattern Detection)
+    // MARK: - Privacy Redaction (Local OCR + Sensitive Pattern Detection + Instant Toggle)
+
+    private bool HasActivePrivacyMasks =>
+        AnnotationCanvas.Children.OfType<FrameworkElement>().Any(el => el.Tag as string == "privacy");
+
+    private void ClearPrivacyCache()
+    {
+        _cachedPrivacyRect = Rect.Empty;
+        _cachedPrivacyRegions = null;
+        _hiddenPrivacyElements = null;
+    }
 
     private void ShowPrivacyToast(string text, bool autoHide = true)
     {
@@ -1992,9 +2009,78 @@ public partial class ScreenshotOverlayWindow : Window
         return exported?.Path;
     }
 
+    private void HideActivePrivacyMasks()
+    {
+        var active = AnnotationCanvas.Children
+            .OfType<FrameworkElement>()
+            .Where(el => el.Tag as string == "privacy")
+            .Cast<UIElement>()
+            .ToList();
+        if (active.Count == 0) return;
+
+        _hiddenPrivacyElements = active;
+        _cachedPrivacyRect = _selectionRect;
+        foreach (var el in active)
+        {
+            if (ReferenceEquals(_selectedAnnotation, el)) ClearAnnotationSelection();
+            AnnotationCanvas.Children.Remove(el);
+            _undoStack = WithoutAnnotation(_undoStack, el);
+            _redoStack = WithoutAnnotation(_redoStack, el);
+        }
+        UpdateToolButtonHighlight();
+        UpdateAnnotationAdorner();
+        ShowPrivacyToast(L10n.CapturePrivacyHidden);
+    }
+
+    private bool TryRestorePrivacyMasks()
+    {
+        if (_cachedPrivacyRect != _selectionRect) return false;
+        if (_hiddenPrivacyElements is { Count: > 0 } saved)
+        {
+            foreach (var el in saved)
+            {
+                if (!AnnotationCanvas.Children.Contains(el))
+                {
+                    AnnotationCanvas.Children.Add(el);
+                    _undoStack.Push(el);
+                }
+            }
+            int restored = saved.Count;
+            _hiddenPrivacyElements = null;
+            _redoStack.Clear();
+            ClearAnnotationSelection();
+            UpdateToolButtonHighlight();
+            UpdateAnnotationAdorner();
+            ShowPrivacyToast($"{L10n.CapturePrivacyDonePrefix}{restored}{L10n.CapturePrivacyDoneSuffix}");
+            return true;
+        }
+        if (_cachedPrivacyRegions is { Count: > 0 } cached)
+        {
+            int masked = ApplyPrivacyRegions(cached);
+            if (masked > 0)
+            {
+                ShowPrivacyToast($"{L10n.CapturePrivacyDonePrefix}{masked}{L10n.CapturePrivacyDoneSuffix}");
+                return true;
+            }
+        }
+        return false;
+    }
+
     private async Task PerformPrivacyRedactAsync()
     {
         if (_privacyBusy || _isClosing || _phase != OverlayPhase.Selected || _selectionRect.IsEmpty) return;
+
+        // Instant 0ms before/after comparison toggle when masks are already applied or cached.
+        if (HasActivePrivacyMasks)
+        {
+            HideActivePrivacyMasks();
+            return;
+        }
+        if (TryRestorePrivacyMasks())
+        {
+            return;
+        }
+
         var targetRect = _selectionRect;
         _privacyBusy = true;
         PrivacyBtn.IsEnabled = false;
@@ -2016,6 +2102,12 @@ public partial class ScreenshotOverlayWindow : Window
                 _privacyToastTimer.Stop();
                 PrivacyToast.Visibility = Visibility.Collapsed;
                 return;
+            }
+            if (regions.Count > 0)
+            {
+                _cachedPrivacyRect = targetRect;
+                _cachedPrivacyRegions = regions;
+                _hiddenPrivacyElements = null;
             }
             int masked = ApplyPrivacyRegions(regions);
             if (regions.Count == 0 || masked == 0)
@@ -2074,7 +2166,7 @@ public partial class ScreenshotOverlayWindow : Window
         double regionArea = Math.Max(1, region.Width * region.Height);
         foreach (var child in AnnotationCanvas.Children)
         {
-            if (child is not FrameworkElement element || element.Tag as string != "mosaic") continue;
+            if (child is not FrameworkElement element || !AnnotationTransform.IsMosaicCanvas(element)) continue;
             if (AnnotationTransform.GetBounds(element) is not { } existing) continue;
             var overlap = Rect.Intersect(existing, region);
             if (overlap.IsEmpty) continue;
@@ -2089,7 +2181,7 @@ public partial class ScreenshotOverlayWindow : Window
         double scaleX = _imgWidth / Math.Max(1.0, ActualWidth);
         double scaleY = _imgHeight / Math.Max(1.0, ActualHeight);
         double block = Math.Clamp(Math.Min(rect.Width, rect.Height) / 3.0, 6.0, 12.0);
-        var group = new Canvas { Tag = "mosaic", IsHitTestVisible = false };
+        var group = new Canvas { Tag = "privacy", IsHitTestVisible = false };
         for (double y = rect.Top; y < rect.Bottom - 0.01; y += block)
         {
             double cellH = Math.Min(block, rect.Bottom - y);

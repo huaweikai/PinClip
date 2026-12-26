@@ -431,10 +431,11 @@ public static class L10n
     public static string CaptureQrEmpty => I18n.T("未识别到二维码", "No QR code found");
     public static string CaptureQrFailed => I18n.T("二维码识别失败", "QR scan failed");
     public static string CaptureLoupeHint => I18n.T("C 复制 · Shift 切换", "C copy · Shift fmt");
-    public static string CaptureActionPrivacy => I18n.T("隐私打码 (M)", "Privacy Redact (M)");
+    public static string CaptureActionPrivacy => I18n.T("隐私打码 / 对比 (M)", "Privacy Redact / Toggle (M)");
     public static string CapturePrivacyScanning => I18n.T("正在检测敏感信息...", "Scanning for sensitive info...");
     public static string CapturePrivacyDonePrefix => I18n.T("已遮挡 ", "Masked ");
     public static string CapturePrivacyDoneSuffix => I18n.T(" 处敏感信息", " sensitive items");
+    public static string CapturePrivacyHidden => I18n.T("已隐藏隐私打码（按 M 恢复）", "Privacy masks hidden (M to restore)");
     public static string CapturePrivacyNone => I18n.T("未发现敏感信息", "No sensitive info found");
     public static string CapturePrivacyFailed => I18n.T("隐私检测失败", "Privacy scan failed");
     public static string EditorToolStepShort => I18n.T("序号", "Step");
