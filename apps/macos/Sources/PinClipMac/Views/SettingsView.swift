@@ -233,6 +233,13 @@ struct SettingsView: View {
 
     private func packMeta(_ id: String) -> (icon: String, tint: Color, title: String, subtitle: String) {
         switch id {
+        case "ocr-ppocr":
+            return (
+                PinClipIcons.ocrTranslate,
+                .blue,
+                locale.str(L10n.Settings.packOcrPpocrTitle),
+                locale.str(L10n.Settings.packOcrPpocrDesc)
+            )
         case "privacy-ner":
             return (
                 PinClipIcons.privacyShield,

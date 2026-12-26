@@ -1,9 +1,10 @@
-# 可选能力包（Capability Packs）与隐私识别增强（`privacy-ner`）
+# 可选能力包（Capability Packs）：`ocr-ppocr` 与 `privacy-ner`
 
 PinClip 采用 **「Lite 核心壳 + 可选能力包按需扩展」** 架构。应用运行时**不会访问 GitHub 或任何网络服务**，所有扩展能力包均通过本地离线校验与加载：
 
-- 首个能力包为 `privacy-ner`（**AstrLink Guard int8** 本地 PII 识别模型），用于为「隐私打码」（工具栏 / `M`）补充识别姓名、地址与密钥；未安装或损坏时自动回退内置正则与校验规则（手机号、座机、身份证、银行卡、邮箱、护照）。
-- 后续扩展能力包（如离线工具、额外模型、动图编码器等）只需在 `crates/pinclip-core/src/packs.rs` 注册一个 `PackSpec`，即可复用同一套打包目录、通用清单、流式 zip 校验安装、FFI（`packs_list` / `pack_install` / `pack_remove`）与设置页列表 UI。
+- **`ocr-ppocr`（PP-OCRv5 Mobile ONNX，Apache-2.0）**：高精度本地中英/数字/代码 OCR，自动接管贴图实况选字、截图翻译与隐私打码的文字识别；未安装或损坏时无缝回退 Apple Vision / Windows WinRT OCR。
+- **`privacy-ner`（AstrLink Guard int8 ONNX，Apache-2.0）**：为「隐私打码」（工具栏 / `M`）补充识别姓名、地址与密钥；未安装或损坏时自动回退内置正则与校验规则（手机号、座机、身份证、银行卡、邮箱、护照）。
+- 两个能力包在进程内通过 `ort_runtime.rs` 共享同一个 ONNX Runtime 环境与 Windows DLL 防锁缓存，各自独立 90 秒空闲自动卸载释放内存；后续新增其他能力包只需在 `crates/pinclip-core/src/packs.rs` 注册一个 `PackSpec`。
 
 ## 1. 分发策略
 
@@ -46,6 +47,18 @@ lib/
 ## 3. 构建独立能力包
 
 ```bash
+# 1) 本地高精度 OCR 能力包（PP-OCRv5 Mobile）
+python3 scripts/prepare_ocr_pack.py \
+  --platform windows-x64 \
+  --out target/privacy-pack/ocr-ppocr-windows-x64 \
+  --zip apps/windows/dist/pinclip-ocr-ppocr-<version>-windows-x64.zip
+
+python3 scripts/prepare_ocr_pack.py \
+  --platform macos-universal \
+  --out target/privacy-pack/ocr-ppocr-macos-universal \
+  --zip apps/macos/dist/pinclip-ocr-ppocr-<version>-macos-universal.zip
+
+# 2) 隐私识别增强能力包（AstrLink Guard int8）
 python3 scripts/prepare_privacy_pack.py \
   --platform windows-x64 \
   --out target/privacy-pack/privacy-ner-windows-x64 \

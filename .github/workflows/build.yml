@@ -114,7 +114,7 @@ jobs:
           name: pinclip-macos-universal
           path: |
             apps/macos/dist/*.dmg
-            apps/macos/dist/pinclip-privacy-ner-*.zip
+            apps/macos/dist/pinclip-*.zip
           if-no-files-found: error
 
   build-windows:

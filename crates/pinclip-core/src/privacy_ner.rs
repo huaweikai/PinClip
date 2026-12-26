@@ -3,16 +3,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-#[cfg(target_os = "windows")]
-use sha2::{Digest, Sha256};
-
-use ort::environment::Environment;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Tensor;
 use serde::Deserialize;
 use tokenizers::{Encoding, Tokenizer};
 
+use crate::ort_runtime;
 use crate::packs::ResolvedPack;
 use crate::privacy::{region_for_bytes, PrivacyKind, PrivacyRegion};
 use crate::privacy_pack::{self, LABELS_FILE, MODEL_FILE, TOKENIZER_FILE};
@@ -43,7 +40,6 @@ struct LabelsFile {
     id2label: HashMap<String, String>,
 }
 
-static ORT_ENV: OnceLock<Environment> = OnceLock::new();
 static NER_ENGINE: OnceLock<Mutex<EngineState>> = OnceLock::new();
 
 fn engine_lock() -> &'static Mutex<EngineState> {
@@ -88,85 +84,9 @@ fn ensure_idle_reaper(state: &mut EngineState) {
     }
 }
 
-fn ensure_environment(lib_path: &Path) -> Result<&'static Environment, String> {
-    if let Some(env) = ORT_ENV.get() {
-        return Ok(env);
-    }
-    if !lib_path.is_file() {
-        return Err(format!("缺少 ONNX Runtime 运行库: {}", lib_path.display()));
-    }
-    let builder =
-        ort::init_from(lib_path).map_err(|e| format!("加载 ONNX Runtime 运行库失败: {e}"))?;
-    let env = builder
-        .with_name("pinclip")
-        .with_telemetry(false)
-        .build()
-        .map_err(|e| format!("初始化 ONNX Runtime 环境失败: {e}"))?;
-    let _ = ORT_ENV.set(env);
-    ORT_ENV
-        .get()
-        .ok_or_else(|| "初始化 ONNX Runtime 环境失败".to_string())
-}
-
-#[cfg(target_os = "windows")]
-fn runtime_library_for_pack(pack: &ResolvedPack, data_dir: &Path) -> Result<PathBuf, String> {
-    let source = privacy_pack::runtime_library_path(&pack.dir);
-    if !source.is_file() {
-        return Err(format!("缺少 ONNX Runtime 运行库: {}", source.display()));
-    }
-    // Windows locks mapped DLL files, so load from a content-addressed copy under the
-    // data directory instead of the pack dir; this keeps user packs removable and replaceable.
-    let bytes = std::fs::read(&source)
-        .map_err(|e| format!("读取 ONNX Runtime 运行库失败: {e}"))?;
-    let digest = Sha256::digest(&bytes);
-    let hash = digest
-        .iter()
-        .take(8)
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
-    let runtime_dir = data_dir.join("packs").join("runtime");
-    std::fs::create_dir_all(&runtime_dir)
-        .map_err(|e| format!("创建运行库缓存目录失败: {e}"))?;
-    let target = runtime_dir.join(format!("onnxruntime-{hash}.dll"));
-    if !target.is_file() {
-        let tmp = runtime_dir.join(format!(".onnxruntime-{hash}.{}.tmp", std::process::id()));
-        std::fs::write(&tmp, &bytes).map_err(|e| format!("写入运行库缓存失败: {e}"))?;
-        if let Err(err) = std::fs::rename(&tmp, &target) {
-            let _ = std::fs::remove_file(&tmp);
-            if !target.is_file() {
-                return Err(format!("安装运行库缓存失败: {err}"));
-            }
-        }
-    }
-    // Best-effort cleanup of superseded runtimes; locked ones are skipped until next launch.
-    if let Ok(entries) = std::fs::read_dir(&runtime_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path == target {
-                continue;
-            }
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with("onnxruntime-") && name.ends_with(".dll") {
-                let _ = std::fs::remove_file(&path);
-            }
-        }
-    }
-    Ok(target)
-}
-
-#[cfg(not(target_os = "windows"))]
-fn runtime_library_for_pack(pack: &ResolvedPack, _data_dir: &Path) -> Result<PathBuf, String> {
-    let source = privacy_pack::runtime_library_path(&pack.dir);
-    if !source.is_file() {
-        return Err(format!("缺少 ONNX Runtime 运行库: {}", source.display()));
-    }
-    Ok(source)
-}
-
 fn load_engine(pack: &ResolvedPack, data_dir: &Path) -> Result<LoadedNer, String> {
-    let lib_path = runtime_library_for_pack(pack, data_dir)?;
-    let env = ensure_environment(&lib_path)?;
+    let lib_path = ort_runtime::prepare_runtime_library(&pack.dir, data_dir)?;
+    let env = ort_runtime::ensure_environment(&lib_path)?;
 
     let tokenizer_path = pack.dir.join(TOKENIZER_FILE);
     let tokenizer =
@@ -194,10 +114,7 @@ fn load_engine(pack: &ResolvedPack, data_dir: &Path) -> Result<LoadedNer, String
         }
     }
 
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(2)
-        .clamp(1, 4);
+    let threads = ort_runtime::default_intra_threads();
     let model_path = pack.dir.join(MODEL_FILE);
     if !model_path.is_file() {
         return Err(format!("缺少模型文件: {}", model_path.display()));

@@ -14,7 +14,7 @@
 
 ### 技术栈
 
-- **共享核心（Rust）**：`crates/pinclip-core` — `rusqlite`（bundled SQLite，WAL）、`reqwest`（rustls）、`tokio`、`image`、`arboard`、`sha2` / `hmac`、`base64`，隐私识别增强使用 `ort`（`load-dynamic` 动态加载能力包内 ONNX Runtime）与 `tokenizers`；macOS 侧 `objc2` / `objc2-app-kit`，Windows 侧 `windows` crate（WinRT OCR / Imaging）与 `xcap`（非 macOS 截屏）。
+- **共享核心（Rust）**：`crates/pinclip-core` — `rusqlite`（bundled SQLite，WAL）、`reqwest`（rustls）、`tokio`、`image`、`arboard`、`sha2` / `hmac`、`base64`，本地可选能力包（`ocr-ppocr` PP-OCRv5 Mobile 与 `privacy-ner` AstrLink Guard int8）共享 `ort`（`load-dynamic` 动态加载能力包内 ONNX Runtime）与 `tokenizers`；macOS 侧 `objc2` / `objc2-app-kit`，Windows 侧 `windows` crate（WinRT OCR / Imaging）与 `xcap`（非 macOS 截屏）。
 - **FFI 桥接**：`crates/pinclip-ffi` — 稳定 C ABI（`cdylib` + `staticlib` + `rlib`，头文件 `include/pinclip.h`），通过 JSON action 分发调用核心能力并回调事件。
 - **macOS 客户端**：Swift 5.10，SwiftUI + AppKit（`apps/macos/Package.swift`），静态链接 `Vendor/libpinclip_ffi.a`（`-Xlinker -dead_strip`）。
 - **Windows 客户端**：.NET 10 WPF（`net10.0-windows`，x64），Win11 Mica / Acrylic 毛玻璃窗体。

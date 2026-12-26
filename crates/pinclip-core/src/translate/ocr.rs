@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use image::{imageops, RgbaImage};
 use serde::{Deserialize, Serialize};
 
@@ -209,6 +211,67 @@ pub fn recognize_png_text_only(png_bytes: &[u8]) -> Result<Vec<OcrBlock>, String
     Ok(text_only_blocks(raw_blocks))
 }
 
+fn try_onnx_raw_blocks(
+    img: &RgbaImage,
+    detailed: bool,
+    data_dir: &Path,
+    bundled_packs_dir: Option<&Path>,
+) -> Option<Vec<RawOcrBlock>> {
+    match crate::ocr_onnx::try_recognize_rgba(img, detailed, data_dir, bundled_packs_dir) {
+        Ok(Some(lines)) => Some(
+            lines
+                .into_iter()
+                .map(|l| RawOcrBlock {
+                    text: l.text,
+                    x: l.x,
+                    y: l.y,
+                    width: l.width,
+                    height: l.height,
+                })
+                .collect(),
+        ),
+        Ok(None) => None,
+        Err(err) => {
+            eprintln!("[ocr-ppocr] {err}; falling back to system OCR");
+            None
+        }
+    }
+}
+
+/// Prefers the optional `ocr-ppocr` ONNX capability pack when installed, falling back to system OCR.
+pub fn recognize_png_text_only_with_pack(
+    png_bytes: &[u8],
+    data_dir: &Path,
+    bundled_packs_dir: Option<&Path>,
+) -> Result<Vec<OcrBlock>, String> {
+    if crate::ocr_pack::resolve_pack(data_dir, bundled_packs_dir).is_some() {
+        let img = image::load_from_memory(png_bytes)
+            .map_err(|e| format!("解析图片失败: {e}"))?
+            .into_rgba8();
+        if let Some(raw_blocks) = try_onnx_raw_blocks(&img, false, data_dir, bundled_packs_dir) {
+            return Ok(text_only_blocks(raw_blocks));
+        }
+    }
+    recognize_png_text_only(png_bytes)
+}
+
+/// High-resolution rescan preferring the optional `ocr-ppocr` ONNX pack when installed.
+pub fn recognize_png_detailed_with_pack(
+    png_bytes: &[u8],
+    data_dir: &Path,
+    bundled_packs_dir: Option<&Path>,
+) -> Result<Vec<OcrBlock>, String> {
+    if crate::ocr_pack::resolve_pack(data_dir, bundled_packs_dir).is_some() {
+        let img = image::load_from_memory(png_bytes)
+            .map_err(|e| format!("解析图片失败: {e}"))?
+            .into_rgba8();
+        if let Some(raw_blocks) = try_onnx_raw_blocks(&img, true, data_dir, bundled_packs_dir) {
+            return Ok(text_only_blocks(raw_blocks));
+        }
+    }
+    recognize_png_detailed(png_bytes)
+}
+
 /// Rescans a pinned image in overlapping tiles and maps the text back to the full image.
 pub fn recognize_png_detailed(png_bytes: &[u8]) -> Result<Vec<OcrBlock>, String> {
     const MAX_TILE_EDGE: u32 = 5120;
@@ -320,16 +383,28 @@ fn text_only_blocks(raw_blocks: Vec<RawOcrBlock>) -> Vec<OcrBlock> {
 }
 
 pub fn recognize_image(img: &RgbaImage, png_bytes: &[u8]) -> Result<Vec<OcrBlock>, String> {
-    let raw_blocks = sort_blocks_reading_order(recognize_raw_blocks(
-        img.width(),
-        img.height(),
-        png_bytes,
-        false,
-    )?);
+    let raw_blocks = recognize_raw_blocks(img.width(), img.height(), png_bytes, false)?;
+    Ok(color_sampled_blocks(img, raw_blocks))
+}
+
+pub fn recognize_image_with_pack(
+    img: &RgbaImage,
+    png_bytes: &[u8],
+    data_dir: &Path,
+    bundled_packs_dir: Option<&Path>,
+) -> Result<Vec<OcrBlock>, String> {
+    if let Some(raw_blocks) = try_onnx_raw_blocks(img, false, data_dir, bundled_packs_dir) {
+        return Ok(color_sampled_blocks(img, raw_blocks));
+    }
+    recognize_image(img, png_bytes)
+}
+
+fn color_sampled_blocks(img: &RgbaImage, raw_blocks: Vec<RawOcrBlock>) -> Vec<OcrBlock> {
+    let raw_blocks = sort_blocks_reading_order(raw_blocks);
     let img_w = img.width().max(1) as f64;
     let img_h = img.height().max(1) as f64;
 
-    let blocks = raw_blocks
+    raw_blocks
         .into_iter()
         .filter(|b| !b.text.trim().is_empty())
         .map(|b| {
@@ -349,9 +424,7 @@ pub fn recognize_image(img: &RgbaImage, png_bytes: &[u8]) -> Result<Vec<OcrBlock
                 text_color,
             }
         })
-        .collect();
-
-    Ok(blocks)
+        .collect()
 }
 
 fn sample_box_colors(

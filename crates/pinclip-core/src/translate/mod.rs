@@ -206,6 +206,7 @@ struct RegistryData {
 }
 
 pub struct TranslateManager {
+    data_dir: PathBuf,
     state_path: PathBuf,
     plugins_dir: PathBuf,
     registry: RwLock<RegistryData>,
@@ -241,6 +242,7 @@ impl TranslateManager {
         let history = TranslateHistoryStore::open(data_dir)?;
 
         let manager = Arc::new(Self {
+            data_dir: data_dir.to_path_buf(),
             state_path,
             plugins_dir,
             registry: RwLock::new(RegistryData {
@@ -661,12 +663,35 @@ impl TranslateManager {
         provider_id: Option<String>,
         target_lang: Option<String>,
     ) -> Result<ImageTranslateResult, String> {
+        self.translate_image_with_packs(
+            img,
+            png_bytes,
+            image_data_url,
+            provider_id,
+            target_lang,
+            None,
+        )
+        .await
+    }
+
+    pub async fn translate_image_with_packs(
+        &self,
+        img: RgbaImage,
+        png_bytes: Vec<u8>,
+        image_data_url: String,
+        provider_id: Option<String>,
+        target_lang: Option<String>,
+        bundled_packs_dir: Option<PathBuf>,
+    ) -> Result<ImageTranslateResult, String> {
         let img_width = img.width();
         let img_height = img.height();
+        let data_dir = self.data_dir.clone();
 
-        let ocr_blocks = tokio::task::spawn_blocking(move || ocr::recognize_image(&img, &png_bytes))
-            .await
-            .map_err(|e| format!("OCR 后台任务异常: {e}"))??;
+        let ocr_blocks = tokio::task::spawn_blocking(move || {
+            ocr::recognize_image_with_pack(&img, &png_bytes, &data_dir, bundled_packs_dir.as_deref())
+        })
+        .await
+        .map_err(|e| format!("OCR 后台任务异常: {e}"))??;
 
         let resolved_provider = self.resolve_provider_id(provider_id)?;
         let raw_target = target_lang

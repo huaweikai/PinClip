@@ -232,6 +232,8 @@ enum L10n {
         static let packsRemoved = L10nText(zh: "能力包已移除", en: "Capability pack removed")
         static let packsImportFailedPrefix = L10nText(zh: "导入失败：", en: "Import failed: ")
         static let packsFilter = L10nText(zh: "PinClip 能力包 (*.zip)", en: "PinClip capability pack (*.zip)")
+        static let packOcrPpocrTitle = L10nText(zh: "本地高精度 OCR 增强（PP-OCRv5）", en: "Enhanced Local OCR (PP-OCRv5)")
+        static let packOcrPpocrDesc = L10nText(zh: "更快更准的中英/代码识别，覆盖贴图选字、截图翻译与隐私打码；未安装时自动回退系统 OCR", en: "Faster, cleaner CJK/English/code OCR for Live Text, Screenshot Translate and Privacy Redact; falls back to OS OCR when absent")
         static let packPrivacyNerTitle = L10nText(zh: "本地隐私识别增强", en: "Local Privacy Recognition (NER)")
         static let packPrivacyNerDesc = L10nText(zh: "识别姓名、地址与密钥；未安装时隐私打码仅使用内置规则", en: "Detects names, addresses and secrets; falls back to built-in rules when absent")
         static let pluginReloaded = L10nText(zh: "已重新加载插件目录", en: "Plugins reloaded")

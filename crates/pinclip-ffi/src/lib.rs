@@ -690,13 +690,21 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
                 png_path: String,
                 #[serde(default)]
                 detailed: bool,
+                #[serde(default)]
+                bundled_packs_dir: Option<String>,
             }
             let req: Req = parse_payload(payload)?;
             let png_bytes = fs::read(&req.png_path).map_err(|e| format!("读取图片失败: {e}"))?;
+            let bundled = req
+                .bundled_packs_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
             let blocks = if req.detailed {
-                ocr::recognize_png_detailed(&png_bytes)?
+                ocr::recognize_png_detailed_with_pack(&png_bytes, &core.data_dir, bundled)?
             } else {
-                ocr::recognize_png_text_only(&png_bytes)?
+                ocr::recognize_png_text_only_with_pack(&png_bytes, &core.data_dir, bundled)?
             };
             serde_json::to_value(blocks).map_err(|e| e.to_string())
         }
@@ -793,19 +801,30 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
                 png_path: String,
                 provider_id: Option<String>,
                 target_lang: Option<String>,
+                #[serde(default)]
+                bundled_packs_dir: Option<String>,
             }
             let req: Req = parse_payload(payload)?;
             let png_bytes = fs::read(&req.png_path).map_err(|e| format!("读取图片失败: {e}"))?;
             let rgba = image::load_from_memory(&png_bytes)
                 .map_err(|e| format!("解码图片失败: {e}"))?
                 .to_rgba8();
-            let result = core.runtime()?.block_on(core.translate.translate_image(
-                rgba,
-                png_bytes,
-                String::new(),
-                req.provider_id,
-                req.target_lang,
-            ))?;
+            let bundled = req
+                .bundled_packs_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from);
+            let result = core.runtime()?.block_on(
+                core.translate.translate_image_with_packs(
+                    rgba,
+                    png_bytes,
+                    String::new(),
+                    req.provider_id,
+                    req.target_lang,
+                    bundled,
+                ),
+            )?;
             let out = ImageTranslateFileResult {
                 png_path: req.png_path,
                 image_width: result.image_width,

@@ -206,6 +206,8 @@
   "settings_packs_removed": "Capability pack removed",
   "settings_packs_import_failed_prefix": "Import failed: ",
   "settings_packs_filter": "PinClip capability pack (*.zip)",
+  "settings_pack_ocr_ppocr_title": "Enhanced Local OCR (PP-OCRv5)",
+  "settings_pack_ocr_ppocr_desc": "Faster, cleaner CJK/English/code OCR for Live Text, Screenshot Translate and Privacy Redact; falls back to OS OCR when absent",
   "settings_pack_privacy_ner_title": "Local Privacy Recognition (NER)",
   "settings_pack_privacy_ner_desc": "Detects names, addresses and secrets; falls back to built-in rules when absent",
   "settings_plugin_reloaded": "Plugins reloaded",

@@ -58,6 +58,8 @@ $StageDir = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64$StageSuffix"
 $FfiDll = Join-Path $RootDir "target\release\pinclip_ffi.dll"
 $PrivacyPackOut = Join-Path $RootDir "target\privacy-pack\privacy-ner-windows-x64"
 $PrivacyPackZip = Join-Path $DistDir "pinclip-privacy-ner-$CleanVersion-windows-x64.zip"
+$OcrPackOut = Join-Path $RootDir "target\privacy-pack\ocr-ppocr-windows-x64"
+$OcrPackZip = Join-Path $DistDir "pinclip-ocr-ppocr-$CleanVersion-windows-x64.zip"
 
 # 1. Sync generated shared resources
 $GenScript = Join-Path $RootDir "shared\gen-resources.py"
@@ -97,7 +99,7 @@ if ($RunningDist.Count -gt 0) {
 }
 
 if (-not $FrameworkDependent) {
-    Write-Host "==> [1b/4] Preparing privacy recognition pack (windows-x64)..." -ForegroundColor Cyan
+    Write-Host "==> [1b/4] Preparing capability packs (privacy-ner & ocr-ppocr, windows-x64)..." -ForegroundColor Cyan
     $PreparePack = Join-Path $RootDir "scripts\prepare_privacy_pack.py"
     if (-not (Test-Path $PreparePack)) { throw "Missing privacy pack builder: $PreparePack" }
     Invoke-Python -Arguments @(
@@ -105,6 +107,15 @@ if (-not $FrameworkDependent) {
         "--platform", "windows-x64",
         "--out", $PrivacyPackOut,
         "--zip", $PrivacyPackZip,
+        "--cache", (Join-Path $RootDir "target\privacy-pack\cache")
+    )
+    $PrepareOcrPack = Join-Path $RootDir "scripts\prepare_ocr_pack.py"
+    if (-not (Test-Path $PrepareOcrPack)) { throw "Missing OCR pack builder: $PrepareOcrPack" }
+    Invoke-Python -Arguments @(
+        $PrepareOcrPack,
+        "--platform", "windows-x64",
+        "--out", $OcrPackOut,
+        "--zip", $OcrPackZip,
         "--cache", (Join-Path $RootDir "target\privacy-pack\cache")
     )
 }
@@ -160,7 +171,13 @@ if (-not $FrameworkDependent) {
     if (Test-Path $PrivacyStage) { Remove-Item -Path $PrivacyStage -Recurse -Force }
     New-Item -ItemType Directory -Path $PrivacyStage -Force | Out-Null
     Copy-Item -Path (Join-Path $PrivacyPackOut "*") -Destination $PrivacyStage -Recurse -Force
-    Write-Host "    Bundled privacy recognition pack into $PrivacyStage" -ForegroundColor Green
+    Write-Host "    Bundled privacy-ner pack into $PrivacyStage" -ForegroundColor Green
+
+    $OcrStage = Join-Path $StageDir "packs\ocr-ppocr"
+    if (Test-Path $OcrStage) { Remove-Item -Path $OcrStage -Recurse -Force }
+    New-Item -ItemType Directory -Path $OcrStage -Force | Out-Null
+    Copy-Item -Path (Join-Path $OcrPackOut "*") -Destination $OcrStage -Recurse -Force
+    Write-Host "    Bundled ocr-ppocr pack into $OcrStage" -ForegroundColor Green
 }
 
 Write-Host "==> [3/4] Published files in ${StageDir}:" -ForegroundColor Green

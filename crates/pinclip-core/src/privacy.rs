@@ -4,7 +4,9 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::translate::ocr::{recognize_png_text_only, OcrBlock};
+use crate::translate::ocr::{
+    recognize_png_text_only, recognize_png_text_only_with_pack, OcrBlock,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -93,7 +95,7 @@ pub fn detect_privacy_regions_with_pack(
     data_dir: &Path,
     bundled_packs_dir: Option<&Path>,
 ) -> Result<Vec<PrivacyRegion>, String> {
-    let blocks = recognize_png_text_only(png_bytes)?;
+    let blocks = recognize_png_text_only_with_pack(png_bytes, data_dir, bundled_packs_dir)?;
     let mut regions = collect_rule_regions(&blocks);
     regions.extend(crate::privacy_ner::detect_regions(
         &blocks,

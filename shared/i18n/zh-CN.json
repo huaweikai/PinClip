@@ -206,6 +206,8 @@
   "settings_packs_removed": "能力包已移除",
   "settings_packs_import_failed_prefix": "导入失败：",
   "settings_packs_filter": "PinClip 能力包 (*.zip)",
+  "settings_pack_ocr_ppocr_title": "本地高精度 OCR 增强（PP-OCRv5）",
+  "settings_pack_ocr_ppocr_desc": "更快更准的中英/代码识别，覆盖贴图选字、截图翻译与隐私打码；未安装时自动回退系统 OCR",
   "settings_pack_privacy_ner_title": "本地隐私识别增强",
   "settings_pack_privacy_ner_desc": "识别姓名、地址与密钥；未安装时隐私打码仅使用内置规则",
   "settings_plugin_reloaded": "已重新加载插件目录",

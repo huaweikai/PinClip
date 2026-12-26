@@ -1611,6 +1611,7 @@ public partial class SettingsWindow : Window
     private static (string Glyph, string Title, string Description) DescribePack(string packId)
         => packId switch
         {
+            "ocr-ppocr" => (PinClipIcons.OcrTranslate, L10n.SettingsPackOcrPpocrTitle, L10n.SettingsPackOcrPpocrDesc),
             "privacy-ner" => (PinClipIcons.PrivacyShield, L10n.SettingsPackPrivacyNerTitle, L10n.SettingsPackPrivacyNerDesc),
             _ => ("\uE74C", packId, string.Empty),
         };

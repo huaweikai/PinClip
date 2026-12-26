@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::ort_runtime;
 use crate::packs::{self, PackManifest, PackSpec, ResolvedPack};
 
 pub const PACK_ID: &str = "privacy-ner";
@@ -10,22 +11,11 @@ pub const LABELS_FILE: &str = "model/labels.json";
 const DEFAULT_THRESHOLD: f32 = 0.8;
 
 pub const fn runtime_library_rel_path() -> &'static str {
-    #[cfg(target_os = "windows")]
-    {
-        "lib/onnxruntime.dll"
-    }
-    #[cfg(target_os = "macos")]
-    {
-        "lib/libonnxruntime.dylib"
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        "lib/libonnxruntime.so"
-    }
+    ort_runtime::runtime_library_rel_path()
 }
 
 pub fn runtime_library_path(pack_dir: &Path) -> PathBuf {
-    pack_dir.join(runtime_library_rel_path())
+    ort_runtime::runtime_library_path(pack_dir)
 }
 
 pub fn threshold(manifest: &PackManifest) -> f32 {

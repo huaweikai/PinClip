@@ -213,6 +213,8 @@ public static class L10n
     public static string SettingsPacksRemoved => I18n.T("能力包已移除", "Capability pack removed");
     public static string SettingsPacksImportFailedPrefix => I18n.T("导入失败：", "Import failed: ");
     public static string SettingsPacksFilter => I18n.T("PinClip 能力包 (*.zip)", "PinClip capability pack (*.zip)");
+    public static string SettingsPackOcrPpocrTitle => I18n.T("本地高精度 OCR 增强（PP-OCRv5）", "Enhanced Local OCR (PP-OCRv5)");
+    public static string SettingsPackOcrPpocrDesc => I18n.T("更快更准的中英/代码识别，覆盖贴图选字、截图翻译与隐私打码；未安装时自动回退系统 OCR", "Faster, cleaner CJK/English/code OCR for Live Text, Screenshot Translate and Privacy Redact; falls back to OS OCR when absent");
     public static string SettingsPackPrivacyNerTitle => I18n.T("本地隐私识别增强", "Local Privacy Recognition (NER)");
     public static string SettingsPackPrivacyNerDesc => I18n.T("识别姓名、地址与密钥；未安装时隐私打码仅使用内置规则", "Detects names, addresses and secrets; falls back to built-in rules when absent");
     public static string SettingsPluginReloaded => I18n.T("已重新加载插件目录", "Plugins reloaded");

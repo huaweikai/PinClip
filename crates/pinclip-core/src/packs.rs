@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
+use crate::ocr_pack;
 use crate::privacy_pack;
 
 pub const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
@@ -82,7 +83,7 @@ pub struct PackInstallResult {
 }
 
 pub fn registered_specs() -> &'static [PackSpec] {
-    &[privacy_pack::SPEC]
+    &[ocr_pack::SPEC, privacy_pack::SPEC]
 }
 
 pub fn find_spec(id: &str) -> Option<&'static PackSpec> {
@@ -646,8 +647,8 @@ mod tests {
         assert_eq!(st.source.as_deref(), Some("user"));
 
         let list = list_statuses(&dir, None);
-        assert_eq!(list.len(), 1);
-        assert!(list[0].installed);
+        assert_eq!(list.len(), registered_specs().len());
+        assert!(list.iter().any(|p| p.id == privacy_pack::PACK_ID && p.installed));
 
         // Installing an incomplete or size-mismatched zip must fail without clobbering the good pack.
         let bad_zip = dir.join("bad_incomplete.zip");

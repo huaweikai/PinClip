@@ -214,7 +214,7 @@ public sealed class PinClipClient : IDisposable
     public CropResult CropImageFile(string pngPath, double x, double y, double width, double height)
         => Invoke<CropResult>("crop_image_file", new { png_path = pngPath, rect = new { x, y, width, height } });
     public Task<List<OcrBlock>> OcrImageFileAsync(string pngPath, bool detailed = false)
-        => InvokeAsync<List<OcrBlock>>("ocr_image_file", new { png_path = pngPath, detailed });
+        => InvokeAsync<List<OcrBlock>>("ocr_image_file", new { png_path = pngPath, detailed, bundled_packs_dir = BundledPacksDir });
     public Task<List<string>> DetectQrInImageFileAsync(string pngPath)
         => InvokeAsync<List<string>>("detect_qr_in_image_file", new { png_path = pngPath });
     public static string BundledPacksDir => Path.Combine(AppContext.BaseDirectory, "packs");
@@ -227,7 +227,7 @@ public sealed class PinClipClient : IDisposable
     public Task<List<PackStatus>> RemovePackAsync(string packId)
         => InvokeAsync<List<PackStatus>>("pack_remove", new { pack_id = packId, bundled_packs_dir = BundledPacksDir });
     public Task<ImageTranslateFileResult> TranslateImageFileAsync(string pngPath, string? providerId = null, string? targetLang = null)
-        => InvokeAsync<ImageTranslateFileResult>("translate_image_file", new { png_path = pngPath, provider_id = providerId, target_lang = targetLang });
+        => InvokeAsync<ImageTranslateFileResult>("translate_image_file", new { png_path = pngPath, provider_id = providerId, target_lang = targetLang, bundled_packs_dir = BundledPacksDir });
     public void CopyImageFileToClipboard(string pngPath) => InvokeVoid("copy_image_file_to_clipboard", new { png_path = pngPath });
     public string SaveImageFileToDesktop(string pngPath) => Invoke<string>("save_image_file_to_desktop", new { png_path = pngPath });
     public Task<DevInspectResult> DevInspectTextAsync(string text) => InvokeAsync<DevInspectResult>("dev_inspect_text", new { text });
