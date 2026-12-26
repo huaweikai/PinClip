@@ -341,8 +341,8 @@ public partial class App : System.Windows.Application
                         _screenshotOverlay = null;
                         ScheduleMemoryTrim(delayMs: 250, compactLoh: true);
                     };
-                    _screenshotOverlay.PinRequested += OpenPinWindow;
-                    _screenshotOverlay.OcrCopyRequested += RunQuickOcrCopy;
+                    _screenshotOverlay.PinRequested += (p, w, h, owns, rect) => OpenPinWindow(p, w, h, owns, rect);
+                    _screenshotOverlay.OcrRequested += (p, w, h, owns, rect) => OpenPinWindow(p, w, h, owns, rect, initialOcr: true);
                     _screenshotOverlay.QrScanRequested += RunQuickQrScan;
                     _screenshotOverlay.TranslateRequested += OpenTranslateWithImageFile;
                     _screenshotOverlay.SaveCompleted += savedPath =>
@@ -365,51 +365,6 @@ public partial class App : System.Windows.Application
             catch (Exception ex)
             {
                 Dispatcher.Invoke(() => Tray.ShowBalloon("PinClip", ex.Message));
-            }
-        });
-    }
-
-    private void RunQuickOcrCopy(string pngPath)
-    {
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                var blocks = await Core.OcrImageFileAsync(pngPath);
-                var joined = string.Join(
-                    Environment.NewLine,
-                    blocks
-                        .Select(b => b.Text.Trim())
-                        .Where(t => !string.IsNullOrEmpty(t)));
-
-                Dispatcher.Invoke(() =>
-                {
-                    if (string.IsNullOrEmpty(joined))
-                    {
-                        Tray.ShowBalloon("PinClip", L10n.CaptureOcrEmpty);
-                    }
-                    else
-                    {
-                        try
-                        {
-                            System.Windows.Clipboard.SetText(joined);
-                            Tray.ShowBalloon("PinClip", $"{L10n.CaptureOcrCopied} ({joined.Length})");
-                        }
-                        catch
-                        {
-                            Tray.ShowBalloon("PinClip", L10n.CaptureOcrFailed);
-                        }
-                    }
-                });
-            }
-            catch
-            {
-                Dispatcher.Invoke(() => Tray.ShowBalloon("PinClip", L10n.CaptureOcrFailed));
-            }
-            finally
-            {
-                Win32Interop.TryDeleteFile(pngPath);
-                ScheduleMemoryTrim(delayMs: 350, compactLoh: false);
             }
         });
     }
@@ -476,9 +431,10 @@ public partial class App : System.Windows.Application
         double displayWidth,
         double displayHeight,
         bool ownsTempFile = true,
-        Rect? sourceScreenRect = null)
+        Rect? sourceScreenRect = null,
+        bool initialOcr = false)
     {
-        var pin = new PinWindow(Core, pngPath, displayWidth, displayHeight, ownsTempFile, sourceScreenRect);
+        var pin = new PinWindow(Core, pngPath, displayWidth, displayHeight, ownsTempFile, sourceScreenRect, initialOcr);
         pin.TranslateRequested += OpenTranslateWithImageFile;
         pin.ClickThroughChanged += (w, enabled) => HandlePinClickThroughChanged(w, enabled);
         pin.Closed += (_, _) =>

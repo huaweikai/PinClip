@@ -369,10 +369,6 @@ public static class L10n
     public static string TranslateNamingLabel => I18n.T("变量命名", "Naming");
     public static string TranslateNamingCopied => I18n.T("已复制命名", "Identifier copied");
     public static string CaptureActionOcr => I18n.T("OCR 选字 (O)", "OCR Select (O)");
-    public static string CaptureActionOcrCopy => I18n.T("提取并复制文字 (O)", "Copy Text (O)");
-    public static string CaptureOcrCopied => I18n.T("已提取文字并复制", "OCR text copied");
-    public static string CaptureOcrEmpty => I18n.T("未识别到文字", "No text recognized");
-    public static string CaptureOcrFailed => I18n.T("OCR 提取失败", "OCR failed");
     public static string DevInsightJwt => I18n.T("JWT", "JWT");
     public static string DevInsightJwtValid => I18n.T("有效", "Valid");
     public static string DevInsightJwtExpired => I18n.T("已过期", "Expired");

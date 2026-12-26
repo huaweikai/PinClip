@@ -523,29 +523,12 @@ public partial class EditorWindow : Window
         var selBrush = new SolidColorBrush(MediaColor.FromArgb(0xFF, 0x3B, 0x82, 0xF6));
         selBrush.Freeze();
 
-        for (int i = 0; i < _cachedOcr.Count; i++)
+        var paragraphs = LiveTextParagraphs.Group(LiveTextParagraphs.FromOcrBlocks(_cachedOcr));
+        foreach (var paragraph in paragraphs)
         {
-            var blk = _cachedOcr[i];
-            var tb = new System.Windows.Controls.TextBox
-            {
-                Text = blk.Text,
-                IsReadOnly = true,
-                Background = System.Windows.Media.Brushes.Transparent,
-                Foreground = System.Windows.Media.Brushes.Transparent,
-                CaretBrush = System.Windows.Media.Brushes.Transparent,
-                SelectionBrush = selBrush,
-                SelectionOpacity = 0.30,
-                BorderBrush = System.Windows.Media.Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(0),
-                Cursor = System.Windows.Input.Cursors.IBeam,
-                FontSize = Math.Clamp(blk.Height * OcrCanvas.Height * 0.72, 9, 26),
-                Width = Math.Max(16, blk.Width * OcrCanvas.Width),
-                Height = Math.Max(12, blk.Height * OcrCanvas.Height)
-            };
-            if (seamlessStyle is not null) tb.Style = seamlessStyle;
-            Canvas.SetLeft(tb, blk.X * OcrCanvas.Width);
-            Canvas.SetTop(tb, blk.Y * OcrCanvas.Height);
+            var tb = PinLiveTextBox.Create(paragraph, OcrCanvas.Width, OcrCanvas.Height, seamlessStyle, selBrush);
+            Canvas.SetLeft(tb, paragraph.X * OcrCanvas.Width);
+            Canvas.SetTop(tb, paragraph.Y * OcrCanvas.Height);
             OcrCanvas.Children.Add(tb);
         }
     }

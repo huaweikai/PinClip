@@ -516,9 +516,35 @@ public partial class TranslateWindow : Window
         OverlayCanvas.Children.Clear();
         if (_currentBlocks.Count == 0 || OverlayCanvas.Width <= 0 || OverlayCanvas.Height <= 0) return;
 
-        bool isOriginalLiveText = _activeImageView == "original";
         double cw = OverlayCanvas.Width;
         double ch = OverlayCanvas.Height;
+
+        if (_activeImageView == "original")
+        {
+            // Original-image Live Text: merge OCR lines into paragraphs so dragging selects across lines.
+            var seamlessStyle = TryFindResource("SeamlessTextBoxStyle") as Style;
+            var selBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xFF, 0x3B, 0x82, 0xF6));
+            selBrush.Freeze();
+            var lines = new List<LiveTextLine>(_currentBlocks.Count);
+            foreach (var blk in _currentBlocks)
+            {
+                lines.Add(new LiveTextLine(blk.Original, blk.X, blk.Y, blk.Width, blk.Height));
+            }
+            var paragraphs = LiveTextParagraphs.Group(lines);
+            for (int i = 0; i < paragraphs.Count; i++)
+            {
+                var paragraph = paragraphs[i];
+                var tb = PinLiveTextBox.Create(paragraph, cw, ch, seamlessStyle, selBrush, maxFontSize: 28);
+                Canvas.SetLeft(tb, paragraph.X * cw);
+                Canvas.SetTop(tb, paragraph.Y * ch);
+                OverlayCanvas.Children.Add(tb);
+                if (animate && i < 20)
+                {
+                    PinMotion.FadeInDelayed(tb, TimeSpan.FromMilliseconds(i * DesignTokens.Motion.StaggerMs), PinMotion.Fast);
+                }
+            }
+            return;
+        }
 
         for (int i = 0; i < _currentBlocks.Count; i++)
         {
@@ -527,69 +553,36 @@ public partial class TranslateWindow : Window
             double by = blk.Y * ch;
             double bw = Math.Max(18, blk.Width * cw);
             double bh = Math.Max(14, blk.Height * ch);
-            FrameworkElement blockVisual;
 
-            if (isOriginalLiveText)
+            var bg = ColorParser.ParseCssBrush(blk.BgColor, new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xEB, 0x18, 0x18, 0x1B)));
+            var fg = ColorParser.ParseCssBrush(blk.TextColor, System.Windows.Media.Brushes.White);
+
+            var border = new Border
             {
-                var seamlessStyle = TryFindResource("SeamlessTextBoxStyle") as Style;
-                var selBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xFF, 0x3B, 0x82, 0xF6));
-                selBrush.Freeze();
-                var tb = new System.Windows.Controls.TextBox
+                Width = bw + 4,
+                MinHeight = bh + 2,
+                Background = bg,
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(3, 1, 3, 1),
+                ToolTip = $"{blk.Original}\n→ {blk.Translated}",
+                Child = new System.Windows.Controls.TextBox
                 {
-                    Text = blk.Original,
+                    Style = (Style)FindResource("SeamlessTextBoxStyle"),
+                    Text = blk.Translated,
                     IsReadOnly = true,
-                    Background = System.Windows.Media.Brushes.Transparent,
-                    Foreground = System.Windows.Media.Brushes.Transparent,
-                    CaretBrush = System.Windows.Media.Brushes.Transparent,
-                    SelectionBrush = selBrush,
-                    SelectionOpacity = 0.30,
-                    BorderBrush = System.Windows.Media.Brushes.Transparent,
-                    BorderThickness = new Thickness(0),
-                    Padding = new Thickness(0),
-                    Cursor = System.Windows.Input.Cursors.IBeam,
-                    FontSize = Math.Clamp(bh * 0.72, 9, 28),
-                    Width = bw,
-                    Height = bh
-                };
-                if (seamlessStyle is not null) tb.Style = seamlessStyle;
-                Canvas.SetLeft(tb, bx);
-                Canvas.SetTop(tb, by);
-                OverlayCanvas.Children.Add(tb);
-                blockVisual = tb;
-            }
-            else
-            {
-                var bg = ColorParser.ParseCssBrush(blk.BgColor, new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xEB, 0x18, 0x18, 0x1B)));
-                var fg = ColorParser.ParseCssBrush(blk.TextColor, System.Windows.Media.Brushes.White);
-
-                var border = new Border
-                {
-                    Width = bw + 4,
-                    MinHeight = bh + 2,
-                    Background = bg,
-                    CornerRadius = new CornerRadius(3),
-                    Padding = new Thickness(3, 1, 3, 1),
-                    ToolTip = $"{blk.Original}\n→ {blk.Translated}",
-                    Child = new System.Windows.Controls.TextBox
-                    {
-                        Style = (Style)FindResource("SeamlessTextBoxStyle"),
-                        Text = blk.Translated,
-                        IsReadOnly = true,
-                        TextWrapping = TextWrapping.Wrap,
-                        Foreground = fg,
-                        FontSize = Math.Clamp(bh * 0.65, 10, 22),
-                        VerticalContentAlignment = VerticalAlignment.Center
-                    }
-                };
-                Canvas.SetLeft(border, Math.Max(0, bx - 2));
-                Canvas.SetTop(border, Math.Max(0, by - 1));
-                OverlayCanvas.Children.Add(border);
-                blockVisual = border;
-            }
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = fg,
+                    FontSize = Math.Clamp(bh * 0.65, 10, 22),
+                    VerticalContentAlignment = VerticalAlignment.Center
+                }
+            };
+            Canvas.SetLeft(border, Math.Max(0, bx - 2));
+            Canvas.SetTop(border, Math.Max(0, by - 1));
+            OverlayCanvas.Children.Add(border);
 
             if (animate && i < 20)
             {
-                PinMotion.FadeInDelayed(blockVisual, TimeSpan.FromMilliseconds(i * DesignTokens.Motion.StaggerMs), PinMotion.Fast);
+                PinMotion.FadeInDelayed(border, TimeSpan.FromMilliseconds(i * DesignTokens.Motion.StaggerMs), PinMotion.Fast);
             }
         }
     }

@@ -371,10 +371,6 @@
   "translate_naming_copied": "已复制命名",
 
   "capture_action_ocr": "OCR 选字 (O)",
-  "capture_action_ocr_copy": "提取并复制文字 (O)",
-  "capture_ocr_copied": "已提取文字并复制",
-  "capture_ocr_empty": "未识别到文字",
-  "capture_ocr_failed": "OCR 提取失败",
 
   "dev_insight_jwt": "JWT",
   "dev_insight_jwt_valid": "有效",

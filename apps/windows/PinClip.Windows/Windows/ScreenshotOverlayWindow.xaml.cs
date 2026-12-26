@@ -119,7 +119,7 @@ public partial class ScreenshotOverlayWindow : Window
     public event Action<string>? CopyCompleted;
     public event Action<string>? SaveCompleted;
     public event Action<string, double, double, bool, Rect?>? PinRequested;
-    public event Action<string>? OcrCopyRequested;
+    public event Action<string, double, double, bool, Rect?>? OcrRequested;
     public event Action<string>? QrScanRequested;
     public event Action<string, uint, uint, bool>? TranslateRequested;
     public event Action<string>? ColorCopied;
@@ -212,7 +212,7 @@ public partial class ScreenshotOverlayWindow : Window
         BeautifyBtn.ToolTip = L10n.CaptureActionBeautify;
         QrBtn.ToolTip = L10n.CaptureActionQr;
         PinBtn.ToolTip = $"{L10n.CaptureActionPin} (P)";
-        OcrBtn.ToolTip = L10n.CaptureActionOcrCopy;
+        OcrBtn.ToolTip = L10n.CaptureActionOcr;
         TranslateBtn.ToolTip = $"{L10n.CaptureActionTranslate} (T)";
         SaveBtn.ToolTip = $"{L10n.CaptureActionSave} (Ctrl+S)";
         CancelBtn.ToolTip = $"{L10n.CaptureActionCancel} (Esc)";
@@ -1589,16 +1589,19 @@ public partial class ScreenshotOverlayWindow : Window
         });
     }
 
-    private void PerformOcrCopy()
+    private void PerformOcr()
     {
         if (_isClosing) return;
         var exported = ExportSelectionPng(allowBeautify: false);
+        double dispW = _selectionRect.Width;
+        double dispH = _selectionRect.Height;
+        var originScreenRect = new Rect(Left + _selectionRect.X, Top + _selectionRect.Y, dispW, dispH);
         PlayConfirmFlashThen(() =>
         {
             Close();
             if (exported is { } res)
             {
-                OcrCopyRequested?.Invoke(res.Path);
+                OcrRequested?.Invoke(res.Path, dispW, dispH, true, originScreenRect);
             }
         });
     }
@@ -1683,7 +1686,7 @@ public partial class ScreenshotOverlayWindow : Window
     }
     private void QrBtn_Click(object sender, RoutedEventArgs e) => PerformQrScan();
     private void PinBtn_Click(object sender, RoutedEventArgs e) => PerformPin();
-    private void OcrBtn_Click(object sender, RoutedEventArgs e) => PerformOcrCopy();
+    private void OcrBtn_Click(object sender, RoutedEventArgs e) => PerformOcr();
     private void TranslateBtn_Click(object sender, RoutedEventArgs e) => PerformTranslate();
     private void SaveBtn_Click(object sender, RoutedEventArgs e) => PerformSave();
     private void CancelBtn_Click(object sender, RoutedEventArgs e) => CloseWithFade();
@@ -1748,7 +1751,7 @@ public partial class ScreenshotOverlayWindow : Window
                 case Key.Enter: e.Handled = true; PerformCopy(); break;
                 case Key.B: e.Handled = true; BeautifyBtn_Click(sender, e); break;
                 case Key.P: e.Handled = true; PerformPin(); break;
-                case Key.O: e.Handled = true; PerformOcrCopy(); break;
+                case Key.O: e.Handled = true; PerformOcr(); break;
                 case Key.Q: e.Handled = true; PerformQrScan(); break;
                 case Key.T: e.Handled = true; PerformTranslate(); break;
                 case Key.S: e.Handled = true; PerformSave(); break;

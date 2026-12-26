@@ -371,10 +371,6 @@
   "translate_naming_copied": "Identifier copied",
 
   "capture_action_ocr": "OCR Select (O)",
-  "capture_action_ocr_copy": "Copy Text (O)",
-  "capture_ocr_copied": "OCR text copied",
-  "capture_ocr_empty": "No text recognized",
-  "capture_ocr_failed": "OCR failed",
 
   "dev_insight_jwt": "JWT",
   "dev_insight_jwt_valid": "Valid",

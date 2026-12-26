@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using PinClip.Windows.Controls;
 using PinClip.Windows.Core;
 using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
@@ -57,6 +58,7 @@ public partial class PinWindow : Window
     private List<OcrBlock>? _cachedOcr;
     private Task<List<OcrBlock>>? _ocrTask;
     private bool _isRescanningOcr;
+    private readonly bool _initialOcrMode;
 
     public event Action<string, uint, uint, bool>? TranslateRequested;
     public event Action<PinWindow, bool>? ClickThroughChanged;
@@ -67,12 +69,14 @@ public partial class PinWindow : Window
         double fallbackDisplayWidth = 0,
         double fallbackDisplayHeight = 0,
         bool ownsTempFile = true,
-        Rect? sourceScreenRect = null)
+        Rect? sourceScreenRect = null,
+        bool initialOcrMode = false)
     {
         InitializeComponent();
         _core = core;
         _pngPath = pngPath;
         _ownsTempFile = ownsTempFile;
+        _initialOcrMode = initialOcrMode;
 
         // 400ms grace period on mouse leave so moving across hover buttons never flickers (§4.3).
         _hoverLeaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
@@ -157,7 +161,7 @@ public partial class PinWindow : Window
             ThemeService.ThemeChanged += RefreshFocusGlow;
             RefreshFocusGlow();
             PlayPinDropEntrance();
-            _ = StartSilentLiveTextAsync();
+            _ = _initialOcrMode ? ToggleOcrAsync() : StartSilentLiveTextAsync();
         };
 
         Activated += (_, _) => RefreshFocusGlow();
@@ -552,34 +556,12 @@ public partial class PinWindow : Window
         var seamlessStyle = TryFindResource("SeamlessTextBoxStyle") as Style;
         var selectionBrush = CreateFrozenBrush(MediaColor.FromArgb(0xFF, 0x3B, 0x82, 0xF6));
 
-        for (int i = 0; i < _cachedOcr.Count; i++)
+        var paragraphs = LiveTextParagraphs.Group(LiveTextParagraphs.FromOcrBlocks(_cachedOcr));
+        foreach (var paragraph in paragraphs)
         {
-            var blk = _cachedOcr[i];
-            double bx = blk.X * cw;
-            double by = blk.Y * ch;
-            double bw = Math.Max(16, blk.Width * cw);
-            double bh = Math.Max(12, blk.Height * ch);
-
-            var tb = new System.Windows.Controls.TextBox
-            {
-                Text = blk.Text,
-                IsReadOnly = true,
-                Background = System.Windows.Media.Brushes.Transparent,
-                Foreground = System.Windows.Media.Brushes.Transparent,
-                CaretBrush = System.Windows.Media.Brushes.Transparent,
-                SelectionBrush = selectionBrush,
-                SelectionOpacity = 0.30,
-                BorderBrush = System.Windows.Media.Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(0),
-                Cursor = System.Windows.Input.Cursors.IBeam,
-                FontSize = Math.Clamp(bh * 0.72, 9, 26),
-                Width = bw,
-                Height = bh
-            };
-            if (seamlessStyle is not null) tb.Style = seamlessStyle;
-            Canvas.SetLeft(tb, bx);
-            Canvas.SetTop(tb, by);
+            var tb = PinLiveTextBox.Create(paragraph, cw, ch, seamlessStyle, selectionBrush);
+            Canvas.SetLeft(tb, paragraph.X * cw);
+            Canvas.SetTop(tb, paragraph.Y * ch);
             OcrOverlayCanvas.Children.Add(tb);
         }
     }
