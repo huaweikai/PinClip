@@ -855,7 +855,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void ApplyAnnotationBounds(AnnotationTransform.Snapshot snapshot, Rect target)
     {
-        if (!AnnotationTransform.ApplyTransform(snapshot, target)) return;
+        if (!AnnotationTransform.ApplyTransform(snapshot, target, _selectionRect)) return;
         if (AnnotationTransform.IsSpotlight(snapshot.Element)) RebuildSpotlightVeil();
         UpdateAnnotationAdorner();
     }
@@ -969,16 +969,16 @@ public partial class ScreenshotOverlayWindow : Window
 
             if (_selectionRect.Contains(pt))
             {
-                if (_activeTool == "text")
-                {
-                    CanvasHitLayer.Cursor = Cursors.IBeam;
-                    return;
-                }
-                if (_activeTool is not "step" && _selectedAnnotation is not null
+                if (_selectedAnnotation is not null
                     && AnnotationTransform.GetBounds(_selectedAnnotation) is { } selectedBounds
                     && selectedBounds.Contains(pt))
                 {
                     CanvasHitLayer.Cursor = Cursors.SizeAll;
+                    return;
+                }
+                if (_activeTool == "text")
+                {
+                    CanvasHitLayer.Cursor = Cursors.IBeam;
                     return;
                 }
                 CanvasHitLayer.Cursor = _activeTool is null ? Cursors.SizeAll : Cursors.Cross;
@@ -1018,6 +1018,7 @@ public partial class ScreenshotOverlayWindow : Window
             var handle = HitTestResizeHandle(pt, _selectionRect);
             if (handle != ResizeHandle.None)
             {
+                ClearAnnotationSelection();
                 _activeHandle = handle;
                 _initialMoveRect = _selectionRect;
                 _dragAnchor = pt;
@@ -1029,6 +1030,14 @@ public partial class ScreenshotOverlayWindow : Window
 
             if (_selectionRect.Contains(pt))
             {
+                if (_selectedAnnotation is not null
+                    && AnnotationTransform.GetBounds(_selectedAnnotation) is { } selectedBounds
+                    && selectedBounds.Contains(pt))
+                {
+                    BeginMovingAnnotation(pt);
+                    return;
+                }
+
                 if (_activeTool == "text")
                 {
                     PlaceInlineTextInput(pt);
@@ -1037,14 +1046,6 @@ public partial class ScreenshotOverlayWindow : Window
                 if (_activeTool == "step")
                 {
                     PlaceStepBadge(pt);
-                    return;
-                }
-
-                if (_selectedAnnotation is not null
-                    && AnnotationTransform.GetBounds(_selectedAnnotation) is { } selectedBounds
-                    && selectedBounds.Contains(pt))
-                {
-                    BeginMovingAnnotation(pt);
                     return;
                 }
 
@@ -1192,6 +1193,7 @@ public partial class ScreenshotOverlayWindow : Window
 
             case OverlayPhase.MovingSelection:
             case OverlayPhase.ResizingSelection:
+                ClearAnnotationSelection();
                 _activeHandle = ResizeHandle.None;
                 _phase = OverlayPhase.Selected;
                 RenderOverlayState();
@@ -1433,7 +1435,15 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void PlaceStepBadge(Point pt)
     {
-        int nextNum = _undoStack.Count(el => el is FrameworkElement { Tag: "step" }) + 1;
+        int maxNum = 0;
+        foreach (var child in AnnotationCanvas.Children)
+        {
+            if (child is Border { Tag: "step", Child: TextBlock tb } && int.TryParse(tb.Text, out int n))
+            {
+                maxNum = Math.Max(maxNum, n);
+            }
+        }
+        int nextNum = maxNum + 1;
         double diameter = Math.Max(24.0, _strokeSize * 6.4);
         var badge = new Border
         {

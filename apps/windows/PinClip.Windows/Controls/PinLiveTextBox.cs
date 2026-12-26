@@ -30,6 +30,8 @@ internal static class PinLiveTextBox
             AcceptsReturn = true,
             TextWrapping = TextWrapping.NoWrap,
             VerticalContentAlignment = VerticalAlignment.Top,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Background = System.Windows.Media.Brushes.Transparent,
             Foreground = System.Windows.Media.Brushes.Transparent,
             CaretBrush = System.Windows.Media.Brushes.Transparent,
@@ -43,6 +45,8 @@ internal static class PinLiveTextBox
             Width = boxWidth,
             Height = boxHeight,
         };
+        TextBlock.SetLineHeight(tb, Math.Max(1.0, perLineHeight));
+        TextBlock.SetLineStackingStrategy(tb, LineStackingStrategy.BlockLineHeight);
         if (seamlessStyle is not null) tb.Style = seamlessStyle;
         return tb;
     }

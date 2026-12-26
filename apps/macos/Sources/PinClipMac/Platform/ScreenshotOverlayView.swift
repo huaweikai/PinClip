@@ -974,11 +974,11 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             } else if hitResizeHandle(at: pt, in: rect) != nil {
                 NSCursor.crosshair.set()
             } else if rect.contains(pt) {
-                if let tool = activeTool {
+                if isPointInsideSelectedAnnotation(pt) {
+                    NSCursor.openHand.set()
+                } else if let tool = activeTool {
                     if tool == .text {
                         NSCursor.iBeam.set()
-                    } else if tool != .step, isPointInsideSelectedAnnotation(pt) {
-                        NSCursor.openHand.set()
                     } else {
                         NSCursor.crosshair.set()
                     }
@@ -1029,23 +1029,23 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             }
 
             if rect.contains(pt) {
+                // Dragging inside the currently selected annotation always moves it first
+                if isPointInsideSelectedAnnotation(pt) {
+                    beginAnnotationDrag(mode: .moving, at: pt)
+                    return
+                }
+
                 if activeTool == .text {
                     beginInlineTextInput(at: pt, in: rect)
                     return
                 }
                 if activeTool == .step {
                     let nextNum = committedAnnotations.reduce(0) { acc, item in
-                        if case .step = item { return acc + 1 }
+                        if case .step(_, let number, _, _) = item { return max(acc, number) }
                         return acc
                     } + 1
                     let diameter = max(24, activeStrokeWidth * 7.2)
                     commitAnnotation(.step(pt, nextNum, activeColor, diameter))
-                    return
-                }
-
-                // Dragging inside the selected annotation moves it
-                if isPointInsideSelectedAnnotation(pt) {
-                    beginAnnotationDrag(mode: .moving, at: pt)
                     return
                 }
 
@@ -1878,7 +1878,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 limit: selectionRect
             )
         }
-        committedAnnotations[drag.index] = transformedAnnotation(drag.initial, from: drag.initialBounds, to: target)
+        committedAnnotations[drag.index] = transformedAnnotation(drag.initial, from: drag.initialBounds, to: target, limit: selectionRect)
         refreshOverlayLayers()
     }
 
@@ -2002,10 +2002,18 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         )
     }
 
-    private func transformedAnnotation(_ item: AnnotationItem, from source: CGRect, to target: CGRect) -> AnnotationItem {
+    private func resolveUniformScale(sx: CGFloat, sy: CGFloat) -> CGFloat {
+        let xChanged = abs(sx - 1.0) > 1e-4
+        let yChanged = abs(sy - 1.0) > 1e-4
+        if xChanged && !yChanged { return sx }
+        if yChanged && !xChanged { return sy }
+        return min(sx, sy)
+    }
+
+    private func transformedAnnotation(_ item: AnnotationItem, from source: CGRect, to target: CGRect, limit: CGRect) -> AnnotationItem {
         let sx = target.width / max(0.001, source.width)
         let sy = target.height / max(0.001, source.height)
-        let scale = max(sx, sy)
+        let scale = resolveUniformScale(sx: sx, sy: sy)
         switch item {
         case .rect(let rect, let color, let lineWidth):
             return .rect(mapRect(rect, from: source, to: target), color, lineWidth)
@@ -2021,19 +2029,23 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         case .mosaic(let points, let brushWidth):
             return .mosaic(points.map { mapPoint($0, from: source, to: target) }, max(4, brushWidth * scale))
         case .text(let origin, let string, let color, let fontSize):
-            return .text(
-                mapPoint(origin, from: source, to: target),
-                string,
-                color,
-                min(max(fontSize * scale, 8), 160)
-            )
+            let newFontSize = min(max(fontSize * scale, 8), 160)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: newFontSize, weight: .semibold)
+            ]
+            let measured = (string as NSString).size(withAttributes: attrs)
+            let mapped = mapPoint(origin, from: source, to: target)
+            let clampedX = min(max(mapped.x, limit.minX), max(limit.minX, limit.maxX - measured.width))
+            let clampedY = min(max(mapped.y, limit.minY), max(limit.minY, limit.maxY - measured.height))
+            return .text(CGPoint(x: clampedX, y: clampedY), string, color, newFontSize)
         case .step(let center, let number, let color, let diameter):
-            return .step(
-                mapPoint(center, from: source, to: target),
-                number,
-                color,
-                max(16, diameter * scale)
-            )
+            let maxDiameter = max(16, min(limit.width, limit.height))
+            let newDiameter = min(max(diameter * scale, 16), maxDiameter)
+            let r = newDiameter / 2
+            let mapped = mapPoint(center, from: source, to: target)
+            let clampedX = min(max(mapped.x, limit.minX + r), max(limit.minX + r, limit.maxX - r))
+            let clampedY = min(max(mapped.y, limit.minY + r), max(limit.minY + r, limit.maxY - r))
+            return .step(CGPoint(x: clampedX, y: clampedY), number, color, newDiameter)
         case .spotlight(let rect):
             return .spotlight(mapRect(rect, from: source, to: target))
         case .redaction(let rect):
@@ -2058,7 +2070,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         let bounds = annotationBounds(for: item)
         let moved = bounds.offsetBy(dx: dx, dy: dy)
         let target = clampRectInside(moved, in: selectionRect)
-        committedAnnotations[index] = transformedAnnotation(item, from: bounds, to: target)
+        committedAnnotations[index] = transformedAnnotation(item, from: bounds, to: target, limit: selectionRect)
         refreshOverlayLayers()
     }
 

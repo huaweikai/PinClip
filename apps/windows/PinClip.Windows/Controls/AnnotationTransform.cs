@@ -155,12 +155,13 @@ internal static class AnnotationTransform
         }
     }
 
-    public static bool ApplyTransform(Snapshot snapshot, Rect target)
+    public static bool ApplyTransform(Snapshot snapshot, Rect target, Rect limit)
     {
         double srcW = Math.Max(0.001, snapshot.Bounds.Width);
         double srcH = Math.Max(0.001, snapshot.Bounds.Height);
         double scaleX = target.Width / srcW;
         double scaleY = target.Height / srcH;
+        double uniformScale = ResolveUniformScale(scaleX, scaleY);
 
         switch (snapshot.Kind)
         {
@@ -202,27 +203,45 @@ internal static class AnnotationTransform
                 return true;
             case "text":
                 if (snapshot.Element is not TextBlock text) return false;
-                double textScale = Math.Max(scaleX, scaleY);
-                Canvas.SetLeft(text, target.X);
-                Canvas.SetTop(text, target.Y);
-                text.FontSize = Math.Clamp(snapshot.FontSize * textScale, 8, 160);
+                text.FontSize = Math.Clamp(snapshot.FontSize * uniformScale, 8, 160);
+                text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                double textW = Math.Max(1, text.DesiredSize.Width);
+                double textH = Math.Max(1, text.DesiredSize.Height);
+                double tx = Math.Clamp(target.X, limit.Left, Math.Max(limit.Left, limit.Right - textW));
+                double ty = Math.Clamp(target.Y, limit.Top, Math.Max(limit.Top, limit.Bottom - textH));
+                Canvas.SetLeft(text, tx);
+                Canvas.SetTop(text, ty);
                 return true;
             case "step":
                 if (snapshot.Element is not Border badge) return false;
-                double badgeScale = Math.Max(scaleX, scaleY);
-                double diameter = Math.Max(16, snapshot.Diameter * badgeScale);
+                double maxDiameter = Math.Max(16, Math.Min(limit.Width, limit.Height));
+                double diameter = Math.Clamp(snapshot.Diameter * uniformScale, 16, maxDiameter);
                 badge.Width = diameter;
                 badge.Height = diameter;
-                Canvas.SetLeft(badge, target.X + target.Width / 2 - diameter / 2);
-                Canvas.SetTop(badge, target.Y + target.Height / 2 - diameter / 2);
+                badge.CornerRadius = new CornerRadius(diameter / 2.0);
+                double bx = target.X + (target.Width - diameter) / 2.0;
+                double by = target.Y + (target.Height - diameter) / 2.0;
+                bx = Math.Clamp(bx, limit.Left, Math.Max(limit.Left, limit.Right - diameter));
+                by = Math.Clamp(by, limit.Top, Math.Max(limit.Top, limit.Bottom - diameter));
+                Canvas.SetLeft(badge, bx);
+                Canvas.SetTop(badge, by);
                 if (badge.Child is TextBlock label)
                 {
-                    label.FontSize = Math.Max(9, snapshot.FontSize * badgeScale);
+                    label.FontSize = Math.Max(9, snapshot.FontSize * (diameter / Math.Max(1.0, snapshot.Diameter)));
                 }
                 return true;
             default:
                 return false;
         }
+    }
+
+    private static double ResolveUniformScale(double scaleX, double scaleY)
+    {
+        bool xChanged = Math.Abs(scaleX - 1.0) > 1e-4;
+        bool yChanged = Math.Abs(scaleY - 1.0) > 1e-4;
+        if (xChanged && !yChanged) return scaleX;
+        if (yChanged && !xChanged) return scaleY;
+        return Math.Min(scaleX, scaleY);
     }
 
     public static Geometry BuildArrowGeometry(Point start, Point end, double headLen)
