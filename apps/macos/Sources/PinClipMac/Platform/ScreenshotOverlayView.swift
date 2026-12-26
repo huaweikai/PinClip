@@ -91,6 +91,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private let snapshot: FrozenScreenSnapshot
     private let isChinese: Bool
     private let autoTranslateMode: Bool
+    private let client: PinClipClient
     private let onAction: (ScreenshotOverlayAction) -> Void
 
     // Tiny reusable 1x1 RGBA scratch buffer (4 bytes) for O(1) color sampling under magnifier,
@@ -129,6 +130,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private var activePreviewAnnotation: AnnotationItem?
     private var selectedAnnotationIndex: Int?
     private var annotationDrag: AnnotationDragState?
+    private var isPrivacyScanning = false
+    private var privacyToastHideWork: DispatchWorkItem?
     private var cachedMosaicImage: CGImage?
     private var isBeautifyEnabled: Bool = false
     private var colorSampleFormat: ColorSampleFormat = .hex
@@ -156,6 +159,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private let flashLayer = CALayer()
     private let badgeView = PassThroughBadgeView()
     private let hintBannerView = PassThroughHintBannerView()
+    private let privacyToastView = PassThroughHintBannerView()
     private let loupeView = PassThroughLoupeView()
 
     // Floating frosted HUD toolbars shown in `.selected` phase
@@ -168,6 +172,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private var toolButtons: [AnnotationTool: NSButton] = [:]
     private var undoButton: NSButton!
     private var redoButton: NSButton!
+    private var privacyButton: NSButton!
     private var beautifyButton: NSButton!
     private var colorButtons: [NSButton] = []
     private var strokeButtons: [NSButton] = []
@@ -195,6 +200,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil {
+            privacyToastHideWork?.cancel()
+            privacyToastHideWork = nil
             cancelInlineTextInput()
             dimLayer.removeAllAnimations()
             selectionBorderLayer.removeAllAnimations()
@@ -233,11 +240,13 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         snapshot: FrozenScreenSnapshot,
         isChinese: Bool,
         autoTranslateMode: Bool,
+        client: PinClipClient,
         onAction: @escaping (ScreenshotOverlayAction) -> Void
     ) {
         self.snapshot = snapshot
         self.isChinese = isChinese
         self.autoTranslateMode = autoTranslateMode
+        self.client = client
         self.onAction = onAction
 
         super.init(frame: frame)
@@ -324,6 +333,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
         hintBannerView.configure(text: L10n.Capture.hintSelect.resolve(isChinese: isChinese))
         addSubview(hintBannerView)
+
+        privacyToastView.isHidden = true
+        addSubview(privacyToastView)
 
         loupeView.isHidden = true
         addSubview(loupeView)
@@ -485,6 +497,15 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         )
         qrBtn.frame = NSRect(x: xCursor, y: 5, width: 26, height: 28)
         actionBar.addSubview(qrBtn)
+        xCursor += 28
+
+        privacyButton = makeIconButton(
+            symbol: PinClipIcons.redact,
+            tooltip: L10n.Capture.actionPrivacy.resolve(isChinese: isChinese),
+            selector: #selector(tapPrivacyRedact)
+        )
+        privacyButton.frame = NSRect(x: xCursor, y: 5, width: 26, height: 28)
+        actionBar.addSubview(privacyButton)
         xCursor += 30
 
         // 3. Output actions: Pin, OCR Copy, Translate, Save, Copy, Cancel
@@ -1328,6 +1349,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         case kVK_ANSI_Q where mods.isEmpty:
             if case .selected = phase { emitSelectedAction { .qr($0) } }
 
+        case kVK_ANSI_M where mods.isEmpty:
+            if case .selected = phase { performPrivacyRedaction() }
+
         case kVK_ANSI_B where mods.isEmpty:
             if case .selected = phase { tapBeautify() }
 
@@ -1595,6 +1619,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     @objc private func tapPin() { emitSelectedAction { .pin($0) } }
     @objc private func tapOcr() { emitSelectedAction { .ocr($0) } }
     @objc private func tapQr() { emitSelectedAction { .qr($0) } }
+    @objc private func tapPrivacyRedact() { performPrivacyRedaction() }
     @objc private func tapBeautify() {
         isBeautifyEnabled.toggle()
         PinMotion.haptic(.alignment)
@@ -1688,6 +1713,115 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         maxX = min(bounds.width, maxX)
         maxY = min(bounds.height, maxY)
         return CGRect(x: minX, y: minY, width: max(16, maxX - minX), height: max(16, maxY - minY))
+    }
+
+    // MARK: - Privacy Redaction (Local OCR + Sensitive Pattern Detection)
+
+    private func performPrivacyRedaction() {
+        guard !isPrivacyScanning, !isFinishing, inlineTextField == nil else { return }
+        guard case .selected(let rect) = phase, rect.width >= 4, rect.height >= 4 else { return }
+        guard let pngPath = ScreenFreezeCapture.exportCroppedPNG(
+            from: snapshot,
+            localRect: rect,
+            viewSize: bounds.size,
+            annotations: [],
+            mosaicImage: nil,
+            beautify: false
+        ) else {
+            showPrivacyToast(L10n.Capture.privacyFailed.resolve(isChinese: isChinese))
+            return
+        }
+
+        isPrivacyScanning = true
+        privacyButton?.isEnabled = false
+        showPrivacyToast(L10n.Capture.privacyScanning.resolve(isChinese: isChinese), autoHide: false)
+
+        let client = self.client
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let regions = try? client.detectPrivacyRegions(pngPath)
+            DispatchQueue.main.async {
+                try? FileManager.default.removeItem(atPath: pngPath)
+                guard let self else { return }
+                self.isPrivacyScanning = false
+                self.privacyButton?.isEnabled = true
+                guard !self.isFinishing else { return }
+                guard case .selected(let currentRect) = self.phase, currentRect == rect else {
+                    self.privacyToastHideWork?.cancel()
+                    self.privacyToastHideWork = nil
+                    self.privacyToastView.isHidden = true
+                    return
+                }
+                guard let regions else {
+                    self.showPrivacyToast(L10n.Capture.privacyFailed.resolve(isChinese: self.isChinese))
+                    return
+                }
+                let masked = self.applyPrivacyRegions(regions, in: rect)
+                if regions.isEmpty || masked == 0 {
+                    self.showPrivacyToast(L10n.Capture.privacyNone.resolve(isChinese: self.isChinese))
+                } else {
+                    let text = L10n.Capture.privacyDonePrefix.resolve(isChinese: self.isChinese)
+                        + "\(masked)"
+                        + L10n.Capture.privacyDoneSuffix.resolve(isChinese: self.isChinese)
+                    self.showPrivacyToast(text)
+                }
+            }
+        }
+    }
+
+    private func applyPrivacyRegions(_ regions: [PrivacyRegion], in rect: CGRect) -> Int {
+        var newItems: [AnnotationItem] = []
+        for region in regions {
+            let raw = CGRect(
+                x: rect.minX + CGFloat(region.x) * rect.width,
+                y: rect.minY + CGFloat(region.y) * rect.height,
+                width: max(2, CGFloat(region.width) * rect.width),
+                height: max(2, CGFloat(region.height) * rect.height)
+            )
+            let maskRect = raw.intersection(rect)
+            guard !maskRect.isNull, maskRect.width >= 2, maskRect.height >= 2 else { continue }
+            if isRegionAlreadyRedacted(maskRect) { continue }
+            newItems.append(.redaction(maskRect))
+        }
+        guard !newItems.isEmpty else { return 0 }
+        ensureMosaicImage()
+        committedAnnotations.append(contentsOf: newItems)
+        redoAnnotations.removeAll()
+        selectedAnnotationIndex = nil
+        annotationDrag = nil
+        refreshToolbarState()
+        refreshOverlayLayers()
+        return newItems.count
+    }
+
+    private func isRegionAlreadyRedacted(_ region: CGRect) -> Bool {
+        let area = max(1, region.width * region.height)
+        for item in committedAnnotations {
+            guard case .redaction(let existing) = item else { continue }
+            let overlap = existing.standardized.intersection(region)
+            if overlap.isNull { continue }
+            if overlap.width * overlap.height >= area * 0.6 { return true }
+        }
+        return false
+    }
+
+    private func showPrivacyToast(_ text: String, autoHide: Bool = true) {
+        privacyToastHideWork?.cancel()
+        privacyToastHideWork = nil
+        privacyToastView.configure(text: text)
+        let size = privacyToastView.preferredSize
+        privacyToastView.frame = CGRect(
+            x: round((bounds.width - size.width) / 2),
+            y: 20,
+            width: size.width,
+            height: size.height
+        )
+        privacyToastView.isHidden = false
+        guard autoHide else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.privacyToastView.isHidden = true
+        }
+        privacyToastHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
     }
 
     // MARK: - Annotation Editing (Select / Move / Resize)
@@ -1825,6 +1959,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             return CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
         case .spotlight(let rect):
             return rect.standardized
+        case .redaction(let rect):
+            return rect.standardized
         }
     }
 
@@ -1900,6 +2036,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             )
         case .spotlight(let rect):
             return .spotlight(mapRect(rect, from: source, to: target))
+        case .redaction(let rect):
+            return .redaction(mapRect(rect, from: source, to: target))
         }
     }
 

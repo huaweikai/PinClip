@@ -10,6 +10,8 @@ use pinclip_core::dev_tools;
 use pinclip_core::imaging::{self, CropRect};
 use pinclip_core::settings::{AppSettings, ClipboardSettings};
 use pinclip_core::shortcuts::ShortcutConfig;
+use pinclip_core::packs;
+use pinclip_core::privacy;
 use pinclip_core::translate::{ocr, TranslateRequest, TranslatedBlock};
 use pinclip_core::{default_data_dir, PinClipCore};
 use serde::{Deserialize, Serialize};
@@ -697,6 +699,92 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
                 ocr::recognize_png_text_only(&png_bytes)?
             };
             serde_json::to_value(blocks).map_err(|e| e.to_string())
+        }
+
+        "detect_privacy_regions" => {
+            #[derive(Deserialize)]
+            struct Req {
+                png_path: String,
+                #[serde(default)]
+                bundled_packs_dir: Option<String>,
+            }
+            let req: Req = parse_payload(payload)?;
+            let png_bytes = fs::read(&req.png_path).map_err(|e| format!("读取图片失败: {e}"))?;
+            let bundled = req
+                .bundled_packs_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            let regions =
+                privacy::detect_privacy_regions_with_pack(&png_bytes, &core.data_dir, bundled)?;
+            serde_json::to_value(regions).map_err(|e| e.to_string())
+        }
+
+        "packs_list" => {
+            #[derive(Deserialize, Default)]
+            struct Req {
+                #[serde(default)]
+                bundled_packs_dir: Option<String>,
+            }
+            let req: Req = parse_payload(payload).unwrap_or_default();
+            let bundled = req
+                .bundled_packs_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            serde_json::to_value(packs::list_statuses(&core.data_dir, bundled))
+                .map_err(|e| e.to_string())
+        }
+
+        "pack_install" => {
+            #[derive(Deserialize)]
+            struct Req {
+                zip_path: String,
+                #[serde(default)]
+                expected_id: Option<String>,
+                #[serde(default)]
+                bundled_packs_dir: Option<String>,
+            }
+            let req: Req = parse_payload(payload)?;
+            let expected = req
+                .expected_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let installed =
+                packs::install_from_zip(&core.data_dir, Path::new(&req.zip_path), expected)?;
+            let bundled = req
+                .bundled_packs_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            let result = packs::PackInstallResult {
+                installed,
+                packs: packs::list_statuses(&core.data_dir, bundled),
+            };
+            serde_json::to_value(result).map_err(|e| e.to_string())
+        }
+
+        "pack_remove" => {
+            #[derive(Deserialize)]
+            struct Req {
+                pack_id: String,
+                #[serde(default)]
+                bundled_packs_dir: Option<String>,
+            }
+            let req: Req = parse_payload(payload)?;
+            packs::remove_user_pack(&core.data_dir, &req.pack_id)?;
+            let bundled = req
+                .bundled_packs_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            serde_json::to_value(packs::list_statuses(&core.data_dir, bundled))
+                .map_err(|e| e.to_string())
         }
 
         "translate_image_file" => {

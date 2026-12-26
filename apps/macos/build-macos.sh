@@ -47,8 +47,21 @@ VENDOR_DIR="$MACOS_DIR/Vendor"
 VENDOR_LIB="$VENDOR_DIR/libpinclip_ffi.a"
 DIST_DIR="$MACOS_DIR/dist"
 APP_BUNDLE="$DIST_DIR/PinClip.app"
+PRIVACY_PACK_OUT="$ROOT_DIR/target/privacy-pack/privacy-ner-macos-universal"
+PRIVACY_PACK_ZIP="$DIST_DIR/pinclip-privacy-ner-${APP_VERSION}-macos-universal.zip"
 
 mkdir -p "$VENDOR_DIR" "$DIST_DIR"
+
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "Error: python3 is required to build the privacy recognition pack" >&2
+    exit 1
+fi
+echo "==> Preparing privacy recognition pack (macos-universal)..."
+python3 "$ROOT_DIR/scripts/prepare_privacy_pack.py" \
+    --platform macos-universal \
+    --out "$PRIVACY_PACK_OUT" \
+    --zip "$PRIVACY_PACK_ZIP" \
+    --cache "$ROOT_DIR/target/privacy-pack/cache"
 
 if command -v python3 >/dev/null 2>&1 && [[ -f "$ROOT_DIR/shared/gen-resources.py" ]]; then
     python3 "$ROOT_DIR/shared/gen-resources.py"
@@ -119,6 +132,9 @@ echo "==> [4/4] Assembling PinClip.app bundle..."
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
+mkdir -p "$APP_BUNDLE/Contents/Resources/Packs"
+cp -R "$PRIVACY_PACK_OUT" "$APP_BUNDLE/Contents/Resources/Packs/privacy-ner"
+
 cp "$BUILT_BIN" "$APP_BUNDLE/Contents/MacOS/PinClip"
 chmod +x "$APP_BUNDLE/Contents/MacOS/PinClip"
 strip -x "$APP_BUNDLE/Contents/MacOS/PinClip" 2>/dev/null || true
@@ -175,7 +191,18 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 EOF
 
 echo "==> Signing PinClip.app with identity: $CODESIGN_IDENTITY"
-codesign --force --deep --sign "$CODESIGN_IDENTITY" "$APP_BUNDLE"
+BUNDLED_PRIVACY_PACK="$APP_BUNDLE/Contents/Resources/Packs/privacy-ner"
+PRIVACY_DYLIB="$BUNDLED_PRIVACY_PACK/lib/libonnxruntime.dylib"
+if [[ -f "$PRIVACY_DYLIB" ]]; then
+    codesign --force --sign "$CODESIGN_IDENTITY" "$PRIVACY_DYLIB"
+    # Signing rewrites Mach-O LC_CODE_SIGNATURE and changes dylib size/sha256;
+    # refresh manifest.json BEFORE sealing the outer app bundle (without --deep).
+    python3 "$ROOT_DIR/scripts/prepare_privacy_pack.py" --refresh-manifest "$BUNDLED_PRIVACY_PACK"
+fi
+codesign --force --sign "$CODESIGN_IDENTITY" "$APP_BUNDLE"
+if [[ -d "$BUNDLED_PRIVACY_PACK" ]]; then
+    python3 "$ROOT_DIR/scripts/prepare_privacy_pack.py" --verify-manifest "$BUNDLED_PRIVACY_PACK"
+fi
 
 echo ""
 echo "==> Verification:"

@@ -200,6 +200,21 @@ public static class L10n
     public static string SettingsPluginDeleted => I18n.T("已删除插件", "Plugin deleted");
     public static string SettingsPluginConfigSaved => I18n.T("配置已保存", "Config saved");
     public static string SettingsPluginInstalled => I18n.T("自定义插件已安装", "Custom plugin installed");
+    public static string SettingsPacksCaption => I18n.T("扩展能力包", "CAPABILITY PACKS");
+    public static string SettingsPacksHint => I18n.T("完整版已内置常用能力包；Lite 版可在 GitHub Release 下载能力包 zip 后导入", "Included in the full build; Lite users can import pack zips from GitHub Releases");
+    public static string SettingsPacksImport => I18n.T("导入能力包…", "Import Pack…");
+    public static string SettingsPacksRemove => I18n.T("移除", "Remove");
+    public static string SettingsPacksReleases => I18n.T("打开发布页", "Open Releases");
+    public static string SettingsPacksStatusNone => I18n.T("未安装", "Not installed");
+    public static string SettingsPacksStatusBundledPrefix => I18n.T("已内置 · 版本 ", "Bundled · v");
+    public static string SettingsPacksStatusUserPrefix => I18n.T("已安装 · 版本 ", "Installed · v");
+    public static string SettingsPacksStatusErrorPrefix => I18n.T("能力包异常：", "Pack error: ");
+    public static string SettingsPacksImported => I18n.T("能力包已导入", "Capability pack installed");
+    public static string SettingsPacksRemoved => I18n.T("能力包已移除", "Capability pack removed");
+    public static string SettingsPacksImportFailedPrefix => I18n.T("导入失败：", "Import failed: ");
+    public static string SettingsPacksFilter => I18n.T("PinClip 能力包 (*.zip)", "PinClip capability pack (*.zip)");
+    public static string SettingsPackPrivacyNerTitle => I18n.T("本地隐私识别增强", "Local Privacy Recognition (NER)");
+    public static string SettingsPackPrivacyNerDesc => I18n.T("识别姓名、地址与密钥；未安装时隐私打码仅使用内置规则", "Detects names, addresses and secrets; falls back to built-in rules when absent");
     public static string SettingsPluginReloaded => I18n.T("已重新加载插件目录", "Plugins reloaded");
     public static string ClipboardSearchPlaceholder => I18n.T("搜索历史，支持拼音首字母、type: / app: 筛选...", "Search history (pinyin initials, type: / app: filters)...");
     public static string ClipboardFilterAll => I18n.T("全部", "All");
@@ -414,6 +429,12 @@ public static class L10n
     public static string CaptureQrEmpty => I18n.T("未识别到二维码", "No QR code found");
     public static string CaptureQrFailed => I18n.T("二维码识别失败", "QR scan failed");
     public static string CaptureLoupeHint => I18n.T("C 复制 · Shift 切换", "C copy · Shift fmt");
+    public static string CaptureActionPrivacy => I18n.T("隐私打码 (M)", "Privacy Redact (M)");
+    public static string CapturePrivacyScanning => I18n.T("正在检测敏感信息...", "Scanning for sensitive info...");
+    public static string CapturePrivacyDonePrefix => I18n.T("已遮挡 ", "Masked ");
+    public static string CapturePrivacyDoneSuffix => I18n.T(" 处敏感信息", " sensitive items");
+    public static string CapturePrivacyNone => I18n.T("未发现敏感信息", "No sensitive info found");
+    public static string CapturePrivacyFailed => I18n.T("隐私检测失败", "Privacy scan failed");
     public static string EditorToolStepShort => I18n.T("序号", "Step");
     public static string EditorToolStep => I18n.T("序号气泡 (6)", "Step Badge (6)");
     public static string EditorToolSpotlightShort => I18n.T("聚焦", "Focus");
@@ -702,6 +723,7 @@ public static class PinClipIcons
     public const string ToolSpotlight = "\uE754";
     public const string Beautify = "\uE734";
     public const string QrCode = "\uED14";
+    public const string Redact = "\uE8A1";
     public const string ClickThrough = "\uE8B0";
     public const string Undo = "\uE7A7";
     public const string Redo = "\uE7A6";
@@ -877,6 +899,12 @@ public static class PinVectorIcons
         "M 9.2 2.4 H 14.8 C 15.5 2.4 16.0 2.9 16.0 3.6 V 4.8 C 16.0 5.5 15.5 6.0 14.8 6.0 H 9.2 C 8.5 6.0 8.0 5.5 8.0 4.8 V 3.6 C 8.0 2.9 8.5 2.4 9.2 2.4 Z M 12.0 8.8 C 13.55 8.8 14.8 10.05 14.8 11.6 C 14.8 13.15 13.55 14.4 12.0 14.4 C 10.45 14.4 9.2 13.15 9.2 11.6 C 9.2 10.05 10.45 8.8 12.0 8.8 Z",
         PinIconMotionKind.Bounce, true
     );
+    public static readonly PinVectorIconSpec Redact = new(
+        "redact", 24, 1.85,
+        "M 3.2 12 C 5.4 7.6 8.4 5.6 12 5.6 C 15.6 5.6 18.6 7.6 20.8 12 C 18.6 16.4 15.6 18.4 12 18.4 C 8.4 18.4 5.4 16.4 3.2 12 Z",
+        "M 12 9.2 C 13.55 9.2 14.8 10.45 14.8 12 C 14.8 13.55 13.55 14.8 12 14.8 C 10.45 14.8 9.2 13.55 9.2 12 C 9.2 10.45 10.45 9.2 12 9.2 Z M 4.5 4.5 L 19.5 19.5",
+        PinIconMotionKind.Blink, false
+    );
 
     private static readonly Dictionary<string, PinVectorIconSpec> Lookup = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -903,6 +931,7 @@ public static class PinVectorIcons
         ["move_down"] = MoveDown,
         ["click_through"] = ClickThrough,
         ["brand_menubar"] = BrandMenubar,
+        ["redact"] = Redact,
     };
 
     public static PinVectorIconSpec? ByName(string? name) =>

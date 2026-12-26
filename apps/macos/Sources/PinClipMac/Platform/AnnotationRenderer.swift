@@ -244,6 +244,16 @@ enum AnnotationRenderer {
             ctx.scaleBy(x: 1, y: -1)
             ctx.draw(mosaicImage, in: mosaicBounds)
 
+        case .redaction(let rect):
+            guard let mosaicImage else { break }
+            let s = rect.standardized
+            guard s.width >= 2, s.height >= 2 else { break }
+            ctx.clip(to: s)
+            ctx.interpolationQuality = .none
+            ctx.translateBy(x: 0, y: mosaicBounds.minY + mosaicBounds.maxY)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(mosaicImage, in: mosaicBounds)
+
         case .text(let origin, let string, let color, let fontSize):
             guard !string.isEmpty else { break }
             let attrs: [NSAttributedString.Key: Any] = [

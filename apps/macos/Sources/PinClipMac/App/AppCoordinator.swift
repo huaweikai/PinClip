@@ -479,6 +479,7 @@ final class AppCoordinator: NSObject {
                 snapshot: snapshot,
                 isChinese: self.themeLocale.isChinese,
                 autoTranslateMode: forTranslate,
+                client: self.client,
                 onAction: { [weak self] action in
                     self?.handleScreenshotAction(action, snapshot: snapshot)
                 },
@@ -1554,6 +1555,7 @@ private final class ScreenshotOverlayController: NSObject, NSWindowDelegate {
         snapshot: FrozenScreenSnapshot,
         isChinese: Bool,
         autoTranslateMode: Bool,
+        client: PinClipClient,
         onAction: @escaping (ScreenshotOverlayAction) -> Void,
         onClose: @escaping () -> Void
     ) {
@@ -1563,6 +1565,7 @@ private final class ScreenshotOverlayController: NSObject, NSWindowDelegate {
             snapshot: snapshot,
             isChinese: isChinese,
             autoTranslateMode: autoTranslateMode,
+            client: client,
             onAction: onAction
         )
         self.panel = ScreenshotOverlayPanel(screenFrame: frame)

@@ -242,6 +242,29 @@ struct OcrBlock: Codable, Identifiable, Equatable {
     let text_color: String
 }
 
+struct PrivacyRegion: Codable, Equatable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+    let kind: String
+}
+
+struct PackStatus: Codable, Equatable, Identifiable {
+    let id: String
+    let installed: Bool
+    let version: String?
+    let source: String?
+    let pack_dir: String?
+    let can_remove: Bool
+    let error: String?
+}
+
+struct PackInstallResult: Codable, Equatable {
+    let installed: PackStatus
+    let packs: [PackStatus]
+}
+
 struct TranslatedBlock: Codable, Identifiable, Equatable {
     var id: String { "\(x)-\(y)-\(original)" }
     let original: String
@@ -677,6 +700,35 @@ final class PinClipClient: ObservableObject {
 
     func detectQrInImageFile(_ pngPath: String) throws -> [String] {
         try invoke("detect_qr_in_image_file", payload: ["png_path": pngPath])
+    }
+
+    static var bundledPacksDir: String? {
+        guard let resources = Bundle.main.resourceURL else { return nil }
+        return resources.appendingPathComponent("Packs", isDirectory: true).path
+    }
+
+    private static func packsPayload(_ extra: [String: Any] = [:]) -> [String: Any] {
+        var payload = extra
+        if let dir = bundledPacksDir { payload["bundled_packs_dir"] = dir }
+        return payload
+    }
+
+    func detectPrivacyRegions(_ pngPath: String) throws -> [PrivacyRegion] {
+        try invoke("detect_privacy_regions", payload: Self.packsPayload(["png_path": pngPath]))
+    }
+
+    func listPacks() throws -> [PackStatus] {
+        try invoke("packs_list", payload: Self.packsPayload())
+    }
+
+    func installPack(zipPath: String, expectedId: String? = nil) throws -> PackInstallResult {
+        var extra: [String: Any] = ["zip_path": zipPath]
+        if let expectedId { extra["expected_id"] = expectedId }
+        return try invoke("pack_install", payload: Self.packsPayload(extra))
+    }
+
+    func removePack(id: String) throws -> [PackStatus] {
+        try invoke("pack_remove", payload: Self.packsPayload(["pack_id": id]))
     }
 
     /// Writes raw PNG bytes directly to macOS `NSPasteboard` without decoding into an

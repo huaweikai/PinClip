@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using Microsoft.Win32;
 using PinClip.Windows.Controls;
 using PinClip.Windows.Core;
 using PinClip.Windows.Generated;
@@ -32,6 +33,8 @@ public partial class SettingsWindow : Window
     private System.Windows.Controls.TextBox? _pulsingRecorder;
     private LinearGradientBrush? _aboutAuroraBrush;
     private bool _backupBusy;
+    private List<PackStatus> _packs = [];
+    private bool _packsBusy;
     private bool _backupUiLoading;
     private const int HistoryListLimit = 200;
     private readonly System.Windows.Threading.DispatcherTimer _historySearchDebounce;
@@ -217,6 +220,12 @@ public partial class SettingsWindow : Window
         PinGlowTitle.Text = L10n.SettingsPinGlowTitle;
         PinGlowDesc.Text = L10n.SettingsPinGlowDesc;
 
+        PacksCaption.Text = L10n.SettingsPacksCaption;
+        PacksImportBtn.Content = L10n.SettingsPacksImport;
+        PacksOpenReleasesBtn.Content = L10n.SettingsPacksReleases;
+        PacksHintText.Text = L10n.SettingsPacksHint;
+        RenderPacks(_packs);
+
         ClipboardHeading.Text = L10n.SettingsHeadingClipboard;
         ConcealedTitle.Text = L10n.SettingsClipConcealedTitle;
         ConcealedDesc.Text = L10n.SettingsClipConcealedDesc;
@@ -322,6 +331,7 @@ public partial class SettingsWindow : Window
 
         ApplyShortcutsToUi(_core.GetShortcuts());
         RenderPlugins(_core.ListTranslatorPlugins());
+        RefreshPacks();
         _suppressEvents = false;
     }
 
@@ -1594,6 +1604,198 @@ public partial class SettingsWindow : Window
         try
         {
             Process.Start(new ProcessStartInfo(AppInfo.RepoUrl) { UseShellExecute = true });
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private static (string Glyph, string Title, string Description) DescribePack(string packId)
+        => packId switch
+        {
+            "privacy-ner" => (PinClipIcons.PrivacyShield, L10n.SettingsPackPrivacyNerTitle, L10n.SettingsPackPrivacyNerDesc),
+            _ => ("\uE74C", packId, string.Empty),
+        };
+
+    private void RefreshPacks()
+    {
+        try { RenderPacks(_core.ListPacks()); }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private void RenderPacks(List<PackStatus> packs)
+    {
+        _packs = packs;
+        PacksListPanel.Children.Clear();
+        for (int i = 0; i < packs.Count; i++)
+        {
+            if (i > 0)
+            {
+                PacksListPanel.Children.Add(new Border
+                {
+                    Height = 1,
+                    Margin = new Thickness(0, 12, 0, 12),
+                    Background = (Brush)FindResource("PinDividerBrush")
+                });
+            }
+            PacksListPanel.Children.Add(BuildPackRow(packs[i]));
+        }
+    }
+
+    private UIElement BuildPackRow(PackStatus pack)
+    {
+        var (glyph, title, desc) = DescribePack(pack.Id);
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var iconBorder = new Border
+        {
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(8),
+            Background = (Brush)FindResource("PinAccentSoftBrush"),
+            Margin = new Thickness(0, 0, 12, 0),
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = new TextBlock
+            {
+                Text = glyph,
+                FontFamily = (FontFamily)FindResource("PinIconFont"),
+                FontSize = 15,
+                Foreground = (Brush)FindResource("PinAccentBrush"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        Grid.SetColumn(iconBorder, 0);
+        grid.Children.Add(iconBorder);
+
+        var infoPanel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        infoPanel.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 13.5,
+            Foreground = (Brush)FindResource("PinTextPrimaryBrush")
+        });
+        if (!string.IsNullOrEmpty(desc))
+        {
+            infoPanel.Children.Add(new TextBlock
+            {
+                Text = desc,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 0),
+                Foreground = (Brush)FindResource("PinTextSecondaryBrush")
+            });
+        }
+
+        string statusText;
+        Brush statusBrush;
+        if (!string.IsNullOrEmpty(pack.Error))
+        {
+            statusText = $"{L10n.SettingsPacksStatusErrorPrefix}{pack.Error}";
+            statusBrush = (Brush)FindResource("PinDangerBrush");
+        }
+        else if (pack.Installed)
+        {
+            var prefix = pack.Source == "bundled"
+                ? L10n.SettingsPacksStatusBundledPrefix
+                : L10n.SettingsPacksStatusUserPrefix;
+            statusText = $"{prefix}{pack.Version ?? "?"}";
+            statusBrush = (Brush)FindResource("PinSuccessBrush");
+        }
+        else
+        {
+            statusText = L10n.SettingsPacksStatusNone;
+            statusBrush = (Brush)FindResource("PinTextSecondaryBrush");
+        }
+
+        infoPanel.Children.Add(new TextBlock
+        {
+            Text = statusText,
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 5, 0, 0),
+            Foreground = statusBrush
+        });
+        Grid.SetColumn(infoPanel, 1);
+        grid.Children.Add(infoPanel);
+
+        if (pack.CanRemove)
+        {
+            var removeBtn = new Button
+            {
+                Style = (Style)FindResource("SecondaryButtonStyle"),
+                Content = L10n.SettingsPacksRemove,
+                Margin = new Thickness(12, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsEnabled = !_packsBusy
+            };
+            var packId = pack.Id;
+            removeBtn.Click += async (_, _) => await RemovePackByIdAsync(packId);
+            Grid.SetColumn(removeBtn, 2);
+            grid.Children.Add(removeBtn);
+        }
+
+        return grid;
+    }
+
+    private void SetPacksBusy(bool busy)
+    {
+        _packsBusy = busy;
+        PacksImportBtn.IsEnabled = !busy;
+        PacksOpenReleasesBtn.IsEnabled = !busy;
+        RenderPacks(_packs);
+    }
+
+    private async void PacksImportBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_packsBusy) return;
+        var dialog = new OpenFileDialog
+        {
+            Filter = $"{L10n.SettingsPacksFilter}|*.zip",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        SetPacksBusy(true);
+        try
+        {
+            var result = await _core.InstallPackAsync(dialog.FileName);
+            _packs = result.Packs;
+            ShowStatus(L10n.SettingsPacksImported);
+        }
+        catch (Exception ex)
+        {
+            ShowError($"{L10n.SettingsPacksImportFailedPrefix}{ex.Message}");
+            RefreshPacks();
+        }
+        finally { SetPacksBusy(false); }
+    }
+
+    private async Task RemovePackByIdAsync(string packId)
+    {
+        if (_packsBusy) return;
+        SetPacksBusy(true);
+        try
+        {
+            _packs = await _core.RemovePackAsync(packId);
+            ShowStatus(L10n.SettingsPacksRemoved);
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+            RefreshPacks();
+        }
+        finally { SetPacksBusy(false); }
+    }
+
+    private void PacksReleasesBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo($"{AppInfo.RepoUrl}/releases") { UseShellExecute = true });
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }

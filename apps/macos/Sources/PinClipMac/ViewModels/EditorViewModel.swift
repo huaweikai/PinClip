@@ -23,6 +23,7 @@ enum AnnotationItem {
     case text(CGPoint, String, NSColor, CGFloat)
     case step(CGPoint, Int, NSColor, CGFloat)
     case spotlight(CGRect)
+    case redaction(CGRect)
 }
 
 struct EditorCallbacks {
@@ -193,6 +194,7 @@ final class EditorViewModel: ObservableObject {
         let imgBounds = CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight)
         let mosaic = committedItems.contains(where: {
             if case .mosaic = $0 { return true }
+            if case .redaction = $0 { return true }
             return false
         }) ? ensureMosaicImage() : nil
         AnnotationRenderer.drawAll(
@@ -219,6 +221,8 @@ final class EditorViewModel: ObservableObject {
         let imgBounds = CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight)
         let mosaic: CGImage?
         if case .mosaic = item {
+            mosaic = ensureMosaicImage()
+        } else if case .redaction = item {
             mosaic = ensureMosaicImage()
         } else {
             mosaic = nil

@@ -304,6 +304,57 @@ public sealed class OcrBlock
     public string TextColor { get; set; } = "#f8fafc";
 }
 
+public sealed class PrivacyRegion
+{
+    [JsonPropertyName("x")]
+    public double X { get; set; }
+
+    [JsonPropertyName("y")]
+    public double Y { get; set; }
+
+    [JsonPropertyName("width")]
+    public double Width { get; set; }
+
+    [JsonPropertyName("height")]
+    public double Height { get; set; }
+
+    [JsonPropertyName("kind")]
+    public string Kind { get; set; } = string.Empty;
+}
+
+public sealed class PackStatus
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("installed")]
+    public bool Installed { get; set; }
+
+    [JsonPropertyName("version")]
+    public string? Version { get; set; }
+
+    [JsonPropertyName("source")]
+    public string? Source { get; set; }
+
+    [JsonPropertyName("pack_dir")]
+    public string? PackDir { get; set; }
+
+    [JsonPropertyName("can_remove")]
+    public bool CanRemove { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+}
+
+public sealed class PackInstallResult
+{
+    [JsonPropertyName("installed")]
+    public PackStatus Installed { get; set; } = new();
+
+    [JsonPropertyName("packs")]
+    public List<PackStatus> Packs { get; set; } = [];
+}
+
 public sealed class TranslatedBlock
 {
     [JsonPropertyName("original")]

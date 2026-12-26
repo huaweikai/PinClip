@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -216,6 +217,15 @@ public sealed class PinClipClient : IDisposable
         => InvokeAsync<List<OcrBlock>>("ocr_image_file", new { png_path = pngPath, detailed });
     public Task<List<string>> DetectQrInImageFileAsync(string pngPath)
         => InvokeAsync<List<string>>("detect_qr_in_image_file", new { png_path = pngPath });
+    public static string BundledPacksDir => Path.Combine(AppContext.BaseDirectory, "packs");
+    public Task<List<PrivacyRegion>> DetectPrivacyRegionsAsync(string pngPath)
+        => InvokeAsync<List<PrivacyRegion>>("detect_privacy_regions", new { png_path = pngPath, bundled_packs_dir = BundledPacksDir });
+    public List<PackStatus> ListPacks()
+        => Invoke<List<PackStatus>>("packs_list", new { bundled_packs_dir = BundledPacksDir });
+    public Task<PackInstallResult> InstallPackAsync(string zipPath, string? expectedId = null)
+        => InvokeAsync<PackInstallResult>("pack_install", new { zip_path = zipPath, expected_id = expectedId, bundled_packs_dir = BundledPacksDir });
+    public Task<List<PackStatus>> RemovePackAsync(string packId)
+        => InvokeAsync<List<PackStatus>>("pack_remove", new { pack_id = packId, bundled_packs_dir = BundledPacksDir });
     public Task<ImageTranslateFileResult> TranslateImageFileAsync(string pngPath, string? providerId = null, string? targetLang = null)
         => InvokeAsync<ImageTranslateFileResult>("translate_image_file", new { png_path = pngPath, provider_id = providerId, target_lang = targetLang });
     public void CopyImageFileToClipboard(string pngPath) => InvokeVoid("copy_image_file_to_clipboard", new { png_path = pngPath });

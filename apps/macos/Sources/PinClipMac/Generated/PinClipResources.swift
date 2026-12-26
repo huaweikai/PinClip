@@ -219,6 +219,21 @@ enum L10n {
         static let pluginDeleted = L10nText(zh: "已删除插件", en: "Plugin deleted")
         static let pluginConfigSaved = L10nText(zh: "配置已保存", en: "Config saved")
         static let pluginInstalled = L10nText(zh: "自定义插件已安装", en: "Custom plugin installed")
+        static let packsCaption = L10nText(zh: "扩展能力包", en: "CAPABILITY PACKS")
+        static let packsHint = L10nText(zh: "完整版已内置常用能力包；Lite 版可在 GitHub Release 下载能力包 zip 后导入", en: "Included in the full build; Lite users can import pack zips from GitHub Releases")
+        static let packsImport = L10nText(zh: "导入能力包…", en: "Import Pack…")
+        static let packsRemove = L10nText(zh: "移除", en: "Remove")
+        static let packsReleases = L10nText(zh: "打开发布页", en: "Open Releases")
+        static let packsStatusNone = L10nText(zh: "未安装", en: "Not installed")
+        static let packsStatusBundledPrefix = L10nText(zh: "已内置 · 版本 ", en: "Bundled · v")
+        static let packsStatusUserPrefix = L10nText(zh: "已安装 · 版本 ", en: "Installed · v")
+        static let packsStatusErrorPrefix = L10nText(zh: "能力包异常：", en: "Pack error: ")
+        static let packsImported = L10nText(zh: "能力包已导入", en: "Capability pack installed")
+        static let packsRemoved = L10nText(zh: "能力包已移除", en: "Capability pack removed")
+        static let packsImportFailedPrefix = L10nText(zh: "导入失败：", en: "Import failed: ")
+        static let packsFilter = L10nText(zh: "PinClip 能力包 (*.zip)", en: "PinClip capability pack (*.zip)")
+        static let packPrivacyNerTitle = L10nText(zh: "本地隐私识别增强", en: "Local Privacy Recognition (NER)")
+        static let packPrivacyNerDesc = L10nText(zh: "识别姓名、地址与密钥；未安装时隐私打码仅使用内置规则", en: "Detects names, addresses and secrets; falls back to built-in rules when absent")
         static let pluginReloaded = L10nText(zh: "已重新加载插件目录", en: "Plugins reloaded")
         static let motionTitle = L10nText(zh: "动效强度", en: "Motion Intensity")
         static let motionDesc = L10nText(zh: "调节窗口弹出、指示器滑动与微动效强度", en: "Adjust window springs, indicator slides, and micro-interactions")
@@ -412,6 +427,12 @@ enum L10n {
         static let qrEmpty = L10nText(zh: "未识别到二维码", en: "No QR code found")
         static let qrFailed = L10nText(zh: "二维码识别失败", en: "QR scan failed")
         static let loupeHint = L10nText(zh: "C 复制 · Shift 切换", en: "C copy · Shift fmt")
+        static let actionPrivacy = L10nText(zh: "隐私打码 (M)", en: "Privacy Redact (M)")
+        static let privacyScanning = L10nText(zh: "正在检测敏感信息...", en: "Scanning for sensitive info...")
+        static let privacyDonePrefix = L10nText(zh: "已遮挡 ", en: "Masked ")
+        static let privacyDoneSuffix = L10nText(zh: " 处敏感信息", en: " sensitive items")
+        static let privacyNone = L10nText(zh: "未发现敏感信息", en: "No sensitive info found")
+        static let privacyFailed = L10nText(zh: "隐私检测失败", en: "Privacy scan failed")
         static let actionBeautify = L10nText(zh: "美化边距 (B)", en: "Beautify Frame (B)")
         static let beautifyOn = L10nText(zh: "已开启美化边距", en: "Beautify frame on")
         static let beautifyOff = L10nText(zh: "已关闭美化边距", en: "Beautify frame off")
@@ -786,6 +807,7 @@ enum PinClipIcons {
     static let toolSpotlight = "viewfinder.circle"
     static let beautify = "sparkles"
     static let qrCode = "qrcode.viewfinder"
+    static let redact = "eye.slash"
     static let clickThrough = "cursorarrow.rays"
     static let undo = "arrow.uturn.backward"
     static let redo = "arrow.uturn.forward"
@@ -1027,6 +1049,15 @@ enum PinVectorIcons {
         accentPaths: ["M 9.2 2.4 H 14.8 C 15.5 2.4 16.0 2.9 16.0 3.6 V 4.8 C 16.0 5.5 15.5 6.0 14.8 6.0 H 9.2 C 8.5 6.0 8.0 5.5 8.0 4.8 V 3.6 C 8.0 2.9 8.5 2.4 9.2 2.4 Z", "M 12.0 8.8 C 13.55 8.8 14.8 10.05 14.8 11.6 C 14.8 13.15 13.55 14.4 12.0 14.4 C 10.45 14.4 9.2 13.15 9.2 11.6 C 9.2 10.05 10.45 8.8 12.0 8.8 Z"],
         motion: .bounce,
         filledAccent: true
+    )
+    static let redact = PinVectorIconSpec(
+        id: "redact",
+        viewBox: 24,
+        strokeWidth: 1.85,
+        basePaths: ["M 3.2 12 C 5.4 7.6 8.4 5.6 12 5.6 C 15.6 5.6 18.6 7.6 20.8 12 C 18.6 16.4 15.6 18.4 12 18.4 C 8.4 18.4 5.4 16.4 3.2 12 Z"],
+        accentPaths: ["M 12 9.2 C 13.55 9.2 14.8 10.45 14.8 12 C 14.8 13.55 13.55 14.8 12 14.8 C 10.45 14.8 9.2 13.55 9.2 12 C 9.2 10.45 10.45 9.2 12 9.2 Z", "M 4.5 4.5 L 19.5 19.5"],
+        motion: .blink,
+        filledAccent: false
     )
 }
 

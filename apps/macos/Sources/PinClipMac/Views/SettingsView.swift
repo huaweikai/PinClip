@@ -231,6 +231,43 @@ struct SettingsView: View {
 
     // MARK: - Section 1: General
 
+    private func packMeta(_ id: String) -> (icon: String, tint: Color, title: String, subtitle: String) {
+        switch id {
+        case "privacy-ner":
+            return (
+                PinClipIcons.privacyShield,
+                .green,
+                locale.str(L10n.Settings.packPrivacyNerTitle),
+                locale.str(L10n.Settings.packPrivacyNerDesc)
+            )
+        default:
+            return (PinClipIcons.navPlugins, .blue, id, "")
+        }
+    }
+
+    private func packStatusText(_ pack: PackStatus) -> String {
+        if let error = pack.error, !error.isEmpty {
+            return locale.str(L10n.Settings.packsStatusErrorPrefix) + error
+        }
+        if pack.installed {
+            let prefix = pack.source == "bundled"
+                ? locale.str(L10n.Settings.packsStatusBundledPrefix)
+                : locale.str(L10n.Settings.packsStatusUserPrefix)
+            return prefix + (pack.version ?? "?")
+        }
+        return locale.str(L10n.Settings.packsStatusNone)
+    }
+
+    private func packStatusTint(_ pack: PackStatus) -> Color {
+        if let error = pack.error, !error.isEmpty {
+            return DesignTokens.Theme.Status.danger.color
+        }
+        if pack.installed {
+            return DesignTokens.Theme.Status.success.color
+        }
+        return Color(nsColor: .secondaryLabelColor)
+    }
+
     private var generalSection: some View {
         VStack(alignment: .leading, spacing: 18) {
             // Quick Launch Strip
@@ -360,6 +397,71 @@ struct SettingsView: View {
                                 vm.updatePinFocusGlow(val)
                             }
                     }
+                }
+            }
+
+            // Capability Packs (generic module registry: privacy-ner and future optional packs)
+            VStack(alignment: .leading, spacing: 8) {
+                SectionCaption(locale.str(L10n.Settings.packsCaption))
+                SettingsCard {
+                    ForEach(Array(vm.packs.enumerated()), id: \.element.id) { index, pack in
+                        if index > 0 {
+                            Divider().padding(.leading, 56)
+                        }
+                        let meta = packMeta(pack.id)
+                        IconSettingsRow(
+                            icon: meta.icon,
+                            iconTint: meta.tint,
+                            title: meta.title,
+                            subtitle: meta.subtitle
+                        ) {
+                            HStack(spacing: 8) {
+                                Text(packStatusText(pack))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(packStatusTint(pack))
+                                    .multilineTextAlignment(.trailing)
+                                    .frame(maxWidth: 190, alignment: .trailing)
+                                if pack.can_remove {
+                                    Button(role: .destructive) {
+                                        vm.removePack(id: pack.id)
+                                    } label: {
+                                        Text(locale.str(L10n.Settings.packsRemove))
+                                    }
+                                    .controlSize(.small)
+                                    .disabled(vm.packsBusy)
+                                }
+                            }
+                        }
+                    }
+
+                    if !vm.packs.isEmpty {
+                        Divider().padding(.leading, 56)
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(locale.str(L10n.Settings.packsHint))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            Button(locale.str(L10n.Settings.packsImport)) {
+                                vm.choosePackToImport()
+                            }
+                            .controlSize(.small)
+                            .disabled(vm.packsBusy)
+                            Button(locale.str(L10n.Settings.packsReleases)) {
+                                vm.openPackReleases()
+                            }
+                            .controlSize(.small)
+                            .disabled(vm.packsBusy)
+                            if vm.packsBusy {
+                                ProgressView().controlSize(.small)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
                 }
             }
 

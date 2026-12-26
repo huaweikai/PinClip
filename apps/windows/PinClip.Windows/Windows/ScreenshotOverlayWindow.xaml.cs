@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using PinClip.Windows.Controls;
 using PinClip.Windows.Core;
 using PinClip.Windows.Generated;
@@ -121,6 +122,8 @@ public partial class ScreenshotOverlayWindow : Window
     private bool _actionBarShown;
     private bool _styleBarShown;
     private bool _isClosing;
+    private bool _privacyBusy;
+    private readonly DispatcherTimer _privacyToastTimer = new() { Interval = TimeSpan.FromSeconds(1.6) };
 
     // Output events (all PNG paths passed out are owned temp files)
     public event Action<string>? CopyCompleted;
@@ -138,6 +141,11 @@ public partial class ScreenshotOverlayWindow : Window
         string mode)
     {
         InitializeComponent();
+        _privacyToastTimer.Tick += (_, _) =>
+        {
+            _privacyToastTimer.Stop();
+            PrivacyToast.Visibility = Visibility.Collapsed;
+        };
         _core = core;
         _capX = capture.X;
         _capY = capture.Y;
@@ -178,6 +186,7 @@ public partial class ScreenshotOverlayWindow : Window
         Closed += (_, _) =>
         {
             CancelInlineTextInput();
+            _privacyToastTimer.Stop();
             _sourceBitmap = null;
             BackdropImage.Source = null;
             MagnifierImage.Source = null;
@@ -220,6 +229,7 @@ public partial class ScreenshotOverlayWindow : Window
         RedoBtn.ToolTip = L10n.EditorRedoWin;
         BeautifyBtn.ToolTip = L10n.CaptureActionBeautify;
         QrBtn.ToolTip = L10n.CaptureActionQr;
+        PrivacyBtn.ToolTip = L10n.CaptureActionPrivacy;
         PinBtn.ToolTip = $"{L10n.CaptureActionPin} (P)";
         OcrBtn.ToolTip = L10n.CaptureActionOcr;
         TranslateBtn.ToolTip = $"{L10n.CaptureActionTranslate} (T)";
@@ -1664,7 +1674,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     // MARK: - Full-Resolution PNG Export & Direct Actions
 
-    private (BitmapSource Bitmap, uint PixelW, uint PixelH)? RenderSelectionBitmap(bool allowBeautify = true)
+    private (BitmapSource Bitmap, uint PixelW, uint PixelH)? RenderSelectionBitmap(bool allowBeautify = true, bool includeAnnotations = true)
     {
         CommitInlineTextIfActive();
         if (_sourceBitmap is null || _selectionRect.IsEmpty || _selectionRect.Width < 4 || _selectionRect.Height < 4)
@@ -1691,7 +1701,7 @@ public partial class ScreenshotOverlayWindow : Window
 
         BitmapSource finalBitmap;
 
-        if (AnnotationCanvas.Children.Count == 0)
+        if (!includeAnnotations || AnnotationCanvas.Children.Count == 0)
         {
             finalBitmap = cropped;
         }
@@ -1781,9 +1791,9 @@ public partial class ScreenshotOverlayWindow : Window
         return rtb;
     }
 
-    private (string Path, uint PixelW, uint PixelH)? ExportSelectionPng(bool allowBeautify = true)
+    private (string Path, uint PixelW, uint PixelH)? ExportSelectionPng(bool allowBeautify = true, bool includeAnnotations = true)
     {
-        var rendered = RenderSelectionBitmap(allowBeautify);
+        var rendered = RenderSelectionBitmap(allowBeautify, includeAnnotations);
         if (rendered is not { } res) return null;
 
         var outPath = System.IO.Path.Combine(
@@ -1951,6 +1961,151 @@ public partial class ScreenshotOverlayWindow : Window
         });
     }
 
+    // MARK: - Privacy Redaction (Local OCR + Sensitive Pattern Detection)
+
+    private void ShowPrivacyToast(string text, bool autoHide = true)
+    {
+        PrivacyToastText.Text = text;
+        PrivacyToast.Visibility = Visibility.Visible;
+        PrivacyToast.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        double toastWidth = PrivacyToast.DesiredSize.Width;
+        Canvas.SetLeft(PrivacyToast, Math.Max(8, (Math.Max(1, ActualWidth) - toastWidth) / 2));
+        Canvas.SetTop(PrivacyToast, 20);
+        PrivacyToast.Opacity = 1.0;
+        _privacyToastTimer.Stop();
+        if (autoHide) _privacyToastTimer.Start();
+    }
+
+    private string? ExportPlainSelectionPng()
+    {
+        var exported = ExportSelectionPng(allowBeautify: false, includeAnnotations: false);
+        return exported?.Path;
+    }
+
+    private async Task PerformPrivacyRedactAsync()
+    {
+        if (_privacyBusy || _isClosing || _phase != OverlayPhase.Selected || _selectionRect.IsEmpty) return;
+        var targetRect = _selectionRect;
+        _privacyBusy = true;
+        PrivacyBtn.IsEnabled = false;
+        ShowPrivacyToast(L10n.CapturePrivacyScanning, autoHide: false);
+        string? tempPath = null;
+        try
+        {
+            CommitInlineTextIfActive();
+            tempPath = ExportPlainSelectionPng();
+            if (tempPath is null)
+            {
+                ShowPrivacyToast(L10n.CapturePrivacyFailed);
+                return;
+            }
+            var regions = await _core.DetectPrivacyRegionsAsync(tempPath);
+            if (_isClosing) return;
+            if (_phase != OverlayPhase.Selected || _selectionRect != targetRect)
+            {
+                _privacyToastTimer.Stop();
+                PrivacyToast.Visibility = Visibility.Collapsed;
+                return;
+            }
+            int masked = ApplyPrivacyRegions(regions);
+            if (regions.Count == 0 || masked == 0)
+            {
+                ShowPrivacyToast(L10n.CapturePrivacyNone);
+            }
+            else
+            {
+                ShowPrivacyToast($"{L10n.CapturePrivacyDonePrefix}{masked}{L10n.CapturePrivacyDoneSuffix}");
+            }
+        }
+        catch
+        {
+            if (!_isClosing) ShowPrivacyToast(L10n.CapturePrivacyFailed);
+        }
+        finally
+        {
+            if (tempPath is not null) Win32Interop.TryDeleteFile(tempPath);
+            _privacyBusy = false;
+            if (!_isClosing) PrivacyBtn.IsEnabled = true;
+        }
+    }
+
+    private int ApplyPrivacyRegions(List<PrivacyRegion> regions)
+    {
+        if (_sourceBitmap is null || _selectionRect.IsEmpty) return 0;
+        int masked = 0;
+        foreach (var region in regions)
+        {
+            var raw = new Rect(
+                _selectionRect.X + region.X * _selectionRect.Width,
+                _selectionRect.Y + region.Y * _selectionRect.Height,
+                Math.Max(2, region.Width * _selectionRect.Width),
+                Math.Max(2, region.Height * _selectionRect.Height));
+            var rect = Rect.Intersect(raw, _selectionRect);
+            if (rect.IsEmpty || rect.Width < 2 || rect.Height < 2) continue;
+            if (IsRegionAlreadyMasked(rect)) continue;
+            var group = BuildPixelatedMask(rect);
+            if (group is null) continue;
+            AnnotationCanvas.Children.Add(group);
+            _undoStack.Push(group);
+            masked++;
+        }
+        if (masked > 0)
+        {
+            _redoStack.Clear();
+            ClearAnnotationSelection();
+            UpdateToolButtonHighlight();
+            UpdateAnnotationAdorner();
+        }
+        return masked;
+    }
+
+    private bool IsRegionAlreadyMasked(Rect region)
+    {
+        double regionArea = Math.Max(1, region.Width * region.Height);
+        foreach (var child in AnnotationCanvas.Children)
+        {
+            if (child is not FrameworkElement element || element.Tag as string != "mosaic") continue;
+            if (AnnotationTransform.GetBounds(element) is not { } existing) continue;
+            var overlap = Rect.Intersect(existing, region);
+            if (overlap.IsEmpty) continue;
+            if (overlap.Width * overlap.Height >= regionArea * 0.6) return true;
+        }
+        return false;
+    }
+
+    private Canvas? BuildPixelatedMask(Rect rect)
+    {
+        if (_sourceBitmap is null || _imgWidth <= 0 || _imgHeight <= 0) return null;
+        double scaleX = _imgWidth / Math.Max(1.0, ActualWidth);
+        double scaleY = _imgHeight / Math.Max(1.0, ActualHeight);
+        double block = Math.Clamp(Math.Min(rect.Width, rect.Height) / 3.0, 6.0, 12.0);
+        var group = new Canvas { Tag = "mosaic", IsHitTestVisible = false };
+        for (double y = rect.Top; y < rect.Bottom - 0.01; y += block)
+        {
+            double cellH = Math.Min(block, rect.Bottom - y);
+            for (double x = rect.Left; x < rect.Right - 0.01; x += block)
+            {
+                double cellW = Math.Min(block, rect.Right - x);
+                int px = Math.Clamp((int)((x + cellW / 2) * scaleX), 0, _imgWidth - 1);
+                int py = Math.Clamp((int)((y + cellH / 2) * scaleY), 0, _imgHeight - 1);
+                _sourceBitmap.CopyPixels(new Int32Rect(px, py, 1, 1), _singlePixel, 4, 0);
+                var color = MediaColor.FromRgb(_singlePixel[2], _singlePixel[1], _singlePixel[0]);
+                var brush = new SolidColorBrush(color);
+                brush.Freeze();
+                var cell = new Rectangle
+                {
+                    Width = cellW + 0.5,
+                    Height = cellH + 0.5,
+                    Fill = brush
+                };
+                Canvas.SetLeft(cell, x);
+                Canvas.SetTop(cell, y);
+                group.Children.Add(cell);
+            }
+        }
+        return group.Children.Count > 0 ? group : null;
+    }
+
     // MARK: - Toolbar Button Handlers
 
     private void ToolBtn_Click(object sender, RoutedEventArgs e)
@@ -2011,6 +2166,7 @@ public partial class ScreenshotOverlayWindow : Window
         UpdateToolButtonHighlight();
     }
     private void QrBtn_Click(object sender, RoutedEventArgs e) => PerformQrScan();
+    private async void PrivacyBtn_Click(object sender, RoutedEventArgs e) => await PerformPrivacyRedactAsync();
     private void PinBtn_Click(object sender, RoutedEventArgs e) => PerformPin();
     private void OcrBtn_Click(object sender, RoutedEventArgs e) => PerformOcr();
     private void TranslateBtn_Click(object sender, RoutedEventArgs e) => PerformTranslate();
@@ -2105,6 +2261,7 @@ public partial class ScreenshotOverlayWindow : Window
                 case Key.P: e.Handled = true; PerformPin(); break;
                 case Key.O: e.Handled = true; PerformOcr(); break;
                 case Key.Q: e.Handled = true; PerformQrScan(); break;
+                case Key.M: e.Handled = true; _ = PerformPrivacyRedactAsync(); break;
                 case Key.T: e.Handled = true; PerformTranslate(); break;
                 case Key.S: e.Handled = true; PerformSave(); break;
             }

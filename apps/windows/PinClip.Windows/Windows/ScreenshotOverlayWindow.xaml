@@ -1,6 +1,7 @@
 <Window x:Class="PinClip.Windows.Windows.ScreenshotOverlayWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:PinClip.Windows.Controls"
         WindowStyle="None"
         AllowsTransparency="False"
         ResizeMode="NoResize"
@@ -214,6 +215,20 @@
                     </Border>
                 </StackPanel>
             </Border>
+
+            <!-- Transient feedback pill (privacy scan etc.) -->
+            <Border x:Name="PrivacyToast"
+                    Visibility="Collapsed"
+                    Background="#DA0F172A"
+                    BorderBrush="#33FFFFFF"
+                    BorderThickness="0.75"
+                    CornerRadius="8"
+                    Padding="12,6"
+                    IsHitTestVisible="False">
+                <TextBlock x:Name="PrivacyToastText"
+                           Foreground="White"
+                           FontSize="12" />
+            </Border>
         </Canvas>
 
         <!-- 6. Interactive Floating Toolbars & Inline Text Input -->
@@ -271,6 +286,9 @@
                     </Button>
                     <Button x:Name="QrBtn" Style="{StaticResource HudToolButtonStyle}" Click="QrBtn_Click">
                         <TextBlock Text="&#xED14;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
+                    </Button>
+                    <Button x:Name="PrivacyBtn" Style="{StaticResource HudToolButtonStyle}" Click="PrivacyBtn_Click">
+                        <controls:PinVectorIcon IconName="redact" IconSize="13" />
                     </Button>
                     <Button x:Name="PinBtn" Style="{StaticResource HudToolButtonStyle}" Click="PinBtn_Click">
                         <TextBlock Text="&#xE718;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />

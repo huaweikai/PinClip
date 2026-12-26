@@ -301,6 +301,7 @@ enum ScreenFreezeCapture {
             )
             let resolvedMosaic = mosaicImage ?? (annotations.contains(where: {
                 if case .mosaic = $0 { return true }
+                if case .redaction = $0 { return true }
                 return false
             }) ? AnnotationRenderer.makeMosaicImage(from: snapshot.image) : nil)
 

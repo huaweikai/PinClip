@@ -39,11 +39,25 @@ if ($NumericVersion -match '^\d+\.\d+\.\d+$') {
     throw "Invalid semantic version in VERSION / -Version: $CleanVersion"
 }
 
+function Invoke-Python {
+    param([string[]]$Arguments)
+    if (Get-Command python -ErrorAction SilentlyContinue) {
+        & python @Arguments
+    } elseif (Get-Command py -ErrorAction SilentlyContinue) {
+        & py -3 @Arguments
+    } else {
+        throw "Python 3 is required for this build step."
+    }
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
 $Csproj = Join-Path $PSScriptRoot "PinClip.Windows\PinClip.Windows.csproj"
 $DistDir = Join-Path $PSScriptRoot "dist"
 $StageSuffix = if ($FrameworkDependent) { "-lite" } else { "" }
 $StageDir = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64$StageSuffix"
 $FfiDll = Join-Path $RootDir "target\release\pinclip_ffi.dll"
+$PrivacyPackOut = Join-Path $RootDir "target\privacy-pack\privacy-ner-windows-x64"
+$PrivacyPackZip = Join-Path $DistDir "pinclip-privacy-ner-$CleanVersion-windows-x64.zip"
 
 # 1. Sync generated shared resources
 $GenScript = Join-Path $RootDir "shared\gen-resources.py"
@@ -80,6 +94,19 @@ if ($RunningDist.Count -gt 0) {
     $RunningDist | Stop-Process -Force -ErrorAction SilentlyContinue
     $RunningDist | Wait-Process -Timeout 3 -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 300
+}
+
+if (-not $FrameworkDependent) {
+    Write-Host "==> [1b/4] Preparing privacy recognition pack (windows-x64)..." -ForegroundColor Cyan
+    $PreparePack = Join-Path $RootDir "scripts\prepare_privacy_pack.py"
+    if (-not (Test-Path $PreparePack)) { throw "Missing privacy pack builder: $PreparePack" }
+    Invoke-Python -Arguments @(
+        $PreparePack,
+        "--platform", "windows-x64",
+        "--out", $PrivacyPackOut,
+        "--zip", $PrivacyPackZip,
+        "--cache", (Join-Path $RootDir "target\privacy-pack\cache")
+    )
 }
 
 function Invoke-PinClipPublish {
@@ -127,6 +154,14 @@ Write-Host "==> [2/4] Primary Windows build..." -ForegroundColor Cyan
 $PrimarySelfContained = -not $FrameworkDependent
 Invoke-PinClipPublish -OutDir $StageDir -SelfContainedFlag $PrimarySelfContained
 $PublishedExe = Join-Path $StageDir "PinClip.exe"
+
+if (-not $FrameworkDependent) {
+    $PrivacyStage = Join-Path $StageDir "packs\privacy-ner"
+    if (Test-Path $PrivacyStage) { Remove-Item -Path $PrivacyStage -Recurse -Force }
+    New-Item -ItemType Directory -Path $PrivacyStage -Force | Out-Null
+    Copy-Item -Path (Join-Path $PrivacyPackOut "*") -Destination $PrivacyStage -Recurse -Force
+    Write-Host "    Bundled privacy recognition pack into $PrivacyStage" -ForegroundColor Green
+}
 
 Write-Host "==> [3/4] Published files in ${StageDir}:" -ForegroundColor Green
 Get-ChildItem -Path $StageDir | Select-Object Name, @{Name="SizeMB"; Expression={[Math]::Round($_.Length / 1MB, 2)}} | Format-Table -AutoSize

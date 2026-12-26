@@ -44,6 +44,7 @@
   "tool_spotlight": { "macos": "viewfinder.circle", "windows": "\uE754" },
   "beautify": { "macos": "sparkles", "windows": "\uE734" },
   "qr_code": { "macos": "qrcode.viewfinder", "windows": "\uED14" },
+  "redact": { "macos": "eye.slash", "windows": "\uE8A1" },
   "click_through": { "macos": "cursorarrow.rays", "windows": "\uE8B0" },
   "undo": { "macos": "arrow.uturn.backward", "windows": "\uE7A7" },
   "redo": { "macos": "arrow.uturn.forward", "windows": "\uE7A6" },

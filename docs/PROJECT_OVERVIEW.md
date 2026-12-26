@@ -14,7 +14,7 @@
 
 ### 技术栈
 
-- **共享核心（Rust）**：`crates/pinclip-core` — `rusqlite`（bundled SQLite，WAL）、`reqwest`（rustls）、`tokio`、`image`、`arboard`、`sha2` / `hmac`、`base64`；macOS 侧 `objc2` / `objc2-app-kit`，Windows 侧 `windows` crate（WinRT OCR / Imaging）与 `xcap`（非 macOS 截屏）。
+- **共享核心（Rust）**：`crates/pinclip-core` — `rusqlite`（bundled SQLite，WAL）、`reqwest`（rustls）、`tokio`、`image`、`arboard`、`sha2` / `hmac`、`base64`，隐私识别增强使用 `ort`（`load-dynamic` 动态加载能力包内 ONNX Runtime）与 `tokenizers`；macOS 侧 `objc2` / `objc2-app-kit`，Windows 侧 `windows` crate（WinRT OCR / Imaging）与 `xcap`（非 macOS 截屏）。
 - **FFI 桥接**：`crates/pinclip-ffi` — 稳定 C ABI（`cdylib` + `staticlib` + `rlib`，头文件 `include/pinclip.h`），通过 JSON action 分发调用核心能力并回调事件。
 - **macOS 客户端**：Swift 5.10，SwiftUI + AppKit（`apps/macos/Package.swift`），静态链接 `Vendor/libpinclip_ffi.a`（`-Xlinker -dead_strip`）。
 - **Windows 客户端**：.NET 10 WPF（`net10.0-windows`，x64），Win11 Mica / Acrylic 毛玻璃窗体。
@@ -95,7 +95,7 @@ PinClip/
 
 ### 3.2 截图、标注与置顶贴图（默认 `Alt/Option + A`）
 - **截屏捕获**：macOS 使用系统 `/usr/sbin/screencapture`；Windows 使用 `xcap` / BitBlt 链路并打开全屏选区遮罩。
-- **标注编辑器**：矩形、箭头、画笔、马赛克、文字、序号气泡（`6`）、聚焦遮罩（`7`）；撤销 / 重做、美化边距导出（`B`）、放大镜 `Shift` 切换 HEX/RGB/HSL 取色、复制、保存 PNG、一键置顶贴图、二维码识别直拷（`Q`）、转截图翻译、OCR 选字（`O`，选区原位落入贴图窗并自动识别选字，连续行按段落合并后可跨行拖选）；标注画完自动选中，可拖内部移动、拖手柄缩放（`Delete` 删除、方向键微调）。
+- **标注编辑器**：矩形、箭头、画笔、马赛克、文字、序号气泡（`6`）、聚焦遮罩（`7`）；撤销 / 重做、美化边距导出（`B`）、放大镜 `Shift` 切换 HEX/RGB/HSL 取色、复制、保存 PNG、一键置顶贴图、二维码识别直拷（`Q`）、转截图翻译、OCR 选字（`O`，选区原位落入贴图窗并自动识别选字，连续行按段落合并后可跨行拖选）；标注画完自动选中，可拖内部移动、拖手柄缩放（`Delete` 删除、方向键微调）；工具栏「隐私打码」（`M`）本地识别手机号/座机/身份证/银行卡/邮箱/护照并用不可逆像素化马赛克自动遮挡；姓名、地址与密钥可由可选「扩展能力包」（`privacy-ner`，AstrLink Guard int8 ONNX，空闲 90 秒自动卸载释放内存）补充识别，未安装或损坏时自动回退纯规则检测。设置页「扩展能力包」列表展示已注册能力包状态并支持通用 zip 导入 / 按包移除 / 打开发布页（完整版内置，Lite 版按需导入，应用运行时不访问 GitHub）。
 - **置顶贴图（Pin）**：支持图片贴图与剪贴板「文本贴图」（原文或开发者转换后的 JSON/JWT 一键贴桌面）；无边框置顶悬浮窗支持拖拽、滚轮缩放/字号缩放、半透明、**鼠标穿透（`X`，菜单栏/托盘一键解除）**、边缘磁吸、悬停工具条、OCR 选字、复制与翻译；关闭即释放资源与临时文件。
 
 ### 3.3 插件式翻译（划词 `Alt/Option + T` / 截图翻译 `Alt/Option + S`）
@@ -146,7 +146,8 @@ PinClip/
 - 翻译：`list_translator_plugins`、`translate_set_plugin_enabled/default`、`translate_move_plugin`、`translate_save_plugin_config`、`translate_install_custom_plugin`、`translate_delete_custom_plugin`、`translate_reload_plugins`、`translate_get_plugins_dir`、`translate_text`、`translate_test_provider`、`translate_retranslate_blocks`、`translate_image_file`
 - 翻译历史：`translate_history_list`、`translate_history_delete`、`translate_history_clear`
 - 备份：`backup_get_config`、`backup_save_config`（可带 `passphrase` 存入系统安全存储）、`backup_icloud_status`（macOS iCloud 云盘可用性与备份目录）、`backup_run`、`backup_restore`（按 `provider` 路由 WebDAV / iCloud，可带 `version`）、`backup_auto_tick`、`backup_list_versions`、`backup_get_state`
-- 图片：`capture_monitor`、`crop_image_file`、`ocr_image_file`、`detect_qr_in_image_file`、`copy_image_file_to_clipboard`、`save_image_file_to_desktop`
+- 图片：`capture_monitor`、`crop_image_file`、`ocr_image_file`、`detect_qr_in_image_file`、`detect_privacy_regions`、`copy_image_file_to_clipboard`、`save_image_file_to_desktop`
+- 扩展能力包：`packs_list`、`pack_install`（流式 zip 校验与原子安装，按清单 `id` 自动路由）、`pack_remove`；与 `detect_privacy_regions` 一致接受可选 `bundled_packs_dir`，解析顺序用户包优先于内置包
 - 开发者工具：`dev_inspect_text`、`dev_identifier_cases`
 
 ### 4.2 本地持久化数据
@@ -166,6 +167,8 @@ PinClip/
 | `backup_state.json` | 最近一次备份成功时间、数据指纹、最近尝试与失败信息（Unix 权限 0600，不含密钥） |
 | `backup_passphrase.bin` | 仅 Windows：DPAPI 加密后的备份口令密文（macOS 存 Keychain，不落盘） |
 | `restore_safety/` | 最近一次备份恢复前的本地安全副本（设置、插件、剪贴板库快照） |
+| `packs/<pack_id>/` | 用户手动导入的扩展能力包（如 `packs/privacy-ner/`；通用清单、流式逐文件 SHA256 校验、原子替换） |
+| `packs/runtime/` | Windows 运行库缓存（按内容哈希复制的 `onnxruntime-<hash>.dll`，避免加载中的 DLL 占用能力包目录，旧文件下次启动清理） |
 
 `translate_history` 表结构：
 
@@ -210,7 +213,7 @@ powershell -ExecutionPolicy Bypass -File apps/windows/dev-windows.ps1
 powershell -ExecutionPolicy Bypass -File apps/windows/build-windows.ps1
 ```
 
-CI（[.github/workflows/build.yml](../.github/workflows/build.yml)）运行共享资源 `--check`、Rust 测试 / Clippy，并分别产出 macOS（arm64 + x86_64）与 Windows 安装包；版本号从 `VERSION` 读取。
+CI（[.github/workflows/build.yml](../.github/workflows/build.yml)）运行共享资源 `--check`、Rust 测试 / Clippy，并分别产出 macOS（arm64 + x86_64）与 Windows 安装包；版本号从 `VERSION` 读取。完整版构建会自动调用 `scripts/prepare_privacy_pack.py`：下载固定版本 AstrLink Guard 与 ONNX Runtime 1.23.0 并校验后内置进安装包，同时在 `dist/` 生成独立能力包 `pinclip-privacy-ner-<version>-<platform>.zip` 随 Release 上传，模型文件不进入 Git；详见 [docs/PRIVACY_PACK.md](./PRIVACY_PACK.md)。
 
 ---
 
@@ -218,6 +221,7 @@ CI（[.github/workflows/build.yml](../.github/workflows/build.yml)）运行共�
 
 - [docs/design-overhaul.md](./design-overhaul.md) — Vivid Glass 视觉与动效规范、Token 体系与决策记录
 - [docs/TRANSLATOR_PLUGIN_SPEC.md](./TRANSLATOR_PLUGIN_SPEC.md) — 自定义翻译插件 JSON Schema (v1)
+- [docs/PRIVACY_PACK.md](./PRIVACY_PACK.md) — 隐私识别增强能力包格式、构建、校验与回退策略
 - [docs/releases/v0.3.0.md](./releases/v0.3.0.md) — v0.3.0 更新日志
 - [shared/README.md](../shared/README.md) — 共享资源结构与生成器说明
 - [AGENTS.md](../AGENTS.md) — 工程约束与协作规范

@@ -2,6 +2,7 @@ import AppKit
 import Carbon
 import Foundation
 import ServiceManagement
+import UniformTypeIdentifiers
 
 enum SettingsSection: String, CaseIterable, Identifiable {
     case general
@@ -104,6 +105,8 @@ final class SettingsViewModel: ObservableObject {
     @Published private(set) var backupBusy: Bool = false
     @Published private(set) var backupStatus: String?
 
+    @Published private(set) var packs: [PackStatus] = []
+    @Published private(set) var packsBusy: Bool = false
     @Published private(set) var permissions = SystemPermissionsStatus(
         platform: "macos",
         accessibility: false,
@@ -149,6 +152,7 @@ final class SettingsViewModel: ObservableObject {
         }
         syncPlugins((try? client.listPlugins()) ?? [])
         permissions = (try? client.getPermissions()) ?? permissions
+        refreshPacks()
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
         if selectedSection == .backup {
             loadBackupConfig()
@@ -925,6 +929,86 @@ final class SettingsViewModel: ObservableObject {
         let mb = kb / 1024.0
         if mb < 1024 { return String(format: "%.2f MB", mb) }
         return String(format: "%.2f GB", mb / 1024.0)
+    }
+
+    // MARK: - Capability Packs
+
+    func refreshPacks() {
+        do {
+            packs = try client.listPacks()
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func choosePackToImport(expectedId: String? = nil) {
+        guard !packsBusy else { return }
+        let panel = NSOpenPanel()
+        panel.title = locale.str(L10n.Settings.packsImport)
+        panel.allowedContentTypes = [.zip]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        installPack(zipPath: url.path, expectedId: expectedId)
+    }
+
+    private func installPack(zipPath: String, expectedId: String?) {
+        guard !packsBusy else { return }
+        packsBusy = true
+        let client = self.client
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome: Result<PackInstallResult, Error>
+            do {
+                outcome = .success(try client.installPack(zipPath: zipPath, expectedId: expectedId))
+            } catch {
+                outcome = .failure(error)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.packsBusy = false
+                switch outcome {
+                case .success(let result):
+                    self.packs = result.packs
+                    self.showSuccess(self.locale.str(L10n.Settings.packsImported))
+                case .failure(let error):
+                    self.showError(self.locale.str(L10n.Settings.packsImportFailedPrefix) + error.localizedDescription)
+                    self.refreshPacks()
+                }
+            }
+        }
+    }
+
+    func removePack(id: String) {
+        guard !packsBusy else { return }
+        packsBusy = true
+        let client = self.client
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome: Result<[PackStatus], Error>
+            do {
+                outcome = .success(try client.removePack(id: id))
+            } catch {
+                outcome = .failure(error)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.packsBusy = false
+                switch outcome {
+                case .success(let updated):
+                    self.packs = updated
+                    self.showSuccess(self.locale.str(L10n.Settings.packsRemoved))
+                case .failure(let error):
+                    self.showError(error.localizedDescription)
+                    self.refreshPacks()
+                }
+            }
+        }
+    }
+
+    func openPackReleases() {
+        if let url = URL(string: "\(AppInfo.repoUrl)/releases") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     // MARK: - About & Version
