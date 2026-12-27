@@ -439,6 +439,7 @@ enum L10n {
         static let actionBeautify = L10nText(zh: "美化边距 (B)", en: "Beautify Frame (B)")
         static let beautifyOn = L10nText(zh: "已开启美化边距", en: "Beautify frame on")
         static let beautifyOff = L10nText(zh: "已关闭美化边距", en: "Beautify frame off")
+        static let actionRecord = L10nText(zh: "区域录屏 (R)", en: "Record Region (R)")
     }
 
     enum About {
@@ -520,6 +521,25 @@ enum L10n {
         static let diffCopied = L10nText(zh: "已复制 Diff", en: "Diff copied")
         static let diffLeftLabel = L10nText(zh: "基准", en: "Base")
         static let diffRightLabel = L10nText(zh: "对比", en: "Compare")
+    }
+
+    enum Record {
+        static let start = L10nText(zh: "开始录制", en: "Start")
+        static let stop = L10nText(zh: "停止", en: "Stop")
+        static let cancel = L10nText(zh: "取消", en: "Cancel")
+        static let saving = L10nText(zh: "正在封装...", en: "Saving...")
+        static let savedPrefix = L10nText(zh: "录屏已保存：", en: "Recording saved: ")
+        static let failed = L10nText(zh: "录屏失败", en: "Recording failed")
+        static let formatMp4 = L10nText(zh: "MP4", en: "MP4")
+        static let formatGif = L10nText(zh: "GIF", en: "GIF")
+        static let readyHint = L10nText(zh: "可操作框内窗口 · 回车开始", en: "Interact inside frame · Enter to start")
+        static let resOriginal = L10nText(zh: "原尺寸", en: "Original")
+        static let res1080p = L10nText(zh: "1080p", en: "1080p")
+        static let res720p = L10nText(zh: "720p", en: "720p")
+        static let cursorOn = L10nText(zh: "录光标", en: "Cursor")
+        static let cursorTooltip = L10nText(zh: "显示/隐藏鼠标光标", en: "Show / hide mouse cursor")
+        static let fpsTooltip = L10nText(zh: "切换录制帧率", en: "Switch recording FPS")
+        static let resTooltip = L10nText(zh: "切换输出分辨率上限", en: "Switch max output resolution")
     }
 
 }

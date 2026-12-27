@@ -14,6 +14,7 @@ use pinclip_core::settings::{AppSettings, ClipboardSettings};
 use pinclip_core::shortcuts::ShortcutConfig;
 use pinclip_core::packs;
 use pinclip_core::privacy;
+use pinclip_core::recorder;
 use pinclip_core::translate::{ocr, TranslateRequest, TranslatedBlock};
 use pinclip_core::{default_data_dir, PinClipCore};
 use serde::{Deserialize, Serialize};
@@ -129,6 +130,7 @@ pub unsafe extern "C" fn pinclip_destroy(handle: *mut PinClipHandle) {
         return;
     }
     let boxed = unsafe { Box::from_raw(handle) };
+    recorder::cancel_active();
     boxed.core.stop_clipboard_watcher();
     if let Ok(mut guard) = boxed.callback.lock() {
         *guard = None;
@@ -916,6 +918,80 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             let req: Req = parse_payload(payload)?;
             let generated = qr_gen::generate_qr_temp_png(&req.text, req.size)?;
             Ok(json!(generated))
+        }
+
+        "recorder_status" => {
+            #[derive(Deserialize, Default)]
+            struct Req {
+                #[serde(default)]
+                helper_dir: Option<String>,
+            }
+            let req: Req = parse_payload(payload).unwrap_or_default();
+            let helper = req
+                .helper_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            Ok(json!(recorder::status(helper)))
+        }
+
+        "recorder_start" => {
+            #[derive(Deserialize)]
+            struct Req {
+                x: i32,
+                y: i32,
+                width: u32,
+                height: u32,
+                #[serde(default = "default_mp4")]
+                format: String,
+                #[serde(default)]
+                fps: Option<u32>,
+                #[serde(default)]
+                output_dir: Option<String>,
+                #[serde(default)]
+                scale: Option<f64>,
+                #[serde(default)]
+                max_edge: Option<u32>,
+                #[serde(default = "default_true")]
+                show_cursor: bool,
+                #[serde(default)]
+                helper_dir: Option<String>,
+            }
+            fn default_mp4() -> String {
+                "mp4".to_string()
+            }
+            let req: Req = parse_payload(payload)?;
+            let helper = req
+                .helper_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            let params = recorder::RecorderStartParams {
+                x: req.x,
+                y: req.y,
+                width: req.width,
+                height: req.height,
+                format: req.format,
+                fps: req.fps,
+                output_dir: req.output_dir,
+                scale: req.scale,
+                max_edge: req.max_edge,
+                show_cursor: req.show_cursor,
+            };
+            let status = recorder::start(&params, helper)?;
+            Ok(json!(status))
+        }
+
+        "recorder_stop" => {
+            let result = recorder::stop()?;
+            Ok(json!(result))
+        }
+
+        "recorder_cancel" => {
+            recorder::cancel_active();
+            Ok(Value::Null)
         }
 
         "detect_qr_in_image_file" => {

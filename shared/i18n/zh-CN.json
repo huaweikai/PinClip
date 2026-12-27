@@ -489,5 +489,23 @@
   "pin_translate_original": "原图",
   "pin_translate_translated": "译文",
   "pin_translate_close": "退出翻译",
-  "pin_select_all": "全选文字"
+  "pin_select_all": "全选文字",
+
+  "capture_action_record": "区域录屏 (R)",
+  "record_start": "开始录制",
+  "record_stop": "停止",
+  "record_cancel": "取消",
+  "record_saving": "正在封装...",
+  "record_saved_prefix": "录屏已保存：",
+  "record_failed": "录屏失败",
+  "record_format_mp4": "MP4",
+  "record_format_gif": "GIF",
+  "record_ready_hint": "可操作框内窗口 · 回车开始",
+  "record_res_original": "原尺寸",
+  "record_res_1080p": "1080p",
+  "record_res_720p": "720p",
+  "record_cursor_on": "录光标",
+  "record_cursor_tooltip": "显示/隐藏鼠标光标",
+  "record_fps_tooltip": "切换录制帧率",
+  "record_res_tooltip": "切换输出分辨率上限"
 }

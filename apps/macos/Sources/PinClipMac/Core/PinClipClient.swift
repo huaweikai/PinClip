@@ -324,6 +324,23 @@ struct GeneratedQrPng: Codable, Equatable {
     let height: UInt32
 }
 
+struct RecorderStatus: Codable, Equatable {
+    let available: Bool
+    let recording: Bool
+    let elapsed_ms: UInt64
+    let frames: UInt64
+    let format: String?
+    let output_path: String?
+}
+
+struct RecorderFinishResult: Codable, Equatable {
+    let path: String
+    let duration_ms: UInt64
+    let frames: UInt64
+    let bytes: UInt64
+    let format: String
+}
+
 struct SystemPermissionsStatus: Codable, Equatable {
     let platform: String
     let accessibility: Bool
@@ -811,6 +828,50 @@ final class PinClipClient: ObservableObject {
         var payload: [String: Any] = ["text": text]
         if let size { payload["size"] = size }
         return try invoke("dev_generate_qr_png", payload: payload)
+    }
+
+    static var helperBinaryDir: String? {
+        Bundle.main.executableURL?.deletingLastPathComponent().path
+    }
+
+    func recorderStatus() throws -> RecorderStatus {
+        var payload: [String: Any] = [:]
+        if let dir = Self.helperBinaryDir { payload["helper_dir"] = dir }
+        return try invoke("recorder_status", payload: payload)
+    }
+
+    func startRecorder(
+        x: Int32,
+        y: Int32,
+        width: UInt32,
+        height: UInt32,
+        format: String,
+        fps: UInt32? = nil,
+        scale: Double? = nil,
+        maxEdge: UInt32? = nil,
+        showCursor: Bool = true
+    ) throws -> RecorderStatus {
+        var payload: [String: Any] = [
+            "x": x,
+            "y": y,
+            "width": width,
+            "height": height,
+            "format": format,
+            "show_cursor": showCursor
+        ]
+        if let fps { payload["fps"] = fps }
+        if let scale { payload["scale"] = scale }
+        if let maxEdge, maxEdge > 0 { payload["max_edge"] = maxEdge }
+        if let dir = Self.helperBinaryDir { payload["helper_dir"] = dir }
+        return try invoke("recorder_start", payload: payload)
+    }
+
+    func stopRecorder() throws -> RecorderFinishResult {
+        try invoke("recorder_stop")
+    }
+
+    func cancelRecorder() {
+        try? invokeVoid("recorder_cancel")
     }
 
     func trimMemory() {

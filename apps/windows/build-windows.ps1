@@ -56,6 +56,7 @@ $DistDir = Join-Path $PSScriptRoot "dist"
 $StageSuffix = if ($FrameworkDependent) { "-lite" } else { "" }
 $StageDir = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64$StageSuffix"
 $FfiDll = Join-Path $RootDir "target\release\pinclip_ffi.dll"
+$RecorderExe = Join-Path $RootDir "target\release\pinclip-recorder.exe"
 $PrivacyPackOut = Join-Path $RootDir "target\privacy-pack\privacy-ner-windows-x64"
 $PrivacyPackZip = Join-Path $DistDir "pinclip-privacy-ner-$CleanVersion-windows-x64.zip"
 $OcrPackOut = Join-Path $RootDir "target\privacy-pack\ocr-ppocr-windows-x64"
@@ -73,15 +74,18 @@ if (Test-Path $GenScript) {
     }
 }
 
-# 2. Build Rust pinclip-ffi in Release mode
+# 2. Build Rust pinclip-ffi & built-in pinclip-recorder helper in Release mode
 if (-not $SkipRust) {
-    Write-Host "==> [1/4] Building pinclip-ffi (Release, x86_64-pc-windows-msvc)..." -ForegroundColor Cyan
-    & cargo build --manifest-path (Join-Path $RootDir "Cargo.toml") -p pinclip-ffi --release
+    Write-Host "==> [1/4] Building pinclip-ffi & pinclip-recorder (Release, x86_64-pc-windows-msvc)..." -ForegroundColor Cyan
+    & cargo build --manifest-path (Join-Path $RootDir "Cargo.toml") -p pinclip-ffi -p pinclip-recorder --release
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 if (-not (Test-Path $FfiDll)) {
     throw "Expected compiled Rust FFI DLL at: $FfiDll"
+}
+if (-not (Test-Path $RecorderExe)) {
+    throw "Expected compiled Rust recorder helper at: $RecorderExe"
 }
 
 # Stop any running PinClip instance inside apps/windows/dist to avoid EXE/DLL file locks

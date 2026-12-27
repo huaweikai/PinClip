@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/pinclip-core",
     "crates/pinclip-ffi",
+    "crates/pinclip-recorder",
 ]
 exclude = ["src-tauri"]
 

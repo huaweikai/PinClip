@@ -491,6 +491,11 @@ pub fn install_from_zip(
                 &required.sha256,
                 &required.path,
             )?;
+            #[cfg(unix)]
+            if manifest.kind == "tool" && required.path.starts_with("bin/") {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(0o755));
+            }
         }
         // Validate the staged pack completely BEFORE touching any existing working user pack.
         read_and_validate_pack_dir(&staging, spec)?;

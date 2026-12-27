@@ -1,0 +1,212 @@
+<Window x:Class="PinClip.Windows.Windows.RecordRegionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Window.Resources>
+        <Style x:Key="RecChipBtnStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#D1D5DB" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg"
+                                CornerRadius="6"
+                                Background="{TemplateBinding Background}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#26FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="RecPillOptionBtnStyle" TargetType="Button">
+            <Setter Property="Background" Value="#1CFFFFFF" />
+            <Setter Property="Foreground" Value="#E5E7EB" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg"
+                                CornerRadius="6"
+                                Background="{TemplateBinding Background}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#30FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="RecActionBtnStyle" TargetType="Button">
+            <Setter Property="Background" Value="#EF4444" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="12,5" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg"
+                                CornerRadius="6"
+                                Background="{TemplateBinding Background}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Opacity" Value="0.9" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Canvas x:Name="RootCanvas" Background="Transparent">
+        <!-- Outer border sits 3px outside the captured region so it is NEVER captured into the video -->
+        <Border x:Name="RegionFrame"
+                BorderBrush="#3B82F6"
+                BorderThickness="2"
+                CornerRadius="3"
+                Background="Transparent"
+                IsHitTestVisible="False" />
+
+        <!-- Interactive Floating Mini Control Bar -->
+        <Border x:Name="ControlBar"
+                CornerRadius="10"
+                Background="#EC141821"
+                BorderBrush="#38FFFFFF"
+                BorderThickness="1"
+                Padding="8,5">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.45" Color="#000000" />
+            </Border.Effect>
+
+            <Grid>
+                <!-- Ready State Controls -->
+                <StackPanel x:Name="ReadyPanel" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Format Toggle: MP4 / GIF -->
+                    <Border CornerRadius="7" Background="#1CFFFFFF" Padding="2" Margin="0,0,6,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="Mp4Btn" Style="{StaticResource RecChipBtnStyle}" Content="MP4" Click="Mp4Btn_Click" />
+                            <Button x:Name="GifBtn" Style="{StaticResource RecChipBtnStyle}" Content="GIF" Click="GifBtn_Click" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- FPS Cycle Button (30/60 for MP4, 15/10 for GIF) -->
+                    <Button x:Name="FpsBtn"
+                            Style="{StaticResource RecPillOptionBtnStyle}"
+                            FontFamily="{StaticResource PinMonoFont}"
+                            Margin="0,0,5,0"
+                            Click="FpsBtn_Click" />
+
+                    <!-- Resolution Cap Cycle Button (Original / 1080p / 720p) -->
+                    <Button x:Name="ResBtn"
+                            Style="{StaticResource RecPillOptionBtnStyle}"
+                            Margin="0,0,5,0"
+                            Click="ResBtn_Click" />
+
+                    <!-- Mouse Cursor Toggle -->
+                    <Button x:Name="CursorBtn"
+                            Style="{StaticResource RecPillOptionBtnStyle}"
+                            Margin="0,0,8,0"
+                            Click="CursorBtn_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE8B0;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,4,0" />
+                            <TextBlock x:Name="CursorBtnLabel" Text="录光标" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Live Output Pixel Size Readout -->
+                    <TextBlock x:Name="SizeText"
+                               Foreground="#9CA3AF"
+                               FontSize="11"
+                               FontFamily="{StaticResource PinMonoFont}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,9,0" />
+
+                    <Button x:Name="StartBtn" Style="{StaticResource RecActionBtnStyle}" Margin="0,0,4,0" Click="StartBtn_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="8" Height="8" Fill="White" Margin="0,0,6,0" VerticalAlignment="Center" />
+                            <TextBlock x:Name="StartBtnLabel" Text="开始录制" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="CancelReadyBtn" Style="{StaticResource RecChipBtnStyle}" Padding="7,5" Click="CancelBtn_Click">
+                        <TextBlock Text="&#xE711;" FontFamily="{StaticResource PinIconFont}" FontSize="11" />
+                    </Button>
+                </StackPanel>
+
+                <!-- Active Recording Controls -->
+                <StackPanel x:Name="RecordingPanel" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse x:Name="RecDot" Width="8" Height="8" Fill="#EF4444" Margin="2,0,7,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="TimerText"
+                               Text="00:00"
+                               Foreground="White"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               FontFamily="{StaticResource PinMonoFont}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,8,0" />
+                    <Border CornerRadius="4" Background="#22FFFFFF" Padding="6,2" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="FormatBadgeText"
+                                   Text="MP4 · 30fps"
+                                   Foreground="#E5E7EB"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold"
+                                   FontFamily="{StaticResource PinMonoFont}" />
+                    </Border>
+
+                    <Button x:Name="StopBtn" Style="{StaticResource RecActionBtnStyle}" Margin="0,0,4,0" Click="StopBtn_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Rectangle Width="8" Height="8" RadiusX="1.5" RadiusY="1.5" Fill="White" Margin="0,0,6,0" VerticalAlignment="Center" />
+                            <TextBlock x:Name="StopBtnLabel" Text="停止" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="CancelRecBtn" Style="{StaticResource RecChipBtnStyle}" Padding="7,5" Click="CancelBtn_Click">
+                        <TextBlock Text="&#xE711;" FontFamily="{StaticResource PinIconFont}" FontSize="11" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Canvas>
+</Window>

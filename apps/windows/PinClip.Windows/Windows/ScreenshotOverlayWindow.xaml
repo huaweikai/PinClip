@@ -290,6 +290,9 @@
                     <Button x:Name="PrivacyBtn" Style="{StaticResource HudToolButtonStyle}" Click="PrivacyBtn_Click">
                         <controls:PinVectorIcon IconName="redact" IconSize="13" />
                     </Button>
+                    <Button x:Name="RecordBtn" Style="{StaticResource HudToolButtonStyle}" Click="RecordBtn_Click">
+                        <TextBlock Text="&#xE714;" FontFamily="{StaticResource PinIconFont}" FontSize="13" Foreground="#F87171" />
+                    </Button>
                     <Button x:Name="PinBtn" Style="{StaticResource HudToolButtonStyle}" Click="PinBtn_Click">
                         <TextBlock Text="&#xE718;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
                     </Button>

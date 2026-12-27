@@ -481,6 +481,23 @@ public static class L10n
     public static string PinTranslateTranslated => I18n.T("译文", "Translated");
     public static string PinTranslateClose => I18n.T("退出翻译", "Exit Translation");
     public static string PinSelectAll => I18n.T("全选文字", "Select All Text");
+    public static string CaptureActionRecord => I18n.T("区域录屏 (R)", "Record Region (R)");
+    public static string RecordStart => I18n.T("开始录制", "Start");
+    public static string RecordStop => I18n.T("停止", "Stop");
+    public static string RecordCancel => I18n.T("取消", "Cancel");
+    public static string RecordSaving => I18n.T("正在封装...", "Saving...");
+    public static string RecordSavedPrefix => I18n.T("录屏已保存：", "Recording saved: ");
+    public static string RecordFailed => I18n.T("录屏失败", "Recording failed");
+    public static string RecordFormatMp4 => I18n.T("MP4", "MP4");
+    public static string RecordFormatGif => I18n.T("GIF", "GIF");
+    public static string RecordReadyHint => I18n.T("可操作框内窗口 · 回车开始", "Interact inside frame · Enter to start");
+    public static string RecordResOriginal => I18n.T("原尺寸", "Original");
+    public static string RecordRes1080p => I18n.T("1080p", "1080p");
+    public static string RecordRes720p => I18n.T("720p", "720p");
+    public static string RecordCursorOn => I18n.T("录光标", "Cursor");
+    public static string RecordCursorTooltip => I18n.T("显示/隐藏鼠标光标", "Show / hide mouse cursor");
+    public static string RecordFpsTooltip => I18n.T("切换录制帧率", "Switch recording FPS");
+    public static string RecordResTooltip => I18n.T("切换输出分辨率上限", "Switch max output resolution");
 }
 
 public static class DesignTokens

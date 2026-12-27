@@ -145,6 +145,7 @@ public partial class ScreenshotOverlayWindow : Window
     public event Action<string>? QrScanRequested;
     public event Action<string, uint, uint, bool>? TranslateRequested;
     public event Action<string>? ColorCopied;
+    public event Action<int, int, uint, uint, Rect, int, int, int, int>? RecordRequested;
 
     public ScreenshotOverlayWindow(
         PinClipClient core,
@@ -248,6 +249,7 @@ public partial class ScreenshotOverlayWindow : Window
         BeautifyBtn.ToolTip = L10n.CaptureActionBeautify;
         QrBtn.ToolTip = L10n.CaptureActionQr;
         PrivacyBtn.ToolTip = L10n.CaptureActionPrivacy;
+        RecordBtn.ToolTip = L10n.CaptureActionRecord;
         PinBtn.ToolTip = $"{L10n.CaptureActionPin} (P)";
         OcrBtn.ToolTip = L10n.CaptureActionOcr;
         TranslateBtn.ToolTip = $"{L10n.CaptureActionTranslate} (T)";
@@ -1996,6 +1998,28 @@ public partial class ScreenshotOverlayWindow : Window
         });
     }
 
+    private void PerformRecord()
+    {
+        if (_isClosing || _selectionRect.IsEmpty || _selectionRect.Width < 16 || _selectionRect.Height < 16)
+        {
+            return;
+        }
+        double scaleX = _imgWidth / Math.Max(1.0, ActualWidth);
+        double scaleY = _imgHeight / Math.Max(1.0, ActualHeight);
+        int localPxX = Math.Clamp((int)Math.Floor(_selectionRect.X * scaleX), 0, Math.Max(0, _imgWidth - 16));
+        int localPxY = Math.Clamp((int)Math.Floor(_selectionRect.Y * scaleY), 0, Math.Max(0, _imgHeight - 16));
+        uint pxW = (uint)Math.Clamp((int)Math.Round(_selectionRect.Width * scaleX), 16, _imgWidth - localPxX);
+        uint pxH = (uint)Math.Clamp((int)Math.Round(_selectionRect.Height * scaleY), 16, _imgHeight - localPxY);
+        int screenPxX = _capX + localPxX;
+        int screenPxY = _capY + localPxY;
+        var dipRect = _selectionRect;
+        int capX = _capX, capY = _capY, capW = _capWidth, capH = _capHeight;
+
+        _isClosing = true;
+        Close();
+        RecordRequested?.Invoke(screenPxX, screenPxY, pxW, pxH, dipRect, capX, capY, capW, capH);
+    }
+
     // MARK: - Privacy Redaction (Local OCR + Sensitive Pattern Detection + Instant Toggle)
 
     private bool HasActivePrivacyMasks =>
@@ -2287,6 +2311,7 @@ public partial class ScreenshotOverlayWindow : Window
     }
     private void QrBtn_Click(object sender, RoutedEventArgs e) => PerformQrScan();
     private async void PrivacyBtn_Click(object sender, RoutedEventArgs e) => await PerformPrivacyRedactAsync();
+    private void RecordBtn_Click(object sender, RoutedEventArgs e) => PerformRecord();
     private void PinBtn_Click(object sender, RoutedEventArgs e) => PerformPin();
     private void OcrBtn_Click(object sender, RoutedEventArgs e) => PerformOcr();
     private void TranslateBtn_Click(object sender, RoutedEventArgs e) => PerformTranslate();
@@ -2382,6 +2407,7 @@ public partial class ScreenshotOverlayWindow : Window
                 case Key.O: e.Handled = true; PerformOcr(); break;
                 case Key.Q: e.Handled = true; PerformQrScan(); break;
                 case Key.M: e.Handled = true; _ = PerformPrivacyRedactAsync(); break;
+                case Key.R: e.Handled = true; PerformRecord(); break;
                 case Key.T: e.Handled = true; PerformTranslate(); break;
                 case Key.S: e.Handled = true; PerformSave(); break;
             }

@@ -51,6 +51,7 @@ PRIVACY_PACK_OUT="$ROOT_DIR/target/privacy-pack/privacy-ner-macos-universal"
 PRIVACY_PACK_ZIP="$DIST_DIR/pinclip-privacy-ner-${APP_VERSION}-macos-universal.zip"
 OCR_PACK_OUT="$ROOT_DIR/target/privacy-pack/ocr-ppocr-macos-universal"
 OCR_PACK_ZIP="$DIST_DIR/pinclip-ocr-ppocr-${APP_VERSION}-macos-universal.zip"
+RECORDER_HELPER="$ROOT_DIR/target/release/pinclip-recorder-universal"
 
 mkdir -p "$VENDOR_DIR" "$DIST_DIR"
 
@@ -89,16 +90,23 @@ if [[ "$MODE" == "universal" ]]; then
         exit 1
     fi
 
-    echo "==> [1/4] Building pinclip-ffi (arm64 + x86_64, macOS >= $MACOSX_DEPLOYMENT_TARGET)..."
-    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi --release --target aarch64-apple-darwin
-    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi --release --target x86_64-apple-darwin
+    echo "==> [1/4] Building pinclip-ffi & pinclip-recorder (arm64 + x86_64, macOS >= $MACOSX_DEPLOYMENT_TARGET)..."
+    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi -p pinclip-recorder --release --target aarch64-apple-darwin
+    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi -p pinclip-recorder --release --target x86_64-apple-darwin
 
-    echo "==> [2/4] Creating universal static archive via lipo..."
+    echo "==> [2/4] Creating universal binaries via lipo..."
     lipo -create \
         "$ROOT_DIR/target/aarch64-apple-darwin/release/libpinclip_ffi.a" \
         "$ROOT_DIR/target/x86_64-apple-darwin/release/libpinclip_ffi.a" \
         -output "$VENDOR_LIB"
     lipo -info "$VENDOR_LIB"
+
+    mkdir -p "$(dirname "$RECORDER_HELPER")"
+    lipo -create \
+        "$ROOT_DIR/target/aarch64-apple-darwin/release/pinclip-recorder" \
+        "$ROOT_DIR/target/x86_64-apple-darwin/release/pinclip-recorder" \
+        -output "$RECORDER_HELPER"
+    lipo -info "$RECORDER_HELPER"
 
     echo "==> [3/4] Building PinClipMac (Swift Universal: arm64 + x86_64)..."
     cd "$MACOS_DIR"
@@ -116,9 +124,10 @@ if [[ "$MODE" == "universal" ]]; then
     swift build -c release --arch arm64 --arch x86_64
 else
     HOST_ARCH="$(uname -m)"
-    echo "==> [1/4] Building pinclip-ffi ($HOST_ARCH, macOS >= $MACOSX_DEPLOYMENT_TARGET)..."
-    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi --release
+    echo "==> [1/4] Building pinclip-ffi & pinclip-recorder ($HOST_ARCH, macOS >= $MACOSX_DEPLOYMENT_TARGET)..."
+    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi -p pinclip-recorder --release
     cp -f "$ROOT_DIR/target/release/libpinclip_ffi.a" "$VENDOR_LIB"
+    RECORDER_HELPER="$ROOT_DIR/target/release/pinclip-recorder"
 
     echo "==> [2/4] Skipping lipo (--host mode)..."
     echo "==> [3/4] Building PinClipMac ($HOST_ARCH release)..."
@@ -146,6 +155,10 @@ cp -R "$OCR_PACK_OUT" "$APP_BUNDLE/Contents/Resources/Packs/ocr-ppocr"
 cp "$BUILT_BIN" "$APP_BUNDLE/Contents/MacOS/PinClip"
 chmod +x "$APP_BUNDLE/Contents/MacOS/PinClip"
 strip -x "$APP_BUNDLE/Contents/MacOS/PinClip" 2>/dev/null || true
+
+cp "$RECORDER_HELPER" "$APP_BUNDLE/Contents/MacOS/pinclip-recorder"
+chmod +x "$APP_BUNDLE/Contents/MacOS/pinclip-recorder"
+strip -x "$APP_BUNDLE/Contents/MacOS/pinclip-recorder" 2>/dev/null || true
 
 ICON_SRC="$ROOT_DIR/shared/icons/app/icon.icns"
 if [[ ! -f "$ICON_SRC" ]]; then
@@ -209,6 +222,7 @@ for PACK_DIR in "$APP_BUNDLE/Contents/Resources/Packs"/*; do
         python3 "$ROOT_DIR/scripts/prepare_privacy_pack.py" --refresh-manifest "$PACK_DIR"
     fi
 done
+codesign --force --sign "$CODESIGN_IDENTITY" "$APP_BUNDLE/Contents/MacOS/pinclip-recorder"
 codesign --force --sign "$CODESIGN_IDENTITY" "$APP_BUNDLE"
 for PACK_DIR in "$APP_BUNDLE/Contents/Resources/Packs"/*; do
     [[ -d "$PACK_DIR" ]] || continue
@@ -218,18 +232,21 @@ done
 echo ""
 echo "==> Verification:"
 lipo -info "$APP_BUNDLE/Contents/MacOS/PinClip"
+lipo -info "$APP_BUNDLE/Contents/MacOS/pinclip-recorder"
 echo "==> Code signature designated requirement:"
 codesign -d -r - "$APP_BUNDLE" 2>&1 || true
 echo "==> Linked dynamic libraries (should only be /System or /usr/lib):"
-OTOOL_OUT="$(otool -L "$APP_BUNDLE/Contents/MacOS/PinClip")"
-echo "$OTOOL_OUT"
-# Universal binaries can have a header for each architecture. Only dependency rows are indented.
-NON_APPLE="$(awk '/^[[:blank:]]/ && NF && $1 !~ /^(\/System\/Library\/|\/usr\/lib\/)/ { print $1 }' <<< "$OTOOL_OUT")"
-if [[ -n "$NON_APPLE" ]]; then
-    echo "Error: found unexpected non-Apple dynamic library dependencies:" >&2
-    echo "$NON_APPLE" >&2
-    exit 1
-fi
+for BIN_CHECK in "$APP_BUNDLE/Contents/MacOS/PinClip" "$APP_BUNDLE/Contents/MacOS/pinclip-recorder"; do
+    OTOOL_OUT="$(otool -L "$BIN_CHECK")"
+    echo "$OTOOL_OUT"
+    # Universal binaries can have a header for each architecture. Only dependency rows are indented.
+    NON_APPLE="$(awk '/^[[:blank:]]/ && NF && $1 !~ /^(\/System\/Library\/|\/usr\/lib\/)/ { print $1 }' <<< "$OTOOL_OUT")"
+    if [[ -n "$NON_APPLE" ]]; then
+        echo "Error: found unexpected non-Apple dynamic library dependencies in $BIN_CHECK:" >&2
+        echo "$NON_APPLE" >&2
+        exit 1
+    fi
+done
 du -sh "$APP_BUNDLE"
 
 if [[ "$CREATE_DMG" -eq 1 ]]; then

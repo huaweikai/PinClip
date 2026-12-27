@@ -15,6 +15,7 @@ enum ScreenshotOverlayAction {
     case ocr(ScreenshotCapturePayload)
     case qr(ScreenshotCapturePayload)
     case translate(ScreenshotCapturePayload)
+    case record(CGRect)
     case save(ScreenshotCapturePayload)
     case copy(ScreenshotCapturePayload)
     case copyColor(String)
@@ -510,6 +511,16 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         )
         privacyButton.frame = NSRect(x: xCursor, y: 5, width: 26, height: 28)
         actionBar.addSubview(privacyButton)
+        xCursor += 30
+
+        let recordBtn = makeIconButton(
+            symbol: PinClipIcons.screenRecording,
+            tooltip: L10n.Capture.actionRecord.resolve(isChinese: isChinese),
+            tint: NSColor.systemRed.withAlphaComponent(0.92),
+            selector: #selector(tapRecord)
+        )
+        recordBtn.frame = NSRect(x: xCursor, y: 5, width: 26, height: 28)
+        actionBar.addSubview(recordBtn)
         xCursor += 30
 
         // 3. Output actions: Pin, OCR Copy, Translate, Save, Copy, Cancel
@@ -1367,6 +1378,11 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         case kVK_ANSI_M where mods.isEmpty:
             if case .selected = phase { performPrivacyRedaction() }
 
+        case kVK_ANSI_R where mods.isEmpty:
+            if case .selected(let rect) = phase {
+                triggerRecord(rect: rect)
+            }
+
         case kVK_ANSI_B where mods.isEmpty:
             if case .selected = phase { tapBeautify() }
 
@@ -1638,6 +1654,18 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     @objc private func tapOcr() { emitSelectedAction { .ocr($0) } }
     @objc private func tapQr() { emitSelectedAction { .qr($0) } }
     @objc private func tapPrivacyRedact() { performPrivacyRedaction() }
+    @objc private func tapRecord() {
+        if case .selected(let rect) = phase {
+            triggerRecord(rect: rect)
+        }
+    }
+
+    private func triggerRecord(rect: CGRect) {
+        guard !isFinishing, rect.width >= 16, rect.height >= 16 else { return }
+        commitInlineTextIfNeeded()
+        isFinishing = true
+        onAction(.record(rect))
+    }
     @objc private func tapBeautify() {
         isBeautifyEnabled.toggle()
         PinMotion.haptic(.alignment)

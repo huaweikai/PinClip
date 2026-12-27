@@ -692,3 +692,42 @@ public sealed class GeneratedQrPng
     [JsonPropertyName("height")]
     public uint Height { get; set; }
 }
+
+public sealed class RecorderStatus
+{
+    [JsonPropertyName("available")]
+    public bool Available { get; set; }
+
+    [JsonPropertyName("recording")]
+    public bool Recording { get; set; }
+
+    [JsonPropertyName("elapsed_ms")]
+    public ulong ElapsedMs { get; set; }
+
+    [JsonPropertyName("frames")]
+    public ulong Frames { get; set; }
+
+    [JsonPropertyName("format")]
+    public string? Format { get; set; }
+
+    [JsonPropertyName("output_path")]
+    public string? OutputPath { get; set; }
+}
+
+public sealed class RecorderFinishResult
+{
+    [JsonPropertyName("path")]
+    public string Path { get; set; } = string.Empty;
+
+    [JsonPropertyName("duration_ms")]
+    public ulong DurationMs { get; set; }
+
+    [JsonPropertyName("frames")]
+    public ulong Frames { get; set; }
+
+    [JsonPropertyName("bytes")]
+    public ulong Bytes { get; set; }
+
+    [JsonPropertyName("format")]
+    public string Format { get; set; } = "mp4";
+}

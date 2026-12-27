@@ -40,8 +40,8 @@ if ($RunningDev.Count -gt 0) {
 }
 
 if (-not $SkipRust) {
-    Write-Host "==> [1/3] Building pinclip-ffi ($Config)..." -ForegroundColor Cyan
-    $cargoArgs = @("build", "--manifest-path", (Join-Path $RootDir "Cargo.toml"), "-p", "pinclip-ffi")
+    Write-Host "==> [1/3] Building pinclip-ffi & pinclip-recorder ($Config)..." -ForegroundColor Cyan
+    $cargoArgs = @("build", "--manifest-path", (Join-Path $RootDir "Cargo.toml"), "-p", "pinclip-ffi", "-p", "pinclip-recorder")
     if ($Release) {
         $cargoArgs += "--release"
     }

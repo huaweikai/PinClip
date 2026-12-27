@@ -20,6 +20,7 @@ final class AppCoordinator: NSObject {
     private var translateController: TranslatePanelController?
     private var settingsController: SettingsWindowController?
     private var screenshotController: ScreenshotOverlayController?
+    private var recordRegionController: RecordRegionController?
     private var isCapturingScreenshot = false
     private var pinControllers: [UUID: PinPanelController] = [:]
     private var textPinControllers: [UUID: TextPinPanelController] = [:]
@@ -460,6 +461,11 @@ final class AppCoordinator: NSObject {
             screenshotController = nil
             return
         }
+        if let rec = recordRegionController {
+            rec.closeAndCleanup()
+            recordRegionController = nil
+            return
+        }
 
         // Verify Screen Recording permission before freezing via ScreenCaptureKit
         let perms = try? client.getPermissions(promptAccessibility: false, promptScreen: false)
@@ -633,6 +639,58 @@ final class AppCoordinator: NSObject {
                 anchorScreenRect: appKitRect,
                 initialMode: .translate
             )
+
+        case .record(let localRect):
+            let appKitRect = NSRect(
+                x: screenFrame.origin.x + localRect.minX,
+                y: screenFrame.maxY - localRect.maxY,
+                width: localRect.width,
+                height: localRect.height
+            )
+            // Convert AppKit bottom-left screen rect to Quartz/ScreenCaptureKit top-left global rect
+            let primaryHeight = NSScreen.screens.first?.frame.height ?? screenFrame.height
+            let quartzRect = CGRect(
+                x: appKitRect.minX,
+                y: primaryHeight - appKitRect.maxY,
+                width: appKitRect.width,
+                height: appKitRect.height
+            )
+            let scale = max(snapshot.screen.backingScaleFactor, 1.0)
+            let controller = RecordRegionController(
+                client: client,
+                locale: themeLocale,
+                screenFrame: screenFrame,
+                appKitRect: appKitRect,
+                quartzRect: quartzRect,
+                backingScale: scale,
+                onFinished: { [weak self] result, targetScreenFrame in
+                    guard let self else { return }
+                    let name = URL(fileURLWithPath: result.path).lastPathComponent
+                    self.showTransientHud(
+                        text: "\(self.themeLocale.str(L10n.Record.savedPrefix))\(name)",
+                        symbol: "checkmark.circle.fill",
+                        tint: DesignTokens.Theme.Status.success.dynamic,
+                        screenFrame: targetScreenFrame
+                    )
+                    self.scheduleMemoryTrim(delay: 0.35)
+                },
+                onFailed: { [weak self] msg, targetScreenFrame in
+                    guard let self else { return }
+                    let text = msg.isEmpty ? self.themeLocale.str(L10n.Record.failed) : msg
+                    self.showTransientHud(
+                        text: text,
+                        symbol: "exclamationmark.triangle.fill",
+                        tint: DesignTokens.Theme.Status.danger.dynamic,
+                        screenFrame: targetScreenFrame
+                    )
+                    self.scheduleMemoryTrim(delay: 0.35)
+                },
+                onClose: { [weak self] in
+                    self?.recordRegionController = nil
+                }
+            )
+            recordRegionController = controller
+            controller.show()
 
         case .copy(let payload):
             guard let path = ScreenFreezeCapture.exportCroppedPNG(

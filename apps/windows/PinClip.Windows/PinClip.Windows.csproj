@@ -30,11 +30,14 @@
     <Resource Include="..\..\..\shared\icons\app\app-icon.png" Link="Assets\app-icon.png" />
   </ItemGroup>
 
-  <!-- Register compiled Rust pinclip_ffi.dll as publish content so PublishSingleFile embeds it inside PinClip.exe -->
+  <!-- Register compiled Rust pinclip_ffi.dll and built-in pinclip-recorder.exe helper as publish content
+       so PublishSingleFile embeds both inside PinClip.exe (Full & Lite) with 0 idle RAM for recording -->
   <PropertyGroup>
     <RustTargetDir>$(MSBuildThisFileDirectory)..\..\..\target</RustTargetDir>
     <ReleaseFfiDll>$(RustTargetDir)\release\pinclip_ffi.dll</ReleaseFfiDll>
     <DebugFfiDll>$(RustTargetDir)\debug\pinclip_ffi.dll</DebugFfiDll>
+    <ReleaseRecorderExe>$(RustTargetDir)\release\pinclip-recorder.exe</ReleaseRecorderExe>
+    <DebugRecorderExe>$(RustTargetDir)\debug\pinclip-recorder.exe</DebugRecorderExe>
   </PropertyGroup>
 
   <ItemGroup>
@@ -62,6 +65,31 @@
              CopyToPublishDirectory="PreserveNewest"
              ExcludeFromSingleFile="false"
              Condition="'$(Configuration)' == 'Debug' And !Exists('$(DebugFfiDll)') And Exists('$(ReleaseFfiDll)')" />
+
+    <Content Include="$(ReleaseRecorderExe)"
+             Link="pinclip-recorder.exe"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="false"
+             Condition="'$(Configuration)' != 'Debug' And Exists('$(ReleaseRecorderExe)')" />
+    <Content Include="$(DebugRecorderExe)"
+             Link="pinclip-recorder.exe"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="false"
+             Condition="'$(Configuration)' != 'Debug' And !Exists('$(ReleaseRecorderExe)') And Exists('$(DebugRecorderExe)')" />
+    <Content Include="$(DebugRecorderExe)"
+             Link="pinclip-recorder.exe"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="false"
+             Condition="'$(Configuration)' == 'Debug' And Exists('$(DebugRecorderExe)')" />
+    <Content Include="$(ReleaseRecorderExe)"
+             Link="pinclip-recorder.exe"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="false"
+             Condition="'$(Configuration)' == 'Debug' And !Exists('$(DebugRecorderExe)') And Exists('$(ReleaseRecorderExe)')" />
   </ItemGroup>
 
 </Project>

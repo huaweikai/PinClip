@@ -489,5 +489,23 @@
   "pin_translate_original": "Original",
   "pin_translate_translated": "Translated",
   "pin_translate_close": "Exit Translation",
-  "pin_select_all": "Select All Text"
+  "pin_select_all": "Select All Text",
+
+  "capture_action_record": "Record Region (R)",
+  "record_start": "Start",
+  "record_stop": "Stop",
+  "record_cancel": "Cancel",
+  "record_saving": "Saving...",
+  "record_saved_prefix": "Recording saved: ",
+  "record_failed": "Recording failed",
+  "record_format_mp4": "MP4",
+  "record_format_gif": "GIF",
+  "record_ready_hint": "Interact inside frame · Enter to start",
+  "record_res_original": "Original",
+  "record_res_1080p": "1080p",
+  "record_res_720p": "720p",
+  "record_cursor_on": "Cursor",
+  "record_cursor_tooltip": "Show / hide mouse cursor",
+  "record_fps_tooltip": "Switch recording FPS",
+  "record_res_tooltip": "Switch max output resolution"
 }

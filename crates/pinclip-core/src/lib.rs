@@ -11,6 +11,7 @@ pub mod privacy;
 pub mod privacy_ner;
 pub mod privacy_pack;
 pub mod qr_gen;
+pub mod recorder;
 mod secret_store;
 pub mod settings;
 pub mod shortcuts;

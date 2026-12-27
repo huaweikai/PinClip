@@ -25,6 +25,7 @@ public partial class App : System.Windows.Application
     private ClipboardWindow? _clipboardWindow;
     private TranslateWindow? _translateWindow;
     private ScreenshotOverlayWindow? _screenshotOverlay;
+    private RecordRegionWindow? _recordRegionWindow;
     private EditorWindow? _editorWindow;
     private SettingsWindow? _settingsWindow;
     private readonly List<PinWindow> _pinWindows = [];
@@ -318,6 +319,11 @@ public partial class App : System.Windows.Application
             _screenshotOverlay.Close();
             _screenshotOverlay = null;
         }
+        if (_recordRegionWindow is not null)
+        {
+            _recordRegionWindow.Close();
+            _recordRegionWindow = null;
+        }
 
         // Hide our clipboard panel if visible so it doesn't pollute the screenshot.
         _clipboardWindow?.Hide();
@@ -345,6 +351,7 @@ public partial class App : System.Windows.Application
                     _screenshotOverlay.OcrRequested += (p, w, h, owns, rect) => OpenPinWindow(p, w, h, owns, rect, initialOcr: true);
                     _screenshotOverlay.QrScanRequested += RunQuickQrScan;
                     _screenshotOverlay.TranslateRequested += OpenTranslateWithImageFile;
+                    _screenshotOverlay.RecordRequested += OpenRecordRegionWindow;
                     _screenshotOverlay.SaveCompleted += savedPath =>
                         Tray.ShowBalloon("PinClip", $"{L10n.EditorSavedPrefix}{savedPath}");
                     _screenshotOverlay.ColorCopied += hex =>
@@ -409,6 +416,36 @@ public partial class App : System.Windows.Application
                 ScheduleMemoryTrim(delayMs: 350, compactLoh: false);
             }
         });
+    }
+
+    private void OpenRecordRegionWindow(
+        int physX,
+        int physY,
+        uint physW,
+        uint physH,
+        Rect dipRect,
+        int monX,
+        int monY,
+        int monW,
+        int monH)
+    {
+        _recordRegionWindow?.Close();
+        _recordRegionWindow = new RecordRegionWindow(
+            Core, physX, physY, physW, physH, dipRect, monX, monY, monW, monH);
+        _recordRegionWindow.RecordingSaved += result =>
+        {
+            Tray.ShowBalloon("PinClip", $"{L10n.RecordSavedPrefix}{result.Path}");
+        };
+        _recordRegionWindow.RecordingFailed += msg =>
+        {
+            Tray.ShowBalloon("PinClip", $"{L10n.RecordFailed}: {msg}");
+        };
+        _recordRegionWindow.Closed += (_, _) =>
+        {
+            _recordRegionWindow = null;
+            ScheduleMemoryTrim(delayMs: 300, compactLoh: false);
+        };
+        _recordRegionWindow.Show();
     }
 
     public void OpenEditorWithImageFile(string pngPath, uint width, uint height, bool ownsTempFile = true)

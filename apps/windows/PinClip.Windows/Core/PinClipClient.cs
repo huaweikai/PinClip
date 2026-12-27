@@ -238,6 +238,32 @@ public sealed class PinClipClient : IDisposable
         => InvokeAsync<string>("dev_diff_patch", new { left, right, semantic_json = semanticJson });
     public Task<GeneratedQrPng> DevGenerateQrPngAsync(string text, uint? size = null)
         => InvokeAsync<GeneratedQrPng>("dev_generate_qr_png", new { text, size });
+    public RecorderStatus GetRecorderStatus()
+        => Invoke<RecorderStatus>("recorder_status", new { helper_dir = AppContext.BaseDirectory });
+    public Task<RecorderStatus> StartRecorderAsync(
+        int x,
+        int y,
+        uint width,
+        uint height,
+        string format = "mp4",
+        uint? fps = null,
+        uint? maxEdge = null,
+        bool showCursor = true)
+        => InvokeAsync<RecorderStatus>("recorder_start", new
+        {
+            x,
+            y,
+            width,
+            height,
+            format,
+            fps,
+            max_edge = maxEdge,
+            show_cursor = showCursor,
+            helper_dir = AppContext.BaseDirectory
+        });
+    public Task<RecorderFinishResult> StopRecorderAsync()
+        => InvokeAsync<RecorderFinishResult>("recorder_stop");
+    public void CancelRecorder() => InvokeVoid("recorder_cancel");
     public void TrimMemory() => InvokeVoid("trim_memory");
 
     public void Dispose()
