@@ -550,9 +550,9 @@ pub fn detect_qr_in_png_bytes(png_bytes: &[u8]) -> Result<Vec<String>, String> {
     let mut payloads = Vec::new();
     for grid in grids {
         if let Ok((_meta, content)) = grid.decode() {
-            let trimmed = content.trim();
-            if !trimmed.is_empty() && !payloads.iter().any(|p: &String| p == trimmed) {
-                payloads.push(trimmed.to_string());
+            // Match Vision on macOS: whitespace is part of the encoded payload.
+            if !content.is_empty() && !payloads.contains(&content) {
+                payloads.push(content);
             }
         }
     }

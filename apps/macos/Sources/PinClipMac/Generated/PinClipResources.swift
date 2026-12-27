@@ -470,8 +470,13 @@ enum L10n {
         static let insightUrlQuery = L10nText(zh: "URL 参数", en: "Query Params")
         static let insightUrlDecoded = L10nText(zh: "URL 解码", en: "URL Decoded")
         static let insightBase64 = L10nText(zh: "Base64", en: "Base64")
+        static let insightCurl = L10nText(zh: "cURL", en: "cURL")
+        static let insightCron = L10nText(zh: "Cron", en: "Cron")
         static let tfOriginal = L10nText(zh: "原文", en: "Original")
         static let tfJwtDecode = L10nText(zh: "解码 JWT", en: "Decode JWT")
+        static let tfCurlSummary = L10nText(zh: "拆解请求", en: "Inspect cURL")
+        static let tfCurlRedact = L10nText(zh: "脱敏 cURL", en: "Redact cURL")
+        static let tfCronSchedule = L10nText(zh: "执行计划", en: "Schedule")
         static let tfTimestampLocal = L10nText(zh: "本地时间", en: "Local Time")
         static let tfTimestampUtc = L10nText(zh: "UTC 时间", en: "UTC Time")
         static let tfDatetimeUnixS = L10nText(zh: "Unix 秒", en: "Unix (s)")
@@ -492,6 +497,29 @@ enum L10n {
         static let tfCaseKebab = L10nText(zh: "kebab-case", en: "kebab-case")
         static let tfCaseUpperSnake = L10nText(zh: "UPPER_SNAKE", en: "UPPER_SNAKE")
         static let transformedCopied = L10nText(zh: "已复制转换结果", en: "Transformed result copied")
+        static let qrPin = L10nText(zh: "二维码", en: "QR Pin")
+        static let qrPinTooltip = L10nText(zh: "生成二维码并贴到桌面", en: "Generate QR code & pin to screen")
+        static let qrFailed = L10nText(zh: "二维码生成失败", en: "Failed to generate QR code")
+        static let diffFailed = L10nText(zh: "对比失败，请检查记录是否仍然可用", en: "Could not load the selected texts")
+        static let diffLimit = L10nText(zh: "文本过大或差异过多，请缩小对比范围", en: "Comparison too large or complex. Try shorter texts.")
+        static let diffLines = L10nText(zh: "行", en: "lines")
+        static let diffPartial = L10nText(zh: "仅显示部分内容，导出完整对比", en: "Partial preview. Full export available.")
+        static let qrTooLong = L10nText(zh: "文本超过 2000 字节，无法生成二维码", en: "QR text exceeds 2,000 bytes")
+        static let textUnavailable = L10nText(zh: "无法加载完整文本", en: "Could not load full text")
+        static let diffLoading = L10nText(zh: "正在对比…", en: "Comparing…")
+        static let diffAction = L10nText(zh: "对比", en: "Diff")
+        static let diffTitle = L10nText(zh: "文本对比", en: "Text Diff")
+        static let diffTooltip = L10nText(zh: "与相邻文本对比 (Ctrl+D)", en: "Diff with adjacent text (Ctrl+D)")
+        static let diffTooltipMac = L10nText(zh: "与相邻文本对比 (⌘D)", en: "Diff with adjacent text (⌘D)")
+        static let diffNeedTwo = L10nText(zh: "至少需要两条文本记录才能对比", en: "Need at least two text items to diff")
+        static let diffIdentical = L10nText(zh: "完全一致", en: "Identical")
+        static let diffSemanticJson = L10nText(zh: "JSON 语义", en: "Semantic JSON")
+        static let diffRawText = L10nText(zh: "原文对比", en: "Raw Text")
+        static let diffSwap = L10nText(zh: "交换左右", en: "Swap Left & Right")
+        static let diffCopy = L10nText(zh: "复制 Diff", en: "Copy Diff")
+        static let diffCopied = L10nText(zh: "已复制 Diff", en: "Diff copied")
+        static let diffLeftLabel = L10nText(zh: "基准", en: "Base")
+        static let diffRightLabel = L10nText(zh: "对比", en: "Compare")
     }
 
 }
@@ -665,6 +693,37 @@ enum DesignTokens {
             )
         }
 
+        enum Diff {
+            static let added = ThemeColor(
+                light: NSColor(srgbRed: 0.0863, green: 0.6392, blue: 0.2902, alpha: 0.1333),
+                dark: NSColor(srgbRed: 0.1333, green: 0.7725, blue: 0.3686, alpha: 0.1569)
+            )
+            static let insert = ThemeColor(
+                light: NSColor(srgbRed: 0.0863, green: 0.6392, blue: 0.2902, alpha: 0.3020),
+                dark: NSColor(srgbRed: 0.1333, green: 0.7725, blue: 0.3686, alpha: 0.4000)
+            )
+            static let removed = ThemeColor(
+                light: NSColor(srgbRed: 0.8627, green: 0.1490, blue: 0.1490, alpha: 0.1333),
+                dark: NSColor(srgbRed: 0.9373, green: 0.2667, blue: 0.2667, alpha: 0.1569)
+            )
+            static let delete = ThemeColor(
+                light: NSColor(srgbRed: 0.8627, green: 0.1490, blue: 0.1490, alpha: 0.3020),
+                dark: NSColor(srgbRed: 0.9373, green: 0.2667, blue: 0.2667, alpha: 0.4000)
+            )
+            static let positive = ThemeColor(
+                light: NSColor(srgbRed: 0.0824, green: 0.5020, blue: 0.2392, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.2902, green: 0.8706, blue: 0.5020, alpha: 1.0000)
+            )
+            static let negative = ThemeColor(
+                light: NSColor(srgbRed: 0.7255, green: 0.1098, blue: 0.1098, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.9725, green: 0.4431, blue: 0.4431, alpha: 1.0000)
+            )
+            static let scrim = ThemeColor(
+                light: NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 0.4314),
+                dark: NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 0.4314)
+            )
+        }
+
         enum Input {
             static let rest = ThemeColor(
                 light: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.8745),
@@ -809,6 +868,8 @@ enum PinClipIcons {
     static let toolStep = "1.circle"
     static let toolSpotlight = "viewfinder.circle"
     static let beautify = "sparkles"
+    static let diffSwap = "arrow.left.arrow.right"
+    static let dismiss = "xmark.circle.fill"
     static let qrCode = "qrcode.viewfinder"
     static let redact = "eye.slash"
     static let clickThrough = "cursorarrow.rays"

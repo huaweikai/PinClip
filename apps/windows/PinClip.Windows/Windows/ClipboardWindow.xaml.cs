@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -40,7 +41,18 @@ public partial class ClipboardWindow : Window
     private string _previewOriginalText = string.Empty;
     private DevInspectResult? _previewDevInspect;
     private string? _previewActiveTransformId;
+    private bool _diffOpen;
+    private bool _suppressDiffComboEvents;
+    private bool _diffSemanticJson = true;
+    private long _diffGeneration;
+    private (string Left, string Right, bool Semantic)? _diffInput;
+    private List<DiffCandidate> _diffCandidates = [];
     private long _reloadGeneration;
+
+    private sealed record DiffCandidate(long Id, string Label, string PreviewContent, bool ContentTruncated)
+    {
+        public override string ToString() => Label;
+    }
     private HashSet<long> _knownIds = [];
 
     // Every id ever seen, across all filters. An entry that only shows up
@@ -162,9 +174,19 @@ public partial class ClipboardWindow : Window
 
         PreviewTitleText.Text = L10n.ClipboardPreviewTitle;
         PreviewOpenUrlBtn.Content = L10n.ClipboardTooltipOpenUrl;
+        PreviewDiffBtn.Content = L10n.DevDiffAction;
+        PreviewDiffBtn.ToolTip = L10n.DevDiffTooltip;
+        PreviewQrPinBtn.ToolTip = L10n.DevQrPinTooltip;
         PreviewPinScreenBtn.Content = L10n.ClipboardTooltipPinScreen;
         PreviewTranslateBtn.Content = L10n.TranslateAction;
         PreviewPasteBtn.Content = L10n.ClipboardPasteEnter;
+
+        DiffTitleText.Text = L10n.DevDiffTitle;
+        DiffLeftLabel.Text = L10n.DevDiffLeftLabel;
+        DiffRightLabel.Text = L10n.DevDiffRightLabel;
+        DiffSwapBtn.ToolTip = L10n.DevDiffSwap;
+        DiffPinBtn.Content = L10n.ClipboardPinText;
+        DiffCopyBtn.Content = L10n.DevDiffCopy;
 
         EditTitleText.Text = L10n.ClipboardEditTitle;
         EditDescText.Text = L10n.ClipboardEditDesc;
@@ -229,6 +251,7 @@ public partial class ClipboardWindow : Window
     {
         ClosePreview();
         CloseEdit();
+        CloseDiff();
         // Collapse fast (motion.fast + ease.exit) instead of snapping away.
         _animator.AnimateOut(RootGrid, () =>
         {
@@ -244,6 +267,7 @@ public partial class ClipboardWindow : Window
         _hideTrimTimer.Stop();
         ClosePreview();
         CloseEdit();
+        CloseDiff();
         _rows = [];
         _knownIds.Clear();
         ClipListBox.ItemsSource = null;
@@ -684,6 +708,12 @@ public partial class ClipboardWindow : Window
         PreviewFullImage.Source = null;
 
         PreviewOpenUrlBtn.Visibility = card.IsUrl ? Visibility.Visible : Visibility.Collapsed;
+        PreviewDiffBtn.Content = L10n.DevDiffAction;
+        PreviewDiffBtn.ToolTip = L10n.DevDiffTooltip;
+        PreviewDiffBtn.Visibility = card.IsImage ? Visibility.Collapsed : Visibility.Visible;
+        PreviewQrPinBtn.ToolTip = L10n.DevQrPinTooltip;
+        PreviewQrPinBtn.IsEnabled = !card.Item.ContentTruncated;
+        PreviewQrPinBtn.Visibility = card.IsImage ? Visibility.Collapsed : Visibility.Visible;
         PreviewPinScreenBtn.Content = L10n.ClipboardPinText;
         PreviewPinScreenBtn.Visibility = card.IsImage ? card.PinToScreenVisibility : Visibility.Visible;
         PreviewCopyBtn.Content = L10n.CommonCopy;
@@ -780,12 +810,21 @@ public partial class ClipboardWindow : Window
                 return (fullText, inspect);
             }).ContinueWith(t =>
             {
-                if (!t.IsCompletedSuccessfully) return;
+                if (!t.IsCompletedSuccessfully)
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_previewGeneration == gen)
+                            HudLayer.Show(L10n.DevTextUnavailable, "\uE783");
+                    });
+                    return;
+                }
                 var (fullText, inspect) = t.Result;
                 Dispatcher.BeginInvoke(() =>
                 {
                     if (_previewGeneration != gen || _previewCard?.Id != id) return;
                     _previewOriginalText = fullText;
+                    PreviewQrPinBtn.IsEnabled = true;
                     _previewDevInspect = inspect;
                     RenderPreviewDevTools(inspect);
                     ApplyPreviewTextState();
@@ -981,12 +1020,17 @@ public partial class ClipboardWindow : Window
         "url_query" => L10n.DevInsightUrlQuery,
         "url_decoded" => L10n.DevInsightUrlDecoded,
         "base64" => L10n.DevInsightBase64,
+        "curl" => L10n.DevInsightCurl,
+        "cron" => L10n.DevInsightCron,
         _ => insight.LabelKey,
     };
 
     private static string FormatTransformLabel(string id) => id switch
     {
         "jwt_decode" => L10n.DevTfJwtDecode,
+        "curl_summary" => L10n.DevTfCurlSummary,
+        "curl_redact" => L10n.DevTfCurlRedact,
+        "cron_schedule" => L10n.DevTfCronSchedule,
         "timestamp_local" => L10n.DevTfTimestampLocal,
         "timestamp_utc" => L10n.DevTfTimestampUtc,
         "datetime_unix_s" => L10n.DevTfDatetimeUnixS,
@@ -1242,6 +1286,322 @@ public partial class ClipboardWindow : Window
     private void QuickLookBackdrop_MouseDown(object sender, MouseButtonEventArgs e) => ClosePreview();
     private void ClosePreviewBtn_Click(object sender, RoutedEventArgs e) => ClosePreview();
     private void PreviewOpenUrlBtn_Click(object sender, RoutedEventArgs e) => OpenCardUrl(_previewCard);
+
+    private void PreviewDiffBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_previewCard is null || _previewCard.IsImage) return;
+        var card = _previewCard;
+        ClosePreview();
+        OpenDiffForCard(card);
+    }
+
+    private async void PreviewQrPinBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_previewCard is null || _previewCard.IsImage || !PreviewQrPinBtn.IsEnabled) return;
+        string text = GetActivePreviewText();
+        if (string.IsNullOrWhiteSpace(text)) return;
+
+        long generation = _previewGeneration;
+        PreviewQrPinBtn.IsEnabled = false;
+        try
+        {
+            var generated = await _core.DevGenerateQrPngAsync(text, size: 340);
+            if (generation != _previewGeneration || PinImageRequested is null)
+            {
+                File.Delete(generated.PngPath);
+                return;
+            }
+            HidePanel();
+            PinImageRequested.Invoke(generated.PngPath, 240, 240, true);
+        }
+        catch (Exception ex)
+        {
+            if (generation == _previewGeneration)
+                HudLayer.Show(ex.Message == "qr_too_long" ? L10n.DevQrTooLong : L10n.DevQrFailed, "\uE783");
+        }
+        finally
+        {
+            if (generation == _previewGeneration) PreviewQrPinBtn.IsEnabled = true;
+        }
+    }
+
+    // MARK: - Text Diff Overlay (Unified + Inline + Semantic JSON)
+
+    private void OpenDiffForCard(ClipCardItem? anchor)
+    {
+        var textCards = _rows.Where(r => !r.IsImage).ToList();
+        if (textCards.Count < 2)
+        {
+            HudLayer.Show(L10n.DevDiffNeedTwo, "\uE946");
+            return;
+        }
+
+        int anchorIdx = anchor is not null
+            ? textCards.FindIndex(r => r.Id == anchor.Id)
+            : 0;
+        if (anchorIdx < 0)
+        {
+            HudLayer.Show(L10n.DevTextUnavailable, "\uE783");
+            return;
+        }
+
+        // Default pair: compare older (anchorIdx + 1) as Base against newer (anchorIdx) as Compare,
+        // or if anchor is the oldest item, compare (anchorIdx - 1) against anchorIdx.
+        int leftIdx = anchorIdx + 1 < textCards.Count ? anchorIdx + 1 : anchorIdx - 1;
+        int rightIdx = anchorIdx;
+
+        _diffCandidates = textCards
+            .Select((c, idx) =>
+            {
+                var snippet = c.PreviewText.Replace("\r\n", " ").Replace('\n', ' ').Trim();
+                if (snippet.Length > 34) snippet = snippet[..34] + "…";
+                return new DiffCandidate(c.Id, $"#{idx + 1} · {snippet}", c.Item.Content, c.Item.ContentTruncated);
+            })
+            .ToList();
+
+        _suppressDiffComboEvents = true;
+        DiffLeftCombo.ItemsSource = _diffCandidates;
+        DiffRightCombo.ItemsSource = _diffCandidates;
+        DiffLeftCombo.SelectedIndex = leftIdx;
+        DiffRightCombo.SelectedIndex = rightIdx;
+        _suppressDiffComboEvents = false;
+
+        _diffSemanticJson = true;
+        _diffOpen = true;
+        DiffTitleText.Text = L10n.DevDiffTitle;
+        DiffLeftLabel.Text = L10n.DevDiffLeftLabel;
+        DiffRightLabel.Text = L10n.DevDiffRightLabel;
+        DiffSwapBtn.ToolTip = L10n.DevDiffSwap;
+        DiffPinBtn.Content = L10n.ClipboardPinText;
+        DiffCopyBtn.Content = L10n.DevDiffCopy;
+        DiffOverlay.Visibility = Visibility.Visible;
+        DiffContentBox.Focus();
+
+        RunDiffAsync();
+    }
+
+    private void CloseDiff()
+    {
+        _diffGeneration++;
+        _diffOpen = false;
+        _diffInput = null;
+        DiffPinBtn.IsEnabled = DiffCopyBtn.IsEnabled = false;
+        _diffCandidates = [];
+        _suppressDiffComboEvents = true;
+        DiffLeftCombo.ItemsSource = null;
+        DiffRightCombo.ItemsSource = null;
+        _suppressDiffComboEvents = false;
+        DiffContentBox.Document = new FlowDocument();
+        DiffSemanticBtn.Visibility = Visibility.Collapsed;
+        DiffOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void DiffBackdrop_MouseDown(object sender, MouseButtonEventArgs e) { CloseDiff(); SearchBox.Focus(); }
+    private void CloseDiffBtn_Click(object sender, RoutedEventArgs e) { CloseDiff(); SearchBox.Focus(); }
+
+    private void DiffTargetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressDiffComboEvents || !_diffOpen) return;
+        RunDiffAsync();
+    }
+
+    private void DiffSwapBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_diffOpen) return;
+        int l = DiffLeftCombo.SelectedIndex;
+        int r = DiffRightCombo.SelectedIndex;
+        if (l < 0 || r < 0) return;
+        _suppressDiffComboEvents = true;
+        DiffLeftCombo.SelectedIndex = r;
+        DiffRightCombo.SelectedIndex = l;
+        _suppressDiffComboEvents = false;
+        RunDiffAsync();
+    }
+
+    private void DiffSemanticBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_diffOpen) return;
+        _diffSemanticJson = !_diffSemanticJson;
+        RunDiffAsync();
+    }
+
+    private async void DiffCopyBtn_Click(object sender, RoutedEventArgs e) => await ExportDiffAsync(pin: false);
+    private async void DiffPinBtn_Click(object sender, RoutedEventArgs e) => await ExportDiffAsync(pin: true);
+
+    private async Task ExportDiffAsync(bool pin)
+    {
+        if (_diffInput is not { } input) return;
+        long gen = _diffGeneration;
+        DiffPinBtn.IsEnabled = DiffCopyBtn.IsEnabled = false;
+        try
+        {
+            var patch = await _core.DevDiffPatchAsync(input.Left, input.Right, input.Semantic);
+            if (gen != _diffGeneration) return;
+            if (pin)
+            {
+                HidePanel();
+                PinTextRequested?.Invoke(patch, true);
+                return;
+            }
+
+            await Task.Run(() => _core.CopyClipboardText(patch, autoPaste: false));
+            if (gen == _diffGeneration) HudLayer.Show(L10n.DevDiffCopied, "\uE73E");
+        }
+        catch (Exception)
+        {
+            if (gen == _diffGeneration)
+                HudLayer.Show(pin ? L10n.DevDiffFailed : L10n.PinToastCopyFailed, "\uE783");
+        }
+        finally
+        {
+            if (gen == _diffGeneration) DiffPinBtn.IsEnabled = DiffCopyBtn.IsEnabled = true;
+        }
+    }
+
+    private async void RunDiffAsync()
+    {
+        long gen = ++_diffGeneration;
+        _diffInput = null;
+        DiffPinBtn.IsEnabled = DiffCopyBtn.IsEnabled = false;
+        DiffSemanticBtn.Visibility = Visibility.Collapsed;
+        DiffStatsText.Text = L10n.DevDiffLoading;
+        DiffStatsPill.SetResourceReference(Border.BackgroundProperty, "PinKeycapBrush");
+        DiffStatsText.SetResourceReference(TextBlock.ForegroundProperty, "PinTextPrimaryBrush");
+        DiffFooterMetaText.Text = string.Empty;
+        DiffPartialNotice.Visibility = Visibility.Collapsed;
+        DiffContentBox.Document = new FlowDocument();
+        if (DiffLeftCombo.SelectedItem is not DiffCandidate leftCand
+            || DiffRightCombo.SelectedItem is not DiffCandidate rightCand) return;
+
+        bool semantic = _diffSemanticJson;
+        try
+        {
+            string left = leftCand.ContentTruncated
+                ? await _core.GetClipboardContentAsync(leftCand.Id) : leftCand.PreviewContent;
+            if (gen != _diffGeneration) return;
+            string right = rightCand.ContentTruncated
+                ? await _core.GetClipboardContentAsync(rightCand.Id) : rightCand.PreviewContent;
+            if (gen != _diffGeneration) return;
+            var result = await _core.DevDiffTextAsync(left, right, semantic);
+            if (gen != _diffGeneration) return;
+            RenderDiffResult(result);
+            _diffInput = (left, right, semantic);
+            DiffPinBtn.IsEnabled = DiffCopyBtn.IsEnabled = true;
+        }
+        catch (Exception ex)
+        {
+            if (gen != _diffGeneration) return;
+            DiffStatsText.Text = string.Empty;
+            HudLayer.Show(ex.Message == "diff_limit" ? L10n.DevDiffLimit : L10n.DevDiffFailed, "\uE783");
+        }
+    }
+
+    private void RenderDiffResult(TextDiffResult res)
+    {
+        if (res.Identical)
+        {
+            DiffStatsText.Text = L10n.DevDiffIdentical;
+            DiffStatsPill.SetResourceReference(Border.BackgroundProperty, "PinSuccessSoftBrush");
+            DiffStatsText.SetResourceReference(TextBlock.ForegroundProperty, "PinSuccessBrush");
+        }
+        else
+        {
+            DiffStatsText.Text = $"+{res.AddedLines}  -{res.RemovedLines}";
+            DiffStatsPill.SetResourceReference(Border.BackgroundProperty, "PinKeycapBrush");
+            DiffStatsText.SetResourceReference(TextBlock.ForegroundProperty, "PinTextPrimaryBrush");
+        }
+
+        if (res.CanSemanticJson)
+        {
+            DiffSemanticBtn.Visibility = Visibility.Visible;
+            DiffSemanticBtn.Content = res.SemanticJsonApplied
+                ? L10n.DevDiffSemanticJson
+                : L10n.DevDiffRawText;
+            if (res.SemanticJsonApplied)
+            {
+                DiffSemanticBtn.SetResourceReference(System.Windows.Controls.Control.BorderBrushProperty, "PinAccentBrush");
+                DiffSemanticBtn.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "PinAccentBrush");
+            }
+            else
+            {
+                DiffSemanticBtn.ClearValue(System.Windows.Controls.Control.BorderBrushProperty);
+                DiffSemanticBtn.ClearValue(System.Windows.Controls.Control.ForegroundProperty);
+            }
+        }
+        else
+        {
+            DiffSemanticBtn.Visibility = Visibility.Collapsed;
+        }
+
+        var count = res.AddedLines + res.RemovedLines + res.UnchangedLines;
+        DiffFooterMetaText.Text = $"{count} {L10n.DevDiffLines} · Esc";
+        DiffPartialNotice.Visibility = res.Truncated ? Visibility.Visible : Visibility.Collapsed;
+        DiffPartialNotice.Text = L10n.DevDiffPartial;
+
+        Brush BrushFor(string key) => (Brush)FindResource(key);
+        var addedLineBg = BrushFor("PinDiffAddedBrush");
+        var addedInlineBg = BrushFor("PinDiffInsertBrush");
+        var removedLineBg = BrushFor("PinDiffRemovedBrush");
+        var removedInlineBg = BrushFor("PinDiffDeleteBrush");
+        var addedGutterFg = BrushFor("PinDiffPositiveBrush");
+        var removedGutterFg = BrushFor("PinDiffNegativeBrush");
+        var mutedFg = BrushFor("PinTextTertiaryBrush");
+
+        var doc = new FlowDocument
+        {
+            PagePadding = new Thickness(DesignTokens.Space.S1),
+            PageWidth = 2400,
+        };
+
+        foreach (var line in res.Lines)
+        {
+            var para = new Paragraph
+            {
+                Margin = new Thickness(0),
+                LineHeight = DesignTokens.TypeScale.MonoSize + DesignTokens.Space.S1,
+            };
+            bool isAdded = line.Kind == "added";
+            bool isRemoved = line.Kind == "removed";
+            if (isAdded) para.Background = addedLineBg;
+            else if (isRemoved) para.Background = removedLineBg;
+
+            string lNum = line.LeftLine.HasValue ? line.LeftLine.Value.ToString().PadLeft(3) : "   ";
+            string rNum = line.RightLine.HasValue ? line.RightLine.Value.ToString().PadLeft(3) : "   ";
+            para.Inlines.Add(new Run($"{lNum} {rNum} ") { Foreground = mutedFg });
+
+            string marker = isAdded ? "+ " : isRemoved ? "- " : "  ";
+            var markerRun = new Run(marker)
+            {
+                FontWeight = FontWeights.Bold,
+                Foreground = isAdded ? addedGutterFg : isRemoved ? removedGutterFg : mutedFg,
+            };
+            para.Inlines.Add(markerRun);
+
+            if (line.Spans.Count > 0)
+            {
+                foreach (var span in line.Spans)
+                {
+                    var run = new Run(span.Text);
+                    if (span.Changed)
+                    {
+                        run.Background = isAdded ? addedInlineBg : removedInlineBg;
+                    }
+                    para.Inlines.Add(run);
+                }
+            }
+            else if (!string.IsNullOrEmpty(line.Text))
+            {
+                para.Inlines.Add(new Run(line.Text));
+            }
+
+            doc.Blocks.Add(para);
+        }
+
+        DiffContentBox.Document = doc;
+        DiffContentBox.ScrollToHome();
+    }
+
+
     private void PreviewPinScreenBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_previewCard is null) return;
@@ -1301,6 +1661,18 @@ public partial class ClipboardWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (_diffOpen)
+        {
+            if (!DiffOverlay.IsKeyboardFocusWithin) DiffContentBox.Focus();
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                CloseDiff();
+                SearchBox.Focus();
+            }
+            return;
+        }
+
         if (_editCard is not null)
         {
             if (e.Key == Key.Escape)
@@ -1388,6 +1760,16 @@ public partial class ClipboardWindow : Window
             {
                 e.Handled = true;
                 if (SelectedCard is { } editCard) BeginEdit(editCard);
+            }
+            else if (e.Key == Key.D)
+            {
+                e.Handled = true;
+                var target = _previewCard ?? SelectedCard;
+                if (target is { IsImage: false })
+                {
+                    ClosePreview();
+                    OpenDiffForCard(target);
+                }
             }
             else if (e.Key == Key.Y)
             {

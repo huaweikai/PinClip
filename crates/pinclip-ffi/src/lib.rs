@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use pinclip_core::backup::BackupConfig;
 use pinclip_core::clipboard::{paste, ClipQuery};
 use pinclip_core::dev_tools;
+use pinclip_core::diff;
 use pinclip_core::imaging::{self, CropRect};
+use pinclip_core::qr_gen;
 use pinclip_core::settings::{AppSettings, ClipboardSettings};
 use pinclip_core::shortcuts::ShortcutConfig;
 use pinclip_core::packs;
@@ -877,6 +879,45 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             Ok(json!(dev_tools::generate_identifier_cases(&req.text)))
         }
 
+        "dev_diff_text" | "dev_diff_patch" => {
+            #[derive(Deserialize)]
+            struct Req {
+                left: String,
+                right: String,
+                #[serde(default = "default_true")]
+                semantic_json: bool,
+            }
+            fn default_true() -> bool {
+                true
+            }
+            let req: Req = parse_payload(payload)?;
+            if action == "dev_diff_patch" {
+                Ok(Value::String(diff::diff_patch(
+                    &req.left,
+                    &req.right,
+                    req.semantic_json,
+                )?))
+            } else {
+                Ok(json!(diff::diff_texts(
+                    &req.left,
+                    &req.right,
+                    req.semantic_json
+                )?))
+            }
+        }
+
+        "dev_generate_qr_png" => {
+            #[derive(Deserialize)]
+            struct Req {
+                text: String,
+                #[serde(default)]
+                size: Option<u32>,
+            }
+            let req: Req = parse_payload(payload)?;
+            let generated = qr_gen::generate_qr_temp_png(&req.text, req.size)?;
+            Ok(json!(generated))
+        }
+
         "detect_qr_in_image_file" => {
             #[derive(Deserialize)]
             struct Req {
@@ -956,6 +997,28 @@ mod tests {
         let dev_parsed: Value = serde_json::from_str(&dev_str).unwrap();
         assert_eq!(dev_parsed["ok"], true);
         assert_eq!(dev_parsed["data"][0]["value"], "orderTimeoutCancel");
+
+        let invoke = |command: &str, payload: Value| {
+            let action = CString::new(command).unwrap();
+            let input = CString::new(payload.to_string()).unwrap();
+            let ptr = unsafe { pinclip_invoke(handle, action.as_ptr(), input.as_ptr()) };
+            let result: Value =
+                serde_json::from_slice(unsafe { CStr::from_ptr(ptr).to_bytes() }).unwrap();
+            unsafe { pinclip_string_free(ptr) };
+            result
+        };
+        let prefix = "same\n".repeat(25_000);
+        let request = json!({"left": format!("{prefix}old"), "right": format!("{prefix}new")});
+        let preview = invoke("dev_diff_text", request.clone());
+        assert_eq!(preview["ok"], true);
+        assert_eq!(preview["data"]["unchanged_lines"], 25_000);
+        assert_eq!(preview["data"]["truncated"], false);
+        assert!(preview["data"].get("unified_patch").is_none());
+        assert!(preview.to_string().len() < 2048);
+        let patch = invoke("dev_diff_patch", request);
+        assert!(patch["data"].as_str().unwrap().ends_with("-old\n+new"));
+        let qr_error = invoke("dev_generate_qr_png", json!({"text": "x".repeat(2001)}));
+        assert_eq!(qr_error["error"], "qr_too_long");
 
         unsafe { pinclip_destroy(handle) };
         let _ = fs::remove_dir_all(dir);

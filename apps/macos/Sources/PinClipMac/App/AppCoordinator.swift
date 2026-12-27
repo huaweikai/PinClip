@@ -404,6 +404,9 @@ final class AppCoordinator: NSObject {
                 onPinText: { [weak self] text, isCode in
                     self?.openTextPin(text: text, isCode: isCode)
                 },
+                onPinImage: { [weak self] path in
+                    self?.openPinPanel(imagePath: path, isOwnedTempFile: true)
+                },
                 onTeardown: { [weak self] in
                     self?.clipboardController = nil
                     self?.scheduleMemoryTrim()
@@ -882,6 +885,7 @@ private final class ClipboardPanelController {
         onTranslateText: @escaping (String) -> Void,
         onTranslateImage: @escaping (String) -> Void,
         onPinText: @escaping (String, Bool) -> Void,
+        onPinImage: @escaping (String) -> Void,
         onTeardown: @escaping () -> Void
     ) {
         self.client = client
@@ -896,7 +900,8 @@ private final class ClipboardPanelController {
             },
             onTranslateText: onTranslateText,
             onTranslateImage: onTranslateImage,
-            onPinText: onPinText
+            onPinText: onPinText,
+            onPinImage: onPinImage
         )
         self.viewModel = vm
 
@@ -1009,6 +1014,13 @@ private final class ClipboardPanelController {
             guard let self, self.isVisible, let vm = self.viewModel else { return event }
             // While editing, let the text view own all keys (Esc / ⌘↩ handled by the overlay).
             if vm.isEditing { return event }
+            if vm.isDiffOpen {
+                if Int(event.keyCode) == kVK_Escape {
+                    vm.handleEscape()
+                    return nil
+                }
+                return event
+            }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
             // ⌘1 - ⌘9 instant paste of top 9 visible items
@@ -1042,6 +1054,9 @@ private final class ClipboardPanelController {
                 return nil
             case kVK_ANSI_E where mods.contains(.command):
                 vm.editSelected()
+                return nil
+            case kVK_ANSI_D where mods.contains(.command):
+                vm.diffSelected()
                 return nil
             case kVK_ANSI_Y where mods.contains(.command):
                 vm.togglePreviewForSelected()

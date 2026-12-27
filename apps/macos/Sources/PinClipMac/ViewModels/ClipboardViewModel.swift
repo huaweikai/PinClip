@@ -39,6 +39,18 @@ enum ClipboardFeedbackEvent {
     case deleted
     case cleared
     case devCopied
+    case diffCopied
+    case diffNeedTwo
+    case qrFailed(tooLong: Bool)
+    case textUnavailable
+    case diffFailed(limit: Bool)
+    case diffCopyFailed
+}
+
+struct ClipboardDiffInput {
+    let left: String
+    let right: String
+    let semantic: Bool
 }
 
 final class ClipboardViewModel: ObservableObject {
@@ -64,6 +76,7 @@ final class ClipboardViewModel: ObservableObject {
     @Published var selectedId: Int64?
     @Published private(set) var focusSearchTrigger: Int = 0
     @Published private(set) var isEditing: Bool = false
+    @Published private(set) var isDiffOpen: Bool = false
 
     // Quick Look preview state (released immediately when closed/hidden)
     @Published private(set) var previewRow: ClipRowPresentation?
@@ -79,13 +92,18 @@ final class ClipboardViewModel: ObservableObject {
     var onFeedback: ((ClipboardFeedbackEvent) -> Void)?
     var onRequestEdit: ((ClipRowPresentation) -> Void)?
     var onCancelEdit: (() -> Void)?
+    var onRequestDiff: ((ClipRowPresentation?) -> Void)?
+    var onCancelDiff: (() -> Void)?
 
     private let client: PinClipClient
     private let onDismiss: (_ restoreFocus: Bool) -> Void
     private let onTranslateText: (String) -> Void
     private let onTranslateImage: (String) -> Void
     private let onPinText: (String, Bool) -> Void
+    private let onPinImage: (String) -> Void
     private var debounceWorkItem: DispatchWorkItem?
+    private var previewGeneration: UInt64 = 0
+    private var generatingQr = false
     private var reloadGeneration: UInt64 = 0
     private var seenIds: Set<Int64> = []
     private var hasCompletedInitialLoad = false
@@ -99,13 +117,15 @@ final class ClipboardViewModel: ObservableObject {
         onDismiss: @escaping (_ restoreFocus: Bool) -> Void,
         onTranslateText: @escaping (String) -> Void,
         onTranslateImage: @escaping (String) -> Void,
-        onPinText: @escaping (String, Bool) -> Void
+        onPinText: @escaping (String, Bool) -> Void,
+        onPinImage: @escaping (String) -> Void
     ) {
         self.client = client
         self.onDismiss = onDismiss
         self.onTranslateText = onTranslateText
         self.onTranslateImage = onTranslateImage
         self.onPinText = onPinText
+        self.onPinImage = onPinImage
     }
 
     deinit {
@@ -116,6 +136,7 @@ final class ClipboardViewModel: ObservableObject {
         debounceWorkItem?.cancel()
         closePreview()
         isEditing = false
+        isDiffOpen = false
         isPasting = false
         pendingArrivalCheck = false
         if !hasCompletedInitialLoad {
@@ -130,6 +151,7 @@ final class ClipboardViewModel: ObservableObject {
     func handleWillHide() {
         closePreview()
         isEditing = false
+        isDiffOpen = false
         isPasting = false
     }
 
@@ -224,7 +246,7 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func pasteSelected() {
-        guard let row = selectedRow else { return }
+        guard !isDiffOpen, let row = selectedRow else { return }
         paste(item: row.item)
     }
 
@@ -265,16 +287,20 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func openPreview(for row: ClipRowPresentation) {
+        previewGeneration &+= 1
+        let generation = previewGeneration
+        generatingQr = false
+        previewFullText = nil
         previewRow = row
         previewFullImage = nil
-        previewFullText = row.item.isImage ? nil : row.item.content
+        if !row.item.isImage && !row.item.isContentTruncated { previewFullText = row.item.content }
         previewDevInspect = nil
         let targetId = row.id
         if row.item.isImage, let path = row.item.image_path ?? row.item.thumbnail_path {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let img = NSImage(contentsOfFile: path)
                 DispatchQueue.main.async {
-                    guard let self, self.previewRow?.id == targetId else { return }
+                    guard let self, self.previewGeneration == generation, self.previewRow?.id == targetId else { return }
                     self.previewFullImage = img
                 }
             }
@@ -283,12 +309,18 @@ final class ClipboardViewModel: ObservableObject {
             let isTruncated = row.item.isContentTruncated
             let fallbackText = row.item.content
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let full = isTruncated
-                    ? ((try? clientRef.getClipboardContent(id: targetId)) ?? fallbackText)
-                    : fallbackText
+                guard let full = isTruncated
+                    ? (try? clientRef.getClipboardContent(id: targetId))
+                    : Optional(fallbackText) else {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.previewGeneration == generation else { return }
+                        self.onFeedback?(.textUnavailable)
+                    }
+                    return
+                }
                 let inspect = clientRef.devInspectText(full)
                 DispatchQueue.main.async {
-                    guard let self, self.previewRow?.id == targetId else { return }
+                    guard let self, self.previewGeneration == generation, self.previewRow?.id == targetId else { return }
                     if isTruncated {
                         self.previewFullText = full
                     }
@@ -299,6 +331,8 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func closePreview() {
+        previewGeneration &+= 1
+        generatingQr = false
         previewRow = nil
         previewFullImage = nil
         previewFullText = nil
@@ -319,8 +353,88 @@ final class ClipboardViewModel: ObservableObject {
     func pinTextToScreen(_ text: String, isCode: Bool) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         closePreview()
+        isDiffOpen = false
         onDismiss(false)
         onPinText(text, isCode)
+    }
+
+    func pinQrToScreen(_ text: String, id: Int64) {
+        guard previewRow?.id == id, previewFullText != nil, !generatingQr,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        generatingQr = true
+        let generation = previewGeneration
+        let clientRef = client
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try clientRef.devGenerateQrPng(text: text, size: 340) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.previewGeneration == generation else {
+                    if case .success(let image) = result {
+                        try? FileManager.default.removeItem(atPath: image.png_path)
+                    }
+                    return
+                }
+                self.generatingQr = false
+                switch result {
+                case .success(let image):
+                    self.closePreview()
+                    self.onDismiss(false)
+                    self.onPinImage(image.png_path)
+                case .failure(let error):
+                    self.onFeedback?(.qrFailed(tooLong: error.localizedDescription == "qr_too_long"))
+                }
+            }
+        }
+    }
+
+    func beginDiff() { isDiffOpen = true }
+    func endDiff() { isDiffOpen = false }
+
+    func diffSelected() {
+        guard let anchor = previewRow ?? selectedRow, !anchor.item.isImage else { return }
+        closePreview()
+        onRequestDiff?(anchor)
+    }
+
+    func copyDiffPatch(_ patch: String, completion: @escaping (Bool) -> Void) {
+        let clientRef = client
+        DispatchQueue.global(qos: .userInitiated).async {
+            let copied = (try? clientRef.copyClipboardText(patch, autoPaste: false)) != nil
+            DispatchQueue.main.async { completion(copied) }
+        }
+    }
+
+    func notifyDiffNeedTwo() {
+        onFeedback?(.diffNeedTwo)
+    }
+
+    func runDiff(_ input: ClipboardDiffInput, completion: @escaping (Result<TextDiffResult, Error>) -> Void) {
+        let clientRef = client
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result {
+                try clientRef.devDiffText(left: input.left, right: input.right, semanticJson: input.semantic)
+            }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    func makeDiffPatch(_ input: ClipboardDiffInput, completion: @escaping (String?) -> Void) {
+        let clientRef = client
+        DispatchQueue.global(qos: .userInitiated).async {
+            let patch = try? clientRef.devDiffPatch(left: input.left, right: input.right, semanticJson: input.semantic)
+            DispatchQueue.main.async { completion(patch) }
+        }
+    }
+
+    func loadFullContent(id: Int64, fallback: String, isTruncated: Bool, completion: @escaping (String?) -> Void) {
+        if !isTruncated {
+            completion(fallback)
+            return
+        }
+        let clientRef = client
+        DispatchQueue.global(qos: .userInitiated).async {
+            let full = try? clientRef.getClipboardContent(id: id)
+            DispatchQueue.main.async { completion(full) }
+        }
     }
 
     func pinSelectedTextToScreen() {
@@ -454,7 +568,13 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func handleEscape() {
-        if isEditing {
+        if isDiffOpen {
+            if let onCancelDiff {
+                onCancelDiff()
+            } else {
+                endDiff()
+            }
+        } else if isEditing {
             if let onCancelEdit {
                 onCancelEdit()
             } else {

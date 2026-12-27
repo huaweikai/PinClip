@@ -395,8 +395,13 @@ public static class L10n
     public static string DevInsightUrlQuery => I18n.T("URL 参数", "Query Params");
     public static string DevInsightUrlDecoded => I18n.T("URL 解码", "URL Decoded");
     public static string DevInsightBase64 => I18n.T("Base64", "Base64");
+    public static string DevInsightCurl => I18n.T("cURL", "cURL");
+    public static string DevInsightCron => I18n.T("Cron", "Cron");
     public static string DevTfOriginal => I18n.T("原文", "Original");
     public static string DevTfJwtDecode => I18n.T("解码 JWT", "Decode JWT");
+    public static string DevTfCurlSummary => I18n.T("拆解请求", "Inspect cURL");
+    public static string DevTfCurlRedact => I18n.T("脱敏 cURL", "Redact cURL");
+    public static string DevTfCronSchedule => I18n.T("执行计划", "Schedule");
     public static string DevTfTimestampLocal => I18n.T("本地时间", "Local Time");
     public static string DevTfTimestampUtc => I18n.T("UTC 时间", "UTC Time");
     public static string DevTfDatetimeUnixS => I18n.T("Unix 秒", "Unix (s)");
@@ -417,6 +422,29 @@ public static class L10n
     public static string DevTfCaseKebab => I18n.T("kebab-case", "kebab-case");
     public static string DevTfCaseUpperSnake => I18n.T("UPPER_SNAKE", "UPPER_SNAKE");
     public static string DevTransformedCopied => I18n.T("已复制转换结果", "Transformed result copied");
+    public static string DevQrPin => I18n.T("二维码", "QR Pin");
+    public static string DevQrPinTooltip => I18n.T("生成二维码并贴到桌面", "Generate QR code & pin to screen");
+    public static string DevQrFailed => I18n.T("二维码生成失败", "Failed to generate QR code");
+    public static string DevDiffFailed => I18n.T("对比失败，请检查记录是否仍然可用", "Could not load the selected texts");
+    public static string DevDiffLimit => I18n.T("文本过大或差异过多，请缩小对比范围", "Comparison too large or complex. Try shorter texts.");
+    public static string DevDiffLines => I18n.T("行", "lines");
+    public static string DevDiffPartial => I18n.T("仅显示部分内容，导出完整对比", "Partial preview. Full export available.");
+    public static string DevQrTooLong => I18n.T("文本超过 2000 字节，无法生成二维码", "QR text exceeds 2,000 bytes");
+    public static string DevTextUnavailable => I18n.T("无法加载完整文本", "Could not load full text");
+    public static string DevDiffLoading => I18n.T("正在对比…", "Comparing…");
+    public static string DevDiffAction => I18n.T("对比", "Diff");
+    public static string DevDiffTitle => I18n.T("文本对比", "Text Diff");
+    public static string DevDiffTooltip => I18n.T("与相邻文本对比 (Ctrl+D)", "Diff with adjacent text (Ctrl+D)");
+    public static string DevDiffTooltipMac => I18n.T("与相邻文本对比 (⌘D)", "Diff with adjacent text (⌘D)");
+    public static string DevDiffNeedTwo => I18n.T("至少需要两条文本记录才能对比", "Need at least two text items to diff");
+    public static string DevDiffIdentical => I18n.T("完全一致", "Identical");
+    public static string DevDiffSemanticJson => I18n.T("JSON 语义", "Semantic JSON");
+    public static string DevDiffRawText => I18n.T("原文对比", "Raw Text");
+    public static string DevDiffSwap => I18n.T("交换左右", "Swap Left & Right");
+    public static string DevDiffCopy => I18n.T("复制 Diff", "Copy Diff");
+    public static string DevDiffCopied => I18n.T("已复制 Diff", "Diff copied");
+    public static string DevDiffLeftLabel => I18n.T("基准", "Base");
+    public static string DevDiffRightLabel => I18n.T("对比", "Compare");
     public static string PinClickThrough => I18n.T("鼠标穿透 (X)", "Click-through (X)");
     public static string PinUnlockClickThrough => I18n.T("解除鼠标穿透", "Unlock Click-through");
     public static string PinClickThroughOn => I18n.T("已开启鼠标穿透 · 点右上角解锁或菜单栏解除", "Click-through on · Click top-right pill or menu bar to unlock");
@@ -513,6 +541,13 @@ public static class DesignTokens
         ("PinStatusWarningsoftBrush", MediaColor.FromArgb(0x24, 0xF5, 0x9E, 0x0B)),
         ("PinStatusDangerBrush", MediaColor.FromRgb(0xF8, 0x71, 0x71)),
         ("PinStatusDangersoftBrush", MediaColor.FromArgb(0x24, 0xEF, 0x44, 0x44)),
+        ("PinDiffAddedBrush", MediaColor.FromArgb(0x28, 0x22, 0xC5, 0x5E)),
+        ("PinDiffInsertBrush", MediaColor.FromArgb(0x66, 0x22, 0xC5, 0x5E)),
+        ("PinDiffRemovedBrush", MediaColor.FromArgb(0x28, 0xEF, 0x44, 0x44)),
+        ("PinDiffDeleteBrush", MediaColor.FromArgb(0x66, 0xEF, 0x44, 0x44)),
+        ("PinDiffPositiveBrush", MediaColor.FromRgb(0x4A, 0xDE, 0x80)),
+        ("PinDiffNegativeBrush", MediaColor.FromRgb(0xF8, 0x71, 0x71)),
+        ("PinDiffScrimBrush", MediaColor.FromArgb(0x6E, 0x00, 0x00, 0x00)),
         ("PinInputRestBrush", MediaColor.FromArgb(0x9A, 0x1F, 0x22, 0x28)),
         ("PinInputFocusringBrush", MediaColor.FromArgb(0x80, 0x63, 0x66, 0xF1)),
         ("PinControlKeycapBrush", MediaColor.FromArgb(0x78, 0x2B, 0x2F, 0x39)),
@@ -568,6 +603,13 @@ public static class DesignTokens
         ("PinStatusWarningsoftBrush", MediaColor.FromArgb(0x1A, 0xF5, 0x9E, 0x0B)),
         ("PinStatusDangerBrush", MediaColor.FromRgb(0xDC, 0x26, 0x26)),
         ("PinStatusDangersoftBrush", MediaColor.FromArgb(0x18, 0xDC, 0x26, 0x26)),
+        ("PinDiffAddedBrush", MediaColor.FromArgb(0x22, 0x16, 0xA3, 0x4A)),
+        ("PinDiffInsertBrush", MediaColor.FromArgb(0x4D, 0x16, 0xA3, 0x4A)),
+        ("PinDiffRemovedBrush", MediaColor.FromArgb(0x22, 0xDC, 0x26, 0x26)),
+        ("PinDiffDeleteBrush", MediaColor.FromArgb(0x4D, 0xDC, 0x26, 0x26)),
+        ("PinDiffPositiveBrush", MediaColor.FromRgb(0x15, 0x80, 0x3D)),
+        ("PinDiffNegativeBrush", MediaColor.FromRgb(0xB9, 0x1C, 0x1C)),
+        ("PinDiffScrimBrush", MediaColor.FromArgb(0x6E, 0x00, 0x00, 0x00)),
         ("PinInputRestBrush", MediaColor.FromArgb(0xDF, 0xFF, 0xFF, 0xFF)),
         ("PinInputFocusringBrush", MediaColor.FromArgb(0x80, 0x4F, 0x66, 0xF2)),
         ("PinControlKeycapBrush", MediaColor.FromArgb(0xE8, 0xF1, 0xF5, 0xF9)),
@@ -725,6 +767,8 @@ public static class PinClipIcons
     public const string ToolStep = "\uF146";
     public const string ToolSpotlight = "\uE754";
     public const string Beautify = "\uE734";
+    public const string DiffSwap = "\uE8AB";
+    public const string Dismiss = "\uE711";
     public const string QrCode = "\uED14";
     public const string Redact = "\uE8A1";
     public const string ClickThrough = "\uE8B0";

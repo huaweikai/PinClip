@@ -626,3 +626,69 @@ public sealed class IdentifierVariant
     [JsonPropertyName("value")]
     public string Value { get; set; } = string.Empty;
 }
+
+public sealed class DiffSpan
+{
+    [JsonPropertyName("text")]
+    public string Text { get; set; } = string.Empty;
+
+    [JsonPropertyName("changed")]
+    public bool Changed { get; set; }
+}
+
+public sealed class DiffLine
+{
+    [JsonPropertyName("kind")]
+    public string Kind { get; set; } = "equal";
+
+    [JsonPropertyName("left_line")]
+    public int? LeftLine { get; set; }
+
+    [JsonPropertyName("right_line")]
+    public int? RightLine { get; set; }
+
+    [JsonPropertyName("text")]
+    public string Text { get; set; } = string.Empty;
+
+    [JsonPropertyName("spans")]
+    public List<DiffSpan> Spans { get; set; } = [];
+}
+
+public sealed class TextDiffResult
+{
+    [JsonPropertyName("identical")]
+    public bool Identical { get; set; }
+
+    [JsonPropertyName("can_semantic_json")]
+    public bool CanSemanticJson { get; set; }
+
+    [JsonPropertyName("semantic_json_applied")]
+    public bool SemanticJsonApplied { get; set; }
+
+    [JsonPropertyName("added_lines")]
+    public int AddedLines { get; set; }
+
+    [JsonPropertyName("removed_lines")]
+    public int RemovedLines { get; set; }
+
+    [JsonPropertyName("unchanged_lines")]
+    public int UnchangedLines { get; set; }
+
+    [JsonPropertyName("lines")]
+    public List<DiffLine> Lines { get; set; } = [];
+
+    [JsonPropertyName("truncated")]
+    public bool Truncated { get; set; }
+}
+
+public sealed class GeneratedQrPng
+{
+    [JsonPropertyName("png_path")]
+    public string PngPath { get; set; } = string.Empty;
+
+    [JsonPropertyName("width")]
+    public uint Width { get; set; }
+
+    [JsonPropertyName("height")]
+    public uint Height { get; set; }
+}

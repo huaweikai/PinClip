@@ -45,6 +45,10 @@ let package = Package(
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("SystemConfiguration")
             ]
+        ),
+        .testTarget(
+            name: "PinClipMacTests",
+            dependencies: ["PinClipMac"]
         )
     ]
 )

@@ -1,6 +1,6 @@
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
-use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -56,47 +56,70 @@ pub fn inspect_text(raw: &str) -> DevInspectResult {
     // 1. JWT detection (before generic Base64 so JWT isn't misread)
     let is_jwt = try_inspect_jwt(trimmed, &mut insights, &mut transforms);
 
+    // 1b. cURL command inspection & redaction (before URL / JSON / Base64)
+    let is_curl = if !is_jwt {
+        try_inspect_curl(trimmed, &mut insights, &mut transforms)
+    } else {
+        false
+    };
+
+    // 1c. Cron expression schedule (5-field Unix or 6-field Quartz/Spring)
+    let is_cron = if !is_jwt && !is_curl {
+        try_inspect_cron(trimmed, &mut insights, &mut transforms)
+    } else {
+        false
+    };
+
     // 2. Unix timestamp (10s / 13ms)
-    let is_timestamp = if !is_jwt {
+    let is_timestamp = if !is_jwt && !is_curl && !is_cron {
         try_inspect_timestamp(trimmed, &mut insights, &mut transforms)
     } else {
         false
     };
 
     // 3. Datetime -> Unix timestamp
-    if !is_jwt && !is_timestamp {
+    if !is_jwt && !is_curl && !is_cron && !is_timestamp {
         try_inspect_datetime(trimmed, &mut insights, &mut transforms);
     }
 
     // 4. JSON (object/array or escaped JSON string)
-    let is_json = if !is_jwt && !is_timestamp {
+    let is_json = if !is_jwt && !is_curl && !is_cron && !is_timestamp {
         try_inspect_json(trimmed, &mut insights, &mut transforms)
     } else {
         false
     };
 
     // 5. URL query parsing & percent decode/encode
-    if !is_jwt && !is_timestamp {
+    if !is_jwt && !is_curl && !is_cron && !is_timestamp {
         try_inspect_url(trimmed, &mut insights, &mut transforms);
     }
 
-    // 6. Base64 decode (only if not JWT/timestamp/JSON)
-    if !is_jwt && !is_timestamp && !is_json {
+    // 6. Base64 decode (only if not JWT/cURL/Cron/timestamp/JSON)
+    if !is_jwt && !is_curl && !is_cron && !is_timestamp && !is_json {
         try_inspect_base64_decode(trimmed, &mut insights, &mut transforms);
     }
 
     // 7. Secret / PII redaction (only emitted when patterns actually match)
-    if let Some(redacted) = redact_secrets(raw) {
-        if redacted != raw {
-            transforms.push(DevTransform {
-                id: "redact_secrets".to_string(),
-                output: redacted,
-            });
+    if !is_curl {
+        if let Some(redacted) = redact_secrets(raw) {
+            if redacted != raw {
+                transforms.push(DevTransform {
+                    id: "redact_secrets".to_string(),
+                    output: redacted,
+                });
+            }
         }
     }
 
     // 8. Identifier case conversion for short single-line phrases / identifiers
-    if !is_jwt && !is_timestamp && !is_json && !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+    if !is_jwt
+        && !is_curl
+        && !is_cron
+        && !is_timestamp
+        && !is_json
+        && !trimmed.starts_with("http://")
+        && !trimmed.starts_with("https://")
+    {
         let variants = generate_identifier_cases(trimmed);
         if variants.len() >= 2 {
             for v in variants {
@@ -111,7 +134,7 @@ pub fn inspect_text(raw: &str) -> DevInspectResult {
     }
 
     // 9. Single-line whitespace normalization (useful for terminal logs / wrapped commands)
-    if !is_json {
+    if !is_json && !is_cron {
         if let Some(compact) = collapse_to_single_line(raw) {
             if compact != raw && compact != trimmed {
                 transforms.push(DevTransform {
@@ -123,7 +146,7 @@ pub fn inspect_text(raw: &str) -> DevInspectResult {
     }
 
     // 10. Generic Base64 encode (for reasonably sized text, placed at tail)
-    if !is_jwt && trimmed.len() <= 16_384 {
+    if !is_jwt && !is_cron && trimmed.len() <= 16_384 {
         let encoded = STANDARD.encode(raw.as_bytes());
         if encoded != trimmed {
             transforms.push(DevTransform {
@@ -833,10 +856,12 @@ fn try_inspect_base64_decode(
 
 // MARK: - 7. Secret / PII Redaction
 
+const MAX_REDACT_BYTES: usize = 200_000;
+
 /// Redacts common developer secrets (Bearer tokens, API keys, JWTs, password/token kv pairs,
 /// emails, and non-loopback IPv4 addresses) without requiring regex dependencies.
 pub fn redact_secrets(input: &str) -> Option<String> {
-    if input.trim().is_empty() || input.len() > 200_000 {
+    if input.trim().is_empty() || input.len() > MAX_REDACT_BYTES {
         return None;
     }
 
@@ -981,22 +1006,23 @@ fn redact_embedded_jwts(input: &str, changed: &mut bool) -> String {
     out
 }
 
+const SENSITIVE_KEYS: &[&str] = &[
+    "password",
+    "passwd",
+    "secret",
+    "api_key",
+    "apikey",
+    "access_token",
+    "refresh_token",
+    "auth_token",
+    "token",
+    "client_secret",
+    "private_key",
+    "session_id",
+    "cookie",
+];
+
 fn redact_sensitive_kv(input: &str, changed: &mut bool) -> String {
-    const KEYS: &[&str] = &[
-        "password",
-        "passwd",
-        "secret",
-        "api_key",
-        "apikey",
-        "access_token",
-        "refresh_token",
-        "auth_token",
-        "token",
-        "client_secret",
-        "private_key",
-        "session_id",
-        "cookie",
-    ];
     let lower = input.to_ascii_lowercase();
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
@@ -1006,7 +1032,7 @@ fn redact_sensitive_kv(input: &str, changed: &mut bool) -> String {
         let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
         let mut matched = false;
         if prev_ok {
-            for &key in KEYS {
+            for &key in SENSITIVE_KEYS {
                 if lower[i..].starts_with(key) {
                     let after_key = i + key.len();
                     // Allow optional closing quote before ':' or '='
@@ -1166,6 +1192,946 @@ fn is_non_loopback_ipv4(s: &str) -> bool {
     !(octets == [127, 0, 0, 1] || octets == [0, 0, 0, 0])
 }
 
+// MARK: - 1b. cURL Command Parser & Secret Redactor
+
+fn try_inspect_curl(
+    trimmed: &str,
+    insights: &mut Vec<DevInsight>,
+    transforms: &mut Vec<DevTransform>,
+) -> bool {
+    let stripped = trimmed
+        .strip_prefix("$ ")
+        .or_else(|| trimmed.strip_prefix("> "))
+        .unwrap_or(trimmed)
+        .trim_start();
+    let lower_head = stripped.get(..5).map(|s| s.to_ascii_lowercase());
+    let starts_curl = match lower_head.as_deref() {
+        Some(h) if h.starts_with("curl") => stripped
+            .as_bytes()
+            .get(4)
+            .is_some_and(|b| b.is_ascii_whitespace()),
+        _ => false,
+    };
+    if !starts_curl {
+        return false;
+    }
+
+    let tokens = tokenize_shell_curl(stripped);
+    if tokens.len() < 2 {
+        return false;
+    }
+
+    let mut method: Option<String> = None;
+    let mut force_get = false;
+    let mut url: Option<String> = None;
+    let mut headers: Vec<(String, String)> = Vec::new();
+    let mut cookies: Vec<String> = Vec::new();
+    let mut user_auth: Option<String> = None;
+    let mut body_parts: Vec<(&str, &str)> = Vec::new();
+
+    let mut i = 1usize;
+    while i < tokens.len() {
+        let tok = tokens[i].as_str();
+        if tok == "-X" || tok == "--request" {
+            if let Some(val) = tokens.get(i + 1) {
+                method = Some(val.clone());
+                i += 2;
+                continue;
+            }
+        } else if let Some(rest) = tok.strip_prefix("-X").filter(|s| !s.is_empty()) {
+            method = Some(rest.to_string());
+            i += 1;
+            continue;
+        } else if tok == "--url" {
+            if let Some(val) = tokens.get(i + 1) {
+                url = Some(val.clone());
+                i += 2;
+                continue;
+            }
+        } else if tok == "-H" || tok == "--header" {
+            if let Some(val) = tokens.get(i + 1) {
+                headers.push(split_header(val));
+                i += 2;
+                continue;
+            }
+        } else if let Some(rest) = tok.strip_prefix("-H").filter(|s| !s.is_empty()) {
+            headers.push(split_header(rest));
+            i += 1;
+            continue;
+        } else if matches!(
+            tok,
+            "-d" | "--data" | "--data-raw" | "--data-binary" | "--data-ascii" | "--data-urlencode"
+        ) {
+            if let Some(val) = tokens.get(i + 1) {
+                body_parts.push((tok, val));
+                i += 2;
+                continue;
+            }
+        } else if tok == "--json" {
+            if let Some(val) = tokens.get(i + 1) {
+                body_parts.push((tok, val));
+                if !headers
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                {
+                    headers.push(("Content-Type".to_string(), "application/json".to_string()));
+                }
+                i += 2;
+                continue;
+            }
+        } else if let Some(rest) = tok.strip_prefix("-d").filter(|s| !s.is_empty()) {
+            body_parts.push(("-d", rest));
+            i += 1;
+            continue;
+        } else if tok == "-F" || tok == "--form" {
+            if let Some(val) = tokens.get(i + 1) {
+                body_parts.push((tok, val));
+                i += 2;
+                continue;
+            }
+        } else if tok == "-b" || tok == "--cookie" {
+            if let Some(val) = tokens.get(i + 1) {
+                cookies.push(val.clone());
+                i += 2;
+                continue;
+            }
+        } else if tok == "-u" || tok == "--user" {
+            if let Some(val) = tokens.get(i + 1) {
+                user_auth = Some(val.clone());
+                i += 2;
+                continue;
+            }
+        } else if tok == "-G" || tok == "--get" {
+            force_get = true;
+            i += 1;
+            continue;
+        } else if matches!(
+            tok,
+            "-A" | "--user-agent"
+                | "-e"
+                | "--referer"
+                | "-o"
+                | "--output"
+                | "-x"
+                | "--proxy"
+                | "--connect-timeout"
+                | "-m"
+                | "--max-time"
+                | "--resolve"
+        ) {
+            i += 2;
+            continue;
+        } else if !tok.starts_with('-') && url.is_none() && looks_like_curl_url(tok) {
+            url = Some(tok.to_string());
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+
+    let Some(raw_url) = url else {
+        return false;
+    };
+
+    let explicit_method = method.is_some();
+    let resolved_method = if let Some(m) = method {
+        m
+    } else if force_get {
+        "GET".to_string()
+    } else if !body_parts.is_empty() {
+        "POST".to_string()
+    } else {
+        "GET".to_string()
+    };
+
+    let safe_url = redact_curl_url(&raw_url);
+    let short_target = safe_url
+        .strip_prefix("https://")
+        .or_else(|| safe_url.strip_prefix("http://"))
+        .unwrap_or(&safe_url);
+    let short_no_query = short_target.split('?').next().unwrap_or(short_target);
+    let summary_insight = if headers.is_empty() {
+        format!("{resolved_method} {}", truncate_chars(short_no_query, 44))
+    } else {
+        format!(
+            "{resolved_method} {} · {}H",
+            truncate_chars(short_no_query, 36),
+            headers.len()
+        )
+    };
+    insights.push(DevInsight {
+        kind: "curl".to_string(),
+        status: Some("info".to_string()),
+        label_key: "curl".to_string(),
+        value: summary_insight,
+    });
+
+    // Build structured JSON summary
+    let mut doc = Map::new();
+    doc.insert("method".to_string(), Value::String(resolved_method.clone()));
+    doc.insert("url".to_string(), Value::String(raw_url.clone()));
+    let joined = body_parts
+        .iter()
+        .map(|(_, v)| *v)
+        .collect::<Vec<_>>()
+        .join("&");
+    let mut query = raw_url
+        .split('#')
+        .next()
+        .unwrap_or_default()
+        .split_once('?')
+        .map_or(String::new(), |(_, q)| q.to_owned());
+    if force_get && !joined.is_empty() {
+        if !query.is_empty() {
+            query.push('&');
+        }
+        query.push_str(&joined);
+    }
+    let parsed_q = parse_curl_query(&query);
+    if !parsed_q.is_empty() {
+        doc.insert("query".to_string(), Value::Object(parsed_q));
+    }
+    if !headers.is_empty() {
+        let mut h_map = Map::new();
+        for (k, v) in &headers {
+            h_map.insert(k.clone(), Value::String(v.clone()));
+        }
+        doc.insert("headers".to_string(), Value::Object(h_map));
+    }
+    if !cookies.is_empty() {
+        doc.insert(
+            "cookies".to_string(),
+            Value::Array(cookies.iter().map(|c| Value::String(c.clone())).collect()),
+        );
+    }
+    if !force_get && !body_parts.is_empty() {
+        let body_val =
+            serde_json::from_str::<Value>(joined.trim()).unwrap_or(Value::String(joined));
+        doc.insert("body".to_string(), body_val);
+    }
+    if let Ok(pretty) = serde_json::to_string_pretty(&Value::Object(doc)) {
+        transforms.push(DevTransform {
+            id: "curl_summary".to_string(),
+            output: pretty,
+        });
+    }
+
+    // Build redacted cURL command safe to share in chat / issues
+    let mut redacted_any = safe_url != raw_url;
+    let mut command = String::from("curl");
+    if force_get {
+        command.push_str(" -G");
+    }
+    if explicit_method {
+        command.push_str(" -X ");
+        command.push_str(&shell_single_quote(&resolved_method));
+    }
+    command.push(' ');
+    command.push_str(&shell_single_quote(&safe_url));
+    let mut parts = vec![command];
+    for (k, v) in &headers {
+        let safe_val = if is_sensitive_curl_header(k) || v.len() > MAX_REDACT_BYTES {
+            redacted_any = true;
+            redact_header_value(v)
+        } else {
+            match redact_secrets(v) {
+                Some(r) if r != *v => {
+                    redacted_any = true;
+                    r
+                }
+                _ => v.clone(),
+            }
+        };
+        parts.push(format!(
+            "  -H {}",
+            shell_single_quote(&format!("{k}: {safe_val}"))
+        ));
+    }
+    if !cookies.is_empty() {
+        redacted_any = true;
+        parts.push("  -b '<REDACTED>'".to_string());
+    }
+    if user_auth.is_some() {
+        redacted_any = true;
+        parts.push("  -u '<REDACTED>'".to_string());
+    }
+    for (flag, body) in body_parts {
+        let safe_body = redact_curl_body(flag, body);
+        redacted_any |= safe_body != body;
+        parts.push(format!("  {flag} {}", shell_single_quote(&safe_body)));
+    }
+    if redacted_any {
+        transforms.push(DevTransform {
+            id: "curl_redact".to_string(),
+            output: parts.join(" \\\n"),
+        });
+    }
+
+    true
+}
+
+fn sensitive_field(key: &str) -> bool {
+    let normalized = key.trim().to_ascii_lowercase().replace('-', "_");
+    is_sensitive_curl_header(key) || SENSITIVE_KEYS.iter().any(|k| normalized.ends_with(k))
+}
+
+// Preserve the original escaping and ordering of non-sensitive form fields.
+fn redact_form_fields(raw: &str) -> String {
+    raw.split('&')
+        .map(|field| {
+            if let Some((key, _)) = field.split_once('=') {
+                let decoded = percent_decode_simple(key);
+                if decoded.split(['[', ']', '.']).any(sensitive_field) {
+                    return format!("{key}=***");
+                }
+            }
+            redact_secrets(field).unwrap_or_else(|| field.to_owned())
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+fn redact_curl_url(raw: &str) -> String {
+    if raw.len() > MAX_REDACT_BYTES {
+        return "<REDACTED>".into();
+    }
+    // Parse the authority separately so passwords containing punctuation are never
+    // treated as email addresses. Keep signed URLs byte-exact outside replacements.
+    let (address, query) = raw.split_once('?').unwrap_or((raw, ""));
+    let start = address.find("://").map_or(0, |pos| pos + 3);
+    let authority = address[start..]
+        .split(['/', '#'])
+        .next()
+        .unwrap_or_default();
+    let mut safe = match authority.rfind('@') {
+        Some(i) => format!("{}{}", &address[..start], &address[start + i + 1..]),
+        None => address.to_owned(),
+    };
+    safe = redact_secrets(&safe).unwrap_or(safe);
+    if raw.contains('?') {
+        safe.push('?');
+        safe.push_str(&redact_form_fields(query));
+    }
+    safe
+}
+
+fn redact_json_fields(value: &mut Value) -> bool {
+    let mut changed = false;
+    match value {
+        Value::Object(fields) => {
+            for (key, v) in fields {
+                if sensitive_field(key) {
+                    *v = Value::String("***".into());
+                    changed = true;
+                } else {
+                    changed |= redact_json_fields(v);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                changed |= redact_json_fields(item);
+            }
+        }
+        Value::String(s) => {
+            if let Some(safe) = redact_secrets(s) {
+                *s = safe;
+                changed = true;
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
+fn redact_curl_body(flag: &str, body: &str) -> String {
+    if body.len() > MAX_REDACT_BYTES {
+        return "<REDACTED>".into();
+    }
+    if matches!(flag, "--data-urlencode" | "-F" | "--form") {
+        // One argument is a single field: an ampersand in the value is literal.
+        if let Some((name, value)) = body.split_once('=') {
+            let key = percent_decode_simple(name);
+            if key.split(['[', ']', '.']).any(sensitive_field) || value.starts_with(['@', '<']) {
+                return format!("{name}=***");
+            }
+        } else {
+            return "<REDACTED>".into();
+        }
+    }
+    if body.trim_start().starts_with(['{', '[']) {
+        let Ok(mut json) = serde_json::from_str::<Value>(body) else {
+            return "<REDACTED>".into();
+        };
+        if redact_json_fields(&mut json) {
+            return json.to_string();
+        }
+        return body.to_owned();
+    }
+    if body.contains('=') && !body.contains(['\n', '\r']) {
+        return redact_form_fields(body);
+    }
+    // Opaque bodies cannot be reliably checked for structured secrets.
+    "<REDACTED>".into()
+}
+
+fn tokenize_shell_curl(input: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut has_token = false;
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0usize;
+
+    while i < chars.len() {
+        let c = chars[i];
+        // Handle Unix `\` / Windows cmd `^` / PowerShell `` ` `` line continuations
+        if (c == '\\' || c == '^' || c == '`') && i + 1 < chars.len() {
+            if chars[i + 1] == '\n' {
+                i += 2;
+                continue;
+            }
+            if chars[i + 1] == '\r' && i + 2 < chars.len() && chars[i + 2] == '\n' {
+                i += 3;
+                continue;
+            }
+        }
+        if c.is_whitespace() {
+            if has_token {
+                tokens.push(std::mem::take(&mut current));
+                has_token = false;
+            }
+            i += 1;
+            continue;
+        }
+        // ANSI-C quoting: $'...'
+        if c == '$' && i + 1 < chars.len() && chars[i + 1] == '\'' {
+            has_token = true;
+            i += 2;
+            while i < chars.len() && chars[i] != '\'' {
+                if chars[i] == '\\' && i + 1 < chars.len() {
+                    i += 1;
+                    match chars[i] {
+                        'n' => current.push('\n'),
+                        'r' => current.push('\r'),
+                        't' => current.push('\t'),
+                        other => current.push(other),
+                    }
+                } else {
+                    current.push(chars[i]);
+                }
+                i += 1;
+            }
+            if i < chars.len() {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '\'' {
+            has_token = true;
+            i += 1;
+            while i < chars.len() && chars[i] != '\'' {
+                current.push(chars[i]);
+                i += 1;
+            }
+            if i < chars.len() {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '"' {
+            has_token = true;
+            i += 1;
+            while i < chars.len() && chars[i] != '"' {
+                if chars[i] == '\\' && i + 1 < chars.len() {
+                    let next = chars[i + 1];
+                    if matches!(next, '"' | '\\' | '$' | '`') {
+                        current.push(next);
+                        i += 2;
+                        continue;
+                    }
+                }
+                current.push(chars[i]);
+                i += 1;
+            }
+            if i < chars.len() {
+                i += 1;
+            }
+            continue;
+        }
+        if (c == '\\' || c == '^') && i + 1 < chars.len() {
+            has_token = true;
+            current.push(chars[i + 1]);
+            i += 2;
+            continue;
+        }
+        has_token = true;
+        current.push(c);
+        i += 1;
+    }
+
+    if has_token {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn split_header(raw: &str) -> (String, String) {
+    match raw.split_once(':') {
+        Some((k, v)) => (k.trim().to_string(), v.trim().to_string()),
+        None => (raw.trim().to_string(), String::new()),
+    }
+}
+
+fn looks_like_curl_url(token: &str) -> bool {
+    let lower = token.to_ascii_lowercase();
+    lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("localhost")
+        || token.contains("://")
+        || (token.contains('.') && token.contains('/'))
+}
+
+fn is_sensitive_curl_header(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "authorization"
+            | "proxy-authorization"
+            | "cookie"
+            | "set-cookie"
+            | "x-api-key"
+            | "x-auth-token"
+            | "x-access-token"
+            | "x-csrf-token"
+            | "x-xsrf-token"
+            | "api-key"
+            | "apikey"
+            | "token"
+            | "x-token"
+    ) || lower.contains("secret")
+        || lower.contains("password")
+        || lower.contains("signature")
+}
+
+fn redact_header_value(val: &str) -> String {
+    let trimmed = val.trim();
+    if let Some((scheme, rest)) = trimmed.split_once(' ') {
+        if matches!(
+            scheme.to_ascii_lowercase().as_str(),
+            "bearer" | "basic" | "token" | "digest" | "aws4-hmac-sha256"
+        ) && !rest.trim().is_empty()
+        {
+            return format!("{scheme} <REDACTED>");
+        }
+    }
+    "<REDACTED>".to_string()
+}
+
+fn shell_single_quote(s: &str) -> String {
+    if !s.contains('\'') {
+        return format!("'{s}'");
+    }
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+fn parse_curl_query(query: &str) -> Map<String, Value> {
+    let mut map = Map::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (rk, rv) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = percent_decode_simple(rk);
+        let val = percent_decode_simple(rv);
+        if key.is_empty() {
+            continue;
+        }
+        match map.get_mut(&key) {
+            Some(Value::Array(arr)) => arr.push(Value::String(val)),
+            Some(existing) => {
+                let prev = existing.take();
+                *existing = Value::Array(vec![prev, Value::String(val)]);
+            }
+            None => {
+                map.insert(key, Value::String(val));
+            }
+        }
+    }
+    map
+}
+
+fn percent_decode_simple(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+        } else if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+            out.push(bytes[i]);
+            i += 1;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+}
+
+// MARK: - 1c. Cron Expression Parser & Next-5-Runs Scheduler
+
+struct ParsedCron {
+    has_seconds: bool,
+    sec: u64,
+    min: u64,
+    hour: u64,
+    dom: u64,
+    month: u64,
+    dow: u64,
+    dom_wildcard: bool,
+    dow_wildcard: bool,
+    raw_fields: Vec<String>,
+}
+
+fn try_inspect_cron(
+    trimmed: &str,
+    insights: &mut Vec<DevInsight>,
+    transforms: &mut Vec<DevTransform>,
+) -> bool {
+    if trimmed.len() > 120 || trimmed.contains('\n') || trimmed.contains('\r') {
+        return false;
+    }
+    let Some(cron) = parse_cron_expression(trimmed) else {
+        return false;
+    };
+    let runs = next_cron_runs(&cron, Local::now(), 5);
+    if runs.is_empty() {
+        return false;
+    }
+
+    let fmt = if cron.has_seconds {
+        "%Y-%m-%d %H:%M:%S"
+    } else {
+        "%Y-%m-%d %H:%M"
+    };
+    let first_str = runs[0].format(fmt).to_string();
+    let extra = runs.len().saturating_sub(1);
+    let insight_val = if extra > 0 {
+        format!("{first_str} (+{extra})")
+    } else {
+        first_str
+    };
+    insights.push(DevInsight {
+        kind: "cron".to_string(),
+        status: Some("info".to_string()),
+        label_key: "cron".to_string(),
+        value: insight_val,
+    });
+
+    let fields_line = if cron.has_seconds {
+        format!(
+            "sec={} | min={} | hour={} | dom={} | month={} | dow={}",
+            cron.raw_fields[0],
+            cron.raw_fields[1],
+            cron.raw_fields[2],
+            cron.raw_fields[3],
+            cron.raw_fields[4],
+            cron.raw_fields[5]
+        )
+    } else {
+        format!(
+            "min={} | hour={} | dom={} | month={} | dow={}",
+            cron.raw_fields[0],
+            cron.raw_fields[1],
+            cron.raw_fields[2],
+            cron.raw_fields[3],
+            cron.raw_fields[4]
+        )
+    };
+
+    let mut lines = vec![
+        format!("Expression: {trimmed}"),
+        format!("Fields:     {fields_line}"),
+        String::new(),
+        format!("Next {} runs (Local):", runs.len()),
+    ];
+    for (idx, dt) in runs.iter().enumerate() {
+        lines.push(format!(
+            "{}. {} ({})",
+            idx + 1,
+            dt.format("%Y-%m-%d %H:%M:%S"),
+            dt.format("%a")
+        ));
+    }
+
+    transforms.push(DevTransform {
+        id: "cron_schedule".to_string(),
+        output: lines.join("\n"),
+    });
+    true
+}
+
+fn parse_cron_expression(trimmed: &str) -> Option<ParsedCron> {
+    let expanded: String = match trimmed.to_ascii_lowercase().as_str() {
+        "@hourly" => "0 * * * *".to_string(),
+        "@daily" | "@midnight" => "0 0 * * *".to_string(),
+        "@weekly" => "0 0 * * 0".to_string(),
+        "@monthly" => "0 0 1 * *".to_string(),
+        "@yearly" | "@annually" => "0 0 1 1 *".to_string(),
+        _ => {
+            // Require at least one cron syntax metacharacter so plain prose or 5 numbers never trigger.
+            if !trimmed
+                .bytes()
+                .any(|b| matches!(b, b'*' | b'/' | b',' | b'-' | b'?'))
+            {
+                return None;
+            }
+            trimmed.to_string()
+        }
+    };
+
+    let parts: Vec<&str> = expanded.split_whitespace().collect();
+    if parts.len() != 5 && parts.len() != 6 {
+        return None;
+    }
+
+    let has_seconds = parts.len() == 6;
+    let offset = usize::from(has_seconds);
+
+    let sec = if has_seconds {
+        parse_cron_field(parts[0], 0, 59, None)?
+    } else {
+        1u64 // second 0 only
+    };
+    let min = parse_cron_field(parts[offset], 0, 59, None)?;
+    let hour = parse_cron_field(parts[offset + 1], 0, 23, None)?;
+    let dom_raw = parts[offset + 2];
+    let dom_wildcard = dom_raw == "*" || dom_raw == "?";
+    let dom = parse_cron_field(dom_raw, 1, 31, None)?;
+    let month = parse_cron_field(parts[offset + 3], 1, 12, Some(CronNameKind::Month))?;
+    let dow_raw = parts[offset + 4];
+    let dow_wildcard = dow_raw == "*" || dow_raw == "?";
+    let dow = parse_cron_field(dow_raw, 0, 7, Some(CronNameKind::Dow))?;
+
+    Some(ParsedCron {
+        has_seconds,
+        sec,
+        min,
+        hour,
+        dom,
+        month,
+        dow,
+        dom_wildcard,
+        dow_wildcard,
+        raw_fields: parts.into_iter().map(str::to_string).collect(),
+    })
+}
+
+#[derive(Clone, Copy)]
+enum CronNameKind {
+    Month,
+    Dow,
+}
+
+fn parse_cron_atom(token: &str, min: u32, max: u32, names: Option<CronNameKind>) -> Option<u32> {
+    if let Ok(v) = token.parse::<u32>() {
+        return (v >= min && v <= max).then_some(v);
+    }
+    let upper = token.to_ascii_uppercase();
+    match names? {
+        CronNameKind::Month => match upper.as_str() {
+            "JAN" => Some(1),
+            "FEB" => Some(2),
+            "MAR" => Some(3),
+            "APR" => Some(4),
+            "MAY" => Some(5),
+            "JUN" => Some(6),
+            "JUL" => Some(7),
+            "AUG" => Some(8),
+            "SEP" => Some(9),
+            "OCT" => Some(10),
+            "NOV" => Some(11),
+            "DEC" => Some(12),
+            _ => None,
+        },
+        CronNameKind::Dow => match upper.as_str() {
+            "SUN" => Some(0),
+            "MON" => Some(1),
+            "TUE" => Some(2),
+            "WED" => Some(3),
+            "THU" => Some(4),
+            "FRI" => Some(5),
+            "SAT" => Some(6),
+            _ => None,
+        },
+    }
+}
+
+fn parse_cron_field(field: &str, min: u32, max: u32, names: Option<CronNameKind>) -> Option<u64> {
+    if field.is_empty() {
+        return None;
+    }
+    let mut mask = 0u64;
+    for part in field.split(',') {
+        if part.is_empty() {
+            return None;
+        }
+        let (range_part, step) = match part.split_once('/') {
+            Some((lhs, rhs)) => {
+                let s = rhs.parse::<u32>().ok()?;
+                if s == 0 || s > 60 {
+                    return None;
+                }
+                (lhs, s)
+            }
+            None => (part, 1),
+        };
+
+        let (start, end) = if range_part == "*" || range_part == "?" {
+            let eff_max = if matches!(names, Some(CronNameKind::Dow)) {
+                6
+            } else {
+                max
+            };
+            (min, eff_max)
+        } else if let Some((a, b)) = range_part.split_once('-') {
+            let lo = parse_cron_atom(a, min, max, names)?;
+            let hi = parse_cron_atom(b, min, max, names)?;
+            if lo > hi {
+                return None;
+            }
+            (lo, hi)
+        } else {
+            let single = parse_cron_atom(range_part, min, max, names)?;
+            if part.contains('/') {
+                let eff_max = if matches!(names, Some(CronNameKind::Dow)) {
+                    6
+                } else {
+                    max
+                };
+                (single, eff_max)
+            } else {
+                (single, single)
+            }
+        };
+
+        let mut v = start;
+        while v <= end {
+            let bit = if matches!(names, Some(CronNameKind::Dow)) && v == 7 {
+                0
+            } else {
+                v
+            };
+            if bit < 64 {
+                mask |= 1u64 << bit;
+            }
+            v = v.saturating_add(step);
+            if step == 0 {
+                break;
+            }
+        }
+    }
+    (mask != 0).then_some(mask)
+}
+
+fn cron_day_matches(cron: &ParsedCron, date: NaiveDate) -> bool {
+    let dom_hit = (cron.dom & (1u64 << date.day())) != 0;
+    let dow_num = date.weekday().num_days_from_sunday();
+    let dow_hit = (cron.dow & (1u64 << dow_num)) != 0;
+    if cron.dom_wildcard && cron.dow_wildcard {
+        true
+    } else if cron.dom_wildcard {
+        dow_hit
+    } else if cron.dow_wildcard {
+        dom_hit
+    } else {
+        dom_hit || dow_hit
+    }
+}
+
+fn next_cron_runs(cron: &ParsedCron, now: DateTime<Local>, count: usize) -> Vec<DateTime<Local>> {
+    let mut results = Vec::with_capacity(count);
+    let mut cur = if cron.has_seconds {
+        (now.naive_local() + Duration::seconds(1))
+            .with_nanosecond(0)
+            .unwrap_or_else(|| now.naive_local())
+    } else {
+        let base = now
+            .naive_local()
+            .with_second(0)
+            .and_then(|d| d.with_nanosecond(0))
+            .unwrap_or_else(|| now.naive_local());
+        base + Duration::minutes(1)
+    };
+    // A leap-day schedule can skip a century year. Even then the gap is at most 8 years.
+    let max_year = cur.year() + 8 * count as i32;
+
+    let mut guard = 0usize;
+    while results.len() < count && cur.year() <= max_year && guard < 100_000 {
+        guard += 1;
+        // 1. Month
+        if (cron.month & (1u64 << cur.month())) == 0 {
+            let (ny, nm) = if cur.month() == 12 {
+                (cur.year() + 1, 1)
+            } else {
+                (cur.year(), cur.month() + 1)
+            };
+            let Some(next_date) = NaiveDate::from_ymd_opt(ny, nm, 1) else {
+                break;
+            };
+            cur = next_date.and_hms_opt(0, 0, 0).unwrap();
+            continue;
+        }
+        // 2. Day of month / Day of week
+        if !cron_day_matches(cron, cur.date()) {
+            let Some(next_date) = cur.date().succ_opt() else {
+                break;
+            };
+            cur = next_date.and_hms_opt(0, 0, 0).unwrap();
+            continue;
+        }
+        // 3. Hour
+        if (cron.hour & (1u64 << cur.hour())) == 0 {
+            cur = cur
+                .with_minute(0)
+                .and_then(|d| d.with_second(0))
+                .unwrap_or(cur)
+                + Duration::hours(1);
+            continue;
+        }
+        // 4. Minute
+        if (cron.min & (1u64 << cur.minute())) == 0 {
+            cur = cur.with_second(0).unwrap_or(cur) + Duration::minutes(1);
+            continue;
+        }
+        // 5. Second
+        if (cron.sec & (1u64 << cur.second())) == 0 {
+            cur += Duration::seconds(1);
+            continue;
+        }
+
+        if let Some(dt) = Local.from_local_datetime(&cur).earliest() {
+            results.push(dt);
+        }
+        cur += if cron.has_seconds {
+            Duration::seconds(1)
+        } else {
+            Duration::minutes(1)
+        };
+    }
+
+    results
+}
+
 // MARK: - 8. Single-line Normalization
 
 fn collapse_to_single_line(raw: &str) -> Option<String> {
@@ -1288,5 +2254,115 @@ mod tests {
         assert!(generate_identifier_cases("订单超时").is_empty());
         // Multi-line should return empty
         assert!(generate_identifier_cases("hello\nworld").is_empty());
+    }
+
+    #[test]
+    fn curl_detection_parses_and_redacts_secrets() {
+        let cmd = "curl -X POST 'https://api.example.com/v1/orders?debug=1' \\\n  -H 'Authorization: Bearer super_secret_token_12345' \\\n  -H 'Cookie: sid=xyz123456' \\\n  -H 'Content-Type: application/json' \\\n  --data-raw '{\"amount\":99,\"api_key\":\"sk-1234567890abcdef\"}'";
+        let res = inspect_text(cmd);
+        assert!(res
+            .insights
+            .iter()
+            .any(|i| i.kind == "curl" && i.value.starts_with("POST api.example.com/v1/orders")));
+
+        let summary = res
+            .transforms
+            .iter()
+            .find(|t| t.id == "curl_summary")
+            .expect("curl_summary missing");
+        let parsed: Value = serde_json::from_str(&summary.output).unwrap();
+        assert_eq!(parsed["method"], "POST");
+        assert_eq!(parsed["query"]["debug"], "1");
+        assert_eq!(parsed["body"]["amount"], 99);
+
+        let redacted = res
+            .transforms
+            .iter()
+            .find(|t| t.id == "curl_redact")
+            .expect("curl_redact missing");
+        assert!(redacted.output.contains("Authorization: Bearer <REDACTED>"));
+        assert!(redacted.output.contains("Cookie: <REDACTED>"));
+        assert!(!redacted.output.contains("super_secret_token_12345"));
+        assert!(!redacted.output.contains("xyz123456"));
+        assert!(!redacted.output.contains("sk-1234567890abcdef"));
+    }
+
+    #[test]
+    fn cron_detection_explains_and_computes_next_runs() {
+        let res = inspect_text("*/15 9-18 * * 1-5");
+        assert!(res
+            .insights
+            .iter()
+            .any(|i| i.kind == "cron" && i.value.contains("(+4)")));
+        let tf = res
+            .transforms
+            .iter()
+            .find(|t| t.id == "cron_schedule")
+            .expect("cron_schedule missing");
+        assert!(tf.output.contains("1. "));
+        assert!(tf.output.contains("5. "));
+
+        let res6 = inspect_text("0 */10 * * * ?");
+        assert!(res6.insights.iter().any(|i| i.kind == "cron"));
+
+        // Plain prose or bare 5 numbers should NOT trigger cron
+        assert!(!inspect_text("1 2 3 4 5")
+            .insights
+            .iter()
+            .any(|i| i.kind == "cron"));
+        assert!(!inspect_text("one two three four five")
+            .insights
+            .iter()
+            .any(|i| i.kind == "cron"));
+    }
+
+    #[test]
+    fn curl_keeps_get_and_redacts_authority_and_nested_values() {
+        let inspect = |s: &str, id: &str| {
+            inspect_text(s)
+                .transforms
+                .into_iter()
+                .find(|t| t.id == id)
+                .unwrap()
+                .output
+        };
+        let get = "curl -G -d 'q=test' --data-urlencode 'token=abc' 'https://alice:demo@localhost:8443/orders?%74oken=xyz'";
+        let safe = inspect(get, "curl_redact");
+        assert!(safe.starts_with("curl -G 'https://localhost:8443/orders?%74oken=***'"));
+        assert!(safe.contains("--data-urlencode 'token=***'"));
+        assert_eq!(
+            redact_curl_body("--data-urlencode", "password=a&b"),
+            "password=***"
+        );
+        assert_eq!(redact_curl_body("-F", "password=a&b"), "password=***");
+        assert_eq!(
+            redact_curl_body("-d", "password=private&k=v"),
+            "password=***&k=v"
+        );
+        let summary: Value = serde_json::from_str(&inspect(get, "curl_summary")).unwrap();
+        assert_eq!(summary["query"]["q"], "test");
+        assert!(summary.get("body").is_none());
+        for body in [
+            r#"{"nested":[{"password":"a\"private"}]}"#.to_owned(),
+            "{\"password\":\n\"private\"}".into(),
+            "password=private&data=".to_owned() + &"x".repeat(MAX_REDACT_BYTES),
+            "{\"password\":\"private\"".into(),
+        ] {
+            let cmd =
+                format!("curl -X 'custom method' https://example.org -H 'Cookie: sid' -d '{body}'");
+            let safe = inspect(&cmd, "curl_redact");
+            assert!(!safe.contains("private"));
+            assert!(safe.contains("-X 'custom method'"));
+        }
+    }
+
+    #[test]
+    fn cron_sparse_schedules_return_five_dates() {
+        let now = Local.with_ymd_and_hms(2096, 3, 1, 12, 0, 0).unwrap();
+        for (expr, last) in [("@yearly", 2101), ("0 0 29 2 *", 2120)] {
+            let runs = next_cron_runs(&parse_cron_expression(expr).unwrap(), now, 5);
+            assert_eq!(runs.len(), 5);
+            assert_eq!(runs[4].year(), last);
+        }
     }
 }

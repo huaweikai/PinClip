@@ -49,6 +49,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
 
     private let previewOverlay = QuickPreviewOverlayView()
     private let editOverlay = ClipboardEditOverlayView()
+    private let diffOverlay = ClipboardDiffOverlayView()
     private var editingItemId: Int64?
 
     init(frame: NSRect, vm: ClipboardViewModel, locale: ThemeLocaleService) {
@@ -68,6 +69,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         setupFooterBar()
         setupPreviewOverlay()
         setupEditOverlay()
+        setupDiffOverlay()
         setupBorderOverlay()
         layoutHierarchy()
         applyDynamicColors()
@@ -86,6 +88,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     }
 
     func focusSearchField() {
+        guard vm?.isDiffOpen != true else { return }
         window?.makeFirstResponder(searchField)
     }
 
@@ -98,11 +101,14 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         vm?.onFeedback = nil
         vm?.onRequestEdit = nil
         vm?.onCancelEdit = nil
+        vm?.onRequestDiff = nil
+        vm?.onCancelDiff = nil
         searchField.delegate = nil
         listView?.teardown()
         hudToast.dismiss()
         previewOverlay.clear()
         editOverlay.clear()
+        diffOverlay.clear()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -223,7 +229,6 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         contentHost.addSubview(emptyStateView)
 
         hudToast.translatesAutoresizingMaskIntoConstraints = false
-        contentHost.addSubview(hudToast)
 
         NSLayoutConstraint.activate([
             listView.topAnchor.constraint(equalTo: contentHost.topAnchor),
@@ -234,10 +239,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             emptyStateView.topAnchor.constraint(equalTo: contentHost.topAnchor),
             emptyStateView.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
             emptyStateView.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
-            emptyStateView.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor),
-
-            hudToast.centerXAnchor.constraint(equalTo: contentHost.centerXAnchor),
-            hudToast.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor, constant: -10)
+            emptyStateView.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor)
         ])
 
         bottomDivider.wantsLayer = true
@@ -297,6 +299,13 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         previewOverlay.onPinText = { [weak self] text, isCode in
             self?.vm?.pinTextToScreen(text, isCode: isCode)
         }
+        previewOverlay.onPinQr = { [weak self] text, id in
+            self?.vm?.pinQrToScreen(text, id: id)
+        }
+        previewOverlay.onDiff = { [weak self] row in
+            self?.vm?.closePreview()
+            self?.beginDiff(anchor: row)
+        }
         addSubview(previewOverlay)
     }
 
@@ -310,6 +319,40 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             self?.confirmEdit(text: text)
         }
         addSubview(editOverlay)
+    }
+
+    private func setupDiffOverlay() {
+        diffOverlay.isHidden = true
+        diffOverlay.translatesAutoresizingMaskIntoConstraints = false
+        diffOverlay.onClose = { [weak self] in
+            self?.cancelDiff()
+        }
+        diffOverlay.onCopyPatch = { [weak self] patch, done in
+            self?.vm?.copyDiffPatch(patch, completion: done)
+        }
+        diffOverlay.onMakePatch = { [weak self] input, done in
+            self?.vm?.makeDiffPatch(input, completion: done)
+        }
+        diffOverlay.onFeedback = { [weak self] event in
+            self?.handleFeedback(event)
+        }
+        diffOverlay.onPinPatch = { [weak self] patch in
+            self?.hideDiffOverlayIfNeeded()
+            self?.vm?.pinTextToScreen(patch, isCode: true)
+        }
+        diffOverlay.onResolveContent = { [weak self] id, fallback, truncated, done in
+            self?.vm?.loadFullContent(id: id, fallback: fallback, isTruncated: truncated, completion: done)
+        }
+        diffOverlay.onRunDiff = { [weak self] input, done in
+            self?.vm?.runDiff(input, completion: done)
+        }
+        addSubview(diffOverlay)
+        // Keep copy and error feedback visible above both overlays.
+        addSubview(hudToast)
+        NSLayoutConstraint.activate([
+            hudToast.centerXAnchor.constraint(equalTo: centerXAnchor),
+            hudToast.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor, constant: -DesignTokens.Space.s3)
+        ])
     }
 
     private func setupBorderOverlay() {
@@ -401,7 +444,13 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             editOverlay.topAnchor.constraint(equalTo: topAnchor),
             editOverlay.leadingAnchor.constraint(equalTo: leadingAnchor),
             editOverlay.trailingAnchor.constraint(equalTo: trailingAnchor),
-            editOverlay.bottomAnchor.constraint(equalTo: bottomAnchor)
+            editOverlay.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            // Diff overlay
+            diffOverlay.topAnchor.constraint(equalTo: topAnchor),
+            diffOverlay.leadingAnchor.constraint(equalTo: leadingAnchor),
+            diffOverlay.trailingAnchor.constraint(equalTo: trailingAnchor),
+            diffOverlay.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
     }
 
@@ -483,6 +532,15 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             }
             .store(in: &cancellables)
 
+        vm.$isDiffOpen
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] open in
+                if !open {
+                    self?.hideDiffOverlayIfNeeded()
+                }
+            }
+            .store(in: &cancellables)
+
         locale.$resolvedLocale
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -520,6 +578,12 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         vm.onCancelEdit = { [weak self] in
             self?.cancelEdit()
         }
+        vm.onRequestDiff = { [weak self] anchor in
+            self?.beginDiff(anchor: anchor)
+        }
+        vm.onCancelDiff = { [weak self] in
+            self?.cancelDiff()
+        }
     }
 
     private func handleFeedback(_ event: ClipboardFeedbackEvent) {
@@ -550,6 +614,32 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
                 text: locale.str(L10n.Dev.transformedCopied),
                 symbol: "checkmark.circle.fill",
                 tint: DesignTokens.Theme.Status.success.dynamic
+            )
+        case .diffCopied:
+            PinMotion.haptic(.levelChange)
+            hudToast.show(
+                text: locale.str(L10n.Dev.diffCopied),
+                symbol: "checkmark.circle.fill",
+                tint: DesignTokens.Theme.Status.success.dynamic
+            )
+        case .diffNeedTwo:
+            hudToast.show(
+                text: locale.str(L10n.Dev.diffNeedTwo),
+                symbol: "info.circle.fill",
+                tint: DesignTokens.Theme.Text.secondary.dynamic
+            )
+        case .qrFailed, .diffFailed, .diffCopyFailed, .textUnavailable:
+            let message: L10nText
+            switch event {
+            case .qrFailed(let tooLong): message = tooLong ? L10n.Dev.qrTooLong : L10n.Dev.qrFailed
+            case .diffFailed(let limit): message = limit ? L10n.Dev.diffLimit : L10n.Dev.diffFailed
+            case .diffCopyFailed: message = L10n.Pin.toastCopyFailed
+            default: message = L10n.Dev.textUnavailable
+            }
+            hudToast.show(
+                text: locale.str(message),
+                symbol: "exclamationmark.triangle.fill",
+                tint: DesignTokens.Theme.Status.danger.dynamic
             )
         }
     }
@@ -709,6 +799,57 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         vm.pasteEditedText(text)
     }
 
+    // MARK: - Text Diff Overlay
+
+    private func beginDiff(anchor: ClipRowPresentation?) {
+        guard let vm else { return }
+        let textRows = vm.rows.filter { !$0.item.isImage }
+        guard textRows.count >= 2 else {
+            vm.notifyDiffNeedTwo()
+            return
+        }
+
+        guard let anchor, let anchorIdx = textRows.firstIndex(where: { $0.id == anchor.id }) else {
+            handleFeedback(.textUnavailable)
+            return
+        }
+        let leftIdx = (anchorIdx + 1 < textRows.count) ? anchorIdx + 1 : anchorIdx - 1
+        let rightIdx = anchorIdx
+
+        let candidates: [ClipboardDiffOverlayView.Candidate] = textRows.enumerated().map { idx, row in
+            let compact = row.previewText
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let clipped = compact.count > 30 ? String(compact.prefix(30)) + "…" : compact
+            return ClipboardDiffOverlayView.Candidate(
+                id: row.id,
+                label: "#\(idx + 1) · \(clipped)",
+                previewContent: row.item.content,
+                isTruncated: row.item.isContentTruncated
+            )
+        }
+
+        vm.closePreview()
+        hideEditOverlayIfNeeded()
+        diffOverlay.present(candidates: candidates, leftIndex: leftIdx, rightIndex: rightIdx, locale: locale)
+        diffOverlay.isHidden = false
+        vm.beginDiff()
+        diffOverlay.focusDocument()
+    }
+
+    private func hideDiffOverlayIfNeeded() {
+        guard !diffOverlay.isHidden else { return }
+        diffOverlay.isHidden = true
+        diffOverlay.clear()
+    }
+
+    private func cancelDiff() {
+        vm?.endDiff()
+        hideDiffOverlayIfNeeded()
+        focusSearchField()
+    }
+
     private func refreshLocalizedStrings() {
         searchField.placeholderString = locale.str(L10n.Clipboard.searchPlaceholder)
         filterButtons["all"]?.setTitle(locale.str(L10n.Clipboard.filterAll))
@@ -764,6 +905,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         footerFilterHint.refreshAppearance()
         previewOverlay.refreshAppearance()
         editOverlay.refreshAppearance()
+        diffOverlay.refreshAppearance()
     }
 
     // MARK: - Actions & NSTextFieldDelegate
@@ -807,6 +949,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if vm?.isDiffOpen == true { return true }
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
             vm?.pasteSelected()
             return true
@@ -1071,6 +1214,8 @@ private final class QuickPreviewOverlayView: NSView {
     var onPasteText: ((String) -> Void)?
     var onCopyText: ((String) -> Void)?
     var onPinText: ((String, Bool) -> Void)?
+    var onPinQr: ((String, Int64) -> Void)?
+    var onDiff: ((ClipRowPresentation) -> Void)?
 
     private var currentRow: ClipRowPresentation?
     private var originalFullText: String = ""
@@ -1082,6 +1227,8 @@ private final class QuickPreviewOverlayView: NSView {
     private let scrimView = NSView()
     private let cardBackdrop = NSVisualEffectView()
     private let titleLabel = NSTextField(labelWithString: "")
+    private let diffButton = NSButton()
+    private let qrPinButton = NSButton()
     private let timeLabel = NSTextField(labelWithString: "")
     private let closeButton = NSButton()
     private let headerDivider = NSView()
@@ -1139,6 +1286,21 @@ private final class QuickPreviewOverlayView: NSView {
         titleLabel.textColor = DesignTokens.Theme.Text.primary.dynamic
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        diffButton.bezelStyle = .rounded
+        diffButton.controlSize = .mini
+        diffButton.target = self
+        diffButton.action = #selector(handleDiffTap)
+        diffButton.translatesAutoresizingMaskIntoConstraints = false
+
+        qrPinButton.isBordered = false
+        qrPinButton.bezelStyle = .regularSquare
+        qrPinButton.image = NSImage(systemSymbolName: PinClipIcons.qrCode, accessibilityDescription: nil)
+        qrPinButton.contentTintColor = DesignTokens.Theme.Text.secondary.dynamic
+        qrPinButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: DesignTokens.TypeScale.body.size, weight: .medium)
+        qrPinButton.target = self
+        qrPinButton.action = #selector(handleQrPinTap)
+        qrPinButton.translatesAutoresizingMaskIntoConstraints = false
+
         timeLabel.font = .systemFont(ofSize: 11)
         timeLabel.textColor = DesignTokens.Theme.Text.secondary.dynamic
         timeLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -1153,6 +1315,8 @@ private final class QuickPreviewOverlayView: NSView {
         closeButton.translatesAutoresizingMaskIntoConstraints = false
 
         header.addSubview(titleLabel)
+        header.addSubview(diffButton)
+        header.addSubview(qrPinButton)
         header.addSubview(timeLabel)
         header.addSubview(closeButton)
         cardBackdrop.addSubview(header)
@@ -1303,6 +1467,12 @@ private final class QuickPreviewOverlayView: NSView {
             closeButton.heightAnchor.constraint(equalToConstant: 18),
             timeLabel.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
             timeLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            qrPinButton.trailingAnchor.constraint(equalTo: timeLabel.leadingAnchor, constant: -DesignTokens.Space.s2),
+            qrPinButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            qrPinButton.widthAnchor.constraint(equalToConstant: DesignTokens.Space.s5),
+            qrPinButton.heightAnchor.constraint(equalToConstant: DesignTokens.Space.s5),
+            diffButton.trailingAnchor.constraint(equalTo: qrPinButton.leadingAnchor, constant: -DesignTokens.Space.s2),
+            diffButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             headerDivider.topAnchor.constraint(equalTo: header.bottomAnchor),
             headerDivider.leadingAnchor.constraint(equalTo: cardBackdrop.leadingAnchor),
@@ -1370,6 +1540,9 @@ private final class QuickPreviewOverlayView: NSView {
         }
 
         titleLabel.stringValue = locale.str(L10n.Clipboard.previewTitle)
+        diffButton.title = locale.str(L10n.Dev.diffAction)
+        diffButton.toolTip = locale.str(L10n.Dev.diffTooltipMac)
+        qrPinButton.toolTip = locale.str(L10n.Dev.qrPinTooltip)
         timeLabel.stringValue = locale.isChinese ? row.relativeTimeZh : row.relativeTimeEn
         pinTextButton.title = locale.str(L10n.Clipboard.pinText)
         copyTextButton.title = locale.str(L10n.Common.copy)
@@ -1378,6 +1551,8 @@ private final class QuickPreviewOverlayView: NSView {
 
         if row.item.isImage {
             textColumnStack.isHidden = true
+            diffButton.isHidden = true
+            qrPinButton.isHidden = true
             pinTextButton.isHidden = true
             copyTextButton.isHidden = true
             translateButton.isHidden = true
@@ -1401,6 +1576,9 @@ private final class QuickPreviewOverlayView: NSView {
             imageView.image = nil
             imageView.isHidden = true
             textColumnStack.isHidden = false
+            diffButton.isHidden = false
+            qrPinButton.isHidden = false
+            qrPinButton.isEnabled = fullText != nil
             pinTextButton.isHidden = false
             copyTextButton.isHidden = false
             translateButton.isHidden = false
@@ -1587,6 +1765,8 @@ private final class QuickPreviewOverlayView: NSView {
         case "url_query": return " \(locale.str(L10n.Dev.insightUrlQuery)) "
         case "url_decoded": return " \(locale.str(L10n.Dev.insightUrlDecoded)) "
         case "base64": return " \(locale.str(L10n.Dev.insightBase64)) "
+        case "curl": return " \(locale.str(L10n.Dev.insightCurl)) "
+        case "cron": return " \(locale.str(L10n.Dev.insightCron)) "
         default: return " \(insight.label_key) "
         }
     }
@@ -1594,6 +1774,9 @@ private final class QuickPreviewOverlayView: NSView {
     private static func transformLabel(for id: String, locale: ThemeLocaleService) -> String {
         switch id {
         case "jwt_decode": return locale.str(L10n.Dev.tfJwtDecode)
+        case "curl_summary": return locale.str(L10n.Dev.tfCurlSummary)
+        case "curl_redact": return locale.str(L10n.Dev.tfCurlRedact)
+        case "cron_schedule": return locale.str(L10n.Dev.tfCronSchedule)
         case "timestamp_local": return locale.str(L10n.Dev.tfTimestampLocal)
         case "timestamp_utc": return locale.str(L10n.Dev.tfTimestampUtc)
         case "datetime_unix_s": return locale.str(L10n.Dev.tfDatetimeUnixS)
@@ -1667,6 +1850,19 @@ private final class QuickPreviewOverlayView: NSView {
         guard !text.isEmpty else { return }
         let useMono = activeTransformId != nil || currentRow?.visualKind == .code
         onPinText?(text, useMono)
+    }
+
+    @objc private func handleQrPinTap() {
+        let text = activeDisplayText()
+        guard !text.isEmpty else { return }
+        guard qrPinButton.isEnabled, let row = currentRow else { return }
+        onPinQr?(text, row.id)
+    }
+
+    @objc private func handleDiffTap() {
+        if let row = currentRow {
+            onDiff?(row)
+        }
     }
 
     @objc private func handleCopyTextTap() {

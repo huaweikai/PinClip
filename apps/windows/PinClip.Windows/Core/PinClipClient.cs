@@ -232,6 +232,12 @@ public sealed class PinClipClient : IDisposable
     public string SaveImageFileToDesktop(string pngPath) => Invoke<string>("save_image_file_to_desktop", new { png_path = pngPath });
     public Task<DevInspectResult> DevInspectTextAsync(string text) => InvokeAsync<DevInspectResult>("dev_inspect_text", new { text });
     public Task<List<IdentifierVariant>> DevIdentifierCasesAsync(string text) => InvokeAsync<List<IdentifierVariant>>("dev_identifier_cases", new { text });
+    public Task<TextDiffResult> DevDiffTextAsync(string left, string right, bool semanticJson = true)
+        => InvokeAsync<TextDiffResult>("dev_diff_text", new { left, right, semantic_json = semanticJson });
+    public Task<string> DevDiffPatchAsync(string left, string right, bool semanticJson)
+        => InvokeAsync<string>("dev_diff_patch", new { left, right, semantic_json = semanticJson });
+    public Task<GeneratedQrPng> DevGenerateQrPngAsync(string text, uint? size = null)
+        => InvokeAsync<GeneratedQrPng>("dev_generate_qr_png", new { text, size });
     public void TrimMemory() => InvokeVoid("trim_memory");
 
     public void Dispose()

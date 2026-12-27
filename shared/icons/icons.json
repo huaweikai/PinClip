@@ -43,6 +43,8 @@
   "tool_step": { "macos": "1.circle", "windows": "\uF146" },
   "tool_spotlight": { "macos": "viewfinder.circle", "windows": "\uE754" },
   "beautify": { "macos": "sparkles", "windows": "\uE734" },
+  "diff_swap": { "macos": "arrow.left.arrow.right", "windows": "\uE8AB" },
+  "dismiss": { "macos": "xmark.circle.fill", "windows": "\uE711" },
   "qr_code": { "macos": "qrcode.viewfinder", "windows": "\uED14" },
   "redact": { "macos": "eye.slash", "windows": "\uE8A1" },
   "click_through": { "macos": "cursorarrow.rays", "windows": "\uE8B0" },

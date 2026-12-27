@@ -294,6 +294,36 @@ struct RetranslateBlocksResult: Codable {
     let resolved_target_lang: String
 }
 
+struct DiffSpan: Codable, Equatable {
+    let text: String
+    let changed: Bool
+}
+
+struct DiffLine: Codable, Equatable {
+    let kind: String
+    let left_line: Int?
+    let right_line: Int?
+    let text: String
+    let spans: [DiffSpan]
+}
+
+struct TextDiffResult: Codable, Equatable {
+    let identical: Bool
+    let can_semantic_json: Bool
+    let semantic_json_applied: Bool
+    let added_lines: Int
+    let removed_lines: Int
+    let unchanged_lines: Int
+    let lines: [DiffLine]
+    let truncated: Bool
+}
+
+struct GeneratedQrPng: Codable, Equatable {
+    let png_path: String
+    let width: UInt32
+    let height: UInt32
+}
+
 struct SystemPermissionsStatus: Codable, Equatable {
     let platform: String
     let accessibility: Bool
@@ -764,6 +794,23 @@ final class PinClipClient: ObservableObject {
 
     func devIdentifierCases(_ text: String) -> [IdentifierVariant] {
         (try? invoke("dev_identifier_cases", payload: ["text": text])) ?? []
+    }
+
+    func devDiffText(left: String, right: String, semanticJson: Bool = true) throws -> TextDiffResult {
+        try invoke(
+            "dev_diff_text",
+            payload: ["left": left, "right": right, "semantic_json": semanticJson]
+        )
+    }
+
+    func devDiffPatch(left: String, right: String, semanticJson: Bool) throws -> String {
+        try invoke("dev_diff_patch", payload: ["left": left, "right": right, "semantic_json": semanticJson])
+    }
+
+    func devGenerateQrPng(text: String, size: UInt32? = nil) throws -> GeneratedQrPng {
+        var payload: [String: Any] = ["text": text]
+        if let size { payload["size"] = size }
+        return try invoke("dev_generate_qr_png", payload: payload)
     }
 
     func trimMemory() {

@@ -1,6 +1,7 @@
 pub mod backup;
 pub mod clipboard;
 pub mod dev_tools;
+pub mod diff;
 pub mod imaging;
 pub mod ocr_onnx;
 pub mod ocr_pack;
@@ -9,6 +10,7 @@ pub mod packs;
 pub mod privacy;
 pub mod privacy_ner;
 pub mod privacy_pack;
+pub mod qr_gen;
 mod secret_store;
 pub mod settings;
 pub mod shortcuts;

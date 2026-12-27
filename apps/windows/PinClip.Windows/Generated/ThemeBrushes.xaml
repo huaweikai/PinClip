@@ -47,6 +47,13 @@
     <SolidColorBrush x:Key="PinStatusWarningsoftBrush" Color="#1AF59E0B" />
     <SolidColorBrush x:Key="PinStatusDangerBrush" Color="#FFDC2626" />
     <SolidColorBrush x:Key="PinStatusDangersoftBrush" Color="#18DC2626" />
+    <SolidColorBrush x:Key="PinDiffAddedBrush" Color="#2216A34A" />
+    <SolidColorBrush x:Key="PinDiffInsertBrush" Color="#4D16A34A" />
+    <SolidColorBrush x:Key="PinDiffRemovedBrush" Color="#22DC2626" />
+    <SolidColorBrush x:Key="PinDiffDeleteBrush" Color="#4DDC2626" />
+    <SolidColorBrush x:Key="PinDiffPositiveBrush" Color="#FF15803D" />
+    <SolidColorBrush x:Key="PinDiffNegativeBrush" Color="#FFB91C1C" />
+    <SolidColorBrush x:Key="PinDiffScrimBrush" Color="#6E000000" />
     <SolidColorBrush x:Key="PinInputRestBrush" Color="#DFFFFFFF" />
     <SolidColorBrush x:Key="PinInputFocusringBrush" Color="#804F66F2" />
     <SolidColorBrush x:Key="PinControlKeycapBrush" Color="#E8F1F5F9" />

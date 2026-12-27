@@ -197,6 +197,9 @@
 - [x] 粘贴：选中行 120ms 高亮闪烁 → 面板 `fast` 收起 → 触控板 haptic。
 - [x] 首次打开（ViewModel 冷启动）：前 6 行 `stagger` 入场；热启动不播放，保证 0ms 体感。
 
+- [x] 双端剪贴板对比保留所选文本和相邻项。长文本折叠未变区域，超出预览预算显示提示，导出时生成完整内容。
+- [x] 双端预览在全文就绪后启用二维码，切换记录或关闭预览会丢弃旧请求。
+
 ### 4.2 截图遮罩
 
 **视觉**
@@ -485,3 +488,4 @@ flowchart LR
 | 2026-12-26 | 隐私自动打码 MVP（双端截图遮罩）：新增 `pinclip-core::privacy` + FFI `detect_privacy_regions`，本地 OCR 行框 + 正则/校验识别手机号、座机（区号规则）、18 位身份证（GB 11643 校验码+出生日期+省级代码）、银行卡（16–19 位 + Luhn + 常见 BIN）、邮箱、护照（`E/G`+8 位），并带「手机/电话/身份证/银行卡/账号」等标签上下文兜底（容错校验失败的 OCR 误识别），按 CJK/ASCII 字宽估算行内子框并合并重叠区域；双端工具栏新增隐私打码按钮（`M`，shared 图标 `redact` 与文案），检测原始选区后为每处生成不可逆像素化马赛克块（Windows 像素块组复用 `mosaic` 变换，macOS 新增 `AnnotationItem.redaction` 绘制降采样马赛克图），支持点选移动/缩放/删除/撤销与重复点击位置去重，HUD 提示扫描中/已遮挡 N 处/未发现/失败。 | 参考 CN PII Anonymization / Presidio 的规则与校验思路（全部本地 Rust 实现，无模型无联网）；不做头像/昵称/地址，不跨行匹配；子框按字宽估算可能多遮；撤销仍按单块。 |
 | 2026-12-26 | 通用可选能力包底座（`pinclip-core::packs`）+ 隐私 NER 能力包（`privacy-ner`，AstrLink Guard int8，Apache-2.0，ONNX Runtime 1.23.0 + `ort` `load-dynamic`）：将原单包实现重构为可扩展的 `PackSpec` 注册表、通用清单（`kind` + `config` + `files`）、流式 zip 校验安装（64KB 分块 + `.take()` 防 OOM + 替换前完整目录校验）与通用 FFI（`packs_list` / `pack_install` / `pack_remove`），内置目录统一为 `packs/<id>`（Windows）与 `Contents/Resources/Packs/<id>`（macOS），双端设置页改为数据驱动的「扩展能力包」列表；同步修复 macOS `codesign` 改写 `libonnxruntime.dylib` 大小导致清单校验失败（签完 dylib 后 `--refresh-manifest` 再签 `.app` 并 `--verify-manifest`）、NER 会话空闲 90s 自动释放、去重短文本二次分词、长文本重叠切块+二分防超长、BIO 均值置信度、Windows 异步扫描选区变更竞态与双端扫描中 Toast 提前消失。 | macOS 侧本机无 Swift 工具链仅静态核对，需回 Mac 构建手测；`ORT_ENV` 进程内仅初始化一次，未来升级 ORT 大版本需重启生效；NER 仅消费 `private_person` / `private_address` / `common_secret` 三类实体，阈值取 `config.threshold`（默认 0.8） |
 | 2026-12-26 | 本地高精度 OCR 能力包（`ocr-ppocr`，PP-OCRv5 Mobile ONNX，Apache-2.0）：抽出共享 `ort_runtime.rs`（`privacy-ner` 与 `ocr-ppocr` 共用全局 `ORT_ENV` 与 Windows DLL 内容寻址防锁缓存），新增 `ocr_pack.rs` 注册到 `packs.rs` 及纯 Rust `ocr_onnx.rs`（16px 边缘复制补边 + DBNet 连通域与解析式 unclip 扩框 + 按宽高比排序动态批处理 SVTR/CRNN 识别 + CTC 贪心解码 + 90s 空闲卸载）；接入 `ocr.rs`、`privacy.rs`、`translate/mod.rs` 及 FFI `ocr_image_file` / `translate_image_file` 优先调用并无感回退系统 OCR，新增 `scripts/prepare_ocr_pack.py`（ModelScope 主源 + HuggingFace 备源 + SHA256 校验）并同步集成到双端发布构建与设置页能力包列表。 | 暂不加载 `cls` 180° 方向分类模型（面向桌面正向截图）；macOS 侧仅静态核对需回 Mac 构建验证；Windows x64 完成真实 PP-OCRv5 模型端到端识别实测 |
+| 2026-12-27 | 剪贴板开发工具双端同步。对比和二维码入口位于预览标题栏，Windows 英文按钮组可换行。对比层接管焦点，重新计算期间禁用复制和贴图。差异配色统一取自共享主题的 `diff` 组。 | 长文本按相同行折叠，预览最多 1200 行、512 KiB 正文。复制或贴图用原始快照重新生成完整对比。两侧共用 2 MiB 输入限制，每侧最多 10 万行，比较过于复杂时明确提示。二维码保留原文首尾空白。 |
