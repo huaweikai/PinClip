@@ -498,6 +498,14 @@ public static class L10n
     public static string RecordCursorTooltip => I18n.T("显示/隐藏鼠标光标", "Show / hide mouse cursor");
     public static string RecordFpsTooltip => I18n.T("切换录制帧率", "Switch recording FPS");
     public static string RecordResTooltip => I18n.T("切换输出分辨率上限", "Switch max output resolution");
+    public static string RecordAnnotate => I18n.T("标注", "Draw");
+    public static string RecordAnnotateTooltip => I18n.T("开启/关闭录制中实时标注（关闭时穿透操作）", "Toggle live recording annotations (click-through when off)");
+    public static string RecordToolLaser => I18n.T("激光笔（自动渐隐）", "Laser (auto-fade)");
+    public static string RecordToolPen => I18n.T("画笔", "Pen");
+    public static string RecordToolArrow => I18n.T("箭头", "Arrow");
+    public static string RecordToolRect => I18n.T("方框", "Rectangle");
+    public static string RecordUndo => I18n.T("撤销", "Undo");
+    public static string RecordClear => I18n.T("清空标注", "Clear drawings");
 }
 
 public static class DesignTokens

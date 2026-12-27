@@ -507,5 +507,13 @@
   "record_cursor_on": "Cursor",
   "record_cursor_tooltip": "Show / hide mouse cursor",
   "record_fps_tooltip": "Switch recording FPS",
-  "record_res_tooltip": "Switch max output resolution"
+  "record_res_tooltip": "Switch max output resolution",
+  "record_annotate": "Draw",
+  "record_annotate_tooltip": "Toggle live recording annotations (click-through when off)",
+  "record_tool_laser": "Laser (auto-fade)",
+  "record_tool_pen": "Pen",
+  "record_tool_arrow": "Arrow",
+  "record_tool_rect": "Rectangle",
+  "record_undo": "Undo",
+  "record_clear": "Clear drawings"
 }

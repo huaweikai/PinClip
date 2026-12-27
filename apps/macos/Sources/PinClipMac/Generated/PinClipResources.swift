@@ -540,6 +540,14 @@ enum L10n {
         static let cursorTooltip = L10nText(zh: "显示/隐藏鼠标光标", en: "Show / hide mouse cursor")
         static let fpsTooltip = L10nText(zh: "切换录制帧率", en: "Switch recording FPS")
         static let resTooltip = L10nText(zh: "切换输出分辨率上限", en: "Switch max output resolution")
+        static let annotate = L10nText(zh: "标注", en: "Draw")
+        static let annotateTooltip = L10nText(zh: "开启/关闭录制中实时标注（关闭时穿透操作）", en: "Toggle live recording annotations (click-through when off)")
+        static let toolLaser = L10nText(zh: "激光笔（自动渐隐）", en: "Laser (auto-fade)")
+        static let toolPen = L10nText(zh: "画笔", en: "Pen")
+        static let toolArrow = L10nText(zh: "箭头", en: "Arrow")
+        static let toolRect = L10nText(zh: "方框", en: "Rectangle")
+        static let undo = L10nText(zh: "撤销", en: "Undo")
+        static let clear = L10nText(zh: "清空标注", en: "Clear drawings")
     }
 
 }

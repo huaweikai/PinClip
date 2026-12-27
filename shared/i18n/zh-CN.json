@@ -507,5 +507,13 @@
   "record_cursor_on": "录光标",
   "record_cursor_tooltip": "显示/隐藏鼠标光标",
   "record_fps_tooltip": "切换录制帧率",
-  "record_res_tooltip": "切换输出分辨率上限"
+  "record_res_tooltip": "切换输出分辨率上限",
+  "record_annotate": "标注",
+  "record_annotate_tooltip": "开启/关闭录制中实时标注（关闭时穿透操作）",
+  "record_tool_laser": "激光笔（自动渐隐）",
+  "record_tool_pen": "画笔",
+  "record_tool_arrow": "箭头",
+  "record_tool_rect": "方框",
+  "record_undo": "撤销",
+  "record_clear": "清空标注"
 }

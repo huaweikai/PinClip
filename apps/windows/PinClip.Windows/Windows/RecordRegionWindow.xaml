@@ -31,7 +31,7 @@
                                 <Setter TargetName="Bg" Property="Background" Value="#26FFFFFF" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.45" />
+                                <Setter Property="Opacity" Value="0.38" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -62,6 +62,34 @@
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="RecToolIconBtnStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#E5E7EB" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg"
+                                CornerRadius="5"
+                                Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#2CFFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.35" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -101,6 +129,27 @@
     </Window.Resources>
 
     <Canvas x:Name="RootCanvas" Background="Transparent">
+        <!-- Clipped live annotation drawing layer (captured natively via BitBlt CAPTUREBLT) -->
+        <Canvas x:Name="AnnotationCanvas"
+                Background="Transparent"
+                IsHitTestVisible="False" />
+
+        <!-- Selection adorner layer (dashed frame + resize handles; hidden whenever not actively editing) -->
+        <Canvas x:Name="AnnotationAdornerCanvas"
+                Background="Transparent"
+                IsHitTestVisible="False" />
+
+        <!-- Invisible hit-capture surface active ONLY when live Draw Mode is ON -->
+        <Border x:Name="DrawHitLayer"
+                Background="#01000000"
+                Visibility="Collapsed"
+                Cursor="Cross"
+                MouseLeftButtonDown="DrawHitLayer_MouseLeftButtonDown"
+                MouseMove="DrawHitLayer_MouseMove"
+                MouseLeftButtonUp="DrawHitLayer_MouseLeftButtonUp"
+                MouseRightButtonUp="DrawHitLayer_MouseRightButtonUp"
+                LostMouseCapture="DrawHitLayer_LostMouseCapture" />
+
         <!-- Outer border sits 3px outside the captured region so it is NEVER captured into the video -->
         <Border x:Name="RegionFrame"
                 BorderBrush="#3B82F6"
@@ -175,7 +224,7 @@
                     </Button>
                 </StackPanel>
 
-                <!-- Active Recording Controls -->
+                <!-- Active Recording Controls + Live Annotation Toolbar -->
                 <StackPanel x:Name="RecordingPanel" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse x:Name="RecDot" Width="8" Height="8" Fill="#EF4444" Margin="2,0,7,0" VerticalAlignment="Center" />
                     <TextBlock x:Name="TimerText"
@@ -186,7 +235,7 @@
                                FontFamily="{StaticResource PinMonoFont}"
                                VerticalAlignment="Center"
                                Margin="0,0,8,0" />
-                    <Border CornerRadius="4" Background="#22FFFFFF" Padding="6,2" Margin="0,0,10,0" VerticalAlignment="Center">
+                    <Border CornerRadius="4" Background="#22FFFFFF" Padding="6,2" Margin="0,0,8,0" VerticalAlignment="Center">
                         <TextBlock x:Name="FormatBadgeText"
                                    Text="MP4 · 30fps"
                                    Foreground="#E5E7EB"
@@ -194,6 +243,57 @@
                                    FontWeight="SemiBold"
                                    FontFamily="{StaticResource PinMonoFont}" />
                     </Border>
+
+                    <Border Width="1" Height="16" Background="#2EFFFFFF" Margin="0,0,7,0" />
+
+                    <!-- Live Draw Mode Toggle -->
+                    <Button x:Name="AnnotateToggleBtn"
+                            Style="{StaticResource RecPillOptionBtnStyle}"
+                            Margin="0,0,6,0"
+                            Click="AnnotateToggleBtn_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xEE56;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,4,0" />
+                            <TextBlock x:Name="AnnotateToggleLabel" Text="标注" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Quick Clear button visible even when Draw Mode is collapsed (click-through) if annotations remain -->
+                    <Button x:Name="QuickClearBtn"
+                            Style="{StaticResource RecToolIconBtnStyle}"
+                            Visibility="Collapsed"
+                            Margin="0,0,6,0"
+                            Click="DrawClearBtn_Click">
+                        <TextBlock Text="&#xE74D;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" Foreground="#FCA5A5" />
+                    </Button>
+
+                    <!-- Expanded Live Annotation Tools (Laser / Pen / Arrow / Rect / Colors / Undo / Clear) -->
+                    <StackPanel x:Name="AnnotateToolsPanel" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+                        <Button x:Name="LaserToolBtn" Style="{StaticResource RecToolIconBtnStyle}" Tag="laser" Click="DrawToolBtn_Click">
+                            <TextBlock Text="&#xE945;" FontFamily="{StaticResource PinIconFont}" FontSize="12" />
+                        </Button>
+                        <Button x:Name="PenToolBtn" Style="{StaticResource RecToolIconBtnStyle}" Tag="pen" Click="DrawToolBtn_Click">
+                            <TextBlock Text="&#xEE56;" FontFamily="{StaticResource PinIconFont}" FontSize="12" />
+                        </Button>
+                        <Button x:Name="ArrowToolBtn" Style="{StaticResource RecToolIconBtnStyle}" Tag="arrow" Click="DrawToolBtn_Click">
+                            <TextBlock Text="&#xE72A;" FontFamily="{StaticResource PinIconFont}" FontSize="12" />
+                        </Button>
+                        <Button x:Name="RectToolBtn" Style="{StaticResource RecToolIconBtnStyle}" Tag="rect" Click="DrawToolBtn_Click">
+                            <TextBlock Text="&#xE739;" FontFamily="{StaticResource PinIconFont}" FontSize="12" />
+                        </Button>
+
+                        <Border Width="1" Height="14" Background="#28FFFFFF" Margin="4,0" />
+
+                        <StackPanel x:Name="DrawColorsPanel" Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0,4,0" />
+
+                        <Button x:Name="DrawUndoBtn" Style="{StaticResource RecToolIconBtnStyle}" IsEnabled="False" Click="DrawUndoBtn_Click">
+                            <TextBlock Text="&#xE7A7;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                        </Button>
+                        <Button x:Name="DrawClearBtn" Style="{StaticResource RecToolIconBtnStyle}" IsEnabled="False" Click="DrawClearBtn_Click">
+                            <TextBlock Text="&#xE74D;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                        </Button>
+                    </StackPanel>
+
+                    <Border Width="1" Height="16" Background="#2EFFFFFF" Margin="0,0,7,0" />
 
                     <Button x:Name="StopBtn" Style="{StaticResource RecActionBtnStyle}" Margin="0,0,4,0" Click="StopBtn_Click">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
