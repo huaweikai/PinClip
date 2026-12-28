@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 
 namespace PinClip.Windows.Core;
@@ -29,6 +30,57 @@ public enum ScrollFinalFrameStatus
     TooFast,
     TimedOut,
     Failed
+}
+
+internal sealed class ScrollFinalFrameObservation
+{
+    public const double TimeoutSeconds = 1.5;
+    private const double MinimumObservationSeconds = 0.36;
+    private const double QuietSeconds = 0.24;
+    private readonly double _startedAt;
+    private double _lastMovementAt;
+    private bool _awaitingWheelMovement;
+    private double? _lastUnchangedAt;
+    public ScrollFinalFrameStatus? TerminalStatus { get; set; }
+
+    public ScrollFinalFrameObservation(double startedAt, bool awaitingWheelMovement)
+    {
+        _startedAt = startedAt;
+        _lastMovementAt = startedAt;
+        _awaitingWheelMovement = awaitingWheelMovement;
+    }
+
+    public void Observe(string status, double receivedAt, bool afterWheelInput)
+    {
+        if (TerminalStatus is not null) return;
+        _lastUnchangedAt = status == "unchanged" ? receivedAt : null;
+        switch (status)
+        {
+            case "stitched":
+                if (afterWheelInput) _awaitingWheelMovement = false;
+                _lastMovementAt = receivedAt;
+                break;
+            case "too_fast":
+                TerminalStatus = ScrollFinalFrameStatus.TooFast;
+                break;
+            case "limit_reached":
+                TerminalStatus = ScrollFinalFrameStatus.SkippedAtLimit;
+                break;
+        }
+    }
+
+    public ScrollFinalFrameStatus? StatusAt(double now, bool allowSettled)
+    {
+        if (TerminalStatus is { } status) return status;
+        if (now - _startedAt >= TimeoutSeconds) return ScrollFinalFrameStatus.TimedOut;
+        // The pull-based Windows capturer can explicitly verify the final unchanged frame.
+        if (allowSettled && !_awaitingWheelMovement && _lastUnchangedAt is { } unchangedAt
+            && unchangedAt - _startedAt >= MinimumObservationSeconds && unchangedAt - _lastMovementAt >= QuietSeconds)
+        {
+            return ScrollFinalFrameStatus.Settled;
+        }
+        return null;
+    }
 }
 
 public sealed record ScrollExportOutcome(
@@ -95,6 +147,8 @@ public sealed class ScrollCaptureStateMachine
     private readonly uint _viewportHeight;
     private readonly int _anchorCenterX;
     private readonly int _anchorCenterY;
+    private readonly Func<double> _now;
+    internal const double StationaryWheelResponseSeconds = 0.45;
 
     private readonly object _sync = new();
     private ulong _sessionId;
@@ -103,6 +157,7 @@ public sealed class ScrollCaptureStateMachine
     private bool _hasFirstFrame;
     private bool _autoScrollEnabled;
     private bool _awaitingPostWheelFrame;
+    private double _wheelSentAt;
     private int _consecutiveUnchanged;
     private int _consecutiveErrors;
     private int _adaptiveWheelDelta = -320;
@@ -115,6 +170,7 @@ public sealed class ScrollCaptureStateMachine
     private volatile bool _pendingPartialConfirmation;
     private bool _resumeAfterSettleFailure;
     private bool _captureInterrupted;
+    private ScrollFinalFrameObservation? _finalFrameObservation;
 
     private volatile ScrollUiPhase _phase = ScrollUiPhase.Preparing;
     public ScrollUiPhase Phase { get => _phase; private set => _phase = value; }
@@ -163,7 +219,8 @@ public sealed class ScrollCaptureStateMachine
         uint viewportWidth,
         uint viewportHeight,
         int anchorCenterX,
-        int anchorCenterY)
+        int anchorCenterY,
+        Func<double>? now = null)
     {
         _backend = backend;
         _wheel = wheel;
@@ -173,6 +230,7 @@ public sealed class ScrollCaptureStateMachine
         _viewportHeight = Math.Max(48u, viewportHeight);
         _anchorCenterX = anchorCenterX;
         _anchorCenterY = anchorCenterY;
+        _now = now ?? (() => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
     }
 
     public bool Start(uint? maxHeight = null)
@@ -189,6 +247,7 @@ public sealed class ScrollCaptureStateMachine
                 _hasFirstFrame = false;
                 _autoScrollEnabled = false;
                 _awaitingPostWheelFrame = false;
+                _finalFrameObservation = null;
                 _consecutiveUnchanged = 0;
                 _consecutiveErrors = 0;
                 Phase = ScrollUiPhase.Preparing;
@@ -248,18 +307,23 @@ public sealed class ScrollCaptureStateMachine
         bool allowDuringFinishing = false)
     {
         ulong activeSid;
+        double receivedAt;
+        ScrollFinalFrameObservation? observationAtPush;
         lock (_sync)
         {
-            bool canAccept = allowDuringFinishing
-                ? !_closed && _sessionActive && Phase == ScrollUiPhase.Finishing
-                : ShouldContinueSampling;
+            bool canAccept = Phase == ScrollUiPhase.Finishing
+                ? !_closed && _sessionActive && _finalFrameObservation is { TerminalStatus: null }
+                : !allowDuringFinishing && ShouldContinueSampling;
             if (!canAccept) return null;
             activeSid = _sessionId;
+            receivedAt = _now();
+            observationAtPush = _finalFrameObservation;
+            includePreview = includePreview && Phase != ScrollUiPhase.Finishing;
         }
 
         if (frame is null)
         {
-            if (!allowDuringFinishing) RecordCaptureFailure(Generated.L10n.ScrollFailed);
+            RecordCaptureFailure(Generated.L10n.ScrollFailed);
             return null;
         }
 
@@ -274,7 +338,7 @@ public sealed class ScrollCaptureStateMachine
             {
                 return null;
             }
-            if (!allowDuringFinishing) RecordCaptureFailure(ex.Message);
+            RecordCaptureFailure(ex.Message);
             return null;
         }
 
@@ -282,17 +346,23 @@ public sealed class ScrollCaptureStateMachine
         {
             // Ignore late ticks from a superseded or closed session.
             if (_closed || !_sessionActive || tick.SessionId != _sessionId || _pendingPartialConfirmation
-                || allowDuringFinishing != (Phase == ScrollUiPhase.Finishing)
+                || (observationAtPush is not null && !ReferenceEquals(_finalFrameObservation, observationAtPush))
                 || Phase is ScrollUiPhase.LimitReached or ScrollUiPhase.Error or ScrollUiPhase.ExportRetry)
             {
                 return null;
             }
+            var wheelAgeAtCapture = receivedAt - _wheelSentAt;
             if (Phase == ScrollUiPhase.Finishing)
             {
+                // Include a normal sample whose push was already in flight when Finish was clicked.
+                if (_finalFrameObservation is not { } observation) return null;
                 _currentWidth = tick.Width;
                 _currentHeight = tick.Height;
+                observation.Observe(tick.Status, receivedAt, afterWheelInput: wheelAgeAtCapture >= 0);
+                if (tick.Status == "stitched" && wheelAgeAtCapture >= 0) _awaitingPostWheelFrame = false;
                 return tick;
             }
+            if (allowDuringFinishing) return null;
 
             _consecutiveErrors = 0;
             _currentWidth = tick.Width;
@@ -313,7 +383,7 @@ public sealed class ScrollCaptureStateMachine
                 case "stitched":
                     _hasFirstFrame = true;
                     _consecutiveUnchanged = 0;
-                    _awaitingPostWheelFrame = false;
+                    if (wheelAgeAtCapture >= 0) _awaitingPostWheelFrame = false;
                     if (Phase == ScrollUiPhase.NeedRollback)
                     {
                         // Recovery from rollback returns to Manual; user decides whether to re-enable Auto.
@@ -331,6 +401,10 @@ public sealed class ScrollCaptureStateMachine
                     break;
 
                 case "unchanged":
+                    if (_awaitingPostWheelFrame && wheelAgeAtCapture < StationaryWheelResponseSeconds)
+                    {
+                        break;
+                    }
                     _awaitingPostWheelFrame = false;
                     if (Phase == ScrollUiPhase.NeedRollback)
                     {
@@ -375,7 +449,6 @@ public sealed class ScrollCaptureStateMachine
     /// </summary>
     public bool TryStepAutoScroll()
     {
-        int deltaToSend;
         lock (_sync)
         {
             if (!_autoScrollEnabled || _closed || !_sessionActive)
@@ -403,11 +476,10 @@ public sealed class ScrollCaptureStateMachine
             }
 
             _awaitingPostWheelFrame = true;
-            deltaToSend = _adaptiveWheelDelta;
+            _wheelSentAt = _now();
+            _wheel.SendVerticalWheel(_adaptiveWheelDelta);
+            return true;
         }
-
-        _wheel.SendVerticalWheel(deltaToSend);
-        return true;
     }
 
     public void RecordCaptureFailure(string reason, bool immediate = false)
@@ -419,8 +491,17 @@ public sealed class ScrollCaptureStateMachine
                 _captureInterrupted = true;
                 _resumeAfterSettleFailure = false;
             }
-            if (_closed || Phase is ScrollUiPhase.Finishing or ScrollUiPhase.ExportRetry or ScrollUiPhase.LimitReached)
+            if (_closed || Phase is ScrollUiPhase.ExportRetry or ScrollUiPhase.LimitReached)
             {
+                return;
+            }
+            if (Phase == ScrollUiPhase.Finishing)
+            {
+                if (_finalFrameObservation is { TerminalStatus: null } observation)
+                {
+                    observation.TerminalStatus = ScrollFinalFrameStatus.Failed;
+                    _lastErrorMessage = reason;
+                }
                 return;
             }
             // Capture failures are counted separately from unchanged frames and NEVER clear
@@ -432,6 +513,18 @@ public sealed class ScrollCaptureStateMachine
                 Phase = ScrollUiPhase.Error;
                 _lastErrorMessage = reason;
             }
+        }
+    }
+
+    // The capture worker calls this between pushes, so finishing cannot race its own last frame.
+    internal ScrollFinalFrameStatus? TakeFinalFrameStatus(bool allowSettled = true)
+    {
+        lock (_sync)
+        {
+            if (_closed || _finalFrameObservation is not { } observation) return ScrollFinalFrameStatus.Failed;
+            var status = observation.StatusAt(_now(), allowSettled);
+            if (status is not null) _finalFrameObservation = null;
+            return status;
         }
     }
 
@@ -527,6 +620,10 @@ public sealed class ScrollCaptureStateMachine
             Phase = ScrollUiPhase.Finishing;
             _pendingAction = action;
             sid = _sessionId;
+            _finalFrameObservation = !allowPartialExport && priorPhase != ScrollUiPhase.LimitReached
+                && captureFinalFrameAsync is not null
+                ? new ScrollFinalFrameObservation(_now(), _awaitingPostWheelFrame)
+                : null;
         }
 
         if (!allowPartialExport && priorPhase != ScrollUiPhase.LimitReached && captureFinalFrameAsync is not null)
@@ -548,6 +645,7 @@ public sealed class ScrollCaptureStateMachine
                 lock (_sync)
                 {
                     if (_closed) return new ScrollExportOutcome(false, false, null, null);
+                    _finalFrameObservation = null;
                     _resumeAfterSettleFailure = !_captureInterrupted;
                     Phase = !_captureInterrupted && settleStatus == ScrollFinalFrameStatus.TooFast
                         ? ScrollUiPhase.NeedRollback
@@ -564,6 +662,15 @@ public sealed class ScrollCaptureStateMachine
                 }
                 return new ScrollExportOutcome(false, true, null, settleError ?? _lastErrorMessage);
             }
+        }
+
+        lock (_sync)
+        {
+            if (_closed || !_sessionActive || _sessionId != sid || Phase != ScrollUiPhase.Finishing)
+            {
+                return new ScrollExportOutcome(false, false, null, null);
+            }
+            _finalFrameObservation = null;
         }
 
         ScrollFinishResult finishResult;
@@ -701,6 +808,7 @@ public sealed class ScrollCaptureStateMachine
                 return false;
             }
             _closed = true;
+            _finalFrameObservation = null;
             StopAutoScrollLocked();
             if (_sessionActive)
             {

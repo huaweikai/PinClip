@@ -14,6 +14,44 @@ enum ScrollFinalFrameStatus: Equatable {
     case failed
 }
 
+private struct ScrollFinalFrameObservation {
+    private static let timeoutSeconds: TimeInterval = 1.5
+    private static let minimumObservationSeconds: TimeInterval = 0.36
+    private static let quietSeconds: TimeInterval = 0.24
+
+    let startedAt: TimeInterval
+    var awaitingWheelMovement: Bool
+    var lastMovementAt: TimeInterval?
+    var terminalStatus: ScrollFinalFrameStatus?
+
+    mutating func observe(_ status: String, at now: TimeInterval, afterWheelInput: Bool) {
+        guard terminalStatus == nil else { return }
+        switch status {
+        case "stitched":
+            if afterWheelInput { awaitingWheelMovement = false }
+            lastMovementAt = now
+        case "too_fast":
+            terminalStatus = .tooFast
+        case "limit_reached":
+            terminalStatus = .skippedAtLimit
+        default:
+            break
+        }
+    }
+
+    func status(at now: TimeInterval) -> ScrollFinalFrameStatus? {
+        if let terminalStatus { return terminalStatus }
+        if now - startedAt >= Self.timeoutSeconds { return .timedOut }
+        // ScreenCaptureKit can stop delivering complete frames when the screen is idle.
+        if !awaitingWheelMovement,
+           now - startedAt >= Self.minimumObservationSeconds,
+           now - (lastMovementAt ?? startedAt) >= Self.quietSeconds {
+            return .settled
+        }
+        return nil
+    }
+}
+
 enum ScrollBeginFinishDecision: Equatable {
     case proceed(sessionId: UInt64, priorPhase: ScrollUiPhase, wasAwaitingPostWheelFrame: Bool)
     case needsPartialConfirmation
@@ -107,12 +145,14 @@ final class ScrollCaptureStateMachine {
     static let maxConsecutiveCaptureErrors = 5
     static let firstFrameTimeoutSeconds: TimeInterval = 5.0
     static let autoScrollNoFrameTimeoutSeconds: TimeInterval = 1.5
+    static let stationaryWheelResponseSeconds: TimeInterval = 0.45
 
     private let backend: ScrollCaptureBackend
     private let wheel: ScrollWheelDriver
     private let exporter: ScrollResultExporter
     private let viewportHeight: UInt32
     private let anchorQuartz: CGPoint
+    private let now: () -> TimeInterval
     private let lock = NSLock()
 
     private(set) var phase: ScrollUiPhase = .preparing
@@ -122,6 +162,7 @@ final class ScrollCaptureStateMachine {
     private(set) var hasFirstFrame = false
     private(set) var autoScrollEnabled = false
     private(set) var awaitingPostWheelFrame = false
+    private var wheelSentAt: TimeInterval = 0
     private var consecutiveUnchanged = 0
     private var consecutiveErrors = 0
     private var adaptiveScrollPixels: Int32 = -120
@@ -136,6 +177,7 @@ final class ScrollCaptureStateMachine {
     private let isChinese: Bool
     private var resumeAfterSettleFailure = false
     private var captureInterrupted = false
+    private var finalFrameObservation: ScrollFinalFrameObservation?
 
     // Read UI state under the same lock as the sample queue's writes.
     struct Snapshot {
@@ -201,6 +243,12 @@ final class ScrollCaptureStateMachine {
         }
     }
 
+    var shouldObserveFinalFrame: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return finalFrameObservation != nil && finalFrameObservation?.terminalStatus == nil
+    }
+
     init(
         backend: ScrollCaptureBackend,
         wheel: ScrollWheelDriver,
@@ -208,7 +256,8 @@ final class ScrollCaptureStateMachine {
         viewportWidth: UInt32,
         viewportHeight: UInt32,
         anchorQuartz: CGPoint,
-        isChinese: Bool = false
+        isChinese: Bool = false,
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.isChinese = isChinese
         self.backend = backend
@@ -218,6 +267,7 @@ final class ScrollCaptureStateMachine {
         self.currentHeight = viewportHeight
         self.viewportHeight = max(48, viewportHeight)
         self.anchorQuartz = anchorQuartz
+        self.now = now
     }
 
     @discardableResult
@@ -233,6 +283,7 @@ final class ScrollCaptureStateMachine {
             hasFirstFrame = false
             autoScrollEnabled = false
             awaitingPostWheelFrame = false
+            finalFrameObservation = nil
             consecutiveUnchanged = 0
             consecutiveErrors = 0
             phase = .preparing
@@ -290,20 +341,22 @@ final class ScrollCaptureStateMachine {
     ) -> ScrollTickResult? {
         lock.lock()
         guard !isClosed && sessionActive && !pendingPartialConfirmation,
-              allowDuringFinishing == (phase == .finishing) else {
+              !allowDuringFinishing || phase == .finishing else {
             lock.unlock()
             return nil
         }
         switch phase {
         case .preparing, .manual, .stitched, .waitingChange, .needRollback:
             break
-        case .finishing where allowDuringFinishing:
+        case .finishing where finalFrameObservation != nil && finalFrameObservation?.terminalStatus == nil:
             break
         case .limitReached, .error, .finishing, .exportRetry:
             lock.unlock()
             return nil
         }
         let sid = sessionId
+        let receivedAt = now()
+        let withPreview = includePreview && phase != .finishing
         lock.unlock()
 
         let tick: ScrollTickResult
@@ -315,37 +368,42 @@ final class ScrollCaptureStateMachine {
                 width: width,
                 height: height,
                 stride: stride,
-                includePreview: includePreview
+                includePreview: withPreview
             )
         } catch {
             if error.localizedDescription == "scroll_session_stale" {
                 return nil
             }
-            if !allowDuringFinishing {
-                recordCaptureFailure(error.localizedDescription)
-            }
+            recordCaptureFailure(error.localizedDescription)
             return nil
         }
 
-        return applyTickResult(tick, allowDuringFinishing: allowDuringFinishing)
+        return applyTickResult(tick, allowDuringFinishing: allowDuringFinishing, receivedAt: receivedAt)
     }
 
     /// Exposed internally so unit tests can drive exact tick sequences without raw buffers.
     @discardableResult
-    func applyTickResult(_ tick: ScrollTickResult, allowDuringFinishing: Bool = false) -> ScrollTickResult? {
+    func applyTickResult(
+        _ tick: ScrollTickResult, allowDuringFinishing: Bool = false, receivedAt: TimeInterval? = nil
+    ) -> ScrollTickResult? {
         lock.lock()
         defer { lock.unlock() }
 
         guard !isClosed && sessionActive && !pendingPartialConfirmation && tick.session_id == sessionId else {
             return nil
         }
-        guard allowDuringFinishing == (phase == .finishing),
-              phase != .error && phase != .exportRetry && phase != .limitReached else { return nil }
+        let wheelAgeAtCapture = (receivedAt ?? now()) - wheelSentAt
         if phase == .finishing {
+            // A frame submitted just before Finish may still be returning from the backend.
+            guard finalFrameObservation != nil else { return nil }
             currentWidth = tick.width
             currentHeight = tick.height
+            finalFrameObservation?.observe(tick.status, at: now(), afterWheelInput: wheelAgeAtCapture >= 0)
+            if tick.status == "stitched", wheelAgeAtCapture >= 0 { awaitingPostWheelFrame = false }
             return tick
         }
+        guard !allowDuringFinishing,
+              phase != .error && phase != .exportRetry && phase != .limitReached else { return nil }
 
         consecutiveErrors = 0
         currentWidth = tick.width
@@ -363,7 +421,7 @@ final class ScrollCaptureStateMachine {
         case "stitched":
             hasFirstFrame = true
             consecutiveUnchanged = 0
-            awaitingPostWheelFrame = false
+            if wheelAgeAtCapture >= 0 { awaitingPostWheelFrame = false }
             if phase == .needRollback {
                 stopAutoScrollLocked()
                 phase = .manual
@@ -375,7 +433,10 @@ final class ScrollCaptureStateMachine {
             }
 
         case "unchanged":
-            awaitingPostWheelFrame = false
+            if awaitingPostWheelFrame {
+                guard wheelAgeAtCapture >= Self.stationaryWheelResponseSeconds else { return tick }
+                awaitingPostWheelFrame = false
+            }
             if phase == .needRollback {
                 stopAutoScrollLocked()
             } else if hasFirstFrame {
@@ -435,9 +496,9 @@ final class ScrollCaptureStateMachine {
             return false
         }
         awaitingPostWheelFrame = true
-        lock.unlock()
-
+        wheelSentAt = now()
         wheel.sendVerticalScroll(pixels: delta)
+        lock.unlock()
         return true
     }
 
@@ -448,7 +509,14 @@ final class ScrollCaptureStateMachine {
             captureInterrupted = true
             resumeAfterSettleFailure = false
         }
-        guard !isClosed && phase != .finishing && phase != .exportRetry && phase != .limitReached else {
+        guard !isClosed && phase != .exportRetry && phase != .limitReached else {
+            return
+        }
+        if phase == .finishing {
+            if finalFrameObservation != nil && finalFrameObservation?.terminalStatus == nil {
+                finalFrameObservation?.terminalStatus = .failed
+                lastErrorMessage = reason
+            }
             return
         }
         // Keep awaitingPostWheelFrame intact on failure so wheel injection pauses until valid feedback resumes (P1-5).
@@ -525,16 +593,29 @@ final class ScrollCaptureStateMachine {
             pendingPartialConfirmation = false
             phase = .finishing
             pendingAction = action
+            finalFrameObservation = allowPartialExport || prior == .limitReached ? nil
+                : ScrollFinalFrameObservation(startedAt: now(), awaitingWheelMovement: wasAwaiting)
             return .proceed(sessionId: sessionId, priorPhase: prior, wasAwaitingPostWheelFrame: wasAwaiting)
         case .preparing, .finishing, .exportRetry:
             return .rejected
         }
     }
 
+    /// Called on the sample queue so settling cannot finish between accepting a frame and stitching it.
+    func takeFinalFrameStatus() -> ScrollFinalFrameStatus? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !isClosed, let observation = finalFrameObservation else { return .failed }
+        let status = observation.status(at: now())
+        if status != nil { finalFrameObservation = nil }
+        return status
+    }
+
     func abortFinishingForUnreliableFinalFrame(status: ScrollFinalFrameStatus, error: String? = nil) {
         lock.lock()
         defer { lock.unlock() }
         guard !isClosed && phase == .finishing else { return }
+        finalFrameObservation = nil
         resumeAfterSettleFailure = !captureInterrupted
         phase = (status == .tooFast && !captureInterrupted) ? .needRollback : .error
         if let error, !error.isEmpty {
@@ -546,6 +627,14 @@ final class ScrollCaptureStateMachine {
     }
 
     func completeFinishAndExport(sessionId sid: UInt64, action: ScrollFinishAction) -> ExportOutcome {
+        lock.lock()
+        guard !isClosed && sessionActive && sid == sessionId && phase == .finishing else {
+            lock.unlock()
+            return ExportOutcome(completed: false, savedPath: nil, error: nil)
+        }
+        finalFrameObservation = nil
+        lock.unlock()
+
         let finishResult: ScrollFinishResult
         do {
             finishResult = try backend.finish(sessionId: sid)
@@ -647,6 +736,7 @@ final class ScrollCaptureStateMachine {
             return false
         }
         isClosed = true
+        finalFrameObservation = nil
         stopAutoScrollLocked()
         let sidToCancel = sessionActive ? sessionId : nil
         sessionActive = false

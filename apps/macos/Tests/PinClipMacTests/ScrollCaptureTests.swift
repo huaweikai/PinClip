@@ -96,6 +96,107 @@ final class ScrollCaptureTests: XCTestCase {
         }
     }
 
+    func testFinishWaitsForDelayedWheelMovementAndRestartsQuietPeriod() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var now = 0.0
+        let backend = FakeScrollBackend(tempDir: dir)
+        let wheel = FakeWheelDriver()
+        let sm = ScrollCaptureStateMachine(
+            backend: backend, wheel: wheel, exporter: FakeExporter(),
+            viewportWidth: 300, viewportHeight: 300, anchorQuartz: CGPoint(x: 200, y: 200),
+            now: { now }
+        )
+        func tick(_ status: String, height: UInt32, finishing: Bool = false) {
+            XCTAssertNotNil(sm.applyTickResult(ScrollTickResult(
+                status: status, session_id: sm.sessionId, width: 300, height: height,
+                added_rows: status == "stitched" ? 40 : 0, frames: 1, preview_png_b64: nil
+            ), allowDuringFinishing: finishing))
+        }
+
+        XCTAssertTrue(sm.start())
+        tick("initialized", height: 300)
+        XCTAssertTrue(sm.toggleAutoScroll())
+        XCTAssertTrue(sm.tryStepAutoScroll())
+        now = 0.08
+        tick("unchanged", height: 300)
+        XCTAssertFalse(sm.tryStepAutoScroll(), "An early unchanged frame cannot acknowledge the wheel")
+        guard case .proceed(let sid, _, true) = sm.beginFinish(action: .copy) else {
+            return XCTFail("Finish should still be waiting for the wheel")
+        }
+
+        now = 0.48
+        tick("unchanged", height: 300, finishing: true)
+        XCTAssertNil(sm.takeFinalFrameStatus(), "An unchanged frame cannot confirm the last wheel during export")
+        now = 0.55
+        tick("stitched", height: 340, finishing: true)
+        now = 0.73
+        tick("stitched", height: 380, finishing: true)
+        now = 0.91
+        XCTAssertNil(sm.takeFinalFrameStatus(), "The second increment must restart the quiet window")
+        now = 1.0
+        XCTAssertEqual(sm.takeFinalFrameStatus(), .settled)
+        XCTAssertEqual(sm.currentHeight, 380)
+        XCTAssertEqual(backend.finishCalls, 0)
+        XCTAssertTrue(sm.completeFinishAndExport(sessionId: sid, action: .copy).completed)
+        XCTAssertEqual(backend.finishCalls, 1)
+        XCTAssertEqual(wheel.wheelEvents, 1)
+    }
+
+    func testUnchangedFramesTimeOutDuringFinishWithAnOutstandingWheel() {
+        var now = 0.0
+        let backend = FakeScrollBackend(tempDir: FileManager.default.temporaryDirectory)
+        let sm = ScrollCaptureStateMachine(
+            backend: backend, wheel: FakeWheelDriver(), exporter: FakeExporter(),
+            viewportWidth: 300, viewportHeight: 300, anchorQuartz: CGPoint(x: 200, y: 200),
+            now: { now }
+        )
+        XCTAssertTrue(sm.start())
+        sm.applyTickResult(ScrollTickResult(
+            status: "initialized", session_id: sm.sessionId, width: 300, height: 300,
+            added_rows: 300, frames: 1, preview_png_b64: nil
+        ))
+        XCTAssertTrue(sm.toggleAutoScroll())
+        XCTAssertTrue(sm.tryStepAutoScroll())
+        guard case .proceed = sm.beginFinish(action: .copy) else {
+            return XCTFail("Expected finish observation")
+        }
+        now = 1.6
+        sm.applyTickResult(ScrollTickResult(
+            status: "unchanged", session_id: sm.sessionId, width: 300, height: 300,
+            added_rows: 0, frames: 1, preview_png_b64: nil
+        ), allowDuringFinishing: true)
+        XCTAssertEqual(sm.takeFinalFrameStatus(), .timedOut)
+        sm.abortFinishingForUnreliableFinalFrame(status: .timedOut)
+        XCTAssertTrue(sm.pendingPartialConfirmation)
+        XCTAssertEqual(backend.finishCalls, 0)
+    }
+
+    func testConfirmedHeightLimitSurvivesCaptureStoppingDuringFinish() {
+        let sm = ScrollCaptureStateMachine(
+            backend: FakeScrollBackend(tempDir: FileManager.default.temporaryDirectory),
+            wheel: FakeWheelDriver(), exporter: FakeExporter(),
+            viewportWidth: 300, viewportHeight: 300, anchorQuartz: CGPoint(x: 200, y: 200)
+        )
+        XCTAssertTrue(sm.start())
+        sm.applyTickResult(ScrollTickResult(
+            status: "initialized", session_id: sm.sessionId, width: 300, height: 300,
+            added_rows: 300, frames: 1, preview_png_b64: nil
+        ))
+        guard case .proceed = sm.beginFinish(action: .copy) else {
+            return XCTFail("Expected finish observation")
+        }
+        sm.applyTickResult(ScrollTickResult(
+            status: "limit_reached", session_id: sm.sessionId, width: 300, height: 512,
+            added_rows: 212, frames: 2, preview_png_b64: nil
+        ), allowDuringFinishing: true)
+        sm.recordCaptureFailure("Stream stopped after reaching the limit", immediate: true)
+        XCTAssertEqual(sm.takeFinalFrameStatus(), .skippedAtLimit)
+        XCTAssertEqual(sm.currentHeight, 512)
+    }
+
     func testUI01PreFirstFrameAndCancel() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -357,7 +357,8 @@ static class Program
             Check(smTimeout.Phase == ScrollUiPhase.Error, "P1-5 first-frame timeout must transition Preparing -> Error");
 
             // P1-5c: Failed/null frame after wheel MUST NOT clear awaitingPostWheelFrame or allow second wheel step!
-            var sm = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200);
+            double now = 0;
+            var sm = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200, now: () => now);
             sm.Start();
             backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "initialized", Width = 300, Height = 300 });
             sm.ProcessCapturedFrame(dummyBuf, false);
@@ -384,6 +385,7 @@ static class Program
 
             Check(!sm.CanAutoScroll && !sm.ToggleAutoScroll() && !sm.TryStepAutoScroll() && wheel.WheelEvents == 2,
                 "P1-5 pausing does not acknowledge an in-flight wheel step");
+            now += ScrollCaptureStateMachine.AutoScrollNoFrameTimeoutSeconds;
             backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "unchanged", Width = 300, Height = 340 });
             sm.ProcessCapturedFrame(dummyBuf, false);
             Check(sm.CanAutoScroll, "P1-5 late valid feedback unlocks auto-scroll again");
@@ -409,6 +411,94 @@ static class Program
             sm2.ProcessCapturedFrame(dummyBuf, false);
             Check(sm2.Phase == ScrollUiPhase.LimitReached && !sm2.ShouldContinueSampling && sm2.CanExport,
                 "UI-03 limit_reached must halt sampling while keeping export");
+        }
+
+        // Finish on stale frames, then allow the delayed scroll to arrive in two increments.
+        foreach (bool movementArrives in new[] { true, false })
+        {
+            var backend = new FakeScrollBackend(tempDir);
+            var wheel = new FakeWheelDriver();
+            var exp = new FakeExporter();
+            double now = 0;
+            var sm = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200, now: () => now);
+            void Feed(string status, uint height, bool finishing = false)
+            {
+                backend.ScriptedTicks.Enqueue(new ScrollTickResult
+                {
+                    Status = status, Width = 300, Height = height, AddedRows = status == "stitched" ? 40u : 0u,
+                });
+                Check(sm.ProcessCapturedFrame(dummyBuf, false, allowDuringFinishing: finishing) is not null,
+                    "Expected capture to accept frame during observation");
+            }
+
+            sm.Start();
+            Feed("initialized", 300);
+            Check(sm.ToggleAutoScroll() && sm.TryStepAutoScroll(), "Send the final wheel step");
+            now = 0.08;
+            Feed("unchanged", 300);
+            Check(!sm.TryStepAutoScroll(), "An early unchanged frame cannot acknowledge the wheel");
+
+            ScrollFinalFrameStatus? finalStatus = null;
+            var result = await sm.FinishAndExportAsync(ScrollFinishAction.Copy, () =>
+            {
+                now = 0.48;
+                Feed("unchanged", 300, finishing: true);
+                Check(sm.TakeFinalFrameStatus() is null, "A stale frame must not end observation");
+                if (movementArrives)
+                {
+                    now = 0.55;
+                    Feed("stitched", 340, finishing: true);
+                    now = 0.73;
+                    Feed("stitched", 380, finishing: true);
+                    now = 0.91;
+                    Feed("unchanged", 380, finishing: true);
+                    Check(sm.TakeFinalFrameStatus() is null, "More rows must restart the quiet window");
+                    now = 1.0;
+                    Feed("unchanged", 380, finishing: true);
+                }
+                else
+                {
+                    now = 1.7;
+                    Feed("unchanged", 300, finishing: true);
+                }
+                finalStatus = sm.TakeFinalFrameStatus();
+                return Task.FromResult(finalStatus ?? ScrollFinalFrameStatus.Failed);
+            });
+            Check(wheel.WheelEvents == 1, "Finishing cannot send another wheel step");
+            if (movementArrives)
+            {
+                Check(finalStatus == ScrollFinalFrameStatus.Settled && result.Completed
+                    && sm.CurrentHeight == 380 && backend.FinishCalls == 1 && exp.CopyCalls == 1,
+                    "Export exactly once after both delayed increments have settled");
+            }
+            else
+            {
+                Check(finalStatus == ScrollFinalFrameStatus.TimedOut && result.NeedsPartialConfirmation
+                    && backend.FinishCalls == 0 && exp.CopyCalls == 0,
+                    "Unacknowledged wheel needs confirmation before exporting the partial capture");
+            }
+        }
+
+        // Once the last frame reaches the height limit, the capturer can stop before the export.
+        {
+            var backend = new FakeScrollBackend(tempDir);
+            var sm = new ScrollCaptureStateMachine(
+                backend, new FakeWheelDriver(), new FakeExporter(), 300, 300, 200, 200);
+            sm.Start();
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "initialized", Width = 300, Height = 300 });
+            sm.ProcessCapturedFrame(dummyBuf, false);
+            var result = await sm.FinishAndExportAsync(ScrollFinishAction.Copy, () =>
+            {
+                backend.ScriptedTicks.Enqueue(new ScrollTickResult
+                {
+                    Status = "limit_reached", Width = 300, Height = 512, AddedRows = 212,
+                });
+                sm.ProcessCapturedFrame(dummyBuf, false, allowDuringFinishing: true);
+                sm.RecordCaptureFailure("Capture stopped after reaching the limit", immediate: true);
+                return Task.FromResult(sm.TakeFinalFrameStatus(allowSettled: false) ?? ScrollFinalFrameStatus.Failed);
+            });
+            Check(result.Completed && sm.CurrentHeight == 512 && backend.FinishCalls == 1,
+                "A confirmed height limit must export even if capture stops");
         }
 
         // P1-3: Unreliable final frame (too_fast, callback exception, timeout, direct NeedRollback click)

@@ -351,7 +351,7 @@ public partial class ScrollCaptureWindow : Window
                 {
                     if (!request.Task.IsCompleted)
                     {
-                        var status = CaptureFinalSettledFrame(capturer, request);
+                        var status = CaptureFinalSettledFrame(capturer, request, token);
                         request.TrySetResult(status);
                     }
                     continue;
@@ -369,16 +369,7 @@ public partial class ScrollCaptureWindow : Window
                     continue;
                 }
 
-                bool ok = capturer.CaptureFrame();
-                ScrollFrameBuffer? buf = ok
-                    ? new ScrollFrameBuffer(
-                        capturer.BitsPtr,
-                        (nuint)(capturer.Stride * capturer.Height),
-                        capturer.Width,
-                        capturer.Height,
-                        capturer.Stride)
-                    : null;
-
+                var buf = CaptureFrame(capturer);
                 var tick = _sm.ProcessCapturedFrame(buf, includePreview: _previewVisible);
                 if (tick is not null)
                 {
@@ -405,7 +396,8 @@ public partial class ScrollCaptureWindow : Window
 
                 // Decode preview bitmap off the UI thread when visible and changed.
                 BitmapImage? decodedPreview = null;
-                if (_previewVisible && tick?.PreviewPngB64 is { Length: > 0 } b64 && b64 != _lastRenderedPreviewB64)
+                if (_previewVisible && !_sm.IsFinishing
+                    && tick?.PreviewPngB64 is { Length: > 0 } b64 && b64 != _lastRenderedPreviewB64)
                 {
                     decodedPreview = TryDecodeFrozenBitmap(b64);
                     if (decodedPreview is not null)
@@ -447,33 +439,33 @@ public partial class ScrollCaptureWindow : Window
         }
     }
 
-    private ScrollFinalFrameStatus CaptureFinalSettledFrame(
-        Win32Interop.RegionBgraCapturer capturer, TaskCompletionSource<ScrollFinalFrameStatus> request)
+    private static ScrollFrameBuffer? CaptureFrame(Win32Interop.RegionBgraCapturer capturer)
     {
-        if (!_sm.HasFirstFrame) return ScrollFinalFrameStatus.Failed;
-        if (_sm.Phase == ScrollUiPhase.LimitReached) return ScrollFinalFrameStatus.SkippedAtLimit;
-
-        Thread.Sleep(60);
-        if (request.Task.IsCompleted || !capturer.CaptureFrame() || request.Task.IsCompleted)
-        {
-            return ScrollFinalFrameStatus.Failed;
-        }
-        var finalBuf = new ScrollFrameBuffer(
+        return capturer.CaptureFrame() ? new ScrollFrameBuffer(
             capturer.BitsPtr,
             (nuint)(capturer.Stride * capturer.Height),
             capturer.Width,
             capturer.Height,
-            capturer.Stride);
-        var tick = _sm.ProcessCapturedFrame(finalBuf, includePreview: false, allowDuringFinishing: true);
-        if (tick is null)
+            capturer.Stride) : null;
+    }
+
+    private ScrollFinalFrameStatus CaptureFinalSettledFrame(
+        Win32Interop.RegionBgraCapturer capturer,
+        TaskCompletionSource<ScrollFinalFrameStatus> request,
+        CancellationToken token)
+    {
+        while (!request.Task.IsCompleted && !token.IsCancellationRequested)
         {
-            return ScrollFinalFrameStatus.Failed;
+            if (_sm.TakeFinalFrameStatus(allowSettled: false) is { } terminal) return terminal;
+            var frame = CaptureFrame(capturer);
+            if (request.Task.IsCompleted || token.IsCancellationRequested) break;
+            var tick = _sm.ProcessCapturedFrame(frame, includePreview: false, allowDuringFinishing: true);
+            if (request.Task.IsCompleted || token.IsCancellationRequested) break;
+            if (_sm.TakeFinalFrameStatus(allowSettled: tick is not null) is { } resolved) return resolved;
+            if (tick is null) return ScrollFinalFrameStatus.Failed;
+            token.WaitHandle.WaitOne(60);
         }
-        if (string.Equals(tick.Status, "too_fast", StringComparison.Ordinal))
-        {
-            return ScrollFinalFrameStatus.TooFast;
-        }
-        return ScrollFinalFrameStatus.Settled;
+        return ScrollFinalFrameStatus.Failed;
     }
 
     private static BitmapImage? TryDecodeFrozenBitmap(string b64)
@@ -652,12 +644,17 @@ public partial class ScrollCaptureWindow : Window
             action,
             async () =>
             {
+                if (_workerTask is not { } worker) return ScrollFinalFrameStatus.Failed;
                 var tcs = new TaskCompletionSource<ScrollFinalFrameStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
                 Interlocked.Exchange(ref _finalFrameSettledTcs, tcs);
                 SyncUiFromState();
-                if (_workerTask is not { } worker) return ScrollFinalFrameStatus.Failed;
-                var finished = await Task.WhenAny(tcs.Task, worker, Task.Delay(450));
-                tcs.TrySetResult(finished == worker ? ScrollFinalFrameStatus.Failed : ScrollFinalFrameStatus.TimedOut);
+                // The worker owns the observation deadline. Allow for an in-flight OS capture before bailing out.
+                var timeout = TimeSpan.FromSeconds(ScrollFinalFrameObservation.TimeoutSeconds + 0.75);
+                var finished = await Task.WhenAny(tcs.Task, worker, Task.Delay(timeout));
+                if (finished != tcs.Task)
+                {
+                    tcs.TrySetResult(finished == worker ? ScrollFinalFrameStatus.Failed : ScrollFinalFrameStatus.TimedOut);
+                }
                 Interlocked.CompareExchange(ref _finalFrameSettledTcs, null, tcs);
                 var status = await tcs.Task;
                 if (status is ScrollFinalFrameStatus.Settled or ScrollFinalFrameStatus.SkippedAtLimit)

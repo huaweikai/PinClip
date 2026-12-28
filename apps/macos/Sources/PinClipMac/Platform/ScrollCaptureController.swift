@@ -214,11 +214,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
     private let stopLock = NSLock()
     private var stream: SCStream?
     private var isStreamStopped = false
-    private var isSettlingForFinish = false
-    private var settleObservedFrame = false
-    private var settleObservedTooFast = false
-    private var settleObservedError: String?
-    private var lastValidFrameAt = Date()
+    private var lastValidFrameAt = ProcessInfo.processInfo.systemUptime
     private var didClose = false
     private var autoTimer: Timer?
     private var watchdogTimer: Timer?
@@ -419,7 +415,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         watchdogTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self, !self.didClose else { return }
             self.stopLock.lock()
-            let elapsed = Date().timeIntervalSince(self.lastValidFrameAt)
+            let elapsed = ProcessInfo.processInfo.systemUptime - self.lastValidFrameAt
             self.stopLock.unlock()
             self.stateMachine.checkNoFrameTimeout(elapsedSecondsSinceLastFrame: elapsed)
             if self.stateMachine.shouldReleaseCapturer {
@@ -460,7 +456,6 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
     private func stopStreamAndDrain(waitForDrain: Bool) {
         stopLock.lock()
         isStreamStopped = true
-        isSettlingForFinish = false
         let active = stream
         stream = nil
         stopLock.unlock()
@@ -866,8 +861,8 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         stopLock.lock()
         let stopped = isStreamStopped
-        let settling = isSettlingForFinish
         stopLock.unlock()
+        let settling = stateMachine.shouldObserveFinalFrame
         guard !stopped, (stateMachine.shouldContinueSampling || settling), type == .screen,
               CMSampleBufferIsValid(sampleBuffer),
               CMSampleBufferDataIsReady(sampleBuffer) else {
@@ -902,24 +897,14 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
             allowDuringFinishing: settling
         )
 
-        stopLock.lock()
         if tick != nil {
-            lastValidFrameAt = Date()
+            stopLock.lock()
+            lastValidFrameAt = ProcessInfo.processInfo.systemUptime
+            stopLock.unlock()
         }
-        if settling {
-            settleObservedFrame = true
-            if let tick {
-                if tick.status == "too_fast" {
-                    settleObservedTooFast = true
-                }
-            } else {
-                settleObservedError = stateMachine.snapshot.lastErrorMessage ?? locale.str(L10n.Scroll.failed)
-            }
-        }
-        stopLock.unlock()
 
         var decodedImage: NSImage?
-        if includePreview,
+        if includePreview, !stateMachine.shouldObserveFinalFrame,
            let b64 = tick?.preview_png_b64,
            !b64.isEmpty,
            b64 != lastRenderedPreviewB64,
@@ -945,11 +930,6 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        stopLock.lock()
-        if isSettlingForFinish {
-            settleObservedError = error.localizedDescription
-        }
-        stopLock.unlock()
         stateMachine.recordCaptureFailure(error.localizedDescription, immediate: true)
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.didClose else { return }
@@ -1068,7 +1048,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
                 if self.stateMachine.tryStepAutoScroll() {
                     // Measure lack of feedback from the wheel event, not idle time before it.
                     self.stopLock.lock()
-                    self.lastValidFrameAt = Date()
+                    self.lastValidFrameAt = ProcessInfo.processInfo.systemUptime
                     self.stopLock.unlock()
                 }
                 if !self.stateMachine.snapshot.autoScrollEnabled {
@@ -1124,48 +1104,23 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
             stopAutoTimer()
             syncUIFromState()
             return
-        case .proceed(let sid, let priorPhase, let wasAwaitingPostWheelFrame):
+        case .proceed(let sid, let priorPhase, _):
             let wasPartial = allowPartialExport || priorPhase == .needRollback || priorPhase == .error
-            stopLock.lock()
-            isSettlingForFinish = !allowPartialExport && priorPhase != .limitReached
-            settleObservedFrame = false
-            settleObservedTooFast = false
-            settleObservedError = nil
-            stopLock.unlock()
             stopAutoTimer()
             syncUIFromState()
 
             let frame = screenFrame
-            let queue = sampleQueue
             let sm = stateMachine
 
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self else { return }
                 if !allowPartialExport && priorPhase != .limitReached {
-                    // Bounded settle window for the last scrolling frame (P1-3).
-                    Thread.sleep(forTimeInterval: wasAwaitingPostWheelFrame ? 0.25 : 0.14)
-                    // End the observation window on the sample queue itself, so no
-                    // frame can slip between draining it and reading the result.
-                    let (observedFrame, observedTooFast, observedErr) = queue.sync {
-                        self.stopLock.lock()
-                        defer { self.stopLock.unlock() }
-                        self.isSettlingForFinish = false
-                        return (self.settleObservedFrame, self.settleObservedTooFast, self.settleObservedError)
-                    }
-
-                    if observedTooFast {
-                        sm.abortFinishingForUnreliableFinalFrame(status: .tooFast)
-                        DispatchQueue.main.async { self.syncUIFromState() }
-                        return
-                    }
-                    if let observedErr {
-                        sm.abortFinishingForUnreliableFinalFrame(status: .failed, error: observedErr)
-                        DispatchQueue.main.async { self.syncUIFromState() }
-                        return
-                    }
-                    if wasAwaitingPostWheelFrame && !observedFrame {
-                        sm.abortFinishingForUnreliableFinalFrame(status: .timedOut)
-                        DispatchQueue.main.async { self.syncUIFromState() }
+                    let status = self.waitForFinalFrame()
+                    if status != .settled && status != .skippedAtLimit {
+                        sm.abortFinishingForUnreliableFinalFrame(status: status)
+                        DispatchQueue.main.async { [weak self] in
+                            if let self, !self.didClose { self.syncUIFromState() }
+                        }
                         return
                     }
                 }
@@ -1179,6 +1134,16 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
                     self.handleExportOutcome(outcome, action: action)
                 }
             }
+        }
+    }
+
+    private func waitForFinalFrame() -> ScrollFinalFrameStatus {
+        while true {
+            // Resolve the observation between samples. A later callback cannot append after it closes.
+            if let status = sampleQueue.sync(execute: { stateMachine.takeFinalFrameStatus() }) {
+                return status
+            }
+            Thread.sleep(forTimeInterval: 0.04)
         }
     }
 
