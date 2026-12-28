@@ -5,6 +5,135 @@
 #include <stdbool.h>
 #include <string.h>
 
+API_AVAILABLE(macos(10.15))
+static NSArray<NSDictionary *> *recognized_text_spans(VNRecognizedText *candidate) {
+    NSMutableArray<NSDictionary *> *spans = [NSMutableArray array];
+    NSString *text = candidate.string;
+    NSUInteger byteOffset = 0;
+    for (NSUInteger i = 0; i < text.length;) {
+        NSRange range = [text rangeOfComposedCharacterSequenceAtIndex:i];
+        NSString *unit = [text substringWithRange:range];
+        NSUInteger start = byteOffset;
+        byteOffset += [unit lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+        i = NSMaxRange(range);
+        if ([unit stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length == 0) {
+            continue;
+        }
+        VNRectangleObservation *observation = [candidate boundingBoxForRange:range error:NULL];
+        if (!observation || CGRectIsEmpty(observation.boundingBox)) {
+            continue;
+        }
+        CGRect box = observation.boundingBox;
+        NSNumber *x = @(CGRectGetMinX(box));
+        NSNumber *y = @(1.0 - CGRectGetMaxY(box));
+        NSNumber *width = @(CGRectGetWidth(box));
+        NSNumber *height = @(CGRectGetHeight(box));
+        NSDictionary *previous = spans.lastObject;
+        // Accurate Vision OCR may return the same word rectangle for several characters.
+        if ([previous[@"end"] unsignedIntegerValue] == start &&
+            [previous[@"x"] isEqual:x] && [previous[@"y"] isEqual:y] &&
+            [previous[@"width"] isEqual:width] && [previous[@"height"] isEqual:height]) {
+            start = [previous[@"start"] unsignedIntegerValue];
+            [spans removeLastObject];
+        }
+        [spans addObject:@{
+            @"start": @(start), @"end": @(byteOffset),
+            @"x": x, @"y": y, @"width": width, @"height": height,
+        }];
+    }
+    return spans;
+}
+
+static char *recognize_vision_text(CGImageRef cgImage, char **out_error) {
+    @autoreleasepool {
+        NSMutableArray<NSDictionary *> *results = [NSMutableArray array];
+        __block NSError *requestError = nil;
+
+        if (@available(macOS 10.15, *)) {
+            VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc]
+                initWithCompletionHandler:^(VNRequest *req, NSError *err) {
+                    if (err) {
+                        requestError = err;
+                        return;
+                    }
+                    for (VNRecognizedTextObservation *obs in req.results) {
+                        VNRecognizedText *candidate = [[obs topCandidates:1] firstObject];
+                        if (!candidate || candidate.string.length == 0 || candidate.confidence < 0.25f) {
+                            continue;
+                        }
+                        CGRect box = obs.boundingBox;
+                        double x = box.origin.x;
+                        double y = 1.0 - box.origin.y - box.size.height;
+                        double w = box.size.width;
+                        double h = box.size.height;
+
+                        [results addObject:@{
+                            @"text": candidate.string,
+                            @"spans": recognized_text_spans(candidate),
+                            @"x": @(x),
+                            @"y": @(y),
+                            @"width": @(w),
+                            @"height": @(h),
+                        }];
+                    }
+                }];
+
+            request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+            request.usesLanguageCorrection = YES;
+            if (@available(macOS 13.0, *)) {
+                request.revision = VNRecognizeTextRequestRevision3;
+                request.automaticallyDetectsLanguage = YES;
+            } else {
+                request.recognitionLanguages = @[@"zh-Hans", @"en-US", @"ja-JP", @"ko-KR"];
+            }
+
+            VNImageRequestHandler *handler = [[VNImageRequestHandler alloc]
+                initWithCGImage:cgImage
+                        options:@{}];
+            NSError *performError = nil;
+            BOOL ok = [handler performRequests:@[request] error:&performError];
+
+            if (!ok || performError || requestError) {
+                NSError *err = performError ?: requestError;
+                const char *msg = err ? err.localizedDescription.UTF8String : "Vision OCR failed";
+                if (out_error) *out_error = strdup(msg ?: "Vision OCR failed");
+                return NULL;
+            }
+        } else {
+            if (out_error) *out_error = strdup("Apple Vision OCR requires macOS 10.15 or newer");
+            return NULL;
+        }
+
+        [results sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            double ay = [a[@"y"] doubleValue];
+            double by = [b[@"y"] doubleValue];
+            if (ay < by) return NSOrderedAscending;
+            if (ay > by) return NSOrderedDescending;
+            double ax = [a[@"x"] doubleValue];
+            double bx = [b[@"x"] doubleValue];
+            if (ax < bx) return NSOrderedAscending;
+            if (ax > bx) return NSOrderedDescending;
+            return NSOrderedSame;
+        }];
+
+        NSError *jsonError = nil;
+        NSData *jsonData = [NSJSONSerialization dataWithJSONObject:results options:0 error:&jsonError];
+        if (!jsonData || jsonError) {
+            if (out_error) *out_error = strdup("Failed to serialize OCR results");
+            return NULL;
+        }
+
+        char *out = (char *)malloc(jsonData.length + 1);
+        if (!out) {
+            if (out_error) *out_error = strdup("Out of memory");
+            return NULL;
+        }
+        memcpy(out, jsonData.bytes, jsonData.length);
+        out[jsonData.length] = '\0';
+        return out;
+    }
+}
+
 // Recognizes text blocks with normalized top-left bounding boxes from PNG/JPEG bytes.
 // Returns a newly allocated UTF-8 JSON string (caller must free with pinclip_core_free_cstr),
 // or NULL on failure (writing an error description to *out_error if non-NULL).
@@ -50,92 +179,9 @@ char *pinclip_core_vision_ocr_png(const unsigned char *data, size_t len, bool ke
             return NULL;
         }
 
-        NSMutableArray<NSDictionary *> *results = [NSMutableArray array];
-        __block NSError *requestError = nil;
-
-        if (@available(macOS 10.15, *)) {
-            VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc]
-                initWithCompletionHandler:^(VNRequest *req, NSError *err) {
-                    if (err) {
-                        requestError = err;
-                        return;
-                    }
-                    for (VNRecognizedTextObservation *obs in req.results) {
-                        VNRecognizedText *candidate = [[obs topCandidates:1] firstObject];
-                        if (!candidate || candidate.string.length == 0 || candidate.confidence < 0.25f) {
-                            continue;
-                        }
-                        CGRect box = obs.boundingBox;
-                        double x = box.origin.x;
-                        double y = 1.0 - box.origin.y - box.size.height;
-                        double w = box.size.width;
-                        double h = box.size.height;
-
-                        [results addObject:@{
-                            @"text": candidate.string,
-                            @"x": @(x),
-                            @"y": @(y),
-                            @"width": @(w),
-                            @"height": @(h),
-                        }];
-                    }
-                }];
-
-            request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
-            request.usesLanguageCorrection = YES;
-            if (@available(macOS 13.0, *)) {
-                request.revision = VNRecognizeTextRequestRevision3;
-                request.automaticallyDetectsLanguage = YES;
-            } else {
-                request.recognitionLanguages = @[@"zh-Hans", @"en-US", @"ja-JP", @"ko-KR"];
-            }
-
-            VNImageRequestHandler *handler = [[VNImageRequestHandler alloc]
-                initWithCGImage:cgImage
-                        options:@{}];
-            NSError *performError = nil;
-            BOOL ok = [handler performRequests:@[request] error:&performError];
-            CGImageRelease(cgImage);
-
-            if (!ok || performError || requestError) {
-                NSError *err = performError ?: requestError;
-                const char *msg = err ? err.localizedDescription.UTF8String : "Vision OCR failed";
-                if (out_error) *out_error = strdup(msg ?: "Vision OCR failed");
-                return NULL;
-            }
-        } else {
-            CGImageRelease(cgImage);
-            if (out_error) *out_error = strdup("Apple Vision OCR requires macOS 10.15 or newer");
-            return NULL;
-        }
-
-        [results sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-            double ay = [a[@"y"] doubleValue];
-            double by = [b[@"y"] doubleValue];
-            if (ay < by) return NSOrderedAscending;
-            if (ay > by) return NSOrderedDescending;
-            double ax = [a[@"x"] doubleValue];
-            double bx = [b[@"x"] doubleValue];
-            if (ax < bx) return NSOrderedAscending;
-            if (ax > bx) return NSOrderedDescending;
-            return NSOrderedSame;
-        }];
-
-        NSError *jsonError = nil;
-        NSData *jsonData = [NSJSONSerialization dataWithJSONObject:results options:0 error:&jsonError];
-        if (!jsonData || jsonError) {
-            if (out_error) *out_error = strdup("Failed to serialize OCR results");
-            return NULL;
-        }
-
-        char *out = (char *)malloc(jsonData.length + 1);
-        if (!out) {
-            if (out_error) *out_error = strdup("Out of memory");
-            return NULL;
-        }
-        memcpy(out, jsonData.bytes, jsonData.length);
-        out[jsonData.length] = '\0';
-        return out;
+        char *result = recognize_vision_text(cgImage, out_error);
+        CGImageRelease(cgImage);
+        return result;
     }
 }
 
@@ -246,5 +292,143 @@ char *pinclip_core_system_locale(void) {
         }
         const char *utf8 = lang.UTF8String;
         return utf8 ? strdup(utf8) : NULL;
+    }
+}
+
+static char *recognize_vision_faces(CGImageRef cgImage, char **out_error) {
+    @autoreleasepool {
+        NSMutableArray<NSDictionary *> *faces = [NSMutableArray array];
+        __block NSError *requestError = nil;
+
+        if (@available(macOS 10.13, *)) {
+            VNDetectFaceRectanglesRequest *request = [[VNDetectFaceRectanglesRequest alloc]
+                initWithCompletionHandler:^(VNRequest *req, NSError *err) {
+                    if (err) {
+                        requestError = err;
+                        return;
+                    }
+                    for (VNFaceObservation *obs in req.results) {
+                        CGRect box = obs.boundingBox;
+                        double w = box.size.width;
+                        double h = box.size.height;
+                        if (w < 0.012 || h < 0.012) {
+                            continue;
+                        }
+                        double x = box.origin.x;
+                        double y = 1.0 - box.origin.y - h;
+                        // Slightly pad around face to cover forehead/hair and chin cleanly.
+                        double padX = w * 0.14;
+                        double padTop = h * 0.24;
+                        double padBottom = h * 0.14;
+                        double nx = MAX(0.0, x - padX);
+                        double ny = MAX(0.0, y - padTop);
+                        double nr = MIN(1.0, x + w + padX);
+                        double nb = MIN(1.0, y + h + padBottom);
+                        if (nr > nx && nb > ny) {
+                            [faces addObject:@{
+                                @"x": @(nx),
+                                @"y": @(ny),
+                                @"width": @(nr - nx),
+                                @"height": @(nb - ny),
+                            }];
+                        }
+                    }
+                }];
+
+            VNImageRequestHandler *handler = [[VNImageRequestHandler alloc]
+                initWithCGImage:cgImage
+                        options:@{}];
+            NSError *performError = nil;
+            BOOL ok = [handler performRequests:@[request] error:&performError];
+
+            if (!ok || performError || requestError) {
+                NSError *err = performError ?: requestError;
+                const char *msg = err ? err.localizedDescription.UTF8String : "Vision face detection failed";
+                if (out_error) *out_error = strdup(msg ?: "Vision face detection failed");
+                return NULL;
+            }
+        } else {
+            if (out_error) *out_error = strdup("Apple Vision face detection requires macOS 10.13 or newer");
+            return NULL;
+        }
+
+        NSError *jsonError = nil;
+        NSData *jsonData = [NSJSONSerialization dataWithJSONObject:faces options:0 error:&jsonError];
+        if (!jsonData || jsonError) {
+            if (out_error) *out_error = strdup("Failed to serialize face results");
+            return NULL;
+        }
+
+        char *out = (char *)malloc(jsonData.length + 1);
+        if (!out) {
+            if (out_error) *out_error = strdup("Out of memory");
+            return NULL;
+        }
+        memcpy(out, jsonData.bytes, jsonData.length);
+        out[jsonData.length] = '\0';
+        return out;
+    }
+}
+
+// BGRA is packed, top-down and borrowed for the duration of the Vision call.
+static CGImageRef vision_image_from_bgra(
+    const unsigned char *data, size_t len, size_t width, size_t height, size_t max_edge
+) {
+    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, data, len, NULL);
+    if (!provider) return NULL;
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGBitmapInfo bitmapInfo = kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst;
+    CGImageRef image = CGImageCreate(width, height, 8, 32, width * 4, colorSpace, bitmapInfo,
+                                     provider, NULL, false, kCGRenderingIntentDefault);
+    CGDataProviderRelease(provider);
+
+    size_t longEdge = MAX(width, height);
+    if (image && longEdge > max_edge) {
+        size_t resizedWidth = MAX(1, width * max_edge / longEdge);
+        size_t resizedHeight = MAX(1, height * max_edge / longEdge);
+        CGContextRef context = CGBitmapContextCreate(NULL, resizedWidth, resizedHeight, 8, 0,
+                                                     colorSpace, bitmapInfo);
+        if (context) {
+            CGContextSetInterpolationQuality(context, kCGInterpolationMedium);
+            CGContextDrawImage(context, CGRectMake(0, 0, resizedWidth, resizedHeight), image);
+            CGImageRef resized = CGBitmapContextCreateImage(context);
+            CGContextRelease(context);
+            if (resized) {
+                CGImageRelease(image);
+                image = resized;
+            }
+        }
+    }
+    CGColorSpaceRelease(colorSpace);
+    return image;
+}
+
+char *pinclip_core_vision_ocr_bgra(
+    const unsigned char *data, size_t len, size_t width, size_t height, char **out_error
+) {
+    @autoreleasepool {
+        CGImageRef image = vision_image_from_bgra(data, len, width, height, 2400);
+        if (!image) {
+            if (out_error) *out_error = strdup("Failed to create Vision OCR image");
+            return NULL;
+        }
+        char *result = recognize_vision_text(image, out_error);
+        CGImageRelease(image);
+        return result;
+    }
+}
+
+char *pinclip_core_vision_faces_bgra(
+    const unsigned char *data, size_t len, size_t width, size_t height, char **out_error
+) {
+    @autoreleasepool {
+        CGImageRef image = vision_image_from_bgra(data, len, width, height, 1600);
+        if (!image) {
+            if (out_error) *out_error = strdup("Failed to create Vision face image");
+            return NULL;
+        }
+        char *result = recognize_vision_faces(image, out_error);
+        CGImageRelease(image);
+        return result;
     }
 }

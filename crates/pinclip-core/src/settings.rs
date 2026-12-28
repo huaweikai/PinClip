@@ -61,6 +61,9 @@ pub struct AppSettings {
     /// Show aurora glow border on focused/hovered Pin windows.
     #[serde(default = "default_true")]
     pub pin_focus_glow: bool,
+    /// Include face & chat/list avatar detection during one-click privacy redaction.
+    #[serde(default = "default_true")]
+    pub privacy_redact_avatars: bool,
     #[serde(default)]
     pub clipboard: ClipboardSettings,
 }
@@ -72,6 +75,7 @@ impl Default for AppSettings {
             theme: "auto".to_string(),
             motion_level: "full".to_string(),
             pin_focus_glow: true,
+            privacy_redact_avatars: true,
             clipboard: ClipboardSettings::default(),
         }
     }
@@ -164,6 +168,13 @@ impl AppSettingsManager {
     pub fn set_pin_focus_glow(&self, enabled: bool) -> Result<bool, String> {
         let mut next = self.get_all();
         next.pin_focus_glow = enabled;
+        self.persist(next)?;
+        Ok(enabled)
+    }
+
+    pub fn set_privacy_redact_avatars(&self, enabled: bool) -> Result<bool, String> {
+        let mut next = self.get_all();
+        next.privacy_redact_avatars = enabled;
         self.persist(next)?;
         Ok(enabled)
     }

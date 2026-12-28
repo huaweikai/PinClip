@@ -135,8 +135,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private var isPrivacyScanning = false
     private var privacyToastHideWork: DispatchWorkItem?
     private var cachedPrivacyRect: CGRect?
-    private var cachedPrivacyRegions: [PrivacyRegion]?
-    private var hiddenPrivacyItems: [AnnotationItem]?
+    private var privacySelectionID: UInt64?
+    private var solidPrivacyMasks = false
+    private var hidesPrivacyMasksInPreview = false
     private var cachedMosaicImage: CGImage?
     private var isBeautifyEnabled: Bool = false
     private var colorSampleFormat: ColorSampleFormat = .hex
@@ -505,11 +506,22 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         actionBar.addSubview(qrBtn)
         xCursor += 28
 
-        privacyButton = makeIconButton(
-            symbol: PinClipIcons.redact,
-            tooltip: L10n.Capture.actionPrivacy.resolve(isChinese: isChinese),
-            selector: #selector(tapPrivacyRedact)
-        )
+        let privBtn = RightClickIconButton()
+        privBtn.bezelStyle = .rounded
+        privBtn.isBordered = false
+        privBtn.wantsLayer = true
+        privBtn.layer?.cornerRadius = 6
+        privBtn.target = self
+        privBtn.action = #selector(tapPrivacyRedact)
+        privBtn.toolTip = L10n.Capture.actionPrivacy.resolve(isChinese: isChinese)
+        privBtn.image = NSImage(systemSymbolName: PinClipIcons.redact, accessibilityDescription: privBtn.toolTip)
+        privBtn.imagePosition = .imageOnly
+        privBtn.contentTintColor = NSColor.white.withAlphaComponent(0.92)
+        privBtn.title = ""
+        privBtn.onRightClick = { [weak self] event in
+            self?.showPrivacyOptionsMenu(from: event)
+        }
+        privacyButton = privBtn
         privacyButton.frame = NSRect(x: xCursor, y: 5, width: 26, height: 28)
         actionBar.addSubview(privacyButton)
         xCursor += 30
@@ -668,7 +680,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         }
 
         if let privacyButton {
-            let active = hasActivePrivacyMasks
+            let active = hasActivePrivacyMasks && !hidesPrivacyMasksInPreview
             privacyButton.contentTintColor = active
                 ? DesignTokens.Aurora.end.dynamic
                 : NSColor.white.withAlphaComponent(0.9)
@@ -896,11 +908,14 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         CATransaction.commit()
 
         // 2. Annotation subview: only allocated & sized to cutoutRect when annotations exist
-        if let rect = validCutout, (!committedAnnotations.isEmpty || activePreviewAnnotation != nil) {
+        let previewAnnotations = Self.visibleAnnotations(
+            committedAnnotations, hidingPrivacyMasks: hidesPrivacyMasksInPreview
+        )
+        if let rect = validCutout, (!previewAnnotations.isEmpty || activePreviewAnnotation != nil) {
             annotationView.isHidden = false
             annotationView.frame = rect
             annotationView.update(
-                committed: committedAnnotations,
+                committed: previewAnnotations,
                 preview: activePreviewAnnotation,
                 mosaicImage: cachedMosaicImage,
                 overlayBounds: bounds,
@@ -1103,7 +1118,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
                 // Empty interior: double-click copies immediately, drag moves selection
                 if event.clickCount == 2 {
-                    emitSelectedAction { .copy($0) }
+                    tapCopy()
                     return
                 }
                 NSCursor.closedHand.set()
@@ -1224,11 +1239,13 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
         case .movingSelection(let rect, _):
             NSCursor.openHand.set()
+            if cachedPrivacyRect != rect { clearPrivacyCache() }
             phase = .selected(rect)
             updateToolbarsVisibility()
             refreshOverlayLayers()
 
         case .resizingSelection(let rect, _, _):
+            if cachedPrivacyRect != rect { clearPrivacyCache() }
             phase = .selected(rect)
             updateToolbarsVisibility()
             refreshOverlayLayers()
@@ -1267,6 +1284,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 // Next right-click resets selection back to hover
                 committedAnnotations.removeAll()
                 redoAnnotations.removeAll()
+                hidesPrivacyMasksInPreview = false
                 selectedAnnotationIndex = nil
                 annotationDrag = nil
                 clearPrivacyCache()
@@ -1368,14 +1386,14 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 )
                 onAction(.copyColor(sampled.formatted))
             } else if case .selected = phase {
-                emitSelectedAction { .copy($0) }
+                tapCopy()
             }
 
         case kVK_ANSI_C where mods.contains(.command):
-            if case .selected = phase { emitSelectedAction { .copy($0) } }
+            tapCopy()
 
         case kVK_Return:
-            if case .selected = phase { emitSelectedAction { .copy($0) } }
+            tapCopy()
 
         case kVK_ANSI_P where mods.isEmpty:
             if case .selected = phase { emitSelectedAction { .pin($0) } }
@@ -1573,13 +1591,20 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         window?.makeFirstResponder(self)
     }
 
-    private func emitSelectedAction(_ builder: @escaping (ScreenshotCapturePayload) -> ScreenshotOverlayAction) {
+    private func emitSelectedAction(
+        includeHiddenPrivacyMasks: Bool = true,
+        _ builder: (ScreenshotCapturePayload) -> ScreenshotOverlayAction
+    ) {
         guard !isFinishing else { return }
         commitInlineTextIfNeeded()
         guard case .selected(let rect) = phase else { return }
+        let annotations = Self.visibleAnnotations(
+            committedAnnotations,
+            hidingPrivacyMasks: !includeHiddenPrivacyMasks && hidesPrivacyMasksInPreview
+        )
         let payload = ScreenshotCapturePayload(
             rect: rect,
-            annotations: committedAnnotations,
+            annotations: annotations,
             mosaicImage: cachedMosaicImage,
             beautify: isBeautifyEnabled
         )
@@ -1591,7 +1616,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     /// 60ms white confirmation flash inside the selection rect, guarded against duplicate exports.
     private func confirmWithFlash(rect: CGRect, completion: @escaping () -> Void) {
-        guard !isFinishing else { return }
+        guard !isFinishing, !isPrivacyScanning else { return }
         isFinishing = true
         PinMotion.haptic(.generic)
 
@@ -1713,17 +1738,15 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     }
     @objc private func tapTranslate() { emitSelectedAction { .translate($0) } }
     @objc private func tapSave() { emitSelectedAction { .save($0) } }
-    @objc private func tapCopy() { emitSelectedAction { .copy($0) } }
+    @objc private func tapCopy() {
+        emitSelectedAction(includeHiddenPrivacyMasks: false) { .copy($0) }
+    }
     @objc private func tapCancel() { cancelWithAnimation() }
 
     // Standard macOS Edit menu responder targets (routed by NSApp.mainMenu for ⌘Z / ⇧⌘Z / ⌘C)
     @objc func undo(_ sender: Any?) { undoAnnotation() }
     @objc func redo(_ sender: Any?) { redoAnnotation() }
-    @objc func copy(_ sender: Any?) {
-        if case .selected = phase {
-            emitSelectedAction { .copy($0) }
-        }
-    }
+    @objc func copy(_ sender: Any?) { tapCopy() }
 
     // MARK: - Geometry & Color Helpers
 
@@ -1804,97 +1827,188 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     // MARK: - Privacy Redaction (Local OCR + Sensitive Pattern Detection + Instant Toggle)
 
     private var hasActivePrivacyMasks: Bool {
-        committedAnnotations.contains {
-            if case .redaction = $0 { return true }
-            return false
-        }
+        committedAnnotations.contains(where: Self.isPrivacyMask)
     }
 
     private func clearPrivacyCache() {
+        if let id = privacySelectionID { client.endPrivacySelection(id) }
+        privacySelectionID = nil
         cachedPrivacyRect = nil
-        cachedPrivacyRegions = nil
-        hiddenPrivacyItems = nil
+        if isPrivacyScanning {
+            finishPrivacyScan()
+            privacyToastView.isHidden = true
+        }
     }
 
-    private func hideActivePrivacyMasks(in rect: CGRect) {
-        let active = committedAnnotations.filter {
-            if case .redaction = $0 { return true }
-            return false
-        }
-        guard !active.isEmpty else { return }
-        hiddenPrivacyItems = active
-        cachedPrivacyRect = rect
-        committedAnnotations.removeAll {
-            if case .redaction = $0 { return true }
-            return false
-        }
-        redoAnnotations.removeAll {
-            if case .redaction = $0 { return true }
-            return false
-        }
-        selectedAnnotationIndex = nil
-        annotationDrag = nil
-        PinMotion.haptic(.alignment)
-        refreshToolbarState()
-        refreshOverlayLayers()
-        showPrivacyToast(L10n.Capture.privacyHidden.resolve(isChinese: isChinese))
+    private func finishPrivacyScan() {
+        isPrivacyScanning = false
+        privacyButton?.isEnabled = true
     }
 
-    private func tryRestorePrivacyMasks(in rect: CGRect) -> Bool {
-        guard cachedPrivacyRect == rect else { return false }
-        if let saved = hiddenPrivacyItems, !saved.isEmpty {
-            ensureMosaicImage()
-            committedAnnotations.append(contentsOf: saved)
-            redoAnnotations.removeAll()
-            hiddenPrivacyItems = nil
-            selectedAnnotationIndex = nil
-            annotationDrag = nil
-            PinMotion.haptic(.alignment)
-            refreshToolbarState()
-            refreshOverlayLayers()
-            let text = L10n.Capture.privacyDonePrefix.resolve(isChinese: isChinese)
-                + "\(saved.count)"
-                + L10n.Capture.privacyDoneSuffix.resolve(isChinese: isChinese)
-            showPrivacyToast(text)
-            return true
-        }
-        if let cached = cachedPrivacyRegions, !cached.isEmpty {
-            let masked = applyPrivacyRegions(cached, in: rect)
-            if masked > 0 {
-                PinMotion.haptic(.alignment)
-                let text = L10n.Capture.privacyDonePrefix.resolve(isChinese: isChinese)
-                    + "\(masked)"
-                    + L10n.Capture.privacyDoneSuffix.resolve(isChinese: isChinese)
-                showPrivacyToast(text)
-                return true
-            }
-        }
+    private nonisolated static func isPrivacyMask(_ annotation: AnnotationItem) -> Bool {
+        if case .redaction = annotation { return true }
         return false
     }
 
-    private func performPrivacyRedaction() {
+    nonisolated static func visibleAnnotations(
+        _ annotations: [AnnotationItem], hidingPrivacyMasks: Bool
+    ) -> [AnnotationItem] {
+        guard hidingPrivacyMasks else { return annotations }
+        return annotations.filter { !isPrivacyMask($0) }
+    }
+
+    private func isAnnotationVisibleInPreview(_ annotation: AnnotationItem) -> Bool {
+        !(hidesPrivacyMasksInPreview && Self.isPrivacyMask(annotation))
+    }
+
+    private func togglePrivacyPreview() {
+        hidesPrivacyMasksInPreview.toggle()
+        if let index = selectedAnnotationIndex, committedAnnotations.indices.contains(index),
+           !isAnnotationVisibleInPreview(committedAnnotations[index]) {
+            selectedAnnotationIndex = nil
+            annotationDrag = nil
+        }
+        PinMotion.haptic(.alignment)
+        refreshToolbarState()
+        refreshOverlayLayers()
+        if hidesPrivacyMasksInPreview {
+            showPrivacyToast(L10n.Capture.privacyHidden.resolve(isChinese: isChinese))
+        } else {
+            let count = committedAnnotations.reduce(0) { count, item in
+                if case .redaction = item { return count + 1 }
+                return count
+            }
+            let text = L10n.Capture.privacyDonePrefix.resolve(isChinese: isChinese)
+                + "\(count)" + L10n.Capture.privacyDoneSuffix.resolve(isChinese: isChinese)
+            showPrivacyToast(text)
+        }
+    }
+
+    private func showPrivacyOptionsMenu(from event: NSEvent) {
+        guard !isPrivacyScanning, !isFinishing, inlineTextField == nil else { return }
+        guard case .selected = phase else { return }
+
+        let includeAvatarsDefault = (try? client.getAppSettings().resolvedPrivacyRedactAvatars) ?? true
+        let menu = NSMenu()
+
+        let allItem = NSMenuItem(
+            title: L10n.Capture.privacyMenuAll.resolve(isChinese: isChinese),
+            action: #selector(tapPrivacyMenuAll),
+            keyEquivalent: ""
+        )
+        allItem.target = self
+        menu.addItem(allItem)
+
+        let textOnlyItem = NSMenuItem(
+            title: L10n.Capture.privacyMenuTextOnly.resolve(isChinese: isChinese),
+            action: #selector(tapPrivacyMenuTextOnly),
+            keyEquivalent: ""
+        )
+        textOnlyItem.target = self
+        menu.addItem(textOnlyItem)
+
+        let avatarsOnlyItem = NSMenuItem(
+            title: L10n.Capture.privacyMenuAvatarsOnly.resolve(isChinese: isChinese),
+            action: #selector(tapPrivacyMenuAvatarsOnly),
+            keyEquivalent: ""
+        )
+        avatarsOnlyItem.target = self
+        menu.addItem(avatarsOnlyItem)
+
+        menu.addItem(.separator())
+
+        let toggleDefaultItem = NSMenuItem(
+            title: L10n.Capture.privacyMenuIncludeAvatars.resolve(isChinese: isChinese),
+            action: #selector(tapPrivacyMenuToggleDefaultAvatars),
+            keyEquivalent: ""
+        )
+        toggleDefaultItem.target = self
+        toggleDefaultItem.state = includeAvatarsDefault ? .on : .off
+        menu.addItem(toggleDefaultItem)
+
+        let styleItem = NSMenuItem(
+            title: L10n.Capture.privacyMenuSolid.resolve(isChinese: isChinese),
+            action: #selector(toggleSolidPrivacyMasks),
+            keyEquivalent: ""
+        )
+        styleItem.target = self
+        styleItem.state = solidPrivacyMasks ? .on : .off
+        menu.addItem(styleItem)
+
+        NSMenu.popUpContextMenu(menu, with: event, for: privacyButton)
+    }
+
+    @objc private func tapPrivacyMenuAll() {
+        performPrivacyRedaction(includeText: true, includeAvatars: true, replaceMasks: true)
+    }
+
+    @objc private func tapPrivacyMenuTextOnly() {
+        performPrivacyRedaction(includeText: true, includeAvatars: false, replaceMasks: true)
+    }
+
+    @objc private func tapPrivacyMenuAvatarsOnly() {
+        performPrivacyRedaction(includeText: false, includeAvatars: true, replaceMasks: true)
+    }
+
+    @objc private func tapPrivacyMenuToggleDefaultAvatars() {
+        let current = (try? client.getAppSettings().resolvedPrivacyRedactAvatars) ?? true
+        let next = !current
+        guard (try? client.setPrivacyRedactAvatars(next)) != nil else {
+            showPrivacyToast(L10n.Capture.privacyFailed.resolve(isChinese: isChinese))
+            return
+        }
+        if hasActivePrivacyMasks {
+            performPrivacyRedaction(includeText: true, includeAvatars: next, replaceMasks: true)
+        }
+    }
+
+    @objc private func toggleSolidPrivacyMasks() {
+        let solid = !solidPrivacyMasks
+        if !solid && (hasActivePrivacyMasks || redoAnnotations.contains(where: {
+            if case .redaction = $0 { return true }
+            return false
+        })) {
+            ensureMosaicImage()
+            guard cachedMosaicImage != nil else { return }
+        }
+        solidPrivacyMasks = solid
+        func restyle(_ item: AnnotationItem) -> AnnotationItem {
+            if case .redaction(let rect, _) = item { return .redaction(rect, solid: solid) }
+            return item
+        }
+        committedAnnotations = committedAnnotations.map(restyle)
+        redoAnnotations = redoAnnotations.map(restyle)
+        refreshOverlayLayers()
+    }
+
+    private func performPrivacyRedaction(
+        includeText: Bool = true,
+        includeAvatars: Bool? = nil,
+        replaceMasks: Bool = false
+    ) {
         guard !isPrivacyScanning, !isFinishing, inlineTextField == nil else { return }
         guard case .selected(let rect) = phase, rect.width >= 4, rect.height >= 4 else { return }
 
-        // Instant 0ms before/after comparison toggle when masks are already applied or cached.
-        if hasActivePrivacyMasks {
-            hideActivePrivacyMasks(in: rect)
-            return
-        }
-        if tryRestorePrivacyMasks(in: rect) {
+        if cachedPrivacyRect != rect { clearPrivacyCache() }
+        if !replaceMasks && hasActivePrivacyMasks {
+            togglePrivacyPreview()
             return
         }
 
-        guard let pngPath = ScreenFreezeCapture.exportCroppedPNG(
-            from: snapshot,
-            localRect: rect,
-            viewSize: bounds.size,
-            annotations: [],
-            mosaicImage: nil,
-            beautify: false
-        ) else {
-            showPrivacyToast(L10n.Capture.privacyFailed.resolve(isChinese: isChinese))
-            return
+        #if DEBUG
+        let started = DispatchTime.now()
+        #endif
+        let selectionID: UInt64
+        if let id = privacySelectionID {
+            selectionID = id
+        } else {
+            guard let id = try? client.beginPrivacySelection() else {
+                showPrivacyToast(L10n.Capture.privacyFailed.resolve(isChinese: isChinese))
+                return
+            }
+            privacySelectionID = id
+            cachedPrivacyRect = rect
+            selectionID = id
         }
 
         isPrivacyScanning = true
@@ -1902,43 +2016,120 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         showPrivacyToast(L10n.Capture.privacyScanning.resolve(isChinese: isChinese), autoHide: false)
 
         let client = self.client
+        let image = snapshot.image
+        let viewSize = bounds.size
+        let avatars = includeAvatars ?? (try? client.getAppSettings().resolvedPrivacyRedactAvatars) ?? true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let regions = try? client.detectPrivacyRegions(pngPath)
+            #if DEBUG
+            let workerStarted = DispatchTime.now()
+            var cacheRequestMS: UInt64 = 0
+            var pixelPreparationMS: UInt64? = nil
+            var scanMS: UInt64? = nil
+            #endif
+            let result = autoreleasepool { () -> PrivacyScanResult? in
+                let cached = try? client.scanPrivacySelection(
+                    selectionID, includeText: includeText, includeAvatars: avatars
+                )
+                #if DEBUG
+                cacheRequestMS = Self.privacyElapsedMS(since: workerStarted)
+                #endif
+                guard let cached else { return nil }
+                guard cached.needs_pixels else { return cached }
+
+                #if DEBUG
+                let pixelsStarted = DispatchTime.now()
+                #endif
+                let pixels = ScreenFreezeCapture.privacyPixels(from: image, localRect: rect, viewSize: viewSize)
+                #if DEBUG
+                pixelPreparationMS = Self.privacyElapsedMS(since: pixelsStarted)
+                #endif
+                guard let pixels else { return nil }
+
+                #if DEBUG
+                let scanStarted = DispatchTime.now()
+                #endif
+                let scan = try? client.scanPrivacySelection(
+                    selectionID, includeText: includeText, includeAvatars: avatars, pixels: pixels
+                )
+                #if DEBUG
+                scanMS = Self.privacyElapsedMS(since: scanStarted)
+                #endif
+                return scan
+            }
+            #if DEBUG
+            let workerTiming = (cacheRequestMS, pixelPreparationMS, scanMS)
+            let queueMS = (workerStarted.uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
+            #endif
             DispatchQueue.main.async {
-                try? FileManager.default.removeItem(atPath: pngPath)
-                guard let self else { return }
-                self.isPrivacyScanning = false
-                self.privacyButton?.isEnabled = true
+                guard let self, self.privacySelectionID == selectionID else { return }
+                defer { self.finishPrivacyScan() }
                 guard !self.isFinishing else { return }
-                guard case .selected(let currentRect) = self.phase, currentRect == rect else {
-                    self.privacyToastHideWork?.cancel()
-                    self.privacyToastHideWork = nil
+                guard case .selected(let currentRect) = self.phase,
+                      currentRect == rect, self.annotationDrag == nil else {
                     self.privacyToastView.isHidden = true
                     return
                 }
-                guard let regions else {
+                guard let result, !result.needs_pixels else {
                     self.showPrivacyToast(L10n.Capture.privacyFailed.resolve(isChinese: self.isChinese))
                     return
                 }
-                if !regions.isEmpty {
-                    self.cachedPrivacyRect = rect
-                    self.cachedPrivacyRegions = regions
-                    self.hiddenPrivacyItems = nil
-                }
-                let masked = self.applyPrivacyRegions(regions, in: rect)
-                if regions.isEmpty || masked == 0 {
-                    self.showPrivacyToast(L10n.Capture.privacyNone.resolve(isChinese: self.isChinese))
-                } else {
-                    let text = L10n.Capture.privacyDonePrefix.resolve(isChinese: self.isChinese)
-                        + "\(masked)"
-                        + L10n.Capture.privacyDoneSuffix.resolve(isChinese: self.isChinese)
-                    self.showPrivacyToast(text)
-                }
+                #if DEBUG
+                let applyStarted = DispatchTime.now()
+                #endif
+                self.applyPrivacyScan(result, in: rect, replace: replaceMasks)
+                #if DEBUG
+                let (requestMS, pixelsMS, scanMS) = workerTiming
+                let pixels = pixelsMS.map { String($0) } ?? "-"
+                let scan = scanMS.map { String($0) } ?? "-"
+                let applyMS = Self.privacyElapsedMS(since: applyStarted)
+                let totalMS = Self.privacyElapsedMS(since: started)
+                print("[privacy-ui] selection=\(selectionID) setup_and_queue_ms=\(queueMS) "
+                    + "cache_request_ms=\(requestMS) pixels_ms=\(pixels) scan_ms=\(scan) apply_ms=\(applyMS) total_ms=\(totalMS)")
+                #endif
             }
         }
     }
 
-    private func applyPrivacyRegions(_ regions: [PrivacyRegion], in rect: CGRect) -> Int {
+    #if DEBUG
+    private nonisolated static func privacyElapsedMS(since start: DispatchTime) -> UInt64 {
+        (DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000
+    }
+    #endif
+
+    private func applyPrivacyScan(_ result: PrivacyScanResult, in rect: CGRect, replace: Bool) {
+        let masked = applyPrivacyRegions(
+            result.regions,
+            in: rect,
+            replacingExisting: replace && !result.hasFailure && result.faces != .unavailable
+        )
+        let warning: L10nText?
+        if result.ocr == .failed && result.faces != .completed && result.regions.isEmpty {
+            warning = L10n.Capture.privacyFailed
+        } else if result.hasFailure {
+            warning = L10n.Capture.privacyPartial
+        } else if result.faces == .unavailable {
+            warning = L10n.Capture.privacyFacesUnavailable
+        } else if result.ner == .unavailable {
+            warning = L10n.Capture.privacyNerUnavailable
+        } else {
+            warning = nil
+        }
+        if masked > 0 {
+            let done = L10n.Capture.privacyDonePrefix.resolve(isChinese: isChinese)
+                + "\(masked)" + L10n.Capture.privacyDoneSuffix.resolve(isChinese: isChinese)
+            showPrivacyToast(warning.map { done + " · " + $0.resolve(isChinese: isChinese) } ?? done)
+        } else if let warning {
+            showPrivacyToast(warning.resolve(isChinese: isChinese))
+        } else {
+            showPrivacyToast(L10n.Capture.privacyNone.resolve(isChinese: isChinese))
+        }
+    }
+
+    private func applyPrivacyRegions(
+        _ regions: [PrivacyRegion],
+        in rect: CGRect,
+        replacingExisting: Bool = false
+    ) -> Int {
         var newItems: [AnnotationItem] = []
         for region in regions {
             let raw = CGRect(
@@ -1949,12 +2140,22 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             )
             let maskRect = raw.intersection(rect)
             guard !maskRect.isNull, maskRect.width >= 2, maskRect.height >= 2 else { continue }
-            if isRegionAlreadyRedacted(maskRect) { continue }
-            newItems.append(.redaction(maskRect))
+            if !replacingExisting && isRegionAlreadyRedacted(maskRect) { continue }
+            newItems.append(.redaction(maskRect, solid: solidPrivacyMasks))
         }
         guard !newItems.isEmpty else { return 0 }
-        ensureMosaicImage()
+        if !solidPrivacyMasks {
+            ensureMosaicImage()
+            guard cachedMosaicImage != nil else { return 0 }
+        }
+        if replacingExisting {
+            committedAnnotations.removeAll {
+                if case .redaction = $0 { return true }
+                return false
+            }
+        }
         committedAnnotations.append(contentsOf: newItems)
+        hidesPrivacyMasksInPreview = false
         redoAnnotations.removeAll()
         selectedAnnotationIndex = nil
         annotationDrag = nil
@@ -1964,14 +2165,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     }
 
     private func isRegionAlreadyRedacted(_ region: CGRect) -> Bool {
-        let area = max(1, region.width * region.height)
-        for item in committedAnnotations {
-            guard case .redaction(let existing) = item else { continue }
-            let overlap = existing.standardized.intersection(region)
-            if overlap.isNull { continue }
-            if overlap.width * overlap.height >= area * 0.6 { return true }
+        committedAnnotations.contains { item in
+            guard case .redaction(let existing, _) = item else { return false }
+            return existing.standardized.contains(region)
         }
-        return false
     }
 
     private func showPrivacyToast(_ text: String, autoHide: Bool = true) {
@@ -1999,7 +2196,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private func hitAnnotationIndex(at pt: CGPoint) -> Int? {
         guard !committedAnnotations.isEmpty else { return nil }
         for index in stride(from: committedAnnotations.count - 1, through: 0, by: -1) {
-            if annotationBounds(for: committedAnnotations[index]).contains(pt) {
+            let annotation = committedAnnotations[index]
+            if isAnnotationVisibleInPreview(annotation), annotationBounds(for: annotation).contains(pt) {
                 return index
             }
         }
@@ -2129,7 +2327,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             return CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
         case .spotlight(let rect):
             return rect.standardized
-        case .redaction(let rect):
+        case .redaction(let rect, _):
             return rect.standardized
         }
     }
@@ -2218,8 +2416,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             return .step(CGPoint(x: clampedX, y: clampedY), number, color, newDiameter)
         case .spotlight(let rect):
             return .spotlight(mapRect(rect, from: source, to: target))
-        case .redaction(let rect):
-            return .redaction(mapRect(rect, from: source, to: target))
+        case .redaction(let rect, let solid):
+            return .redaction(mapRect(rect, from: source, to: target), solid: solid)
         }
     }
 
@@ -2320,6 +2518,18 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
 /// Custom-drawn AppKit pill button with symmetrical horizontal padding
 /// and compact 4pt icon-to-text spacing (avoiding AppKit `.imageLeading` bezel asymmetry).
+private final class RightClickIconButton: NSButton {
+    var onRightClick: ((NSEvent) -> Void)?
+
+    override func rightMouseDown(with event: NSEvent) {
+        if let onRightClick {
+            onRightClick(event)
+        } else {
+            super.rightMouseDown(with: event)
+        }
+    }
+}
+
 private final class HudPillButton: NSButton {
     private static let horizontalPadding: CGFloat = 9
     private static let iconTitleGap: CGFloat = 4

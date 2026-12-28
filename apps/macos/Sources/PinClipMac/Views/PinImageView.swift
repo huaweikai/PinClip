@@ -103,8 +103,7 @@ struct PinImageView: View {
 
         return PinLiveTextImageSurface(
             image: vm.image,
-            analysis: vm.liveTextAnalysis,
-            fallbackBlocks: vm.fallbackOcrBlocks,
+            blocks: vm.liveTextBlocks,
             liveTextEnabled: vm.isLiveTextInteractive,
             lockTextSelection: vm.isOcrSelectMode,
             glowPadding: Self.glowPadding,

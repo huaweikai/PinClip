@@ -11,14 +11,14 @@ use tokenizers::{Encoding, Tokenizer};
 
 use crate::ort_runtime;
 use crate::packs::ResolvedPack;
-use crate::privacy::{region_for_bytes, PrivacyKind, PrivacyRegion};
+use crate::privacy::PrivacyKind;
 use crate::privacy_pack::{self, LABELS_FILE, MODEL_FILE, TOKENIZER_FILE};
 use crate::translate::ocr::OcrBlock;
 
 const MAX_SEQ_LEN: usize = 512;
 const CHUNK_CHARS: usize = 280;
 const CHUNK_OVERLAP: usize = 40;
-const IDLE_UNLOAD_SECS: u64 = 90;
+const IDLE_UNLOAD_SECS: u64 = 300;
 
 struct LoadedNer {
     version: String,
@@ -120,7 +120,7 @@ fn load_engine(pack: &ResolvedPack, data_dir: &Path) -> Result<LoadedNer, String
     }
     let session = Session::builder(env)
         .map_err(|e| format!("创建 ONNX Session 失败: {e}"))?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .with_optimization_level(GraphOptimizationLevel::Level1)
         .map_err(|e| format!("设置 ONNX 优化级别失败: {e}"))?
         .with_intra_threads(threads)
         .map_err(|e| format!("设置 ONNX 线程数失败: {e}"))?
@@ -263,14 +263,60 @@ fn chunk_ranges_with_overlap(text: &str, chunk_chars: usize, overlap_chars: usiz
     ranges
 }
 
+pub(crate) struct NerMatch {
+    pub block_idx: usize,
+    pub start: usize,
+    pub end: usize,
+    pub kind: PrivacyKind,
+}
+
+struct PackedLine {
+    block_idx: usize,
+    chunk_start: usize,
+    chunk_end: usize,
+}
+
+fn map_packed_spans_to_blocks(
+    spans: &[(PrivacyKind, usize, usize, f32)],
+    lines: &[PackedLine],
+    blocks: &[OcrBlock],
+    out: &mut Vec<NerMatch>,
+) {
+    for &(kind, span_start, span_end, _score) in spans {
+        for line in lines {
+            if span_end <= line.chunk_start || span_start >= line.chunk_end {
+                continue;
+            }
+            let block = &blocks[line.block_idx];
+            let local_start = span_start.saturating_sub(line.chunk_start);
+            let local_end = (span_end.min(line.chunk_end)).saturating_sub(line.chunk_start);
+            if local_start >= local_end || local_end > block.text.len() {
+                continue;
+            }
+            let Some(slice) = block.text.get(local_start..local_end) else {
+                continue;
+            };
+            let trimmed = slice.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let trim_lead = slice.len() - slice.trim_start().len();
+            let adj_start = local_start + trim_lead;
+            let adj_end = adj_start + trimmed.len();
+            if adj_start < adj_end && adj_end <= block.text.len() {
+                out.push(NerMatch {
+                    block_idx: line.block_idx,
+                    start: adj_start,
+                    end: adj_end,
+                    kind,
+                });
+            }
+        }
+    }
+}
+
 impl LoadedNer {
-    fn run_encoding(
-        &mut self,
-        encoding: &Encoding,
-        base_offset: usize,
-        block: &OcrBlock,
-        out: &mut Vec<PrivacyRegion>,
-    ) -> Result<(), String> {
+    fn infer_encoding(&mut self, encoding: &Encoding) -> Result<Vec<(PrivacyKind, usize, usize, f32)>, String> {
         let ids: Vec<i64> = encoding.get_ids().iter().map(|&v| i64::from(v)).collect();
         let len = ids.len();
         if len == 0 || len > MAX_SEQ_LEN {
@@ -298,14 +344,29 @@ impl LoadedNer {
             .map_err(|e| format!("读取模型输出失败: {e}"))?;
 
         let offsets = encoding.get_offsets();
-        let spans = decode_bio(data, len, offsets, &self.id2label, self.threshold);
-        for (kind, start, end, _score) in spans {
+        Ok(decode_bio(data, len, offsets, &self.id2label, self.threshold))
+    }
+
+    fn run_encoding(
+        &mut self,
+        encoding: &Encoding,
+        base_offset: usize,
+        block_idx: usize,
+        block: &OcrBlock,
+        out: &mut Vec<NerMatch>,
+    ) -> Result<(), String> {
+        for (kind, start, end, _) in self.infer_encoding(encoding)? {
             let abs_start = base_offset + start;
             let abs_end = base_offset + end;
-            if abs_end > block.text.len() || abs_start >= abs_end {
+            if abs_start >= abs_end || block.text.get(abs_start..abs_end).is_none() {
                 continue;
             }
-            out.push(region_for_bytes(block, &block.text, abs_start, abs_end, kind));
+            out.push(NerMatch {
+                block_idx,
+                start: abs_start,
+                end: abs_end,
+                kind,
+            });
         }
         Ok(())
     }
@@ -314,61 +375,126 @@ impl LoadedNer {
         &mut self,
         chunk: &str,
         base_offset: usize,
+        block_idx: usize,
         block: &OcrBlock,
-        out: &mut Vec<PrivacyRegion>,
+        out: &mut Vec<NerMatch>,
         depth: u8,
-    ) {
+    ) -> Result<(), String> {
         if chunk.trim().is_empty() {
-            return;
+            return Ok(());
         }
-        let encoding = match self.tokenizer.encode(chunk, true) {
-            Ok(enc) => enc,
-            Err(err) => {
-                eprintln!("[privacy-ner] 分词失败: {err}");
-                return;
-            }
-        };
+        let encoding = self
+            .tokenizer
+            .encode(chunk, true)
+            .map_err(|e| format!("分词失败: {e}"))?;
         if encoding.get_ids().len() <= MAX_SEQ_LEN {
-            if let Err(err) = self.run_encoding(&encoding, base_offset, block, out) {
-                eprintln!("[privacy-ner] {err}");
-            }
-            return;
+            return self.run_encoding(&encoding, base_offset, block_idx, block, out);
         }
-        // Bisect dense subword chunks that still exceed MAX_SEQ_LEN so no window is dropped.
+        // Bisect dense subword chunks that still exceed MAX_SEQ_LEN.
         let char_count = chunk.chars().count();
         if depth >= 4 || char_count < 8 {
-            return;
+            return Err("NER chunk exceeds model input length".into());
         }
-        let mid_idx = char_count / 2;
-        if let Some((mid_byte, _)) = chunk.char_indices().nth(mid_idx) {
-            self.run_chunk_safe(&chunk[..mid_byte], base_offset, block, out, depth + 1);
-            self.run_chunk_safe(
-                &chunk[mid_byte..],
-                base_offset + mid_byte,
-                block,
-                out,
-                depth + 1,
-            );
-        }
+        let (mid_byte, _) = chunk
+            .char_indices()
+            .nth(char_count / 2)
+            .ok_or_else(|| "Cannot split NER input".to_string())?;
+        self.run_chunk_safe(
+            &chunk[..mid_byte],
+            base_offset,
+            block_idx,
+            block,
+            out,
+            depth + 1,
+        )?;
+        self.run_chunk_safe(
+            &chunk[mid_byte..],
+            base_offset + mid_byte,
+            block_idx,
+            block,
+            out,
+            depth + 1,
+        )
     }
 
-    fn detect_block(&mut self, block: &OcrBlock, out: &mut Vec<PrivacyRegion>) {
+    fn detect_block(
+        &mut self,
+        block_idx: usize,
+        block: &OcrBlock,
+        out: &mut Vec<NerMatch>,
+    ) -> Result<(), String> {
         if block.text.trim().is_empty() {
-            return;
+            return Ok(());
         }
-        // Short OCR lines (the common case) tokenize once and go through a single forward pass.
         if let Ok(encoding) = self.tokenizer.encode(block.text.as_str(), true) {
             if encoding.get_ids().len() <= MAX_SEQ_LEN {
-                if let Err(err) = self.run_encoding(&encoding, 0, block, out) {
-                    eprintln!("[privacy-ner] {err}");
-                }
-                return;
+                return self.run_encoding(&encoding, 0, block_idx, block, out);
             }
         }
         for (start, end) in chunk_ranges_with_overlap(&block.text, CHUNK_CHARS, CHUNK_OVERLAP) {
-            let chunk = &block.text[start..end];
-            self.run_chunk_safe(chunk, start, block, out, 0);
+            self.run_chunk_safe(&block.text[start..end], start, block_idx, block, out, 0)?;
         }
+        Ok(())
+    }
+
+    /// Packs short OCR lines together to reduce per-line inference and preserve context.
+    fn detect_blocks_packed(&mut self, blocks: &[OcrBlock], out: &mut Vec<NerMatch>) -> Result<(), String> {
+        let mut buf = String::new();
+        let mut buf_chars = 0usize;
+        let mut lines: Vec<PackedLine> = Vec::new();
+
+        let flush = |engine: &mut LoadedNer,
+                     buf: &mut String,
+                     buf_chars: &mut usize,
+                     lines: &mut Vec<PackedLine>,
+                     out: &mut Vec<NerMatch>| -> Result<(), String> {
+            if lines.is_empty() {
+                return Ok(());
+            }
+            let encoding = engine.tokenizer.encode(buf.as_str(), true).map_err(|e| format!("分词失败: {e}"))?;
+            if encoding.get_ids().len() <= MAX_SEQ_LEN {
+                let spans = engine.infer_encoding(&encoding)?;
+                map_packed_spans_to_blocks(&spans, lines, blocks, out);
+            } else {
+                for line in lines.iter() {
+                    engine.detect_block(line.block_idx, &blocks[line.block_idx], out)?;
+                }
+            }
+            buf.clear();
+            *buf_chars = 0;
+            lines.clear();
+            Ok(())
+        };
+
+        for (idx, block) in blocks.iter().enumerate() {
+            if block.text.trim().is_empty() {
+                continue;
+            }
+            let chars = block.text.chars().count();
+            if chars > CHUNK_CHARS {
+                flush(self, &mut buf, &mut buf_chars, &mut lines, out)?;
+                self.detect_block(idx, block, out)?;
+                continue;
+            }
+            let sep_chars = usize::from(!buf.is_empty());
+            if !lines.is_empty() && buf_chars + sep_chars + chars > CHUNK_CHARS {
+                flush(self, &mut buf, &mut buf_chars, &mut lines, out)?;
+            }
+            if !buf.is_empty() {
+                buf.push('\n');
+                buf_chars += 1;
+            }
+            let start = buf.len();
+            buf.push_str(&block.text);
+            let end = buf.len();
+            buf_chars += chars;
+            lines.push(PackedLine {
+                block_idx: idx,
+                chunk_start: start,
+                chunk_end: end,
+            });
+        }
+        flush(self, &mut buf, &mut buf_chars, &mut lines, out)
     }
 }
 
@@ -379,42 +505,49 @@ pub fn unload_engine() {
     }
 }
 
-/// Runs the optional AstrLink NER pack over OCR blocks; returns an empty list when the pack is missing or broken.
-pub fn detect_regions(
+pub(crate) struct NerDetections {
+    pub matches: Vec<NerMatch>,
+    pub failed: bool,
+}
+
+/// Returns None when the optional NER pack is unavailable. Keeps matches from completed batches.
+pub(crate) fn detect_entities(
     blocks: &[OcrBlock],
     data_dir: &Path,
     bundled_packs_dir: Option<&Path>,
-) -> Vec<PrivacyRegion> {
+) -> Result<Option<NerDetections>, String> {
     let Some(pack) = privacy_pack::resolve_pack(data_dir, bundled_packs_dir) else {
         unload_engine();
-        return Vec::new();
+        return Ok(None);
     };
-    let Ok(mut guard) = engine_lock().lock() else {
-        return Vec::new();
-    };
-    let needs_reload = match guard.loaded.as_ref() {
-        Some(engine) => engine.version != pack.manifest.version || engine.dir != pack.dir,
-        None => true,
-    };
-    if needs_reload {
+    let mut guard = engine_lock()
+        .lock()
+        .map_err(|_| "NER session lock failed")?;
+    if guard
+        .loaded
+        .as_ref()
+        .is_none_or(|engine| engine.version != pack.manifest.version || engine.dir != pack.dir)
+    {
         guard.loaded = None;
-        match load_engine(&pack, data_dir) {
-            Ok(engine) => guard.loaded = Some(engine),
-            Err(err) => {
-                eprintln!("[privacy-ner] {err}");
-                return Vec::new();
-            }
-        }
+        guard.loaded = Some(crate::privacy_scan::trace_stage("ner_model_load", || {
+            load_engine(&pack, data_dir)
+        })?);
     }
-    let mut regions = Vec::new();
-    if let Some(engine) = guard.loaded.as_mut() {
-        for block in blocks {
-            engine.detect_block(block, &mut regions);
-        }
-    }
+    let mut matches = Vec::new();
+    let result = guard
+        .loaded
+        .as_mut()
+        .expect("loaded NER session")
+        .detect_blocks_packed(blocks, &mut matches);
     guard.last_used = Instant::now();
     ensure_idle_reaper(&mut guard);
-    regions
+    let failed = if let Err(err) = result {
+        eprintln!("[privacy-ner] {err}");
+        true
+    } else {
+        false
+    };
+    Ok(Some(NerDetections { matches, failed }))
 }
 
 #[cfg(test)]
@@ -469,6 +602,60 @@ mod tests {
     }
 
     #[test]
+    fn packed_span_mapping_routes_offsets_back_to_exact_blocks() {
+        let blocks = vec![
+            OcrBlock {
+                text: "联系人：张伟".to_string(),
+                x: 0.1,
+                y: 0.1,
+                width: 0.4,
+                height: 0.05,
+                bg_color: "transparent".to_string(),
+                text_color: "transparent".to_string(),
+                spans: Vec::new(),
+            },
+            OcrBlock {
+                text: "地址：北京市海淀区".to_string(),
+                x: 0.1,
+                y: 0.2,
+                width: 0.5,
+                height: 0.05,
+                bg_color: "transparent".to_string(),
+                text_color: "transparent".to_string(),
+                spans: Vec::new(),
+            },
+        ];
+        let joined = format!("{}\n{}", blocks[0].text, blocks[1].text);
+        let lines = vec![
+            PackedLine {
+                block_idx: 0,
+                chunk_start: 0,
+                chunk_end: blocks[0].text.len(),
+            },
+            PackedLine {
+                block_idx: 1,
+                chunk_start: blocks[0].text.len() + 1,
+                chunk_end: joined.len(),
+            },
+        ];
+        let p_start = joined.find("张伟").unwrap();
+        let a_start = joined.find("北京市海淀区").unwrap();
+        let spans = vec![
+            (PrivacyKind::Person, p_start, p_start + "张伟".len(), 0.95),
+            (PrivacyKind::Address, a_start, a_start + "北京市海淀区".len(), 0.92),
+        ];
+        let mut out = Vec::new();
+        map_packed_spans_to_blocks(&spans, &lines, &blocks, &mut out);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].kind, PrivacyKind::Person);
+        assert_eq!(out[0].block_idx, 0);
+        assert_eq!(&blocks[0].text[out[0].start..out[0].end], "张伟");
+        assert_eq!(out[1].kind, PrivacyKind::Address);
+        assert_eq!(out[1].block_idx, 1);
+        assert_eq!(&blocks[1].text[out[1].start..out[1].end], "北京市海淀区");
+    }
+
+    #[test]
     fn ner_pack_detects_person_address_and_secret() {
         let Ok(packs_root) = std::env::var("PINCLIP_PRIVACY_TEST_PACKS_DIR") else {
             return;
@@ -481,18 +668,20 @@ mod tests {
             height: 0.05,
             bg_color: "transparent".to_string(),
             text_color: "transparent".to_string(),
+            spans: Vec::new(),
         };
         let blocks = vec![
             block("请联系张伟，电话 13812345678，收货地址：北京市海淀区中关村大街 27 号。"),
             block("服务器配置：api_key = \"q7Vt2LmX9pRk4sWz8bNc3yHd6fJg1aE5\""),
         ];
         let temp_data = std::env::temp_dir().join("pinclip_ner_test_data");
-        let regions = detect_regions(&blocks, &temp_data, Some(Path::new(&packs_root)));
-        for r in &regions {
-            println!("region {:?} x={:.3} y={:.3} w={:.3} h={:.3}", r.kind, r.x, r.y, r.width, r.height);
-        }
-        assert!(regions.iter().any(|r| r.kind == PrivacyKind::Person), "person missing");
-        assert!(regions.iter().any(|r| r.kind == PrivacyKind::Address), "address missing");
-        assert!(regions.iter().any(|r| r.kind == PrivacyKind::Secret), "secret missing");
+        let detections = detect_entities(&blocks, &temp_data, Some(Path::new(&packs_root)))
+            .expect("run NER inference")
+            .expect("resolve NER pack");
+        assert!(!detections.failed);
+        let matches = detections.matches;
+        assert!(matches.iter().any(|r| r.kind == PrivacyKind::Person), "person missing");
+        assert!(matches.iter().any(|r| r.kind == PrivacyKind::Address), "address missing");
+        assert!(matches.iter().any(|r| r.kind == PrivacyKind::Secret), "secret missing");
     }
 }

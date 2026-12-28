@@ -187,8 +187,9 @@ CREATE INDEX idx_translate_history_created ON translate_history(created_at DESC,
 
 ### 4.3 跨平台要点
 
-- **macOS**：SwiftUI 承载窗口与设置页，剪贴板面板与截图编辑画布使用 AppKit 保证 120fps；`Translate` / `Settings` / `Pin` / `Editor` 窗口关闭即释放 ViewModel、图片与自有临时 PNG；静态链接 Rust 核心，`otool -L` 仅应出现系统库；本地 OCR 使用 Apple Vision。
-- **Windows**：.NET 10 WPF + Win11 Mica / Acrylic；`Controls/` 内的 `PinHUD` / `PinSegmented` / `PinSkeleton` / `PinScanBeam` 等为纯 C# 自绘控件（`PinHUD` 胶囊圆角按实际渲染高度的一半动态计算，避免 WPF 超大 `CornerRadius` 变形）；本地 OCR 使用 WinRT。
+- **macOS**：SwiftUI 承载窗口与设置页，剪贴板面板与截图编辑画布使用 AppKit 保证 120fps；`Translate` / `Settings` / `Pin` / `Editor` 窗口关闭即释放 ViewModel、图片与自有临时 PNG；静态链接 Rust 核心，`otool -L` 仅应出现系统库。
+- **Windows**：.NET 10 WPF + Win11 Mica / Acrylic；`Controls/` 内的 `PinHUD` / `PinSegmented` / `PinSkeleton` / `PinScanBeam` 等为纯 C# 自绘控件（`PinHUD` 胶囊圆角按实际渲染高度的一半动态计算，避免 WPF 超大 `CornerRadius` 变形）。
+- **本地 OCR**：截图取字、贴图选字、编辑器、精细重扫、图译与隐私打码使用共享核心。优先使用可用的 PP-OCRv5 Mobile 能力包，未找到有效能力包时使用 macOS 的 Apple Vision 或 Windows 的 WinRT。
 - **共享约束**：禁止在 Swift / C# 中硬编码双语文案、设计 Token、图标或版本号；新增或修改先改 `shared/`，运行 `python3 shared/gen-resources.py`；动效与视觉遵循 `docs/design-overhaul.md`，新决策追加到其决策记录。
 
 ---

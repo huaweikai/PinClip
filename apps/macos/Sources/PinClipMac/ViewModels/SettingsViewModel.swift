@@ -53,6 +53,7 @@ final class SettingsViewModel: ObservableObject {
     @Published var theme: String = "auto"
     @Published var motionLevel: String = "full"
     @Published var pinFocusGlow: Bool = true
+    @Published var privacyRedactAvatars: Bool = true
     @Published var launchAtLogin: Bool = false
     @Published var ignoreConcealed: Bool = true
     @Published var maxItems: Int = 500
@@ -143,6 +144,7 @@ final class SettingsViewModel: ObservableObject {
             theme = snapshot.theme
             motionLevel = snapshot.resolvedMotionLevel
             pinFocusGlow = snapshot.resolvedPinFocusGlow
+            privacyRedactAvatars = snapshot.resolvedPrivacyRedactAvatars
             ignoreConcealed = snapshot.clipboard.ignore_concealed
             maxItems = Int(snapshot.clipboard.max_items)
             retentionDays = Int(snapshot.clipboard.retention_days)
@@ -244,6 +246,18 @@ final class SettingsViewModel: ObservableObject {
             pinFocusGlow = saved
             locale.applyPinFocusGlow(saved)
             showSuccess(locale.str(L10n.Settings.statusPinGlowUpdated))
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func updatePrivacyRedactAvatars(_ enabled: Bool) {
+        guard !suppressSync else { return }
+        do {
+            let saved = try client.setPrivacyRedactAvatars(enabled)
+            privacyRedactAvatars = saved
+            locale.applyPrivacyRedactAvatars(saved)
+            showSuccess(locale.str(L10n.Settings.statusPrivacyAvatarsUpdated))
         } catch {
             showError(error.localizedDescription)
         }

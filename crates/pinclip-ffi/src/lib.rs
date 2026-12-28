@@ -14,6 +14,7 @@ use pinclip_core::settings::{AppSettings, ClipboardSettings};
 use pinclip_core::shortcuts::ShortcutConfig;
 use pinclip_core::packs;
 use pinclip_core::privacy;
+use pinclip_core::privacy_scan::{PrivacyImage, PrivacyScan};
 use pinclip_core::recorder;
 use pinclip_core::scroll_stitch::MIN_CAPTURE_DIM;
 use pinclip_core::translate::{ocr, TranslateRequest, TranslatedBlock};
@@ -32,6 +33,13 @@ struct CallbackSlot {
 pub struct PinClipHandle {
     core: PinClipCore,
     callback: Arc<Mutex<Option<CallbackSlot>>>,
+    privacy_selections: Mutex<PrivacySelections>,
+}
+
+#[derive(Default)]
+struct PrivacySelections {
+    next_id: u64,
+    scans: HashMap<u64, Arc<Mutex<PrivacyScan>>>,
 }
 
 impl PinClipHandle {
@@ -110,7 +118,11 @@ pub unsafe extern "C" fn pinclip_create(
             core.clipboard
                 .set_on_changed(Some(Arc::new(move || emit_to_slot(&cb_for_clip, "clipboard:changed"))));
 
-            Box::into_raw(Box::new(PinClipHandle { core, callback }))
+            Box::into_raw(Box::new(PinClipHandle {
+                core,
+                callback,
+                privacy_selections: Mutex::new(PrivacySelections::default()),
+            }))
         }
         Err(err) => {
             if !out_error.is_null() {
@@ -307,6 +319,55 @@ pub unsafe extern "C" fn pinclip_scroll_push_bgra_v2(
 }
 
 /// # Safety
+/// `handle` must point to a live PinClipHandle. A non-null `bgra` must point to
+/// `buffer_len` readable, immutable bytes for the duration of this call.
+/// `bundled_packs_dir` must be null or a NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn pinclip_privacy_scan_bgra(
+    handle: *mut PinClipHandle,
+    selection_id: u64,
+    bgra: *const u8,
+    buffer_len: usize,
+    width: u32,
+    height: u32,
+    include_text: bool,
+    include_avatars: bool,
+    bundled_packs_dir: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() {
+        return to_c_string(err_envelope("Null PinClipHandle"));
+    }
+    let handle = unsafe { &*handle };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let scan = handle.privacy_selections.lock().map_err(|_| "Privacy selection lock failed")?
+            .scans.get(&selection_id).cloned().ok_or("Privacy selection ended")?;
+        let image = if bgra.is_null() {
+            if buffer_len != 0 || width != 0 || height != 0 {
+                return Err("Missing privacy pixel buffer".to_string());
+            }
+            None
+        } else {
+            let len = PrivacyImage::byte_len(width, height)?;
+            if buffer_len < len {
+                return Err("Incomplete privacy pixel buffer".to_string());
+            }
+            // The caller owns this buffer and keeps it alive until the scoped workers join.
+            let pixels = unsafe { std::slice::from_raw_parts(bgra, len) };
+            Some(PrivacyImage::from_bgra(pixels, width, height)?)
+        };
+        let bundled = read_optional_cstr(bundled_packs_dir);
+        let options = privacy::PrivacyDetectOptions { include_text, include_avatars };
+        let mut scan = scan.lock().map_err(|_| "Privacy scan lock failed")?;
+        Ok(scan.scan(image, &handle.core.data_dir, bundled.as_deref().map(Path::new), options))
+    }));
+    to_c_string(match result {
+        Ok(Ok(data)) => ok_envelope(data),
+        Ok(Err(err)) => err_envelope(err),
+        Err(panic) => err_envelope(format!("Privacy scan failed: {}", panic_payload_message(panic))),
+    })
+}
+
+/// # Safety
 /// `handle` must be a valid live `PinClipHandle`; `action_utf8` and `payload_json_utf8` must be valid UTF-8 C strings (or null).
 #[no_mangle]
 pub unsafe extern "C" fn pinclip_invoke(
@@ -443,6 +504,17 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             let req: Req = parse_payload(payload)?;
             let saved = core.settings.set_pin_focus_glow(req.enabled)?;
             handle.emit_event("app:pin-glow-changed");
+            Ok(json!(saved))
+        }
+
+        "set_privacy_redact_avatars" => {
+            #[derive(Deserialize)]
+            struct Req {
+                enabled: bool,
+            }
+            let req: Req = parse_payload(payload)?;
+            let saved = core.settings.set_privacy_redact_avatars(req.enabled)?;
+            handle.emit_event("app:privacy-avatars-changed");
             Ok(json!(saved))
         }
 
@@ -847,12 +919,33 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             serde_json::to_value(blocks).map_err(|e| e.to_string())
         }
 
+        "privacy_begin_selection" => {
+            let mut state = handle.privacy_selections.lock().map_err(|_| "Privacy selection lock failed")?;
+            state.next_id = state.next_id.checked_add(1).ok_or("Privacy selection ID exhausted")?;
+            let id = state.next_id;
+            state.scans.insert(id, Arc::new(Mutex::new(PrivacyScan::default())));
+            Ok(json!(id))
+        }
+
+        "privacy_end_selection" => {
+            #[derive(Deserialize)]
+            struct Req { selection_id: u64 }
+            let req: Req = parse_payload(payload)?;
+            handle.privacy_selections.lock().map_err(|_| "Privacy selection lock failed")?
+                .scans.remove(&req.selection_id);
+            Ok(Value::Null)
+        }
+
         "detect_privacy_regions" => {
             #[derive(Deserialize)]
             struct Req {
                 png_path: String,
                 #[serde(default)]
                 bundled_packs_dir: Option<String>,
+                #[serde(default)]
+                include_text: Option<bool>,
+                #[serde(default)]
+                include_avatars: Option<bool>,
             }
             let req: Req = parse_payload(payload)?;
             let png_bytes = fs::read(&req.png_path).map_err(|e| format!("读取图片失败: {e}"))?;
@@ -862,8 +955,18 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(Path::new);
-            let regions =
-                privacy::detect_privacy_regions_with_pack(&png_bytes, &core.data_dir, bundled)?;
+            let options = privacy::PrivacyDetectOptions {
+                include_text: req.include_text.unwrap_or(true),
+                include_avatars: req
+                    .include_avatars
+                    .unwrap_or_else(|| core.settings.get_all().privacy_redact_avatars),
+            };
+            let regions = privacy::detect_privacy_regions_with_options(
+                &png_bytes,
+                &core.data_dir,
+                bundled,
+                options,
+            )?;
             serde_json::to_value(regions).map_err(|e| e.to_string())
         }
 

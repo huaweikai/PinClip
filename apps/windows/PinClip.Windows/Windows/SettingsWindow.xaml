@@ -280,6 +280,20 @@
                             <CheckBox x:Name="PinGlowCheck" Style="{StaticResource FluentToggleSwitchStyle}" HorizontalAlignment="Right" Checked="PinGlowCheck_Changed" Unchecked="PinGlowCheck_Changed" />
                         </Grid>
                     </Border>
+                    <Border Style="{StaticResource SettingsCardStyle}" Margin="0,8,0,0">
+                        <Grid>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="34" Height="34" CornerRadius="8" Background="{DynamicResource PinStatusWarningsoftBrush}" Margin="0,0,12,0">
+                                    <TextBlock Text="&#xE8A1;" FontFamily="{StaticResource PinIconFont}" FontSize="15" Foreground="{DynamicResource PinStatusWarningBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock x:Name="PrivacyAvatarsTitle" Text="隐私打码自动遮挡头像" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                    <TextBlock x:Name="PrivacyAvatarsDesc" Text="一键隐私打码时同时识别人脸与聊天/列表头像（截图工具栏右键可临时切换）" FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                                </StackPanel>
+                            </StackPanel>
+                            <CheckBox x:Name="PrivacyAvatarsCheck" Style="{StaticResource FluentToggleSwitchStyle}" HorizontalAlignment="Right" Checked="PrivacyAvatarsCheck_Changed" Unchecked="PrivacyAvatarsCheck_Changed" />
+                        </Grid>
+                    </Border>
 
                     <TextBlock x:Name="PacksCaption"
                                Text="扩展能力包"

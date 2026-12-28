@@ -219,6 +219,8 @@ public partial class SettingsWindow : Window
         MotionDesc.Text = L10n.SettingsMotionDesc;
         PinGlowTitle.Text = L10n.SettingsPinGlowTitle;
         PinGlowDesc.Text = L10n.SettingsPinGlowDesc;
+        PrivacyAvatarsTitle.Text = L10n.SettingsPrivacyAvatarsTitle;
+        PrivacyAvatarsDesc.Text = L10n.SettingsPrivacyAvatarsDesc;
 
         PacksCaption.Text = L10n.SettingsPacksCaption;
         PacksImportBtn.Content = L10n.SettingsPacksImport;
@@ -323,6 +325,7 @@ public partial class SettingsWindow : Window
         var appSettings = _core.GetAppSettings();
         AutostartCheck.IsChecked = Win32Interop.GetAutostartEnabled();
         PinGlowCheck.IsChecked = appSettings.PinFocusGlow;
+        PrivacyAvatarsCheck.IsChecked = appSettings.PrivacyRedactAvatars;
         PopulateCombos(appSettings);
 
         IgnoreConcealedCheck.IsChecked = appSettings.Clipboard.IgnoreConcealed;
@@ -465,6 +468,17 @@ public partial class SettingsWindow : Window
             bool saved = _core.SetPinFocusGlow(PinGlowCheck.IsChecked == true);
             PinWindow.FocusGlowEnabled = saved;
             ShowStatus(L10n.SettingsStatusPinGlowUpdated);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private void PrivacyAvatarsCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEvents) return;
+        try
+        {
+            _core.SetPrivacyRedactAvatars(PrivacyAvatarsCheck.IsChecked == true);
+            ShowStatus(L10n.SettingsStatusPrivacyAvatarsUpdated);
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }

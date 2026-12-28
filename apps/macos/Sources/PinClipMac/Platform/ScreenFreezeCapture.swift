@@ -27,6 +27,12 @@ struct FrozenScreenSnapshot {
     let windows: [WindowSnapCandidate]
 }
 
+struct PrivacyPixels {
+    let data: Data
+    let width: UInt32
+    let height: UInt32
+}
+
 enum ScreenFreezeCapture {
     /// Captures the display containing the mouse cursor into a frozen `CGImage` plus Z-ordered window bounds.
     /// Uses `ScreenCaptureKit` (`SCScreenshotManager`) on macOS 14+ for ~15ms GPU zero-disk capture,
@@ -233,8 +239,41 @@ enum ScreenFreezeCapture {
         return candidates
     }
 
-    /// Crops `localRect` (in view-point top-left coordinates) directly from `frozenImage`,
-    /// composites any inline annotations at full Retina resolution, and writes a PNG temp file.
+    private static func pixelRect(image: CGImage, localRect: CGRect, viewSize: CGSize) -> CGRect? {
+        guard viewSize.width > 0, viewSize.height > 0 else { return nil }
+        let scaleX = CGFloat(image.width) / viewSize.width
+        let scaleY = CGFloat(image.height) / viewSize.height
+        let raw = CGRect(
+            x: floor(localRect.minX * scaleX),
+            y: floor(localRect.minY * scaleY),
+            width: round(localRect.width * scaleX),
+            height: round(localRect.height * scaleY)
+        )
+        let rect = raw.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return !rect.isNull && rect.width >= 4 && rect.height >= 4 ? rect : nil
+    }
+
+    static func privacyPixels(from image: CGImage, localRect: CGRect, viewSize: CGSize) -> PrivacyPixels? {
+        guard let rect = pixelRect(image: image, localRect: localRect, viewSize: viewSize),
+              let cropped = image.cropping(to: rect) else { return nil }
+        let width = cropped.width
+        let height = cropped.height
+        let stride = width * 4
+        var data = Data(count: stride * height)
+        let rendered = data.withUnsafeMutableBytes { buffer -> Bool in
+            let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: stride, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmapInfo
+            ) else { return false }
+            context.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard rendered else { return nil }
+        return PrivacyPixels(data: data, width: UInt32(width), height: UInt32(height))
+    }
+
+    /// Crops the frozen screenshot, composites any annotations at full resolution, and writes a PNG.
     static func exportCroppedPNG(
         from snapshot: FrozenScreenSnapshot,
         localRect: CGRect,
@@ -243,25 +282,12 @@ enum ScreenFreezeCapture {
         mosaicImage: CGImage? = nil,
         beautify: Bool = false
     ) -> String? {
-        guard viewSize.width > 0, viewSize.height > 0 else { return nil }
-        let scaleX = CGFloat(snapshot.image.width) / viewSize.width
-        let scaleY = CGFloat(snapshot.image.height) / viewSize.height
-
-        let rawPixelRect = CGRect(
-            x: floor(localRect.minX * scaleX),
-            y: floor(localRect.minY * scaleY),
-            width: round(localRect.width * scaleX),
-            height: round(localRect.height * scaleY)
-        )
-        let imageBounds = CGRect(x: 0, y: 0, width: snapshot.image.width, height: snapshot.image.height)
-        let pixelRect = rawPixelRect.intersection(imageBounds)
-        guard !pixelRect.isNull, pixelRect.width >= 4, pixelRect.height >= 4 else {
-            return nil
-        }
-
-        guard let croppedBase = snapshot.image.cropping(to: pixelRect) else {
-            return nil
-        }
+        let image = snapshot.image
+        let backingScale = snapshot.backingScale
+        guard let pixelRect = Self.pixelRect(image: image, localRect: localRect, viewSize: viewSize),
+              let croppedBase = image.cropping(to: pixelRect) else { return nil }
+        let scaleX = CGFloat(image.width) / viewSize.width
+        let scaleY = CGFloat(image.height) / viewSize.height
 
         let annotatedImage: CGImage
         if annotations.isEmpty {
@@ -299,11 +325,13 @@ enum ScreenFreezeCapture {
                 width: pixelRect.width / scaleX,
                 height: pixelRect.height / scaleY
             )
-            let resolvedMosaic = mosaicImage ?? (annotations.contains(where: {
+            let needsMosaic = annotations.contains {
                 if case .mosaic = $0 { return true }
-                if case .redaction = $0 { return true }
+                if case .redaction(_, solid: false) = $0 { return true }
                 return false
-            }) ? AnnotationRenderer.makeMosaicImage(from: snapshot.image) : nil)
+            }
+            let resolvedMosaic = mosaicImage ?? (needsMosaic ? AnnotationRenderer.makeMosaicImage(from: image) : nil)
+            guard !needsMosaic || resolvedMosaic != nil else { return nil }
 
             AnnotationRenderer.drawAll(
                 annotations,
@@ -314,11 +342,12 @@ enum ScreenFreezeCapture {
             )
             ctx.restoreGState()
 
-            annotatedImage = ctx.makeImage() ?? croppedBase
+            guard let composite = ctx.makeImage() else { return nil }
+            annotatedImage = composite
         }
 
         let finalImage: CGImage
-        if beautify, let beautified = AnnotationRenderer.beautifyImage(annotatedImage, backingScale: snapshot.backingScale) {
+        if beautify, let beautified = AnnotationRenderer.beautifyImage(annotatedImage, backingScale: backingScale) {
             finalImage = beautified
         } else {
             finalImage = annotatedImage
@@ -331,13 +360,14 @@ enum ScreenFreezeCapture {
             return nil
         }
         // Embed Retina 144 DPI metadata when backingScale == 2 so PNG viewers & PinWindow read exact logical size
-        let dpi = 72.0 * Double(snapshot.backingScale)
+        let dpi = 72.0 * Double(backingScale)
         let props: [CFString: Any] = [
             kCGImagePropertyDPIWidth: dpi,
             kCGImagePropertyDPIHeight: dpi
         ]
         CGImageDestinationAddImage(dest, finalImage, props as CFDictionary)
         guard CGImageDestinationFinalize(dest) else {
+            try? FileManager.default.removeItem(at: tmpURL)
             return nil
         }
         return tmpURL.path

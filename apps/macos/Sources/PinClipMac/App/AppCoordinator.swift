@@ -181,7 +181,7 @@ final class AppCoordinator: NSObject {
                 themeLocale.apply(settings: settings)
             }
             refreshStatusMenu()
-        case .themeChanged, .motionChanged, .pinGlowChanged:
+        case .themeChanged, .motionChanged, .pinGlowChanged, .privacyAvatarsChanged:
             if let settings = try? client.getAppSettings() {
                 themeLocale.apply(settings: settings)
             }

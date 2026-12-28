@@ -172,6 +172,7 @@ public sealed class PinClipClient : IDisposable
     public string SetTheme(string theme) => Invoke<string>("set_theme", new { theme });
     public string SetMotionLevel(string motionLevel) => Invoke<string>("set_motion_level", new { motion_level = motionLevel });
     public bool SetPinFocusGlow(bool enabled) => Invoke<bool>("set_pin_focus_glow", new { enabled });
+    public bool SetPrivacyRedactAvatars(bool enabled) => Invoke<bool>("set_privacy_redact_avatars", new { enabled });
     public ClipboardSettings SaveClipboardSettings(ClipboardSettings settings) => Invoke<ClipboardSettings>("save_clipboard_settings", settings);
 
     public ShortcutConfig GetShortcuts() => Invoke<ShortcutConfig>("get_shortcuts");
@@ -244,8 +245,38 @@ public sealed class PinClipClient : IDisposable
     public Task<List<string>> DetectQrInImageFileAsync(string pngPath)
         => InvokeAsync<List<string>>("detect_qr_in_image_file", new { png_path = pngPath });
     public static string BundledPacksDir => Path.Combine(AppContext.BaseDirectory, "packs");
-    public Task<List<PrivacyRegion>> DetectPrivacyRegionsAsync(string pngPath)
-        => InvokeAsync<List<PrivacyRegion>>("detect_privacy_regions", new { png_path = pngPath, bundled_packs_dir = BundledPacksDir });
+    public ulong BeginPrivacySelection() => Invoke<ulong>("privacy_begin_selection");
+
+    public void EndPrivacySelection(ulong selectionId)
+        => InvokeVoid("privacy_end_selection", new { selection_id = selectionId });
+
+    public PrivacyScanResult ScanPrivacySelection(
+        ulong selectionId, bool includeText, bool includeAvatars,
+        byte[]? pixels = null, uint width = 0, uint height = 0)
+    {
+        string raw;
+        _handleLock.EnterReadLock();
+        var pinned = default(GCHandle);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == IntPtr.Zero, this);
+            if (pixels is not null) pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+            var ptr = PinClipNative.pinclip_privacy_scan_bgra(
+                _handle, selectionId, pinned.IsAllocated ? pinned.AddrOfPinnedObject() : IntPtr.Zero,
+                (nuint)(pixels?.Length ?? 0), width, height, includeText, includeAvatars, BundledPacksDir);
+            raw = PinClipNative.ReadAndFreeUtf8(ptr);
+        }
+        finally
+        {
+            if (pinned.IsAllocated) pinned.Free();
+            _handleLock.ExitReadLock();
+        }
+        var envelope = JsonSerializer.Deserialize<FfiEnvelope<PrivacyScanResult>>(raw, JsonOptions);
+        if (envelope is not { Ok: true, Data: { } result })
+            throw new InvalidOperationException(envelope?.Error ?? "Privacy scan failed");
+        return result;
+    }
+
     public List<PackStatus> ListPacks()
         => Invoke<List<PackStatus>>("packs_list", new { bundled_packs_dir = BundledPacksDir });
     public Task<PackInstallResult> InstallPackAsync(string zipPath, string? expectedId = null)

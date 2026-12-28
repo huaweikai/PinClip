@@ -404,6 +404,22 @@ struct SettingsView: View {
                                 vm.updatePinFocusGlow(val)
                             }
                     }
+
+                    Divider().padding(.leading, 56)
+
+                    IconSettingsRow(
+                        icon: PinClipIcons.redact,
+                        iconTint: DesignTokens.Theme.Status.warning.color,
+                        title: locale.str(L10n.Settings.privacyAvatarsTitle),
+                        subtitle: locale.str(L10n.Settings.privacyAvatarsDesc)
+                    ) {
+                        Toggle("", isOn: $vm.privacyRedactAvatars)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .onChange(of: vm.privacyRedactAvatars) { val in
+                                vm.updatePrivacyRedactAvatars(val)
+                            }
+                    }
                 }
             }
 

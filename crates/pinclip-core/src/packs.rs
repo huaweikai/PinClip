@@ -228,22 +228,25 @@ pub fn resolve_pack(
     data_dir: &Path,
     bundled_packs_dir: Option<&Path>,
 ) -> Option<ResolvedPack> {
+    resolve_pack_matching(pack_id, data_dir, bundled_packs_dir, |_| true)
+}
+
+/// Checks each valid pack in preference order for an optional capability.
+pub(crate) fn resolve_pack_matching(
+    pack_id: &str,
+    data_dir: &Path,
+    bundled_packs_dir: Option<&Path>,
+    matches: impl Fn(&ResolvedPack) -> bool,
+) -> Option<ResolvedPack> {
     let spec = find_spec(pack_id)?;
-    let user = user_pack_dir(data_dir, pack_id);
-    if user.join("manifest.json").is_file() {
-        if let Ok(pack) = try_load_pack(&user, spec, "user") {
-            return Some(pack);
+    let resolve = |dir: PathBuf, source| {
+        if !dir.join("manifest.json").is_file() {
+            return None;
         }
-    }
-    if let Some(bundled_root) = bundled_packs_dir {
-        let bundled = bundled_pack_dir(bundled_root, pack_id);
-        if bundled.join("manifest.json").is_file() {
-            if let Ok(pack) = try_load_pack(&bundled, spec, "bundled") {
-                return Some(pack);
-            }
-        }
-    }
-    None
+        try_load_pack(&dir, spec, source).ok().filter(&matches)
+    };
+    resolve(user_pack_dir(data_dir, pack_id), "user")
+        .or_else(|| resolve(bundled_pack_dir(bundled_packs_dir?, pack_id), "bundled"))
 }
 
 pub fn status_for(
@@ -557,7 +560,11 @@ mod tests {
             .collect()
     }
 
-    fn make_privacy_pack_zip(include_all_required: bool, corrupt_size: bool) -> Vec<u8> {
+    fn make_privacy_pack_zip(
+        include_all_required: bool,
+        corrupt_size: bool,
+        face_model: Option<&[u8]>,
+    ) -> Vec<u8> {
         let lib_rel = privacy_pack::runtime_library_rel_path();
         let mut entries: Vec<(&str, Vec<u8>)> = vec![
             ("model/model_int8.onnx", b"onnx-model-stub".to_vec()),
@@ -566,6 +573,9 @@ mod tests {
         ];
         if include_all_required {
             entries.push((lib_rel, b"onnx-runtime-stub".to_vec()));
+        }
+        if let Some(model) = face_model {
+            entries.push((privacy_pack::FACE_MODEL_FILE, model.to_vec()));
         }
 
         let files: Vec<PackFile> = entries
@@ -643,7 +653,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pinclip_packs_test_{}", now_stamp()));
         fs::create_dir_all(&dir).unwrap();
         let zip_path = dir.join("pack.zip");
-        fs::write(&zip_path, make_privacy_pack_zip(true, false)).unwrap();
+        fs::write(&zip_path, make_privacy_pack_zip(true, false, None)).unwrap();
 
         let st = install_from_zip(&dir, &zip_path, None).unwrap();
         assert_eq!(st.id, privacy_pack::PACK_ID);
@@ -657,11 +667,11 @@ mod tests {
 
         // Installing an incomplete or size-mismatched zip must fail without clobbering the good pack.
         let bad_zip = dir.join("bad_incomplete.zip");
-        fs::write(&bad_zip, make_privacy_pack_zip(false, false)).unwrap();
+        fs::write(&bad_zip, make_privacy_pack_zip(false, false, None)).unwrap();
         assert!(install_from_zip(&dir, &bad_zip, None).is_err());
 
         let bomb_zip = dir.join("bad_size.zip");
-        fs::write(&bomb_zip, make_privacy_pack_zip(true, true)).unwrap();
+        fs::write(&bomb_zip, make_privacy_pack_zip(true, true, None)).unwrap();
         assert!(install_from_zip(&dir, &bomb_zip, None).is_err());
 
         let still_ok = status_for(privacy_pack::PACK_ID, &dir, None).unwrap();
@@ -671,5 +681,34 @@ mod tests {
         let st2 = status_for(privacy_pack::PACK_ID, &dir, None).unwrap();
         assert!(!st2.installed);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn resolves_yunet_from_the_first_pack_that_includes_it() {
+        let data_dir = std::env::temp_dir().join(format!("pinclip_face_pack_test_{}", now_stamp()));
+        let bundled_root = data_dir.join("bundled");
+        let user_dir = user_pack_dir(&data_dir, privacy_pack::PACK_ID);
+        let bundled_dir = bundled_pack_dir(&bundled_root, privacy_pack::PACK_ID);
+        let old_pack = make_privacy_pack_zip(true, false, None);
+        let face_pack = make_privacy_pack_zip(true, false, Some(b"yunet-model-stub"));
+
+        ZipArchive::new(Cursor::new(old_pack))
+            .unwrap()
+            .extract(&user_dir)
+            .unwrap();
+        assert!(privacy_pack::resolve_face_pack(&data_dir, Some(&bundled_root)).is_none());
+
+        let mut face_pack = ZipArchive::new(Cursor::new(face_pack)).unwrap();
+        face_pack.extract(&bundled_dir).unwrap();
+        let ner = privacy_pack::resolve_pack(&data_dir, Some(&bundled_root)).unwrap();
+        assert_eq!(ner.dir, user_dir);
+        let face = privacy_pack::resolve_face_pack(&data_dir, Some(&bundled_root)).unwrap();
+        assert_eq!(face.dir, bundled_dir);
+
+        face_pack.extract(&user_dir).unwrap();
+        let face = privacy_pack::resolve_face_pack(&data_dir, Some(&bundled_root)).unwrap();
+        assert_eq!(face.dir, user_dir);
+        fs::remove_dir_all(data_dir).unwrap();
     }
 }

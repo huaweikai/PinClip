@@ -396,6 +396,10 @@ flowchart LR
 - [x] Windows Pin 贴图：⭐1 Pin Drop 原位落地弹跳 + 角落图钉徽章、聚焦/悬停 aurora 光边（受设置控制）、拖动抬起 + 14pt 边缘磁吸回弹、悬停工具条 `fast` 淡入与 400ms 延时淡出、OCR ⭐3 扫描光 + 前 20 框 stagger、复制 ⭐5 对勾变形、`PinHUD` 反馈、关闭 `0.92` 缩放淡出并即时释放资源
 - [x] macOS：截图遮罩（暗层 `fast` 淡入、极光渐变选区描边、松手呼吸确认、⭐2 极光工具/粗细指示器、悬浮栏 `bouncy` 弹入、色板 Pop + 1.15 缩放、空撤销/重做 Shake、60ms 白闪防重复确认 + 触感、Esc 淡出）+ Pin 贴图（⭐1 Pin Drop 原位落地弹跳 + 角落图钉徽章 + 触感、实时联动聚焦/悬停极光边、14pt 屏幕边缘磁吸 + 触感、悬停工具条 400ms 延时淡出、OCR ⭐3 扫描光 + 前 20 框 stagger、复制 ⭐5 对勾变形 + `PinHUD`、`0.92` 缩放淡出关闭并即时释放资源）
 
+- [x] 双端隐私打码重扫保留当前遮罩，直到新遮罩可用才替换。扫描期间暂停截图导出，扫描无结果时保留原遮罩。
+- [x] 双端隐私打码从截图选区直接读取内存像素。同一选区切换模式时复用检测结果，右键可切换实色遮挡。
+- [x] `M` 仅切换隐私遮罩预览，复制、保存和贴图均包含完整遮罩。
+
 ### P4 · 编辑器 + 翻译/OCR（4.4、4.5，含 ⭐3）
 - [x] Windows 编辑器：底部居中悬浮 `PinFloatingToolbar` + `PinSegmented`（工具与粗细 ⭐2）、色板选中缩放与 `Pop`、空撤销/重做 `Shake`、OCR ⭐3 扫描光 + 前 20 框 stagger、复制 ⭐5 对勾变形 + `PinHUD`
 - [x] Windows 翻译/OCR：窗口入场、图译视图切换改为 `PinSegmented`（⭐2）、文本翻译加载 3 行 `PinSkeleton` + 译文淡入上移、OCR/图译 ⭐3 扫描光 + 前 20 框 stagger、复制 ⭐5 对勾变形 + `PinHUD`、错误横幅 `Shake`
@@ -492,3 +496,10 @@ flowchart LR
 | 2026-12-27 | 剪贴板开发工具双端同步。对比和二维码入口位于预览标题栏，Windows 英文按钮组可换行。对比层接管焦点，重新计算期间禁用复制和贴图。差异配色统一取自共享主题的 `diff` 组。 | 长文本按相同行折叠，预览最多 1200 行、512 KiB 正文。复制或贴图用原始快照重新生成完整对比。两侧共用 2 MiB 输入限制，每侧最多 10 万行，比较过于复杂时明确提示。二维码保留原文首尾空白。 |
 | 2026-12-28 | 滚动截图控制栏与预览统一采用共享 `capture` 深色背景和状态色，保证控件在不同桌面背景上可辨识。末帧未确认时冻结采样，继续调整后以手动模式恢复，保留已拼接内容。 | 采集通道中断后仅允许返回或导出已有部分。Windows 离屏测试已通过，双端实机焦点、多屏和缩放仍需验收。 |
 | 2026-12-28 | macOS 录屏与滚动截图悬浮控制栏统一抽取共享 AppKit 组件 `CaptureHudComponents.swift`（40pt 栏高、28pt 等高控件、对称 8pt 外边距与 8pt 分隔线双侧留白、`VerticallyCenteredTextFieldCell` 消除文本偏上、自绘 `CaptureHudButton` 精确居中图标+文案与悬停态并按文本实测动态排版）；同步修复录屏 `recRow` 初始宽度导致停止/取消按钮超出 `hitTest` 边界、两块 `NSPanel` 缺少 `hidesOnDeactivate = false` 失活消失，以及滚动截图侧边预览窗与绿框上沿对齐及 8pt 内边距一致化 | 颜色/圆角/间距/字号全量取自 `DesignTokens`，`RecordRegionController` 移除全部硬编码 `srgbRed` 颜色与 Unicode 符号 `●`/`■` |
+| 2026-12-28 | 隐私打码新增人脸与聊天/列表头像自动识别及可选开关（双端同步）：`pinclip-core::privacy_avatar` 融合 macOS Apple Vision `VNDetectFaceRectanglesRequest`（零新增依赖）与跨平台纯 Rust 视觉+OCR 上下文头像检测（支持微信/飞书/钉钉/Slack 等写真、动漫与彩色首字母头像，过滤横排图标栏与灰色按钮）；`AppSettings` 新增 `privacy_redact_avatars`（默认开启）、FFI `detect_privacy_regions` 支持 `include_text` / `include_avatars` 参数并新增 `set_privacy_redact_avatars`；双端设置页新增开关，截图工具栏隐私打码按钮（`M`）支持右键菜单快速切换「隐私文字 + 头像 / 仅隐私文字 / 仅头像 / 默认包含头像」 | 仍保持单块马赛克可点选移动/缩放/删除与 `M` 键 0ms 隐藏对比切换；`otool -L` 仅依赖系统库 |
+| 2026-12-28 | 隐私打码性能优化 + 聊天名字打码 + 外置 YuNet 人脸模型：① `privacy_ner` 改为将短 OCR 行按 `\n` 打包批量推理（≤280 字/批，60~100 行缩减至 1~3 次前向推理并补足跨行上下文）且冷启动改用 `GraphOptimizationLevel::Level1`；② `Cargo.toml` 启用 `[profile.dev.package."*"] opt-level = 2`，`privacy_avatar` 改用 640px 步进降采样并与 NER、人脸检测经 `std::thread::scope` 并行执行；③ `privacy_avatar` 基于左侧头像锚点识别聊天发送者/联系人昵称（剥离同行时间戳、避开单聊气泡正文，归类为 `Person` 随文本开关生效）；④ `privacy-ner` 能力包可选内置 OpenCV YuNet（`model/face_yunet.onnx`，~230KB，复用 `ort_runtime`），`privacy_face_onnx.rs` 实现跨平台毫秒级人脸检测并向后兼容旧版 `privacy-ner` 包 | Debug 模式下输出 `[privacy] ocr=... ner=... visual=... face=... total=...` 分段耗时便于实测；Windows 与 macOS 均受益于 YuNet 外置模型；ONNX 引擎（OCR / NER / YuNet）空闲卸载 TTL 统一调整为 300s（5 分钟）以减少连续截图时的重复冷加载 |
+| 2026-12-28 | 双端隐私打码重扫期间保留原遮罩并暂停截图导出，生成新遮罩后一次替换。扫描失败或未生成新遮罩时保留原结果。 | 扫描用 PNG 在后台编码，人脸检测与 OCR 同时启动。旧版用户能力包仍可提供 NER，YuNet 优先从含该模型的有效用户包加载，其次使用内置包。 |
+| 2026-12-28 | 双端隐私打码使用选区内存像素。人脸和头像候选与 OCR 并行开始，文字规则、NER 和聊天上下文使用同一份 OCR 结果。选区变化或关闭时释放缓存，旧结果丢弃。 | 大图根据文字位置复查有限数量的高分辨率局部区域。识别部分失败时保留现有遮罩并提示。右键「使用实色遮挡」立即更新当前截图中的自动遮罩，导出时合成实色像素。Debug 日志记录点击到遮罩提交的耗时。 |
+| 2026-12-28 | 双端 `M` 对比只切换预览，保留遮罩和标注历史。导出仍合成全部遮罩，滚动截图继续受已有遮罩限制。 | Debug 的 `[privacy-ui]` 记录像素准备、扫描、遮罩应用和总耗时，`[privacy-stage]` 记录检测阶段及 NER、YuNet 的冷加载耗时。PP-OCR 冷加载使用 `[ocr-ppocr]`。并行阶段的耗时有重叠。 |
+| 2026-12-28 | 双端截图取字、编辑器、贴图选字、精细重扫、图译与隐私扫描通过共享核心选择 OCR。macOS 贴图选字复用 AppKit 选区。打码按字词框定位，聊天 `@` 提及独立识别。 已识别的发送者昵称可补全含空格的提及，大图局部复查同时换算文字行和字词框坐标。 | 优先使用 PP-OCRv5 Mobile。没有有效能力包时使用 Apple Vision 或 WinRT。已选能力包运行失败时返回错误。 |
+| 2026-12-28 | 双端截图复制遵循当前显示状态。按 `M` 隐藏自动遮罩后，复制只合成可见标注，再按 `M` 恢复。 | 保存和贴图合成已有遮罩，保留手绘马赛克与撤销历史。 |

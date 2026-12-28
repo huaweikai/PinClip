@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import VisionKit
 
 enum PinInitialMode {
     case pin
@@ -27,8 +26,7 @@ final class PinViewModel: ObservableObject {
     @Published private(set) var isClickThrough: Bool = false
 
     // Silent WeChat-style Live Text state (always active on original image unless translating overlay is shown)
-    @Published private(set) var liveTextAnalysis: ImageAnalysis?
-    @Published private(set) var fallbackOcrBlocks: [OcrBlock]?
+    @Published private(set) var liveTextBlocks: [OcrBlock] = []
     @Published private(set) var isLiveTextAnalyzing: Bool = false
     @Published private(set) var showOcrScanBeam: Bool = false
     @Published private(set) var liveTextTranscript: String?
@@ -137,8 +135,7 @@ final class PinViewModel: ObservableObject {
     func onDisappear() {
         liveTextTask?.cancel()
         resetLiveTextAnalysis()
-        liveTextAnalysis = nil
-        fallbackOcrBlocks = nil
+        liveTextBlocks = []
         liveTextTranscript = nil
         toastClearWorkItem?.cancel()
         toastClearWorkItem = nil
@@ -195,7 +192,7 @@ final class PinViewModel: ObservableObject {
         )
     }
 
-    // MARK: - Silent WeChat-Style Live Text (VisionKit + Fallback)
+    // MARK: - Silent WeChat-Style Live Text
 
     func startSilentLiveText() {
         guard liveTextTask == nil, liveTextTranscript == nil else { return }
@@ -216,7 +213,7 @@ final class PinViewModel: ObservableObject {
         isLiveTextAnalyzing = true
 
         // In explicit `.ocr` entry mode, only flash the scan beam if analysis takes >140ms
-        // so fast ANE results feel instantaneous with zero visual clutter.
+        // so fast OCR results feel instantaneous with zero visual clutter.
         if detailed {
             scanBeamDelayWorkItem?.cancel()
             scanBeamDelayWorkItem = nil
@@ -230,9 +227,6 @@ final class PinViewModel: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: beamWork)
         }
 
-        let cgImage = !detailed && LiveTextAnalyzerService.isSupported
-            ? image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-            : nil
         liveTextTask = Task { @MainActor [weak self, client, imagePath] in
             defer {
                 if !Task.isCancelled {
@@ -240,12 +234,6 @@ final class PinViewModel: ObservableObject {
                 }
             }
             if let previousTask { await previousTask.value }
-            guard !Task.isCancelled else { return }
-            if let cgImage, let analysis = try? await LiveTextAnalyzerService.analyze(cgImage: cgImage) {
-                guard !Task.isCancelled else { return }
-                self?.finishLiveTextAnalysis(analysis: analysis, fallbackBlocks: nil)
-                return
-            }
             guard !Task.isCancelled else { return }
             do {
                 let blocks = try await withCheckedThrowingContinuation { continuation in
@@ -255,7 +243,7 @@ final class PinViewModel: ObservableObject {
                 if detailed, blocks.isEmpty, self.liveTextTranscript?.isEmpty == false {
                     self.showToast(self.locale.str(L10n.Pin.ocrEmpty), icon: "exclamationmark.circle.fill")
                 } else {
-                    self.finishLiveTextAnalysis(analysis: nil, fallbackBlocks: blocks)
+                    self.finishLiveTextAnalysis(blocks)
                 }
             } catch {
                 guard !Task.isCancelled, let self, detailed || self.isOcrSelectMode || self.initialMode == .ocr else { return }
@@ -291,21 +279,12 @@ final class PinViewModel: ObservableObject {
         showOcrScanBeam = false
     }
 
-    private func finishLiveTextAnalysis(analysis: ImageAnalysis?, fallbackBlocks: [OcrBlock]?) {
-        let transcript: String
-        if let analysis {
-            liveTextAnalysis = analysis
-            transcript = analysis.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        } else if let blocks = fallbackBlocks {
-            liveTextAnalysis = nil
-            self.fallbackOcrBlocks = blocks
-            transcript = blocks
-                .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-                .joined(separator: "\n")
-        } else {
-            transcript = ""
-        }
+    private func finishLiveTextAnalysis(_ blocks: [OcrBlock]) {
+        liveTextBlocks = blocks
+        let transcript = blocks
+            .map(\.text)
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
         liveTextTranscript = transcript
 
         if isOcrSelectMode {

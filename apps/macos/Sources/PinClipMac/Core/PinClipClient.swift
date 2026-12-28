@@ -13,11 +13,13 @@ struct AppSettingsSnapshot: Codable, Equatable {
     var theme: String
     var motion_level: String?
     var pin_focus_glow: Bool?
+    var privacy_redact_avatars: Bool?
     var clipboard: ClipboardSettings
     var resolved_locale: String
 
     var resolvedMotionLevel: String { motion_level ?? "full" }
     var resolvedPinFocusGlow: Bool { pin_focus_glow ?? true }
+    var resolvedPrivacyRedactAvatars: Bool { privacy_redact_avatars ?? true }
 }
 
 struct ShortcutConfig: Codable, Equatable {
@@ -250,6 +252,23 @@ struct PrivacyRegion: Codable, Equatable {
     let kind: String
 }
 
+struct PrivacyScanResult: Decodable {
+    enum Status: String, Decodable {
+        case skipped, completed, unavailable, failed
+    }
+
+    let needs_pixels: Bool
+    let regions: [PrivacyRegion]
+    let ocr: Status
+    let ner: Status
+    let chat: Status
+    let faces: Status
+
+    var hasFailure: Bool {
+        [ocr, ner, chat, faces].contains(.failed)
+    }
+}
+
 struct PackStatus: Codable, Equatable, Identifiable {
     let id: String
     let installed: Bool
@@ -404,6 +423,7 @@ enum PinClipCoreEvent: String {
     case themeChanged = "app:theme-changed"
     case motionChanged = "app:motion-changed"
     case pinGlowChanged = "app:pin-glow-changed"
+    case privacyAvatarsChanged = "app:privacy-avatars-changed"
 }
 
 /// Thread-safe Swift wrapper around the statically linked Rust `pinclip_ffi` core.
@@ -493,6 +513,8 @@ final class PinClipClient: ObservableObject {
             motionVersion &+= 1
         case .pinGlowChanged:
             pinGlowVersion &+= 1
+        case .privacyAvatarsChanged:
+            break
         }
         onEvent?(event)
     }
@@ -565,6 +587,11 @@ final class PinClipClient: ObservableObject {
     @discardableResult
     func setPinFocusGlow(_ enabled: Bool) throws -> Bool {
         try invoke("set_pin_focus_glow", payload: ["enabled": enabled])
+    }
+
+    @discardableResult
+    func setPrivacyRedactAvatars(_ enabled: Bool) throws -> Bool {
+        try invoke("set_privacy_redact_avatars", payload: ["enabled": enabled])
     }
 
     @discardableResult
@@ -781,8 +808,39 @@ final class PinClipClient: ObservableObject {
         return payload
     }
 
-    func detectPrivacyRegions(_ pngPath: String) throws -> [PrivacyRegion] {
-        try invoke("detect_privacy_regions", payload: Self.packsPayload(["png_path": pngPath]))
+    func beginPrivacySelection() throws -> UInt64 {
+        try invoke("privacy_begin_selection")
+    }
+
+    func endPrivacySelection(_ id: UInt64) {
+        try? invokeVoid("privacy_end_selection", payload: ["selection_id": id])
+    }
+
+    func scanPrivacySelection(
+        _ id: UInt64,
+        includeText: Bool,
+        includeAvatars: Bool,
+        pixels: PrivacyPixels? = nil
+    ) throws -> PrivacyScanResult {
+        let bytes = pixels?.data ?? Data()
+        let data: Data = try withReadHandle { current in
+            try bytes.withUnsafeBytes { buffer in
+                guard let ptr = pinclip_privacy_scan_bgra(
+                    current, id, pixels == nil ? nil : buffer.bindMemory(to: UInt8.self).baseAddress,
+                    buffer.count, pixels?.width ?? 0, pixels?.height ?? 0,
+                    includeText, includeAvatars, Self.bundledPacksDir
+                ) else {
+                    throw PinClipCoreError.message("Null response from privacy scan")
+                }
+                defer { pinclip_string_free(ptr) }
+                return Data(String(cString: ptr).utf8)
+            }
+        }
+        let envelope = try JSONDecoder().decode(FfiEnvelope<PrivacyScanResult>.self, from: data)
+        guard envelope.ok, let result = envelope.data else {
+            throw PinClipCoreError.message(envelope.error ?? "Privacy scan failed")
+        }
+        return result
     }
 
     func listPacks() throws -> [PackStatus] {

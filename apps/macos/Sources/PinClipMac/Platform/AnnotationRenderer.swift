@@ -79,7 +79,14 @@ enum AnnotationRenderer {
 
         for item in items {
             if case .spotlight = item { continue }
+            if case .redaction(_, solid: true) = item { continue }
             draw(item, in: ctx, mosaicImage: mosaicImage, mosaicBounds: mosaicBounds)
+        }
+        // Draw opaque masks last so pixel-sampling annotations cannot reveal source pixels over them.
+        for item in items {
+            if case .redaction(_, solid: true) = item {
+                draw(item, in: ctx, mosaicImage: nil, mosaicBounds: mosaicBounds)
+            }
         }
     }
 
@@ -244,10 +251,17 @@ enum AnnotationRenderer {
             ctx.scaleBy(x: 1, y: -1)
             ctx.draw(mosaicImage, in: mosaicBounds)
 
-        case .redaction(let rect):
-            guard let mosaicImage else { break }
+        case .redaction(let rect, let solid):
             let s = rect.standardized
             guard s.width >= 2, s.height >= 2 else { break }
+            if solid {
+                ctx.setFillColor(DesignTokens.Theme.Capture.privacyMask.cgColor(isDark: false))
+                ctx.setShouldAntialias(false)
+                let pixels = ctx.convertToDeviceSpace(s).integral
+                ctx.fill(ctx.convertToUserSpace(pixels))
+                break
+            }
+            guard let mosaicImage else { break }
             ctx.clip(to: s)
             ctx.interpolationQuality = .none
             ctx.translateBy(x: 0, y: mosaicBounds.minY + mosaicBounds.maxY)

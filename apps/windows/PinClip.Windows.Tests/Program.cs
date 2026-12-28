@@ -4,6 +4,8 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using PinClip.Windows.Core;
 using PinClip.Windows.Platform;
@@ -40,7 +42,7 @@ static class Program
             timer.Stop();
             Check(task.IsCompleted, "WPF test timeout");
             task.GetAwaiter().GetResult();
-            Console.WriteLine("Clipboard & ScrollCapture WPF checks passed");
+            Console.WriteLine("Clipboard, privacy export, and ScrollCapture WPF checks passed");
             return 0;
         }
         catch (Exception ex)
@@ -53,8 +55,58 @@ static class Program
 
     static async Task TestAsync(PinClipClient core, string tempDir)
     {
+        CheckPrivacyMaskCopyAndExport();
         await RunClipboardTestsAsync(core);
         await RunScrollCaptureUiTestsAsync(core, tempDir);
+    }
+
+    static void CheckPrivacyMaskCopyAndExport()
+    {
+        var bounds = new Rect(0, 0, 8, 8);
+        var preview = new Canvas { Width = 8, Height = 8, Background = Brushes.White };
+        var mask = new Canvas { Width = 4, Height = 4, Background = Brushes.Black, Tag = "privacy", Opacity = 0 };
+        Canvas.SetLeft(mask, 2);
+        Canvas.SetTop(mask, 2);
+        preview.Children.Add(mask);
+        preview.Measure(bounds.Size);
+        preview.Arrange(bounds);
+
+        byte RenderCenterPixel()
+        {
+            var visual = new DrawingVisual();
+            using (var drawing = visual.RenderOpen())
+            {
+                var brush = new VisualBrush(preview)
+                {
+                    ViewboxUnits = BrushMappingMode.Absolute,
+                    Viewbox = bounds,
+                    Stretch = Stretch.Fill,
+                };
+                drawing.DrawRectangle(brush, null, bounds);
+            }
+            var bitmap = new RenderTargetBitmap(8, 8, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            var pixel = new byte[4];
+            bitmap.CopyPixels(new Int32Rect(4, 4, 1, 1), pixel, 4, 0);
+            return pixel[0];
+        }
+
+        Check(RenderCenterPixel() == 255, "Hidden privacy mask still visible in preview");
+        byte copied = 0;
+        ScreenshotOverlayWindow.RenderSelectionAnnotations(
+            preview.Children, includeHiddenPrivacyMasks: false, () => copied = RenderCenterPixel());
+        Check(copied == 255, "Copy composited a hidden privacy mask");
+        byte exported = 255;
+        ScreenshotOverlayWindow.RenderSelectionAnnotations(
+            preview.Children, includeHiddenPrivacyMasks: true, () => exported = RenderCenterPixel());
+        Check(exported == 0, "Screenshot export exposed a hidden privacy mask");
+        Check(mask.Opacity == 0 && RenderCenterPixel() == 255, "Export changed the privacy preview");
+        Check(ScreenshotOverlayWindow.BlocksScrollCapture(false, preview.Children),
+            "A hidden privacy mask no longer blocks scrolling capture");
+        mask.Opacity = 1;
+        ScreenshotOverlayWindow.RenderSelectionAnnotations(
+            preview.Children, includeHiddenPrivacyMasks: false, () => copied = RenderCenterPixel());
+        Check(copied == 0, "Copy omitted a visible privacy mask");
     }
 
     static async Task RunClipboardTestsAsync(PinClipClient core)

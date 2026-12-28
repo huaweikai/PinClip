@@ -28,6 +28,9 @@ public sealed class AppSettingsSnapshot
     [JsonPropertyName("pin_focus_glow")]
     public bool PinFocusGlow { get; set; } = true;
 
+    [JsonPropertyName("privacy_redact_avatars")]
+    public bool PrivacyRedactAvatars { get; set; } = true;
+
     [JsonPropertyName("clipboard")]
     public ClipboardSettings Clipboard { get; set; } = new();
 
@@ -322,6 +325,40 @@ public sealed class PrivacyRegion
 
     [JsonPropertyName("kind")]
     public string Kind { get; set; } = string.Empty;
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<PrivacyDetectorStatus>))]
+public enum PrivacyDetectorStatus
+{
+    Skipped,
+    Completed,
+    Unavailable,
+    Failed,
+}
+
+public sealed class PrivacyScanResult
+{
+    [JsonPropertyName("needs_pixels")]
+    public bool NeedsPixels { get; set; }
+
+    [JsonPropertyName("regions")]
+    public List<PrivacyRegion> Regions { get; set; } = [];
+
+    [JsonPropertyName("ocr")]
+    public PrivacyDetectorStatus Ocr { get; set; }
+
+    [JsonPropertyName("ner")]
+    public PrivacyDetectorStatus Ner { get; set; }
+
+    [JsonPropertyName("chat")]
+    public PrivacyDetectorStatus Chat { get; set; }
+
+    [JsonPropertyName("faces")]
+    public PrivacyDetectorStatus Faces { get; set; }
+
+    [JsonIgnore]
+    public bool HasFailure => Ocr == PrivacyDetectorStatus.Failed || Ner == PrivacyDetectorStatus.Failed
+        || Chat == PrivacyDetectorStatus.Failed || Faces == PrivacyDetectorStatus.Failed;
 }
 
 public sealed class PackStatus

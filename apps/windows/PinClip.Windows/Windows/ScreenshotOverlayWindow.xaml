@@ -288,7 +288,7 @@
                     <Button x:Name="QrBtn" Style="{StaticResource HudToolButtonStyle}" Click="QrBtn_Click">
                         <TextBlock Text="&#xED14;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
                     </Button>
-                    <Button x:Name="PrivacyBtn" Style="{StaticResource HudToolButtonStyle}" Click="PrivacyBtn_Click">
+                    <Button x:Name="PrivacyBtn" Style="{StaticResource HudToolButtonStyle}" Click="PrivacyBtn_Click" PreviewMouseRightButtonUp="PrivacyBtn_RightClick">
                         <controls:PinVectorIcon IconName="redact" IconSize="13" />
                     </Button>
                     <Button x:Name="RecordBtn" Style="{StaticResource HudToolButtonStyle}" Click="RecordBtn_Click">

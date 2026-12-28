@@ -246,6 +246,9 @@ enum L10n {
         static let pinGlowTitle = L10nText(zh: "贴图聚焦极光边", en: "Pin Focus Aurora Glow")
         static let pinGlowDesc = L10nText(zh: "贴图窗口聚焦或悬停时显示极光细光边", en: "Show an aurora glow border when a pinned image is focused or hovered")
         static let statusPinGlowUpdated = L10nText(zh: "贴图光边设置已更新", en: "Pin glow preference updated")
+        static let privacyAvatarsTitle = L10nText(zh: "隐私打码自动遮挡头像", en: "Redact Avatars in Privacy Mask")
+        static let privacyAvatarsDesc = L10nText(zh: "一键隐私打码时同时识别人脸与聊天/列表头像（截图工具栏右键可临时切换）", en: "Detect and mask faces and chat/list avatars during Privacy Redact (right-click toolbar button to override)")
+        static let statusPrivacyAvatarsUpdated = L10nText(zh: "头像打码设置已更新", en: "Avatar redaction preference updated")
         static let scConflict = L10nText(zh: "快捷键冲突，请使用不同的组合键", en: "Shortcut conflict — choose a distinct combination")
     }
 
@@ -429,13 +432,21 @@ enum L10n {
         static let qrEmpty = L10nText(zh: "未识别到二维码", en: "No QR code found")
         static let qrFailed = L10nText(zh: "二维码识别失败", en: "QR scan failed")
         static let loupeHint = L10nText(zh: "C 复制 · Shift 切换", en: "C copy · Shift fmt")
-        static let actionPrivacy = L10nText(zh: "隐私打码 / 对比 (M)", en: "Privacy Redact / Toggle (M)")
+        static let actionPrivacy = L10nText(zh: "隐私打码 / 对比 (M · 右键选择范围)", en: "Privacy Redact / Toggle (M · Right-click options)")
         static let privacyScanning = L10nText(zh: "正在检测敏感信息...", en: "Scanning for sensitive info...")
         static let privacyDonePrefix = L10nText(zh: "已遮挡 ", en: "Masked ")
         static let privacyDoneSuffix = L10nText(zh: " 处敏感信息", en: " sensitive items")
-        static let privacyHidden = L10nText(zh: "已隐藏隐私打码（按 M 恢复）", en: "Privacy masks hidden (M to restore)")
+        static let privacyHidden = L10nText(zh: "已隐藏自动遮罩，复制按当前画面（按 M 恢复）", en: "Privacy masks hidden · Copy uses the preview (M to show)")
         static let privacyNone = L10nText(zh: "未发现敏感信息", en: "No sensitive info found")
         static let privacyFailed = L10nText(zh: "隐私检测失败", en: "Privacy scan failed")
+        static let privacyMenuAll = L10nText(zh: "隐私文字 + 头像", en: "Privacy Text + Avatars")
+        static let privacyMenuTextOnly = L10nText(zh: "仅隐私文字（不打码头像）", en: "Privacy Text Only (Keep Avatars)")
+        static let privacyMenuAvatarsOnly = L10nText(zh: "仅头像", en: "Avatars Only")
+        static let privacyMenuIncludeAvatars = L10nText(zh: "默认包含头像", en: "Include Avatars by Default")
+        static let privacyMenuSolid = L10nText(zh: "使用实色遮挡", en: "Solid privacy masks")
+        static let privacyFacesUnavailable = L10nText(zh: "人脸检测不可用", en: "Face detection unavailable")
+        static let privacyNerUnavailable = L10nText(zh: "正在使用内置文本规则", en: "Using built-in text rules")
+        static let privacyPartial = L10nText(zh: "部分隐私检测失败", en: "Some privacy checks failed")
         static let actionBeautify = L10nText(zh: "美化边距 (B)", en: "Beautify Frame (B)")
         static let beautifyOn = L10nText(zh: "已开启美化边距", en: "Beautify frame on")
         static let beautifyOff = L10nText(zh: "已关闭美化边距", en: "Beautify frame off")
@@ -814,6 +825,10 @@ enum DesignTokens {
             static let error = ThemeColor(
                 light: NSColor(srgbRed: 0.9725, green: 0.4431, blue: 0.4431, alpha: 1.0000),
                 dark: NSColor(srgbRed: 0.9725, green: 0.4431, blue: 0.4431, alpha: 1.0000)
+            )
+            static let privacyMask = ThemeColor(
+                light: NSColor(srgbRed: 0.0784, green: 0.0941, blue: 0.1294, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.0784, green: 0.0941, blue: 0.1294, alpha: 1.0000)
             )
         }
 

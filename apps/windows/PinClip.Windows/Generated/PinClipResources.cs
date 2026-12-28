@@ -366,6 +366,9 @@ public static class L10n
     public static string SettingsPinGlowTitle => I18n.T("贴图聚焦极光边", "Pin Focus Aurora Glow");
     public static string SettingsPinGlowDesc => I18n.T("贴图窗口聚焦或悬停时显示极光细光边", "Show an aurora glow border when a pinned image is focused or hovered");
     public static string SettingsStatusPinGlowUpdated => I18n.T("贴图光边设置已更新", "Pin glow preference updated");
+    public static string SettingsPrivacyAvatarsTitle => I18n.T("隐私打码自动遮挡头像", "Redact Avatars in Privacy Mask");
+    public static string SettingsPrivacyAvatarsDesc => I18n.T("一键隐私打码时同时识别人脸与聊天/列表头像（截图工具栏右键可临时切换）", "Detect and mask faces and chat/list avatars during Privacy Redact (right-click toolbar button to override)");
+    public static string SettingsStatusPrivacyAvatarsUpdated => I18n.T("头像打码设置已更新", "Avatar redaction preference updated");
     public static string SettingsScConflict => I18n.T("快捷键冲突，请使用不同的组合键", "Shortcut conflict — choose a distinct combination");
     public static string AboutTagline => I18n.T("轻量、高速、低内存的原生剪贴板 · 截图贴图 · 本地 OCR 翻译工具", "Fast, low-memory native clipboard, screenshot pinning & local OCR translator");
     public static string AboutSectionInfo => I18n.T("软件信息", "APPLICATION INFO");
@@ -459,13 +462,21 @@ public static class L10n
     public static string CaptureQrEmpty => I18n.T("未识别到二维码", "No QR code found");
     public static string CaptureQrFailed => I18n.T("二维码识别失败", "QR scan failed");
     public static string CaptureLoupeHint => I18n.T("C 复制 · Shift 切换", "C copy · Shift fmt");
-    public static string CaptureActionPrivacy => I18n.T("隐私打码 / 对比 (M)", "Privacy Redact / Toggle (M)");
+    public static string CaptureActionPrivacy => I18n.T("隐私打码 / 对比 (M · 右键选择范围)", "Privacy Redact / Toggle (M · Right-click options)");
     public static string CapturePrivacyScanning => I18n.T("正在检测敏感信息...", "Scanning for sensitive info...");
     public static string CapturePrivacyDonePrefix => I18n.T("已遮挡 ", "Masked ");
     public static string CapturePrivacyDoneSuffix => I18n.T(" 处敏感信息", " sensitive items");
-    public static string CapturePrivacyHidden => I18n.T("已隐藏隐私打码（按 M 恢复）", "Privacy masks hidden (M to restore)");
+    public static string CapturePrivacyHidden => I18n.T("已隐藏自动遮罩，复制按当前画面（按 M 恢复）", "Privacy masks hidden · Copy uses the preview (M to show)");
     public static string CapturePrivacyNone => I18n.T("未发现敏感信息", "No sensitive info found");
     public static string CapturePrivacyFailed => I18n.T("隐私检测失败", "Privacy scan failed");
+    public static string CapturePrivacyMenuAll => I18n.T("隐私文字 + 头像", "Privacy Text + Avatars");
+    public static string CapturePrivacyMenuTextOnly => I18n.T("仅隐私文字（不打码头像）", "Privacy Text Only (Keep Avatars)");
+    public static string CapturePrivacyMenuAvatarsOnly => I18n.T("仅头像", "Avatars Only");
+    public static string CapturePrivacyMenuIncludeAvatars => I18n.T("默认包含头像", "Include Avatars by Default");
+    public static string CapturePrivacyMenuSolid => I18n.T("使用实色遮挡", "Solid privacy masks");
+    public static string CapturePrivacyFacesUnavailable => I18n.T("人脸检测不可用", "Face detection unavailable");
+    public static string CapturePrivacyNerUnavailable => I18n.T("正在使用内置文本规则", "Using built-in text rules");
+    public static string CapturePrivacyPartial => I18n.T("部分隐私检测失败", "Some privacy checks failed");
     public static string EditorToolStepShort => I18n.T("序号", "Step");
     public static string EditorToolStep => I18n.T("序号气泡 (6)", "Step Badge (6)");
     public static string EditorToolSpotlightShort => I18n.T("聚焦", "Focus");
@@ -611,6 +622,7 @@ public static class DesignTokens
         ("PinCaptureActiveBrush", MediaColor.FromRgb(0x3B, 0x82, 0xF6)),
         ("PinCaptureLimitBrush", MediaColor.FromRgb(0x60, 0xA5, 0xFA)),
         ("PinCaptureErrorBrush", MediaColor.FromRgb(0xF8, 0x71, 0x71)),
+        ("PinCapturePrivacymaskBrush", MediaColor.FromRgb(0x14, 0x18, 0x21)),
         ("PinDiffAddedBrush", MediaColor.FromArgb(0x28, 0x22, 0xC5, 0x5E)),
         ("PinDiffInsertBrush", MediaColor.FromArgb(0x66, 0x22, 0xC5, 0x5E)),
         ("PinDiffRemovedBrush", MediaColor.FromArgb(0x28, 0xEF, 0x44, 0x44)),
@@ -688,6 +700,7 @@ public static class DesignTokens
         ("PinCaptureActiveBrush", MediaColor.FromRgb(0x3B, 0x82, 0xF6)),
         ("PinCaptureLimitBrush", MediaColor.FromRgb(0x60, 0xA5, 0xFA)),
         ("PinCaptureErrorBrush", MediaColor.FromRgb(0xF8, 0x71, 0x71)),
+        ("PinCapturePrivacymaskBrush", MediaColor.FromRgb(0x14, 0x18, 0x21)),
         ("PinDiffAddedBrush", MediaColor.FromArgb(0x22, 0x16, 0xA3, 0x4A)),
         ("PinDiffInsertBrush", MediaColor.FromArgb(0x4D, 0x16, 0xA3, 0x4A)),
         ("PinDiffRemovedBrush", MediaColor.FromArgb(0x22, 0xDC, 0x26, 0x26)),

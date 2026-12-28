@@ -133,8 +133,9 @@ public partial class ScreenshotOverlayWindow : Window
     private bool _isClosing;
     private bool _privacyBusy;
     private Rect _cachedPrivacyRect = Rect.Empty;
-    private List<PrivacyRegion>? _cachedPrivacyRegions;
-    private List<UIElement>? _hiddenPrivacyElements;
+    private ulong? _privacySelectionId;
+    private bool _solidPrivacyMasks;
+    private bool _hidesPrivacyMasksInPreview;
     private readonly DispatcherTimer _privacyToastTimer = new() { Interval = TimeSpan.FromSeconds(1.6) };
 
     // Output events (all PNG paths passed out are owned temp files)
@@ -199,6 +200,7 @@ public partial class ScreenshotOverlayWindow : Window
 
         Closed += (_, _) =>
         {
+            _isClosing = true;
             CancelInlineTextInput();
             _privacyToastTimer.Stop();
             _sourceBitmap = null;
@@ -356,7 +358,7 @@ public partial class ScreenshotOverlayWindow : Window
             btn.Background = selected ? ActiveToolBgBrush : idleBrush;
         }
         BeautifyBtn.Background = _beautifyEnabled ? ActiveToolBgBrush : idleBrush;
-        PrivacyBtn.Background = HasActivePrivacyMasks ? ActiveToolBgBrush : idleBrush;
+        PrivacyBtn.Background = HasActivePrivacyMasks && !_hidesPrivacyMasksInPreview ? ActiveToolBgBrush : idleBrush;
 
         UndoBtn.IsEnabled = _undoStack.Count > 0;
         RedoBtn.IsEnabled = _redoStack.Count > 0;
@@ -767,6 +769,7 @@ public partial class ScreenshotOverlayWindow : Window
         {
             var child = AnnotationCanvas.Children[i];
             if (ReferenceEquals(child, _spotlightVeilPath)) continue;
+            if (_hidesPrivacyMasksInPreview && child is Canvas { Tag: "privacy" }) continue;
             if (AnnotationTransform.GetBounds(child) is { } bounds && bounds.Contains(pt)) return child;
         }
         return null;
@@ -1704,6 +1707,7 @@ public partial class ScreenshotOverlayWindow : Window
         CancelInlineTextInput();
         ClearAnnotationSelection();
         ClearPrivacyCache();
+        _hidesPrivacyMasksInPreview = false;
         AnnotationCanvas.Children.Clear();
         _undoStack.Clear();
         _redoStack.Clear();
@@ -1713,53 +1717,63 @@ public partial class ScreenshotOverlayWindow : Window
 
     // MARK: - Full-Resolution PNG Export & Direct Actions
 
-    private (BitmapSource Bitmap, uint PixelW, uint PixelH)? RenderSelectionBitmap(bool allowBeautify = true, bool includeAnnotations = true)
+    private Int32Rect? SelectionPixelBounds()
     {
-        CommitInlineTextIfActive();
         if (_sourceBitmap is null || _selectionRect.IsEmpty || _selectionRect.Width < 4 || _selectionRect.Height < 4)
-        {
             return null;
-        }
 
         double scaleX = _imgWidth / Math.Max(1, ActualWidth);
         double scaleY = _imgHeight / Math.Max(1, ActualHeight);
-
         int px = Math.Clamp((int)Math.Floor(_selectionRect.X * scaleX), 0, Math.Max(0, _imgWidth - 1));
         int py = Math.Clamp((int)Math.Floor(_selectionRect.Y * scaleY), 0, Math.Max(0, _imgHeight - 1));
         int pw = Math.Clamp((int)Math.Round(_selectionRect.Width * scaleX), 1, _imgWidth - px);
         int ph = Math.Clamp((int)Math.Round(_selectionRect.Height * scaleY), 1, _imgHeight - py);
-        if (pw < 4 || ph < 4) return null;
+        return pw >= 4 && ph >= 4 ? new Int32Rect(px, py, pw, ph) : null;
+    }
+
+    private (BitmapSource Bitmap, uint PixelW, uint PixelH)? RenderSelectionBitmap(
+        bool allowBeautify = true, bool includeHiddenPrivacyMasks = true)
+    {
+        CommitInlineTextIfActive();
+        if (_sourceBitmap is not { } source || SelectionPixelBounds() is not { } crop) return null;
+        int pw = crop.Width;
+        int ph = crop.Height;
 
         // Copy ONLY the cropped region into a standalone BitmapSource so we NEVER retain
         // a strong reference to the full-screen 4K _sourceBitmap (unlike CroppedBitmap!).
         int cropStride = pw * 4;
         var cropPixels = new byte[cropStride * ph];
-        _sourceBitmap.CopyPixels(new Int32Rect(px, py, pw, ph), cropPixels, cropStride, 0);
+        source.CopyPixels(crop, cropPixels, cropStride, 0);
         var cropped = BitmapSource.Create(pw, ph, 96, 96, PixelFormats.Bgr32, null, cropPixels, cropStride);
         cropped.Freeze();
 
         BitmapSource finalBitmap;
 
-        if (!includeAnnotations || AnnotationCanvas.Children.Count == 0)
+        if (AnnotationCanvas.Children.Count == 0)
         {
             finalBitmap = cropped;
         }
         else
         {
-            var dv = new DrawingVisual();
-            using (var dc = dv.RenderOpen())
-            {
-                dc.DrawImage(cropped, new Rect(0, 0, pw, ph));
-                var vb = new VisualBrush(AnnotationCanvas)
-                {
-                    ViewboxUnits = BrushMappingMode.Absolute,
-                    Viewbox = _selectionRect,
-                    Stretch = Stretch.Fill
-                };
-                dc.DrawRectangle(vb, null, new Rect(0, 0, pw, ph));
-            }
             var rtb = new RenderTargetBitmap(pw, ph, 96, 96, PixelFormats.Pbgra32);
-            rtb.Render(dv);
+            void RenderAnnotations()
+            {
+                var dv = new DrawingVisual();
+                using (var dc = dv.RenderOpen())
+                {
+                    dc.DrawImage(cropped, new Rect(0, 0, pw, ph));
+                    var vb = new VisualBrush(AnnotationCanvas)
+                    {
+                        ViewboxUnits = BrushMappingMode.Absolute,
+                        Viewbox = _selectionRect,
+                        Stretch = Stretch.Fill
+                    };
+                    dc.DrawRectangle(vb, null, new Rect(0, 0, pw, ph));
+                }
+                rtb.Render(dv);
+            }
+            RenderSelectionAnnotations(AnnotationCanvas.Children,
+                includeHiddenPrivacyMasks && _hidesPrivacyMasksInPreview, RenderAnnotations);
             rtb.Freeze();
             finalBitmap = rtb;
         }
@@ -1772,6 +1786,27 @@ public partial class ScreenshotOverlayWindow : Window
         }
 
         return (finalBitmap, (uint)pw, (uint)ph);
+    }
+
+    internal static void RenderSelectionAnnotations(
+        UIElementCollection annotations, bool includeHiddenPrivacyMasks, Action render)
+    {
+        if (!includeHiddenPrivacyMasks)
+        {
+            render();
+            return;
+        }
+        // The offscreen render is synchronous. Restore preview opacity before returning to the dispatcher.
+        var hidden = annotations.OfType<Canvas>().Where(mask => mask.Tag is "privacy" && mask.Opacity == 0).ToArray();
+        try
+        {
+            foreach (var mask in hidden) mask.Opacity = 1;
+            render();
+        }
+        finally
+        {
+            foreach (var mask in hidden) mask.Opacity = 0;
+        }
     }
 
     private static BitmapSource ApplyBeautifyFrame(BitmapSource source)
@@ -1830,23 +1865,33 @@ public partial class ScreenshotOverlayWindow : Window
         return rtb;
     }
 
-    private (string Path, uint PixelW, uint PixelH)? ExportSelectionPng(bool allowBeautify = true, bool includeAnnotations = true)
+    private (string Path, uint PixelW, uint PixelH)? ExportSelectionPng(bool allowBeautify = true)
     {
-        var rendered = RenderSelectionBitmap(allowBeautify, includeAnnotations);
+        var rendered = RenderSelectionBitmap(allowBeautify);
         if (rendered is not { } res) return null;
 
+        return (WriteSelectionPng(res.Bitmap), res.PixelW, res.PixelH);
+    }
+
+    private static string WriteSelectionPng(BitmapSource bitmap)
+    {
         var outPath = System.IO.Path.Combine(
             System.IO.Path.GetTempPath(),
             $"pinclip_capture_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid().ToString("N")[..6]}.png");
 
         var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(res.Bitmap));
-        using (var fs = File.Create(outPath))
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        try
         {
+            using var fs = File.Create(outPath);
             encoder.Save(fs);
         }
-
-        return (outPath, res.PixelW, res.PixelH);
+        catch
+        {
+            Win32Interop.TryDeleteFile(outPath);
+            throw;
+        }
+        return outPath;
     }
 
     private void PlayConfirmFlashThen(Action finishAction)
@@ -1895,10 +1940,12 @@ public partial class ScreenshotOverlayWindow : Window
         PinMotion.FadeOut(ScrimPath, PinMotion.Fast, PinMotion.Exit(), Close);
     }
 
+    private bool CanExportSelection => !_isClosing && !_privacyBusy;
+
     private void PerformCopy()
     {
-        if (_isClosing) return;
-        var rendered = RenderSelectionBitmap();
+        if (!CanExportSelection) return;
+        var rendered = RenderSelectionBitmap(includeHiddenPrivacyMasks: false);
         PlayConfirmFlashThen(() =>
         {
             Close();
@@ -1914,7 +1961,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void PerformSave()
     {
-        if (_isClosing) return;
+        if (!CanExportSelection) return;
         var exported = ExportSelectionPng();
         PlayConfirmFlashThen(() =>
         {
@@ -1940,7 +1987,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void PerformPin()
     {
-        if (_isClosing) return;
+        if (!CanExportSelection) return;
         var exported = ExportSelectionPng();
         double dispW = _selectionRect.Width;
         double dispH = _selectionRect.Height;
@@ -1957,7 +2004,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void PerformOcr()
     {
-        if (_isClosing) return;
+        if (!CanExportSelection) return;
         var exported = ExportSelectionPng(allowBeautify: false);
         double dispW = _selectionRect.Width;
         double dispH = _selectionRect.Height;
@@ -1974,7 +2021,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void PerformQrScan()
     {
-        if (_isClosing) return;
+        if (!CanExportSelection) return;
         var exported = ExportSelectionPng(allowBeautify: false);
         PlayConfirmFlashThen(() =>
         {
@@ -1988,7 +2035,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void PerformTranslate()
     {
-        if (_isClosing) return;
+        if (!CanExportSelection) return;
         var exported = ExportSelectionPng(allowBeautify: false);
         PlayConfirmFlashThen(() =>
         {
@@ -2060,9 +2107,26 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void ClearPrivacyCache()
     {
+        if (_privacySelectionId is { } id)
+        {
+            try { _core.EndPrivacySelection(id); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+        }
+        _privacySelectionId = null;
         _cachedPrivacyRect = Rect.Empty;
-        _cachedPrivacyRegions = null;
-        _hiddenPrivacyElements = null;
+        if (_privacyBusy)
+        {
+            FinishPrivacyScan();
+            _privacyToastTimer.Stop();
+            PrivacyToast.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void FinishPrivacyScan()
+    {
+        _privacyBusy = false;
+        if (!_isClosing) PrivacyBtn.IsEnabled = true;
     }
 
     private void ShowPrivacyToast(string text, bool autoHide = true)
@@ -2078,138 +2142,267 @@ public partial class ScreenshotOverlayWindow : Window
         if (autoHide) _privacyToastTimer.Start();
     }
 
-    private string? ExportPlainSelectionPng()
+    private void SetPrivacyPreviewHidden(bool hidden)
     {
-        var exported = ExportSelectionPng(allowBeautify: false, includeAnnotations: false);
-        return exported?.Path;
+        _hidesPrivacyMasksInPreview = hidden;
+        foreach (var mask in AnnotationCanvas.Children.OfType<Canvas>().Where(mask => mask.Tag is "privacy"))
+            mask.Opacity = hidden ? 0 : 1;
+        if (hidden && _selectedAnnotation is Canvas { Tag: "privacy" }) ClearAnnotationSelection();
     }
 
-    private void HideActivePrivacyMasks()
+    private void TogglePrivacyPreview()
+    {
+        SetPrivacyPreviewHidden(!_hidesPrivacyMasksInPreview);
+        UpdateToolButtonHighlight();
+        if (_hidesPrivacyMasksInPreview)
+        {
+            ShowPrivacyToast(L10n.CapturePrivacyHidden);
+        }
+        else
+        {
+            int count = AnnotationCanvas.Children.OfType<Canvas>().Count(mask => mask.Tag is "privacy");
+            ShowPrivacyToast($"{L10n.CapturePrivacyDonePrefix}{count}{L10n.CapturePrivacyDoneSuffix}");
+        }
+    }
+
+    private void RemoveActivePrivacyMasks()
     {
         var active = AnnotationCanvas.Children
             .OfType<FrameworkElement>()
             .Where(el => el.Tag as string == "privacy")
             .Cast<UIElement>()
             .ToList();
-        if (active.Count == 0) return;
-
-        _hiddenPrivacyElements = active;
-        _cachedPrivacyRect = _selectionRect;
         foreach (var el in active)
         {
-            if (ReferenceEquals(_selectedAnnotation, el)) ClearAnnotationSelection();
             AnnotationCanvas.Children.Remove(el);
             _undoStack = WithoutAnnotation(_undoStack, el);
-            _redoStack = WithoutAnnotation(_redoStack, el);
         }
-        UpdateToolButtonHighlight();
-        UpdateAnnotationAdorner();
-        ShowPrivacyToast(L10n.CapturePrivacyHidden);
     }
 
-    private bool TryRestorePrivacyMasks()
+    private void PrivacyBtn_RightClick(object sender, MouseButtonEventArgs e)
     {
-        if (_cachedPrivacyRect != _selectionRect) return false;
-        if (_hiddenPrivacyElements is { Count: > 0 } saved)
-        {
-            foreach (var el in saved)
-            {
-                if (!AnnotationCanvas.Children.Contains(el))
-                {
-                    AnnotationCanvas.Children.Add(el);
-                    _undoStack.Push(el);
-                }
-            }
-            int restored = saved.Count;
-            _hiddenPrivacyElements = null;
-            _redoStack.Clear();
-            ClearAnnotationSelection();
-            UpdateToolButtonHighlight();
-            UpdateAnnotationAdorner();
-            ShowPrivacyToast($"{L10n.CapturePrivacyDonePrefix}{restored}{L10n.CapturePrivacyDoneSuffix}");
-            return true;
-        }
-        if (_cachedPrivacyRegions is { Count: > 0 } cached)
-        {
-            int masked = ApplyPrivacyRegions(cached);
-            if (masked > 0)
-            {
-                ShowPrivacyToast($"{L10n.CapturePrivacyDonePrefix}{masked}{L10n.CapturePrivacyDoneSuffix}");
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private async Task PerformPrivacyRedactAsync()
-    {
+        e.Handled = true;
         if (_privacyBusy || _isClosing || _phase != OverlayPhase.Selected || _selectionRect.IsEmpty) return;
 
-        // Instant 0ms before/after comparison toggle when masks are already applied or cached.
-        if (HasActivePrivacyMasks)
-        {
-            HideActivePrivacyMasks();
-            return;
-        }
-        if (TryRestorePrivacyMasks())
-        {
-            return;
-        }
+        bool includeAvatarsDefault = true;
+        try { includeAvatarsDefault = _core.GetAppSettings().PrivacyRedactAvatars; } catch { }
 
-        var targetRect = _selectionRect;
-        _privacyBusy = true;
-        PrivacyBtn.IsEnabled = false;
-        ShowPrivacyToast(L10n.CapturePrivacyScanning, autoHide: false);
-        string? tempPath = null;
-        try
+        var menu = new ContextMenu();
+
+        var allItem = new MenuItem { Header = L10n.CapturePrivacyMenuAll };
+        allItem.Click += (_, _) => _ = PerformPrivacyRedactAsync(includeText: true, includeAvatars: true, replaceMasks: true);
+        menu.Items.Add(allItem);
+
+        var textOnlyItem = new MenuItem { Header = L10n.CapturePrivacyMenuTextOnly };
+        textOnlyItem.Click += (_, _) => _ = PerformPrivacyRedactAsync(includeText: true, includeAvatars: false, replaceMasks: true);
+        menu.Items.Add(textOnlyItem);
+
+        var avatarsOnlyItem = new MenuItem { Header = L10n.CapturePrivacyMenuAvatarsOnly };
+        avatarsOnlyItem.Click += (_, _) => _ = PerformPrivacyRedactAsync(includeText: false, includeAvatars: true, replaceMasks: true);
+        menu.Items.Add(avatarsOnlyItem);
+
+        menu.Items.Add(new Separator());
+
+        var toggleDefault = new MenuItem
         {
-            CommitInlineTextIfActive();
-            tempPath = ExportPlainSelectionPng();
-            if (tempPath is null)
+            Header = L10n.CapturePrivacyMenuIncludeAvatars,
+            IsCheckable = true,
+            IsChecked = includeAvatarsDefault,
+        };
+        toggleDefault.Click += (_, _) =>
+        {
+            bool next = toggleDefault.IsChecked;
+            try { _core.SetPrivacyRedactAvatars(next); }
+            catch
             {
                 ShowPrivacyToast(L10n.CapturePrivacyFailed);
                 return;
             }
-            var regions = await _core.DetectPrivacyRegionsAsync(tempPath);
-            if (_isClosing) return;
+            if (HasActivePrivacyMasks)
+            {
+                _ = PerformPrivacyRedactAsync(includeText: true, includeAvatars: next, replaceMasks: true);
+            }
+        };
+        menu.Items.Add(toggleDefault);
+
+        var solidMasks = new MenuItem
+        {
+            Header = L10n.CapturePrivacyMenuSolid,
+            IsCheckable = true,
+            IsChecked = _solidPrivacyMasks,
+        };
+        solidMasks.Click += (_, _) => ChangePrivacyMaskStyle(solidMasks.IsChecked);
+        menu.Items.Add(solidMasks);
+
+        menu.PlacementTarget = PrivacyBtn;
+        menu.IsOpen = true;
+    }
+
+    private void ChangePrivacyMaskStyle(bool solid)
+    {
+        var current = AnnotationCanvas.Children.OfType<Canvas>()
+            .Concat(_redoStack.OfType<Canvas>())
+            .Where(canvas => canvas.Tag is "privacy")
+            .Distinct();
+        var replacements = new List<(Canvas Original, Canvas Replacement)>();
+        foreach (var canvas in current)
+        {
+            if (AnnotationTransform.GetBounds(canvas) is not { } bounds ||
+                BuildPrivacyMask(bounds, solid) is not { } replacement) return;
+            replacements.Add((canvas, replacement));
+        }
+
+        foreach (var (original, replacement) in replacements)
+        {
+            var cells = replacement.Children.Cast<UIElement>().ToList();
+            replacement.Children.Clear();
+            original.Children.Clear();
+            Panel.SetZIndex(original, Panel.GetZIndex(replacement));
+            foreach (var cell in cells) original.Children.Add(cell);
+        }
+        _solidPrivacyMasks = solid;
+        UpdateAnnotationAdorner();
+    }
+
+    private async Task PerformPrivacyRedactAsync(bool includeText = true, bool? includeAvatars = null, bool replaceMasks = false)
+    {
+        if (_privacyBusy || _isClosing || _phase != OverlayPhase.Selected || _selectionRect.IsEmpty) return;
+
+        if (_cachedPrivacyRect != _selectionRect) ClearPrivacyCache();
+        if (!replaceMasks && HasActivePrivacyMasks)
+        {
+            TogglePrivacyPreview();
+            return;
+        }
+
+#if DEBUG
+        var started = System.Diagnostics.Stopwatch.StartNew();
+#endif
+        CommitInlineTextIfActive();
+        if (_sourceBitmap is not { IsFrozen: true } source || SelectionPixelBounds() is not { } crop)
+        {
+            ShowPrivacyToast(L10n.CapturePrivacyFailed);
+            return;
+        }
+
+        ulong selectionId;
+        bool avatars;
+        try
+        {
+            avatars = includeAvatars ?? _core.GetAppSettings().PrivacyRedactAvatars;
+            selectionId = _privacySelectionId ?? _core.BeginPrivacySelection();
+        }
+        catch
+        {
+            ShowPrivacyToast(L10n.CapturePrivacyFailed);
+            return;
+        }
+
+        var targetRect = _selectionRect;
+        _privacySelectionId = selectionId;
+        _cachedPrivacyRect = targetRect;
+        _privacyBusy = true;
+        PrivacyBtn.IsEnabled = false;
+        ShowPrivacyToast(L10n.CapturePrivacyScanning, autoHide: false);
+#if DEBUG
+        long setupAndQueueMs = 0;
+        long cacheRequestMs = 0;
+        long? pixelPreparationMs = null;
+        long? scanMs = null;
+#endif
+        var core = _core;
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+#if DEBUG
+                setupAndQueueMs = started.ElapsedMilliseconds;
+                var stage = System.Diagnostics.Stopwatch.StartNew();
+#endif
+                var cached = core.ScanPrivacySelection(selectionId, includeText, avatars);
+#if DEBUG
+                cacheRequestMs = stage.ElapsedMilliseconds;
+#endif
+                if (!cached.NeedsPixels) return cached;
+
+#if DEBUG
+                stage.Restart();
+#endif
+                int stride = checked(crop.Width * 4);
+                var pixels = new byte[checked(stride * crop.Height)];
+                source.CopyPixels(crop, pixels, stride, 0);
+#if DEBUG
+                pixelPreparationMs = stage.ElapsedMilliseconds;
+                stage.Restart();
+#endif
+                var scan = core.ScanPrivacySelection(selectionId, includeText, avatars, pixels, (uint)crop.Width, (uint)crop.Height);
+#if DEBUG
+                scanMs = stage.ElapsedMilliseconds;
+#endif
+                return scan;
+            });
+            if (_isClosing || _privacySelectionId != selectionId) return;
             if (_phase != OverlayPhase.Selected || _selectionRect != targetRect)
             {
                 _privacyToastTimer.Stop();
                 PrivacyToast.Visibility = Visibility.Collapsed;
                 return;
             }
-            if (regions.Count > 0)
+            if (result.NeedsPixels)
             {
-                _cachedPrivacyRect = targetRect;
-                _cachedPrivacyRegions = regions;
-                _hiddenPrivacyElements = null;
+                ShowPrivacyToast(L10n.CapturePrivacyFailed);
+                return;
             }
-            int masked = ApplyPrivacyRegions(regions);
-            if (regions.Count == 0 || masked == 0)
-            {
-                ShowPrivacyToast(L10n.CapturePrivacyNone);
-            }
-            else
-            {
-                ShowPrivacyToast($"{L10n.CapturePrivacyDonePrefix}{masked}{L10n.CapturePrivacyDoneSuffix}");
-            }
+#if DEBUG
+            var apply = System.Diagnostics.Stopwatch.StartNew();
+#endif
+            ApplyPrivacyScan(result, replaceMasks);
+#if DEBUG
+            System.Diagnostics.Debug.WriteLine(
+                $"[privacy-ui] selection={selectionId} setup_and_queue_ms={setupAndQueueMs} cache_request_ms={cacheRequestMs} "
+                + $"pixels_ms={pixelPreparationMs?.ToString() ?? "-"} scan_ms={scanMs?.ToString() ?? "-"} "
+                + $"apply_ms={apply.ElapsedMilliseconds} total_ms={started.ElapsedMilliseconds}");
+#endif
         }
         catch
         {
-            if (!_isClosing) ShowPrivacyToast(L10n.CapturePrivacyFailed);
+            if (!_isClosing && _privacySelectionId == selectionId)
+                ShowPrivacyToast(L10n.CapturePrivacyFailed);
         }
         finally
         {
-            if (tempPath is not null) Win32Interop.TryDeleteFile(tempPath);
-            _privacyBusy = false;
-            if (!_isClosing) PrivacyBtn.IsEnabled = true;
+            if (_privacySelectionId == selectionId) FinishPrivacyScan();
         }
     }
 
-    private int ApplyPrivacyRegions(List<PrivacyRegion> regions)
+    private void ApplyPrivacyScan(PrivacyScanResult result, bool replace)
+    {
+        int masked = ApplyPrivacyRegions(result.Regions,
+            replacingExisting: replace && !result.HasFailure && result.Faces != PrivacyDetectorStatus.Unavailable);
+        string? warning = result switch
+        {
+            { Ocr: PrivacyDetectorStatus.Failed, Faces: not PrivacyDetectorStatus.Completed, Regions.Count: 0 }
+                => L10n.CapturePrivacyFailed,
+            { HasFailure: true } => L10n.CapturePrivacyPartial,
+            { Faces: PrivacyDetectorStatus.Unavailable } => L10n.CapturePrivacyFacesUnavailable,
+            { Ner: PrivacyDetectorStatus.Unavailable } => L10n.CapturePrivacyNerUnavailable,
+            _ => null,
+        };
+        if (masked > 0)
+        {
+            string done = $"{L10n.CapturePrivacyDonePrefix}{masked}{L10n.CapturePrivacyDoneSuffix}";
+            ShowPrivacyToast(warning is null ? done : $"{done} · {warning}");
+        }
+        else
+        {
+            ShowPrivacyToast(warning ?? L10n.CapturePrivacyNone);
+        }
+    }
+
+    private int ApplyPrivacyRegions(List<PrivacyRegion> regions, bool replacingExisting = false)
     {
         if (_sourceBitmap is null || _selectionRect.IsEmpty) return 0;
-        int masked = 0;
+        var masks = new List<Canvas>();
         foreach (var region in regions)
         {
             var raw = new Rect(
@@ -2219,44 +2412,50 @@ public partial class ScreenshotOverlayWindow : Window
                 Math.Max(2, region.Height * _selectionRect.Height));
             var rect = Rect.Intersect(raw, _selectionRect);
             if (rect.IsEmpty || rect.Width < 2 || rect.Height < 2) continue;
-            if (IsRegionAlreadyMasked(rect)) continue;
-            var group = BuildPixelatedMask(rect);
+            if (!replacingExisting && IsRegionAlreadyMasked(rect)) continue;
+            var group = BuildPrivacyMask(rect, _solidPrivacyMasks);
             if (group is null) continue;
+            masks.Add(group);
+        }
+        if (masks.Count == 0) return 0;
+
+        if (replacingExisting) RemoveActivePrivacyMasks();
+        foreach (var group in masks)
+        {
             AnnotationCanvas.Children.Add(group);
             _undoStack.Push(group);
-            masked++;
         }
-        if (masked > 0)
-        {
-            _redoStack.Clear();
-            ClearAnnotationSelection();
-            UpdateToolButtonHighlight();
-            UpdateAnnotationAdorner();
-        }
-        return masked;
+        if (_hidesPrivacyMasksInPreview) SetPrivacyPreviewHidden(false);
+        _redoStack.Clear();
+        ClearAnnotationSelection();
+        UpdateToolButtonHighlight();
+        UpdateAnnotationAdorner();
+        return masks.Count;
     }
 
-    private bool IsRegionAlreadyMasked(Rect region)
-    {
-        double regionArea = Math.Max(1, region.Width * region.Height);
-        foreach (var child in AnnotationCanvas.Children)
-        {
-            if (child is not FrameworkElement element || !AnnotationTransform.IsMosaicCanvas(element)) continue;
-            if (AnnotationTransform.GetBounds(element) is not { } existing) continue;
-            var overlap = Rect.Intersect(existing, region);
-            if (overlap.IsEmpty) continue;
-            if (overlap.Width * overlap.Height >= regionArea * 0.6) return true;
-        }
-        return false;
-    }
+    private bool IsRegionAlreadyMasked(Rect region) =>
+        AnnotationCanvas.Children.OfType<Canvas>().Any(mask =>
+            mask.Tag is "privacy" && AnnotationTransform.GetBounds(mask) is { } bounds && bounds.Contains(region));
 
-    private Canvas? BuildPixelatedMask(Rect rect)
+    private Canvas? BuildPrivacyMask(Rect rect, bool solid)
     {
         if (_sourceBitmap is null || _imgWidth <= 0 || _imgHeight <= 0) return null;
         double scaleX = _imgWidth / Math.Max(1.0, ActualWidth);
         double scaleY = _imgHeight / Math.Max(1.0, ActualHeight);
         double block = Math.Clamp(Math.Min(rect.Width, rect.Height) / 3.0, 6.0, 12.0);
         var group = new Canvas { Tag = "privacy", IsHitTestVisible = false };
+        if (solid)
+        {
+            if (TryFindResource("PinCapturePrivacymaskBrush") is not Brush fill) return null;
+            var mask = new Rectangle { Width = rect.Width, Height = rect.Height, Fill = fill };
+            RenderOptions.SetEdgeMode(mask, EdgeMode.Aliased);
+            Panel.SetZIndex(group, 1);
+            Canvas.SetLeft(mask, rect.Left);
+            Canvas.SetTop(mask, rect.Top);
+            group.Children.Add(mask);
+            return group;
+        }
+
         for (double y = rect.Top; y < rect.Bottom - 0.01; y += block)
         {
             double cellH = Math.Min(block, rect.Bottom - y);
@@ -2271,8 +2470,8 @@ public partial class ScreenshotOverlayWindow : Window
                 brush.Freeze();
                 var cell = new Rectangle
                 {
-                    Width = cellW + 0.5,
-                    Height = cellH + 0.5,
+                    Width = Math.Min(rect.Right - x, cellW + 0.5),
+                    Height = Math.Min(rect.Bottom - y, cellH + 0.5),
                     Fill = brush
                 };
                 Canvas.SetLeft(cell, x);
@@ -2331,6 +2530,7 @@ public partial class ScreenshotOverlayWindow : Window
             return;
         }
         var el = _redoStack.Pop();
+        if (el is Canvas { Tag: "privacy" }) el.Opacity = _hidesPrivacyMasksInPreview ? 0 : 1;
         AnnotationCanvas.Children.Add(el);
         _undoStack.Push(el);
         RebuildSpotlightVeil();

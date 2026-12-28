@@ -34,6 +34,23 @@ void pinclip_stop_clipboard_watcher(PinClipHandle *handle);
  * Caller MUST free the returned pointer with pinclip_string_free(). */
 char *pinclip_invoke(PinClipHandle *handle, const char *action_utf8, const char *payload_json_utf8);
 
+/* Synchronously scans a frozen, top-down selection with tightly packed BGRA pixels.
+ * Acquire and release selection_id with privacy_begin_selection/privacy_end_selection.
+ * Pass NULL with zero length and dimensions to probe the cache. The result sets needs_pixels
+ * when the requested work requires the image. The pixel buffer is borrowed only during the call.
+ * Returns a newly allocated UTF-8 JSON envelope (free with pinclip_string_free). */
+char *pinclip_privacy_scan_bgra(
+    PinClipHandle *handle,
+    uint64_t selection_id,
+    const uint8_t *bgra,
+    size_t buffer_len,
+    uint32_t width,
+    uint32_t height,
+    bool include_text,
+    bool include_avatars,
+    const char *bundled_packs_dir
+);
+
 /* Feeds a top-down 32-bit BGRA frame directly into the active scrolling-screenshot session
  * with zero JSON/Base64/PNG round-trip overhead (legacy v1 ABI preserved for compatibility).
  * Returns a newly allocated UTF-8 JSON envelope (free with pinclip_string_free). */

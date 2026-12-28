@@ -47,8 +47,7 @@ private struct CustomLiveTextOverlayRepresentable: NSViewRepresentable {
     }
 }
 
-/// Pure-AppKit Live Text overlay used both as the non-VisionKit fallback in `PinLiveTextContainerView`
-/// and in `TranslateView` / `EditorView`.
+/// Pure-AppKit Live Text overlay shared by the pin, translation, and editor views.
 final class CustomLiveTextOverlayNSView: NSView {
     private struct TextPosition: Comparable, Equatable {
         let blockIndex: Int

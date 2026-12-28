@@ -19,6 +19,14 @@ ASTR_REVISION = "v0.1.3"
 PACK_ID = "privacy-ner"
 PACK_ABI = 1
 THRESHOLD = 0.8
+FACE_THRESHOLD = 0.72
+YUNET_VERSION = "2023mar"
+YUNET_MIN_MODEL_BYTES = 100_000
+YUNET_URLS = [
+    "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx",
+    "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+]
+YUNET_LICENSE_URL = "https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/LICENSE"
 
 ASTR_FILES = [
     "config.json",
@@ -173,10 +181,40 @@ def fetch_ort(cache: pathlib.Path, platform: str) -> pathlib.Path:
     raise RuntimeError("; ".join(errors))
 
 
+def fetch_yunet(cache: pathlib.Path) -> pathlib.Path | None:
+    root = cache / f"yunet-{YUNET_VERSION}"
+    model = root / "face_yunet.onnx"
+    if model.is_file() and model.stat().st_size < YUNET_MIN_MODEL_BYTES:
+        model.unlink()
+    if not model.is_file():
+        errors = []
+        for url in YUNET_URLS:
+            try:
+                download(url, model)
+                if model.stat().st_size < YUNET_MIN_MODEL_BYTES:
+                    model.unlink()
+                    raise RuntimeError("incomplete YuNet model")
+                break
+            except Exception as err:
+                errors.append(f"{url}: {err}")
+        else:
+            print(f"[pack] warning: failed to download optional YuNet face model ({'; '.join(errors)})", file=sys.stderr)
+            return None
+    try:
+        license_path = download(YUNET_LICENSE_URL, root / "LICENSE-YuNet-MIT.txt")
+        if license_path.stat().st_size == 0:
+            raise RuntimeError("empty YuNet license")
+    except Exception as err:
+        print(f"[pack] warning: skipping optional YuNet face model ({err})", file=sys.stderr)
+        return None
+    return root
+
+
 def build_pack(platform: str, out_dir: pathlib.Path, cache: pathlib.Path, zip_path: pathlib.Path | None) -> None:
     if platform not in ORT_ASSETS:
         raise SystemExit(f"[pack] unsupported platform: {platform}")
     astr = fetch_astrlink(cache)
+    yunet = fetch_yunet(cache)
     ort_lib = fetch_ort(cache, platform)
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -187,6 +225,9 @@ def build_pack(platform: str, out_dir: pathlib.Path, cache: pathlib.Path, zip_pa
     for name in ASTR_FILES:
         shutil.copy2(astr / "int8" / name, model_dir / name)
     shutil.copy2(astr / "LICENSE", model_dir / "LICENSE-AstrLink-Guard.txt")
+    if yunet is not None:
+        shutil.copy2(yunet / "face_yunet.onnx", model_dir / "face_yunet.onnx")
+        shutil.copy2(yunet / "LICENSE-YuNet-MIT.txt", model_dir / "LICENSE-YuNet-MIT.txt")
     lib_name = ORT_ASSETS[platform]["lib_name"]
     shutil.copy2(ort_lib, lib_dir / lib_name)
 
@@ -201,6 +242,7 @@ def build_pack(platform: str, out_dir: pathlib.Path, cache: pathlib.Path, zip_pa
         "config": {
             "onnxruntime": ORT_VERSION,
             "threshold": THRESHOLD,
+            "face_threshold": FACE_THRESHOLD,
         },
         "files": files,
     }

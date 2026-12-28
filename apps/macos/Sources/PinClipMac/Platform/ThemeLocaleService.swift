@@ -8,6 +8,7 @@ final class ThemeLocaleService: ObservableObject {
     @Published private(set) var theme: String = "auto"
     @Published private(set) var motionLevel: PinMotion.Level = .full
     @Published private(set) var pinFocusGlow: Bool = true
+    @Published private(set) var privacyRedactAvatars: Bool = true
 
     var isChinese: Bool { resolvedLocale.hasPrefix("zh") }
 
@@ -17,6 +18,7 @@ final class ThemeLocaleService: ObservableObject {
         applyAppearance(settings.theme)
         applyMotionLevel(settings.resolvedMotionLevel)
         applyPinFocusGlow(settings.resolvedPinFocusGlow)
+        applyPrivacyRedactAvatars(settings.resolvedPrivacyRedactAvatars)
     }
 
     func applyMotionLevel(_ raw: String) {
@@ -30,6 +32,12 @@ final class ThemeLocaleService: ObservableObject {
     func applyPinFocusGlow(_ enabled: Bool) {
         if pinFocusGlow != enabled {
             pinFocusGlow = enabled
+        }
+    }
+
+    func applyPrivacyRedactAvatars(_ enabled: Bool) {
+        if privacyRedactAvatars != enabled {
+            privacyRedactAvatars = enabled
         }
     }
 

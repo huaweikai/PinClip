@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -5,7 +6,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::translate::ocr::{
-    recognize_png_text_only, recognize_png_text_only_with_pack, OcrBlock,
+    recognize_png_text_only, OcrBlock,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +21,7 @@ pub enum PrivacyKind {
     Person,
     Address,
     Secret,
+    Avatar,
 }
 
 impl PrivacyKind {
@@ -34,6 +36,22 @@ impl PrivacyKind {
             PrivacyKind::Person => 2,
             PrivacyKind::Address => 1,
             PrivacyKind::Secret => 3,
+            PrivacyKind::Avatar => 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrivacyDetectOptions {
+    pub include_text: bool,
+    pub include_avatars: bool,
+}
+
+impl Default for PrivacyDetectOptions {
+    fn default() -> Self {
+        Self {
+            include_text: true,
+            include_avatars: true,
         }
     }
 }
@@ -89,27 +107,63 @@ pub fn detect_privacy_regions(png_bytes: &[u8]) -> Result<Vec<PrivacyRegion>, St
     Ok(detect_in_blocks(&blocks))
 }
 
-/// Runs local OCR, built-in rules and the optional AstrLink NER pack (when installed) and fuses the results.
+/// Runs local OCR, built-in rules, the optional AstrLink NER pack, and optional avatar detection.
 pub fn detect_privacy_regions_with_pack(
     png_bytes: &[u8],
     data_dir: &Path,
     bundled_packs_dir: Option<&Path>,
 ) -> Result<Vec<PrivacyRegion>, String> {
-    let blocks = recognize_png_text_only_with_pack(png_bytes, data_dir, bundled_packs_dir)?;
-    let mut regions = collect_rule_regions(&blocks);
-    regions.extend(crate::privacy_ner::detect_regions(
-        &blocks,
+    detect_privacy_regions_with_options(
+        png_bytes,
         data_dir,
         bundled_packs_dir,
-    ));
-    Ok(merge_overlapping_regions(regions))
+        PrivacyDetectOptions::default(),
+    )
+}
+
+/// Compatibility path for callers that already have an encoded image.
+pub fn detect_privacy_regions_with_options(
+    png_bytes: &[u8],
+    data_dir: &Path,
+    bundled_packs_dir: Option<&Path>,
+    options: PrivacyDetectOptions,
+) -> Result<Vec<PrivacyRegion>, String> {
+    use crate::privacy_scan::{DetectorStatus, PrivacyImage, PrivacyScan};
+
+    if !options.include_text && !options.include_avatars {
+        return Ok(Vec::new());
+    }
+    let decoded = image::load_from_memory(png_bytes).map_err(|err| err.to_string())?.into_rgba8();
+    let (width, height) = decoded.dimensions();
+    let mut pixels = decoded.into_raw();
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    let image = PrivacyImage::from_bgra(&pixels, width, height)?;
+    let result = PrivacyScan::default().scan(Some(image), data_dir, bundled_packs_dir, options);
+    if options.include_text && result.ocr == DetectorStatus::Failed {
+        return Err("Privacy OCR failed".into());
+    }
+    Ok(result.regions)
 }
 
 pub fn detect_in_blocks(blocks: &[OcrBlock]) -> Vec<PrivacyRegion> {
-    merge_overlapping_regions(collect_rule_regions(blocks))
+    let mut regions = collect_rule_regions(blocks);
+    for block in blocks {
+        regions.extend(mention_ranges(block, &[]).into_iter().map(|range| {
+            region_for_bytes(
+                block,
+                &block.text,
+                range.start,
+                range.end,
+                PrivacyKind::Person,
+            )
+        }));
+    }
+    merge_overlapping_regions(regions)
 }
 
-fn collect_rule_regions(blocks: &[OcrBlock]) -> Vec<PrivacyRegion> {
+pub(crate) fn collect_rule_regions(blocks: &[OcrBlock]) -> Vec<PrivacyRegion> {
     let pats = patterns();
     let mut regions: Vec<PrivacyRegion> = Vec::new();
 
@@ -192,6 +246,104 @@ fn collect_rule_regions(blocks: &[OcrBlock]) -> Vec<PrivacyRegion> {
     regions
 }
 
+/// Chat clients typically separate mentions from the message with whitespace.
+pub(crate) fn mention_ranges(block: &OcrBlock, sender_names: &[String]) -> Vec<Range<usize>> {
+    let text = block.text.as_str();
+    let mut mentions: Vec<Range<usize>> = Vec::new();
+    if block.width <= 0.0 || block.height <= 0.0 || !text.contains(['@', '＠']) {
+        return mentions;
+    }
+    let mut emails = patterns().email.find_iter(text).peekable();
+    for (start, marker) in text.match_indices(['@', '＠']) {
+        while emails.peek().is_some_and(|email| email.end() <= start) {
+            emails.next();
+        }
+        let inside_email = emails.peek().is_some_and(|email| email.start() < start);
+        let attached_to_ascii_word = text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+        let follows_mention = mentions.last().is_some_and(|mention| mention.end == start);
+        if inside_email
+            || (attached_to_ascii_word && !follows_mention && !has_word_gap(block, start))
+        {
+            continue;
+        }
+
+        let name_start = start + marker.len();
+        if let Some(end) = sender_names
+            .iter()
+            .filter_map(|name| known_nickname_end(block, name_start, name))
+            .max()
+        {
+            mentions.push(start..end);
+            continue;
+        }
+
+        let mut end = name_start;
+        for (offset, ch) in text[name_start..].char_indices() {
+            if !is_nickname_char(ch) {
+                break;
+            }
+            let byte = name_start + offset;
+            if byte > name_start && has_word_gap(block, byte) {
+                break;
+            }
+            end = byte + ch.len_utf8();
+        }
+        let nickname = text[name_start..end].trim_end_matches(['-', '.', '·', '’']);
+        if nickname.chars().any(char::is_alphanumeric) {
+            mentions.push(start..name_start + nickname.len());
+        }
+    }
+    mentions
+}
+
+fn is_nickname_char(ch: char) -> bool {
+    ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.' | '·' | '’')
+}
+
+fn known_nickname_end(block: &OcrBlock, start: usize, nickname: &str) -> Option<usize> {
+    // Only extend a mention with a sender name observed in this image. Ignore differences in
+    // ordinary spaces inside that name, since OCR can drop them, and require a separate body.
+    let text = &block.text[start..];
+    let mut source = text.char_indices().peekable();
+    let mut end = start;
+    for expected in nickname.chars() {
+        if expected.is_whitespace() {
+            while source.peek().is_some_and(|&(_, ch)| ch == ' ') {
+                source.next();
+            }
+        } else {
+            let (offset, actual) = source.next()?;
+            if matches!(expected, '@' | '＠') || !actual.eq_ignore_ascii_case(&expected) {
+                return None;
+            }
+            end = start + offset + actual.len_utf8();
+        }
+    }
+    let ends_with_punctuation = block.text[end..]
+        .strip_prefix(['-', '.', '·', '’'])
+        .is_some_and(|tail| tail.chars().next().is_none_or(char::is_whitespace));
+    let boundary = source.peek().is_none_or(|&(_, ch)| !is_nickname_char(ch))
+        || ends_with_punctuation
+        || has_word_gap(block, end);
+    (end > start && boundary).then_some(end)
+}
+
+fn has_word_gap(block: &OcrBlock, boundary: usize) -> bool {
+    let right = block.spans.partition_point(|span| span.end <= boundary);
+    let Some((before, after)) = right
+        .checked_sub(1)
+        .and_then(|left| block.spans.get(left).zip(block.spans.get(right)))
+    else {
+        return false;
+    };
+    before.end == boundary
+        && after.start == boundary
+        && after.x - (before.x + before.width) > before.width.max(after.width) * 0.52
+}
+
 pub(crate) fn region_for_bytes(
     block: &OcrBlock,
     text: &str,
@@ -203,65 +355,98 @@ pub(crate) fn region_for_bytes(
 }
 
 fn region_for_match(block: &OcrBlock, text: &str, raw: RawMatch) -> PrivacyRegion {
-    let whole = PrivacyRegion {
-        x: block.x.clamp(0.0, 1.0),
-        y: block.y.clamp(0.0, 1.0),
-        width: block.width.clamp(0.0, 1.0),
-        height: block.height.clamp(0.0, 1.0),
-        kind: raw.kind,
-    };
-
-    let chars: Vec<(usize, usize, f64)> = text
-        .char_indices()
-        .map(|(idx, ch)| (idx, idx + ch.len_utf8(), char_weight(ch)))
-        .collect();
-    let total: f64 = chars.iter().map(|(_, _, w)| *w).sum();
-    if total <= 0.0 {
-        return whole;
+    let range = raw.start..raw.end;
+    if let Some(region) = span_region(block, &range, raw.kind) {
+        return region;
     }
 
-    let mut first: Option<usize> = None;
-    let mut last = 0usize;
-    let mut matched_weight = 0.0;
-    let mut matched_count = 0usize;
-    for (i, (byte_start, byte_end, weight)) in chars.iter().enumerate() {
-        if *byte_end > raw.start && *byte_start < raw.end {
-            if first.is_none() {
-                first = Some(i);
-            }
-            last = i;
-            matched_weight += *weight;
-            matched_count += 1;
+    // Some native OCR results have no geometry for part of the line.
+    let (start, end) = horizontal_fraction(text, range).unwrap_or((0.0, 1.0));
+    bounded_region(
+        block.x + start * block.width,
+        block.y,
+        block.x + end * block.width,
+        block.y + block.height,
+        raw.kind,
+    )
+}
+
+fn span_region(block: &OcrBlock, range: &Range<usize>, kind: PrivacyKind) -> Option<PrivacyRegion> {
+    let text = block.text.as_str();
+    let matched = text.get(range.clone())?;
+    if matched.trim().is_empty() {
+        return None;
+    }
+
+    let mut left = f64::INFINITY;
+    let mut top = f64::INFINITY;
+    let mut right = f64::NEG_INFINITY;
+    let mut bottom = f64::NEG_INFINITY;
+    let mut covered = range.start;
+    let spans = block
+        .spans
+        .iter()
+        .skip_while(|span| span.end <= range.start);
+    for span in spans.take_while(|span| span.start < range.end) {
+        if span.width <= 0.0 || span.height <= 0.0 || span.start >= span.end {
+            continue;
         }
+        let start = span.start.max(range.start);
+        let end = span.end.min(range.end);
+        if start > covered && !text.get(covered..start)?.trim().is_empty() {
+            return None;
+        }
+
+        // A word-level source can return one box for a match that covers only part of the word.
+        let (x0, x1) = if start == span.start && end == span.end {
+            (0.0, 1.0)
+        } else {
+            horizontal_fraction(
+                text.get(span.start..span.end)?,
+                start - span.start..end - span.start,
+            )?
+        };
+        left = left.min(span.x + span.width * x0);
+        top = top.min(span.y);
+        right = right.max(span.x + span.width * x1);
+        bottom = bottom.max(span.y + span.height);
+        covered = covered.max(end);
     }
-    let Some(first_idx) = first else {
-        return whole;
-    };
 
-    // Long matches cover most of the line: mask the whole line block to avoid leaking edges.
-    if matched_weight / total >= 0.6 {
-        return whole;
+    (right > left && bottom > top && text.get(covered..range.end)?.trim().is_empty())
+        .then(|| bounded_region(left, top, right, bottom, kind))
+}
+
+fn horizontal_fraction(text: &str, range: Range<usize>) -> Option<(f64, f64)> {
+    let weight = |text: &str| text.chars().map(char_weight).sum::<f64>();
+    let total = weight(text);
+    if total <= 0.0 {
+        return None;
     }
+    let left = weight(text.get(..range.start)?) / total;
+    let right = weight(text.get(..range.end)?) / total;
+    Some((left, right))
+}
 
-    let prefix_before: f64 = chars[..first_idx].iter().map(|(_, _, w)| *w).sum();
-    let prefix_after: f64 = chars[..=last].iter().map(|(_, _, w)| *w).sum();
-    let avg_char = matched_weight / matched_count.max(1) as f64;
-    let pad = avg_char * 0.35;
-    let left_frac = ((prefix_before - pad).max(0.0)) / total;
-    let right_frac = ((prefix_after + pad).min(total)) / total;
-
-    let x = (block.x + left_frac * block.width).clamp(0.0, 1.0);
-    let width = (((right_frac - left_frac) * block.width).max(0.005)).min(1.0 - x);
+fn bounded_region(
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+    kind: PrivacyKind,
+) -> PrivacyRegion {
+    let x = left.clamp(0.0, 1.0);
+    let y = top.clamp(0.0, 1.0);
     PrivacyRegion {
         x,
-        y: block.y.clamp(0.0, 1.0),
-        width,
-        height: block.height.clamp(0.0, 1.0),
-        kind: raw.kind,
+        y,
+        width: right.clamp(x, 1.0) - x,
+        height: bottom.clamp(y, 1.0) - y,
+        kind,
     }
 }
 
-fn merge_overlapping_regions(regions: Vec<PrivacyRegion>) -> Vec<PrivacyRegion> {
+pub(crate) fn merge_overlapping_regions(regions: Vec<PrivacyRegion>) -> Vec<PrivacyRegion> {
     let mut merged: Vec<PrivacyRegion> = Vec::new();
     for region in regions {
         let mut current = region;
@@ -470,6 +655,7 @@ mod tests {
             height: 0.05,
             bg_color: "transparent".to_string(),
             text_color: "transparent".to_string(),
+            spans: Vec::new(),
         }
     }
 
@@ -531,6 +717,108 @@ mod tests {
         for pair in regions.windows(2) {
             assert!(!rects_overlap(&pair[0], &pair[1]));
         }
+    }
+
+    #[test]
+    fn separate_mentions_cover_the_whole_nickname_even_without_ner() {
+        let line = block("@river ＠小林@夏 一起试试 name@example.com");
+        let mentions = mention_ranges(&line, &[])
+            .into_iter()
+            .map(|range| &line.text[range])
+            .collect::<Vec<_>>();
+        assert_eq!(mentions, ["@river", "＠小林", "@夏"]);
+        let kinds = kinds(&line.text);
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|&&kind| kind == PrivacyKind::Person)
+                .count(),
+            3
+        );
+        assert!(kinds.contains(&PrivacyKind::Email));
+    }
+
+    #[test]
+    fn uses_observed_sender_names_to_keep_internal_spaces() {
+        let names = vec!["River".into(), "River Stone".into(), "小林".into()];
+        let line = block("@river Stone. 请看 ＠小林 好");
+        let mentions: Vec<_> = mention_ranges(&line, &names)
+            .into_iter()
+            .map(|range| &line.text[range])
+            .collect();
+        assert_eq!(mentions, ["@river Stone", "＠小林"]);
+
+        let line = block("@River Stonebridge 请看");
+        let mentions = mention_ranges(&line, &names);
+        assert_eq!(&line.text[mentions[0].clone()], "@River");
+    }
+
+    #[test]
+    fn detects_a_mention_after_an_ocr_dropped_leading_space() {
+        use crate::translate::ocr::OcrSpan;
+        let mut line = block("Hi@小林 好");
+        line.spans = [(0, 2, 0.10, 0.04), (2, 3, 0.18, 0.04)]
+            .into_iter()
+            .map(|(start, end, x, width)| OcrSpan {
+                start,
+                end,
+                x,
+                y: 0.10,
+                width,
+                height: 0.05,
+            })
+            .collect();
+        assert_eq!(mention_ranges(&line, &[]), vec![2..9]);
+    }
+
+    #[test]
+    fn uses_word_geometry_and_stops_at_the_neighboring_body() {
+        use crate::translate::ocr::OcrSpan;
+        let mut line = block("@小林 好");
+        line.spans = [
+            (0, 1, 0.10, 0.04),
+            (1, 4, 0.15, 0.08),
+            (4, 7, 0.24, 0.08),
+            (8, 11, 0.38, 0.09),
+        ]
+        .into_iter()
+        .map(|(start, end, x, width)| OcrSpan {
+            start,
+            end,
+            x,
+            y: 0.12,
+            width,
+            height: 0.03,
+        })
+        .collect();
+        let regions = detect_in_blocks(&[line]);
+        assert_eq!(regions.len(), 1);
+        let mask = &regions[0];
+        assert!((mask.x - 0.10).abs() < 1e-9);
+        assert!((mask.x + mask.width - 0.32).abs() < 1e-9);
+    }
+
+    #[test]
+    fn uses_a_visible_gap_when_ocr_drops_the_separator() {
+        use crate::translate::ocr::OcrSpan;
+        let mut line = block("@小林好");
+        line.spans = [
+            (0, 1, 0.10, 0.03),
+            (1, 4, 0.14, 0.04),
+            (4, 7, 0.19, 0.04),
+            (7, 10, 0.27, 0.04),
+        ]
+        .into_iter()
+        .map(|(start, end, x, width)| OcrSpan {
+            start,
+            end,
+            x,
+            y: 0.10,
+            width,
+            height: 0.05,
+        })
+        .collect();
+        assert_eq!(mention_ranges(&line, &[]), vec![0..7]);
     }
 
     #[test]

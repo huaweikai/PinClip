@@ -11,6 +11,7 @@ use ort::value::Tensor;
 use crate::ocr_pack::{self, OcrPackConfig, DET_MODEL_FILE, DICT_FILE, REC_MODEL_FILE};
 use crate::ort_runtime;
 use crate::packs::ResolvedPack;
+use crate::translate::ocr::OcrSpan;
 
 const BORDER_PAD: u32 = 16;
 const DET_LIMIT_STANDARD: u32 = 960;
@@ -18,14 +19,15 @@ const DET_LIMIT_DETAILED: u32 = 1600;
 const REC_IMG_H: u32 = 48;
 const REC_MAX_W: u32 = 1280;
 const REC_BATCH_SIZE: usize = 8;
-const IDLE_UNLOAD_SECS: u64 = 90;
+const IDLE_UNLOAD_SECS: u64 = 300;
 
 const DET_MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const DET_STD: [f32; 3] = [0.229, 0.224, 0.225];
 
 /// Raw OCR line returned by the local PP-OCR ONNX engine in normalized (0..1) top-left coordinates.
 #[derive(Debug, Clone)]
-pub struct OnnxOcrLine {
+pub(crate) struct OnnxOcrLine {
+    pub spans: Vec<OcrSpan>,
     pub text: String,
     pub x: f64,
     pub y: f64,
@@ -361,14 +363,27 @@ fn suppress_overlapping_boxes(mut boxes: Vec<PixelBox>) -> Vec<PixelBox> {
     kept
 }
 
-fn ctc_greedy_decode(logits_or_probs: &[f32], steps: usize, classes: usize, dict: &[String]) -> (String, f32) {
+#[derive(Clone, Copy)]
+struct CtcToken {
+    start: usize,
+    end: usize,
+    first_step: usize,
+    end_step: usize,
+}
+
+fn ctc_greedy_decode(
+    logits_or_probs: &[f32],
+    steps: usize,
+    classes: usize,
+    dict: &[String],
+) -> (String, f32, Vec<CtcToken>) {
     if steps == 0 || classes == 0 || logits_or_probs.len() < steps * classes {
-        return (String::new(), 0.0);
+        return (String::new(), 0.0, Vec::new());
     }
     let mut text = String::new();
+    let mut tokens: Vec<CtcToken> = Vec::new();
     let mut prev_idx = 0usize;
     let mut score_sum = 0.0f32;
-    let mut char_count = 0usize;
 
     for t in 0..steps {
         let row = &logits_or_probs[t * classes..(t + 1) * classes];
@@ -380,30 +395,116 @@ fn ctc_greedy_decode(logits_or_probs: &[f32], steps: usize, classes: usize, dict
                 best_idx = idx;
             }
         }
-        if best_idx != 0 && best_idx != prev_idx {
-            if let Some(ch) = dict.get(best_idx) {
-                if !ch.is_empty() {
-                    let prob = if (0.0..=1.001).contains(&best_val) {
-                        best_val
-                    } else {
-                        let sum_exp: f32 = row.iter().map(|v| (v - best_val).exp()).sum();
-                        if sum_exp > 0.0 { 1.0 / sum_exp } else { 0.0 }
-                    };
-                    text.push_str(ch);
-                    score_sum += prob;
-                    char_count += 1;
+        if let Some(ch) = dict
+            .get(best_idx)
+            .filter(|ch| best_idx != 0 && !ch.is_empty())
+        {
+            if best_idx == prev_idx {
+                if let Some(token) = tokens.last_mut() {
+                    token.end_step = t + 1;
                 }
+            } else {
+                let prob = if (0.0..=1.001).contains(&best_val) {
+                    best_val
+                } else {
+                    let sum_exp: f32 = row.iter().map(|v| (v - best_val).exp()).sum();
+                    if sum_exp > 0.0 {
+                        1.0 / sum_exp
+                    } else {
+                        0.0
+                    }
+                };
+                let start = text.len();
+                text.push_str(ch);
+                tokens.push(CtcToken {
+                    start,
+                    end: text.len(),
+                    first_step: t,
+                    end_step: t + 1,
+                });
+                score_sum += prob;
             }
         }
         prev_idx = best_idx;
     }
 
-    let mean_score = if char_count > 0 {
-        score_sum / char_count as f32
-    } else {
-        0.0
+    let mean_score = score_sum / tokens.len().max(1) as f32;
+    (text, mean_score, tokens)
+}
+
+/// Finds whitespace between neighboring CTC centers in flat-background text, such as chat bubbles.
+fn glyph_gap(image: &RgbaImage, b: PixelBox, from: f64, to: f64) -> (f64, f64) {
+    let middle = (from + to) * 0.5;
+    let radius = f64::from(b.y1 - b.y0) * 0.22;
+    let left = from.max(middle - radius).ceil() as u32;
+    let right = to.min(middle + radius).floor() as u32;
+    let contrast =
+        |a: &Rgba<u8>, b: &Rgba<u8>| (0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap_or(0);
+    let is_clear = |x| {
+        let top = image.get_pixel(x, b.y0);
+        let bottom = image.get_pixel(x, b.y1 - 1);
+        contrast(top, bottom) <= 24
+            && (b.y0 + 1..b.y1 - 1).all(|y| contrast(top, image.get_pixel(x, y)) <= 28)
     };
-    (text.trim().to_string(), mean_score)
+    let Some(nearest) = (left..right).filter(|&x| is_clear(x)).min_by(|&a, &b| {
+        (f64::from(a) - middle)
+            .abs()
+            .total_cmp(&(f64::from(b) - middle).abs())
+    }) else {
+        return (middle, middle);
+    };
+    let mut start = nearest;
+    let mut end = nearest + 1;
+    while start > left && is_clear(start - 1) {
+        start -= 1;
+    }
+    while end < right && is_clear(end) {
+        end += 1;
+    }
+    (f64::from(start), f64::from(end))
+}
+
+fn locate_tokens(
+    image: &RgbaImage,
+    b: PixelBox,
+    text: &str,
+    tokens: &[CtcToken],
+    source_px_per_step: f64,
+) -> Vec<OcrSpan> {
+    let image_width = f64::from(image.width());
+    let image_height = f64::from(image.height());
+    let line_right = f64::from(b.x1);
+    let mut glyphs = tokens
+        .iter()
+        .filter_map(|token| {
+            if text[token.start..token.end].trim().is_empty() {
+                return None;
+            }
+            // Each timestep represents part of the padded batch tensor, not the unpadded crop width.
+            let center = f64::from(b.x0)
+                + (token.first_step + token.end_step) as f64 * 0.5 * source_px_per_step;
+            (center < line_right).then_some((token, center))
+        })
+        .peekable();
+    let mut left = f64::from(b.x0);
+    let mut spans = Vec::new();
+    while let Some((token, center)) = glyphs.next() {
+        let (right, next_left) = glyphs
+            .peek()
+            .map_or((line_right, line_right), |&(_, next)| {
+                glyph_gap(image, b, center, next)
+            });
+        spans.push(OcrSpan {
+            start: token.start,
+            end: token.end,
+            x: left / image_width,
+            y: f64::from(b.y0) / image_height,
+            width: (right - left) / image_width,
+            height: f64::from(b.y1 - b.y0) / image_height,
+        });
+        left = next_left;
+    }
+    spans
 }
 
 impl LoadedOcr {
@@ -485,7 +586,11 @@ impl LoadedOcr {
         ))
     }
 
-    fn recognize_boxes(&mut self, img: &RgbaImage, boxes: &[PixelBox]) -> Result<Vec<OnnxOcrLine>, String> {
+    fn recognize_boxes(
+        &mut self,
+        img: &RgbaImage,
+        boxes: &[PixelBox],
+    ) -> Result<Vec<OnnxOcrLine>, String> {
         if boxes.is_empty() {
             return Ok(Vec::new());
         }
@@ -561,17 +666,20 @@ impl LoadedOcr {
             let classes = shape[2].max(0) as usize;
             let per_item = steps * classes;
 
-            for (bi, &(box_idx, _)) in chunk.iter().enumerate() {
+            for (bi, &(box_idx, target_w)) in chunk.iter().enumerate() {
                 if (bi + 1) * per_item > data.len() {
                     break;
                 }
                 let slice = &data[bi * per_item..(bi + 1) * per_item];
-                let (text, score) = ctc_greedy_decode(slice, steps, classes, &self.dict);
-                if text.is_empty() || score < self.config.rec_score_thresh {
+                let (text, score, tokens) = ctc_greedy_decode(slice, steps, classes, &self.dict);
+                if text.trim().is_empty() || score < self.config.rec_score_thresh {
                     continue;
                 }
                 let b = boxes[box_idx];
+                let source_px_per_step =
+                    f64::from(b.x1 - b.x0) * batch_w as f64 / (steps as f64 * f64::from(target_w));
                 results.push(OnnxOcrLine {
+                    spans: locate_tokens(img, b, &text, &tokens, source_px_per_step),
                     text,
                     x: f64::from(b.x0) / orig_w,
                     y: f64::from(b.y0) / orig_h,
@@ -585,19 +693,13 @@ impl LoadedOcr {
     }
 }
 
-/// Runs the optional `ocr-ppocr` ONNX capability pack on an RGBA image.
-/// Returns `Ok(None)` when the pack is not installed (caller should fall back to OS OCR),
-/// or `Ok(Some(lines))` when local PP-OCR succeeded.
-pub fn try_recognize_rgba(
+/// Runs the selected PP-OCR pack on an RGBA image.
+pub(crate) fn recognize_rgba(
     img: &RgbaImage,
     detailed: bool,
+    pack: &ResolvedPack,
     data_dir: &Path,
-    bundled_packs_dir: Option<&Path>,
-) -> Result<Option<Vec<OnnxOcrLine>>, String> {
-    let Some(pack) = ocr_pack::resolve_pack(data_dir, bundled_packs_dir) else {
-        unload_engine();
-        return Ok(None);
-    };
+) -> Result<Vec<OnnxOcrLine>, String> {
     let Ok(mut guard) = engine_lock().lock() else {
         return Err("OCR 引擎锁异常".to_string());
     };
@@ -607,19 +709,26 @@ pub fn try_recognize_rgba(
     };
     if needs_reload {
         guard.loaded = None;
-        let engine = load_engine(&pack, data_dir)?;
-        guard.loaded = Some(engine);
+        #[cfg(debug_assertions)]
+        let start = Instant::now();
+        let engine = load_engine(pack, data_dir);
+        #[cfg(debug_assertions)]
+        eprintln!(
+            "[ocr-ppocr] model_load_ms={:.2}",
+            start.elapsed().as_secs_f64() * 1000.0
+        );
+        guard.loaded = Some(engine?);
     }
     let lines = match guard.loaded.as_mut() {
         Some(engine) => {
             let boxes = engine.detect_boxes(img, detailed)?;
             engine.recognize_boxes(img, &boxes)?
         }
-        None => return Ok(None),
+        None => return Err("OCR 引擎未加载".to_string()),
     };
     guard.last_used = Instant::now();
     ensure_idle_reaper(&mut guard);
-    Ok(Some(lines))
+    Ok(lines)
 }
 
 #[cfg(test)]
@@ -640,9 +749,53 @@ mod tests {
         for (t, &cls) in seq.iter().enumerate() {
             probs[t * dict.len() + cls] = 0.95;
         }
-        let (text, score) = ctc_greedy_decode(&probs, seq.len(), dict.len(), &dict);
+        let (text, score, tokens) = ctc_greedy_decode(&probs, seq.len(), dict.len(), &dict);
         assert_eq!(text, "你好 好");
         assert!(score > 0.9);
+        assert_eq!((tokens[0].start, tokens[0].end), (0, "你".len()));
+        assert_eq!((tokens[0].first_step, tokens[0].end_step), (1, 3));
+    }
+
+    #[test]
+    fn token_positions_exclude_batch_padding_and_follow_the_gap_between_glyphs() {
+        let mut image = RgbaImage::from_pixel(100, 20, Rgba([255, 255, 255, 255]));
+        for y in 4..16 {
+            for x in (12..37).chain(44..68) {
+                image.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+            }
+        }
+        let line = PixelBox {
+            x0: 10,
+            y0: 2,
+            x1: 70,
+            y1: 18,
+            score: 1.0,
+        };
+        let tokens = [
+            CtcToken {
+                start: 0,
+                end: 1,
+                first_step: 6,
+                end_step: 8,
+            },
+            CtcToken {
+                start: 1,
+                end: 4,
+                first_step: 22,
+                end_step: 24,
+            },
+            CtcToken {
+                start: 4,
+                end: 5,
+                first_step: 36,
+                end_step: 38,
+            },
+        ];
+        let spans = locate_tokens(&image, line, "@林X", &tokens, 2.0);
+        assert_eq!(spans.len(), 2);
+        assert!((spans[0].x + spans[0].width - 0.37).abs() < 1e-9);
+        assert!((spans[1].x - 0.43).abs() < 1e-9);
+        assert_eq!((spans[1].start, spans[1].end), (1, 4));
     }
 
     #[test]
@@ -681,9 +834,9 @@ mod tests {
         let img = image::load_from_memory(&bytes).expect("decode png").to_rgba8();
         let temp_data = std::env::temp_dir().join("pinclip_ocr_test_data");
         let t0 = Instant::now();
-        let lines = try_recognize_rgba(&img, false, &temp_data, Some(Path::new(&packs_root)))
-            .expect("ocr run")
-            .expect("ocr pack resolved");
+        let pack = crate::ocr_pack::resolve_pack(&temp_data, Some(Path::new(&packs_root)))
+            .expect("OCR pack");
+        let lines = recognize_rgba(&img, false, &pack, &temp_data).expect("OCR succeeds");
         let elapsed = t0.elapsed();
         println!("PP-OCRv5 recognized {} lines in {:?}", lines.len(), elapsed);
         for line in &lines {
