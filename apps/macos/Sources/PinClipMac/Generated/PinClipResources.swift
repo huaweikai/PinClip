@@ -440,6 +440,7 @@ enum L10n {
         static let beautifyOn = L10nText(zh: "已开启美化边距", en: "Beautify frame on")
         static let beautifyOff = L10nText(zh: "已关闭美化边距", en: "Beautify frame off")
         static let actionRecord = L10nText(zh: "区域录屏 (R)", en: "Record Region (R)")
+        static let actionScroll = L10nText(zh: "长截图 (L)", en: "Scrolling Capture (L)")
     }
 
     enum About {
@@ -548,6 +549,38 @@ enum L10n {
         static let toolRect = L10nText(zh: "方框", en: "Rectangle")
         static let undo = L10nText(zh: "撤销", en: "Undo")
         static let clear = L10nText(zh: "清空标注", en: "Clear drawings")
+    }
+
+    enum Scroll {
+        static let firstFrameTimeout = L10nText(zh: "等待首帧超时", en: "Timed out waiting for the first frame.")
+        static let fileUnavailable = L10nText(zh: "长截图临时文件不可用", en: "The captured image is unavailable.")
+        static let sameDestination = L10nText(zh: "请选择与源文件不同的目标文件", en: "Choose a different destination file.")
+        static let pinFailed = L10nText(zh: "无法打开贴图窗口", en: "Could not open the pin window.")
+        static let preparing = L10nText(zh: "正在准备长截图…", en: "Preparing capture…")
+        static let privacyBlocked = L10nText(zh: "长截图会重新采集屏幕，无法保留当前遮罩。请返回检查。", en: "Scrolling capture cannot keep your redactions. Go back to review them.")
+        static let hint = L10nText(zh: "向下滚动页面自动拼接", en: "Scroll down to stitch automatically")
+        static let tooFast = L10nText(zh: "拼接已暂停，请稍向上回滚，再缓慢向下滚动", en: "Stitching paused. Scroll up a little, then slowly down.")
+        static let limitReached = L10nText(zh: "已达最大长度上限", en: "Max height reached")
+        static let captureInterrupted = L10nText(zh: "采集已中断，已保留拼接结果", en: "Capture interrupted. Your stitched image is still available.")
+        static let exportPartial = L10nText(zh: "仅导出已拼接部分", en: "Export captured portion only")
+        static let confirmPartialHint = L10nText(zh: "末帧未确认，可继续调整或仅导出已有部分", en: "Last frame unconfirmed. Adjust scroll or export captured part.")
+        static let exportPartialBtn = L10nText(zh: "仅导出已有", en: "Export Part")
+        static let back = L10nText(zh: "返回", en: "Back")
+        static let confirmInterrupted = L10nText(zh: "采集已中断，是否导出已有部分？", en: "Capture stopped. Export what was captured?")
+        static let continueAdjust = L10nText(zh: "继续调整", en: "Keep Adjusting")
+        static let exportRetry = L10nText(zh: "导出失败，长图已保留。请重试或另存为。", en: "Export failed. Your image is still available. Retry or save as.")
+        static let retry = L10nText(zh: "重试", en: "Retry")
+        static let saveAs = L10nText(zh: "另存为", en: "Save As")
+        static let discard = L10nText(zh: "放弃", en: "Discard")
+        static let autoOn = L10nText(zh: "自动滚动", en: "Auto")
+        static let autoStop = L10nText(zh: "停止滚动", en: "Stop Auto")
+        static let autoTooltip = L10nText(zh: "自动向下滚动，触底后自动停止", en: "Auto-scroll down until bottom")
+        static let finishCopy = L10nText(zh: "复制", en: "Copy")
+        static let finishSave = L10nText(zh: "保存", en: "Save")
+        static let finishPin = L10nText(zh: "贴图", en: "Pin")
+        static let cancel = L10nText(zh: "取消", en: "Cancel")
+        static let copied = L10nText(zh: "长截图已复制到剪贴板", en: "Scrolling capture copied")
+        static let failed = L10nText(zh: "长截图失败", en: "Scrolling capture failed")
     }
 
 }
@@ -721,6 +754,69 @@ enum DesignTokens {
             )
         }
 
+        enum Capture {
+            static let surface = ThemeColor(
+                light: NSColor(srgbRed: 0.0784, green: 0.0941, blue: 0.1294, alpha: 0.9255),
+                dark: NSColor(srgbRed: 0.0784, green: 0.0941, blue: 0.1294, alpha: 0.9255)
+            )
+            static let border = ThemeColor(
+                light: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.2196),
+                dark: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.2196)
+            )
+            static let control = ThemeColor(
+                light: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.1098),
+                dark: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.1098)
+            )
+            static let hover = ThemeColor(
+                light: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.1882),
+                dark: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.1882)
+            )
+            static let preview = ThemeColor(
+                light: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.0784),
+                dark: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.0784)
+            )
+            static let divider = ThemeColor(
+                light: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.1804),
+                dark: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.1804)
+            )
+            static let label = ThemeColor(
+                light: NSColor(srgbRed: 0.8980, green: 0.9059, blue: 0.9216, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.8980, green: 0.9059, blue: 0.9216, alpha: 1.0000)
+            )
+            static let secondary = ThemeColor(
+                light: NSColor(srgbRed: 0.7961, green: 0.8353, blue: 0.8824, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.7961, green: 0.8353, blue: 0.8824, alpha: 1.0000)
+            )
+            static let muted = ThemeColor(
+                light: NSColor(srgbRed: 0.6118, green: 0.6392, blue: 0.6863, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.6118, green: 0.6392, blue: 0.6863, alpha: 1.0000)
+            )
+            static let alert = ThemeColor(
+                light: NSColor(srgbRed: 0.9882, green: 0.6471, blue: 0.6471, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.9882, green: 0.6471, blue: 0.6471, alpha: 1.0000)
+            )
+            static let warning = ThemeColor(
+                light: NSColor(srgbRed: 0.9843, green: 0.7490, blue: 0.1412, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.9843, green: 0.7490, blue: 0.1412, alpha: 1.0000)
+            )
+            static let success = ThemeColor(
+                light: NSColor(srgbRed: 0.0627, green: 0.7255, blue: 0.5059, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.0627, green: 0.7255, blue: 0.5059, alpha: 1.0000)
+            )
+            static let active = ThemeColor(
+                light: NSColor(srgbRed: 0.2314, green: 0.5098, blue: 0.9647, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.2314, green: 0.5098, blue: 0.9647, alpha: 1.0000)
+            )
+            static let limit = ThemeColor(
+                light: NSColor(srgbRed: 0.3765, green: 0.6471, blue: 0.9804, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.3765, green: 0.6471, blue: 0.9804, alpha: 1.0000)
+            )
+            static let error = ThemeColor(
+                light: NSColor(srgbRed: 0.9725, green: 0.4431, blue: 0.4431, alpha: 1.0000),
+                dark: NSColor(srgbRed: 0.9725, green: 0.4431, blue: 0.4431, alpha: 1.0000)
+            )
+        }
+
         enum Diff {
             static let added = ThemeColor(
                 light: NSColor(srgbRed: 0.0863, green: 0.6392, blue: 0.2902, alpha: 0.1333),
@@ -805,6 +901,9 @@ enum DesignTokens {
         static let card: CGFloat = 11
         static let control: CGFloat = 8
         static let chip: CGFloat = 999
+        static let captureFrame: CGFloat = 3
+        static let capturePanel: CGFloat = 10
+        static let captureButton: CGFloat = 6
         static let pinWindow: CGFloat = 8
     }
 
@@ -872,6 +971,12 @@ enum PinClipIcons {
     static let autostart = "power"
     static let accessibility = "hand.raised.fill"
     static let screenRecording = "rectangle.dashed.badge.record"
+    static let scrollWait = "clock"
+    static let scrollWarning = "exclamationmark.triangle.fill"
+    static let scrollLimit = "arrow.down.to.line"
+    static let scrollError = "xmark.octagon.fill"
+    static let scrollReady = "checkmark.circle.fill"
+    static let scrollCapture = "arrow.up.and.down.square"
     static let privacyShield = "lock.shield.fill"
     static let storage = "cylinder.split.1x2.fill"
     static let retentionClock = "clock.fill"

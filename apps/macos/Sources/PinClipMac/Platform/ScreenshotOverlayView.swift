@@ -16,6 +16,7 @@ enum ScreenshotOverlayAction {
     case qr(ScreenshotCapturePayload)
     case translate(ScreenshotCapturePayload)
     case record(CGRect)
+    case scroll(CGRect)
     case save(ScreenshotCapturePayload)
     case copy(ScreenshotCapturePayload)
     case copyColor(String)
@@ -521,6 +522,16 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         )
         recordBtn.frame = NSRect(x: xCursor, y: 5, width: 26, height: 28)
         actionBar.addSubview(recordBtn)
+        xCursor += 30
+
+        let scrollBtn = makeIconButton(
+            symbol: PinClipIcons.scrollCapture,
+            tooltip: L10n.Capture.actionScroll.resolve(isChinese: isChinese),
+            tint: DesignTokens.Theme.Capture.success.dark,
+            selector: #selector(tapScroll)
+        )
+        scrollBtn.frame = NSRect(x: xCursor, y: 5, width: 26, height: 28)
+        actionBar.addSubview(scrollBtn)
         xCursor += 30
 
         // 3. Output actions: Pin, OCR Copy, Translate, Save, Copy, Cancel
@@ -1383,6 +1394,11 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 triggerRecord(rect: rect)
             }
 
+        case kVK_ANSI_L where mods.isEmpty:
+            if case .selected(let rect) = phase {
+                triggerScroll(rect: rect)
+            }
+
         case kVK_ANSI_B where mods.isEmpty:
             if case .selected = phase { tapBeautify() }
 
@@ -1665,6 +1681,30 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         commitInlineTextIfNeeded()
         isFinishing = true
         onAction(.record(rect))
+    }
+    @objc private func tapScroll() {
+        if case .selected(let rect) = phase {
+            triggerScroll(rect: rect)
+        }
+    }
+    static func blocksScrollCapture(scanning: Bool, annotations: [AnnotationItem]) -> Bool {
+        scanning || annotations.contains { item in
+            switch item {
+            case .mosaic, .redaction: return true
+            default: return false
+            }
+        }
+    }
+
+    private func triggerScroll(rect: CGRect) {
+        guard !isFinishing, rect.width >= 48, rect.height >= 48 else { return }
+        if Self.blocksScrollCapture(scanning: isPrivacyScanning, annotations: committedAnnotations) {
+            showPrivacyToast(L10n.Scroll.privacyBlocked.resolve(isChinese: isChinese))
+            return
+        }
+        commitInlineTextIfNeeded()
+        isFinishing = true
+        onAction(.scroll(rect))
     }
     @objc private func tapBeautify() {
         isBeautifyEnabled.toggle()

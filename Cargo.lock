@@ -2045,6 +2045,7 @@ dependencies = [
  "objc2-foundation",
  "ort",
  "pinyin",
+ "png",
  "qrcodegen",
  "regex",
  "reqwest",

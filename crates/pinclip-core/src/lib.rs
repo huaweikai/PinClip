@@ -12,6 +12,7 @@ pub mod privacy_ner;
 pub mod privacy_pack;
 pub mod qr_gen;
 pub mod recorder;
+pub mod scroll_stitch;
 mod secret_store;
 pub mod settings;
 pub mod shortcuts;
@@ -27,6 +28,7 @@ use serde::Serialize;
 use backup::BackupManager;
 use clipboard::listener::{self, ListenerHandle};
 use clipboard::ClipboardManager;
+use scroll_stitch::ScrollSessionManager;
 use settings::AppSettingsManager;
 use shortcuts::ShortcutStore;
 use translate::TranslateManager;
@@ -120,6 +122,7 @@ pub struct PinClipCore {
     pub clipboard: Arc<ClipboardManager>,
     pub translate: Arc<TranslateManager>,
     pub backup: Arc<BackupManager>,
+    pub scroll: ScrollSessionManager,
     runtime: OnceLock<Result<tokio::runtime::Runtime, String>>,
     listener_handle: Mutex<Option<ListenerHandle>>,
 }
@@ -140,6 +143,7 @@ impl PinClipCore {
             clipboard,
             translate,
             backup,
+            scroll: ScrollSessionManager::new(),
             runtime: OnceLock::new(),
             listener_handle: Mutex::new(None),
         })

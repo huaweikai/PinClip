@@ -21,6 +21,7 @@ final class AppCoordinator: NSObject {
     private var settingsController: SettingsWindowController?
     private var screenshotController: ScreenshotOverlayController?
     private var recordRegionController: RecordRegionController?
+    private var scrollCaptureController: ScrollCaptureController?
     private var isCapturingScreenshot = false
     private var pinControllers: [UUID: PinPanelController] = [:]
     private var textPinControllers: [UUID: TextPinPanelController] = [:]
@@ -133,6 +134,10 @@ final class AppCoordinator: NSObject {
         settingsController = nil
         screenshotController?.closeAndCleanup()
         screenshotController = nil
+        recordRegionController?.closeAndCleanup()
+        recordRegionController = nil
+        scrollCaptureController?.closeAndCleanup(force: true)
+        scrollCaptureController = nil
         for (_, pin) in pinControllers {
             pin.closeAndCleanup()
         }
@@ -466,6 +471,15 @@ final class AppCoordinator: NSObject {
             recordRegionController = nil
             return
         }
+        if let scroll = scrollCaptureController {
+            if scroll.isExportLocked {
+                // Do not interrupt an in-flight finish or pending retry export (UI-05).
+                return
+            }
+            scroll.closeAndCleanup()
+            scrollCaptureController = nil
+            return
+        }
 
         // Verify Screen Recording permission before freezing via ScreenCaptureKit
         let perms = try? client.getPermissions(promptAccessibility: false, promptScreen: false)
@@ -692,6 +706,72 @@ final class AppCoordinator: NSObject {
             recordRegionController = controller
             controller.show()
 
+        case .scroll(let localRect):
+            if scrollCaptureController?.isExportLocked == true { return }
+            let appKitRect = NSRect(
+                x: screenFrame.origin.x + localRect.minX,
+                y: screenFrame.maxY - localRect.maxY,
+                width: localRect.width,
+                height: localRect.height
+            )
+            let primaryHeight = NSScreen.screens.first?.frame.height ?? screenFrame.height
+            let quartzRect = CGRect(
+                x: appKitRect.minX,
+                y: primaryHeight - appKitRect.maxY,
+                width: appKitRect.width,
+                height: appKitRect.height
+            )
+            let scale = max(snapshot.screen.backingScaleFactor, 1.0)
+            let exporter = MacAppScrollExporter(
+                client: client,
+                isChinese: themeLocale.isChinese,
+                onPin: { [weak self] path in
+                    guard let self else { return false }
+                    return self.openPinPanel(
+                        imagePath: path,
+                        isOwnedTempFile: true,
+                        anchorScreenRect: nil,
+                        initialMode: .pin,
+                        deleteTempFileOnInitFailure: false
+                    )
+                }
+            )
+            let controller = ScrollCaptureController(
+                client: client,
+                exporter: exporter,
+                locale: themeLocale,
+                displayID: snapshot.displayID,
+                screenFrame: screenFrame,
+                appKitRect: appKitRect,
+                quartzRect: quartzRect,
+                backingScale: scale,
+                onExportSucceededToast: { [weak self] msg, targetScreenFrame in
+                    guard let self else { return }
+                    self.showTransientHud(
+                        text: msg,
+                        symbol: PinClipIcons.scrollReady,
+                        tint: DesignTokens.Theme.Status.success.dynamic,
+                        screenFrame: targetScreenFrame
+                    )
+                    self.scheduleMemoryTrim(delay: 0.35)
+                },
+                onNoticeToast: { [weak self] msg, targetScreenFrame in
+                    guard let self else { return }
+                    self.showTransientHud(
+                        text: msg,
+                        symbol: PinClipIcons.scrollWarning,
+                        tint: DesignTokens.Theme.Status.warning.dynamic,
+                        screenFrame: targetScreenFrame
+                    )
+                },
+                onClose: { [weak self] in
+                    self?.scrollCaptureController = nil
+                    self?.scheduleMemoryTrim(delay: 0.35)
+                }
+            )
+            scrollCaptureController = controller
+            controller.show()
+
         case .copy(let payload):
             guard let path = ScreenFreezeCapture.exportCroppedPNG(
                 from: snapshot,
@@ -809,12 +889,14 @@ final class AppCoordinator: NSObject {
         }
     }
 
+    @discardableResult
     private func openPinPanel(
         imagePath: String,
         isOwnedTempFile: Bool,
         anchorScreenRect: NSRect? = nil,
-        initialMode: PinInitialMode = .pin
-    ) {
+        initialMode: PinInitialMode = .pin,
+        deleteTempFileOnInitFailure: Bool = true
+    ) -> Bool {
         let id = UUID()
         guard let pin = PinPanelController(
             id: id,
@@ -833,13 +915,14 @@ final class AppCoordinator: NSObject {
                 self?.scheduleMemoryTrim()
             }
         ) else {
-            if isOwnedTempFile {
+            if isOwnedTempFile && deleteTempFileOnInitFailure {
                 try? FileManager.default.removeItem(atPath: imagePath)
             }
-            return
+            return false
         }
         pinControllers[id] = pin
         pin.show()
+        return true
     }
 
     private func openTextPin(text: String, isCode: Bool) {

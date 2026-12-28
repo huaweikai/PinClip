@@ -47,6 +47,21 @@
     <SolidColorBrush x:Key="PinStatusWarningsoftBrush" Color="#1AF59E0B" />
     <SolidColorBrush x:Key="PinStatusDangerBrush" Color="#FFDC2626" />
     <SolidColorBrush x:Key="PinStatusDangersoftBrush" Color="#18DC2626" />
+    <SolidColorBrush x:Key="PinCaptureSurfaceBrush" Color="#EC141821" />
+    <SolidColorBrush x:Key="PinCaptureBorderBrush" Color="#38FFFFFF" />
+    <SolidColorBrush x:Key="PinCaptureControlBrush" Color="#1CFFFFFF" />
+    <SolidColorBrush x:Key="PinCaptureHoverBrush" Color="#30FFFFFF" />
+    <SolidColorBrush x:Key="PinCapturePreviewBrush" Color="#14FFFFFF" />
+    <SolidColorBrush x:Key="PinCaptureDividerBrush" Color="#2EFFFFFF" />
+    <SolidColorBrush x:Key="PinCaptureLabelBrush" Color="#FFE5E7EB" />
+    <SolidColorBrush x:Key="PinCaptureSecondaryBrush" Color="#FFCBD5E1" />
+    <SolidColorBrush x:Key="PinCaptureMutedBrush" Color="#FF9CA3AF" />
+    <SolidColorBrush x:Key="PinCaptureAlertBrush" Color="#FFFCA5A5" />
+    <SolidColorBrush x:Key="PinCaptureWarningBrush" Color="#FFFBBF24" />
+    <SolidColorBrush x:Key="PinCaptureSuccessBrush" Color="#FF10B981" />
+    <SolidColorBrush x:Key="PinCaptureActiveBrush" Color="#FF3B82F6" />
+    <SolidColorBrush x:Key="PinCaptureLimitBrush" Color="#FF60A5FA" />
+    <SolidColorBrush x:Key="PinCaptureErrorBrush" Color="#FFF87171" />
     <SolidColorBrush x:Key="PinDiffAddedBrush" Color="#2216A34A" />
     <SolidColorBrush x:Key="PinDiffInsertBrush" Color="#4D16A34A" />
     <SolidColorBrush x:Key="PinDiffRemovedBrush" Color="#22DC2626" />

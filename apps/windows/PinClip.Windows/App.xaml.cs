@@ -26,6 +26,7 @@ public partial class App : System.Windows.Application
     private TranslateWindow? _translateWindow;
     private ScreenshotOverlayWindow? _screenshotOverlay;
     private RecordRegionWindow? _recordRegionWindow;
+    private ScrollCaptureWindow? _scrollCaptureWindow;
     private EditorWindow? _editorWindow;
     private SettingsWindow? _settingsWindow;
     private readonly List<PinWindow> _pinWindows = [];
@@ -324,6 +325,17 @@ public partial class App : System.Windows.Application
             _recordRegionWindow.Close();
             _recordRegionWindow = null;
         }
+        if (_scrollCaptureWindow is not null)
+        {
+            if (_scrollCaptureWindow.IsExportLocked)
+            {
+                // Do not interrupt an in-flight finish or pending retry export (UI-05).
+                return;
+            }
+            _scrollCaptureWindow.Close();
+            _scrollCaptureWindow = null;
+            return; // Match macOS: the hotkey dismisses an active scrolling capture.
+        }
 
         // Hide our clipboard panel if visible so it doesn't pollute the screenshot.
         _clipboardWindow?.Hide();
@@ -352,6 +364,7 @@ public partial class App : System.Windows.Application
                     _screenshotOverlay.QrScanRequested += RunQuickQrScan;
                     _screenshotOverlay.TranslateRequested += OpenTranslateWithImageFile;
                     _screenshotOverlay.RecordRequested += OpenRecordRegionWindow;
+                    _screenshotOverlay.ScrollRequested += OpenScrollCaptureWindow;
                     _screenshotOverlay.SaveCompleted += savedPath =>
                         Tray.ShowBalloon("PinClip", $"{L10n.EditorSavedPrefix}{savedPath}");
                     _screenshotOverlay.ColorCopied += hex =>
@@ -446,6 +459,125 @@ public partial class App : System.Windows.Application
             ScheduleMemoryTrim(delayMs: 300, compactLoh: false);
         };
         _recordRegionWindow.Show();
+    }
+
+    private sealed class AppScrollExporter(App app) : IScrollResultExporter
+    {
+        public bool TryCopyPng(string pngPath, out string? error)
+        {
+            try
+            {
+                if (Win32Interop.TrySetClipboardPngFile(pngPath))
+                {
+                    error = null;
+                    return true;
+                }
+                app.Core.CopyImageFileToClipboard(pngPath);
+                error = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        public bool TrySaveToDesktop(string pngPath, out string? savedPath, out string? error)
+        {
+            try
+            {
+                savedPath = app.Core.SaveImageFileToDesktop(pngPath);
+                error = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                savedPath = null;
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        public bool TryPinPng(string pngPath, uint width, uint height, out string? error)
+        {
+            try
+            {
+                app.OpenPinWindow(pngPath, Math.Min(width, 680), Math.Min(height, 760), ownsTempFile: true);
+                error = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        public bool TrySaveAs(string pngPath, out string? savedPath, out string? error)
+        {
+            try
+            {
+                var dlg = new Microsoft.Win32.SaveFileDialog
+                {
+                    Filter = "PNG (*.png)|*.png",
+                    DefaultExt = ".png",
+                    FileName = $"PinClip_Scroll_{DateTime.Now:yyyyMMdd_HHmmss}.png"
+                };
+                if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.FileName))
+                {
+                    Win32Interop.AtomicCopyFileOverwrite(pngPath, dlg.FileName);
+                    savedPath = dlg.FileName;
+                    error = null;
+                    return true;
+                }
+                savedPath = null;
+                error = null;
+                return false;
+            }
+            catch (Exception ex)
+            {
+                savedPath = null;
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        public void DeleteTempFile(string pngPath) => Win32Interop.TryDeleteFile(pngPath);
+    }
+
+    private void OpenScrollCaptureWindow(
+        int physX,
+        int physY,
+        uint physW,
+        uint physH,
+        Rect dipRect,
+        int monX,
+        int monY,
+        int monW,
+        int monH)
+    {
+        if (_scrollCaptureWindow is { IsExportLocked: true }) return;
+        _scrollCaptureWindow?.Close();
+
+        var win = new ScrollCaptureWindow(
+            Core, new AppScrollExporter(this), physX, physY, physW, physH, dipRect, monX, monY, monW, monH);
+        _scrollCaptureWindow = win;
+        win.ExportSucceededToast += msg =>
+        {
+            Tray.ShowBalloon("PinClip", msg);
+            ScheduleMemoryTrim(delayMs: 350, compactLoh: true);
+        };
+        win.CaptureNotice += msg => Tray.ShowBalloon("PinClip", msg);
+        win.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_scrollCaptureWindow, win))
+            {
+                _scrollCaptureWindow = null;
+            }
+            ScheduleMemoryTrim(delayMs: 300, compactLoh: true);
+        };
+        win.Show();
     }
 
     public void OpenEditorWithImageFile(string pngPath, uint width, uint height, bool ownsTempFile = true)
@@ -548,6 +680,33 @@ public partial class App : System.Windows.Application
         _wakeEvent?.Dispose();
         Hotkeys?.Dispose();
         Tray?.Dispose();
+
+        // Drain and close all active windows/workers BEFORE destroying the native Rust Core handle (P1-6).
+        try { _scrollCaptureWindow?.ShutdownAndDrain(); } catch { /* ignore */ }
+        _scrollCaptureWindow = null;
+        try { _recordRegionWindow?.Close(); } catch { /* ignore */ }
+        _recordRegionWindow = null;
+        try { _screenshotOverlay?.Close(); } catch { /* ignore */ }
+        _screenshotOverlay = null;
+        try { _clipboardWindow?.Close(); } catch { /* ignore */ }
+        _clipboardWindow = null;
+        try { _translateWindow?.Close(); } catch { /* ignore */ }
+        _translateWindow = null;
+        try { _editorWindow?.Close(); } catch { /* ignore */ }
+        _editorWindow = null;
+        try { _settingsWindow?.Close(); } catch { /* ignore */ }
+        _settingsWindow = null;
+        foreach (var pin in _pinWindows.ToArray())
+        {
+            try { pin.Close(); } catch { /* ignore */ }
+        }
+        _pinWindows.Clear();
+        foreach (var textPin in _textPinWindows.ToArray())
+        {
+            try { textPin.Close(); } catch { /* ignore */ }
+        }
+        _textPinWindows.Clear();
+
         Core?.Dispose();
         _instanceMutex?.Dispose();
         Shutdown(0);

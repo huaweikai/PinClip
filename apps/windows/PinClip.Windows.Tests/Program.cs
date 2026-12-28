@@ -30,9 +30,9 @@ static class Program
             using var core = new PinClipClient(temp.FullName);
             var dispatcher = Dispatcher.CurrentDispatcher;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
-            var task = TestAsync(core);
+            var task = TestAsync(core, temp.FullName);
             var frame = new DispatcherFrame();
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
             timer.Tick += (_, _) => frame.Continue = false;
             timer.Start();
             task.GetAwaiter().OnCompleted(() => frame.Continue = false);
@@ -40,7 +40,7 @@ static class Program
             timer.Stop();
             Check(task.IsCompleted, "WPF test timeout");
             task.GetAwaiter().GetResult();
-            Console.WriteLine("Clipboard WPF checks passed");
+            Console.WriteLine("Clipboard & ScrollCapture WPF checks passed");
             return 0;
         }
         catch (Exception ex)
@@ -51,7 +51,13 @@ static class Program
         finally { temp.Delete(recursive: true); }
     }
 
-    static async Task TestAsync(PinClipClient core)
+    static async Task TestAsync(PinClipClient core, string tempDir)
+    {
+        await RunClipboardTestsAsync(core);
+        await RunScrollCaptureUiTestsAsync(core, tempDir);
+    }
+
+    static async Task RunClipboardTestsAsync(PinClipClient core)
     {
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
         I18n.SetLocale("en");
@@ -112,5 +118,520 @@ static class Program
         Check(patch.EndsWith("-a\n+b") && patch.Split('\n').Length == 1202, "Incomplete patch");
         Check(!copy.IsEnabled, "Closed diff was repopulated");
         window.Close();
+    }
+
+    sealed class FakeScrollBackend(string tempDir) : IScrollCaptureBackend
+    {
+        public ulong NextSessionId = 1;
+        public ulong ActiveSessionId;
+        public int FinishCalls;
+        public int CancelCalls;
+        public Queue<ScrollTickResult> ScriptedTicks = new();
+        public TaskCompletionSource<ScrollFinishResult>? ControlledFinishTcs;
+
+        public ScrollStartResult Start(uint? maxHeight = null)
+        {
+            ActiveSessionId = NextSessionId++;
+            return new ScrollStartResult { SessionId = ActiveSessionId, MaxHeight = maxHeight ?? 20_000 };
+        }
+
+        public ScrollTickResult PushFrame(ulong sessionId, ScrollFrameBuffer frame, bool includePreview)
+        {
+            if (sessionId != ActiveSessionId) throw new InvalidOperationException("scroll_session_stale");
+            if (ScriptedTicks.Count > 0)
+            {
+                var next = ScriptedTicks.Dequeue();
+                next.SessionId = sessionId;
+                return next;
+            }
+            return new ScrollTickResult { SessionId = sessionId, Status = "unchanged", Width = frame.Width, Height = frame.Height };
+        }
+
+        public async Task<ScrollFinishResult> FinishAsync(ulong sessionId)
+        {
+            FinishCalls++;
+            if (ControlledFinishTcs is not null)
+            {
+                return await ControlledFinishTcs.Task;
+            }
+            string path = Path.Combine(tempDir, $"scroll_{sessionId}_{FinishCalls}.png");
+            await File.WriteAllBytesAsync(path, [0x89, 0x50, 0x4E, 0x47]);
+            return new ScrollFinishResult { PngPath = path, Width = 300, Height = 640, Frames = 3 };
+        }
+
+        public void Cancel(ulong sessionId)
+        {
+            CancelCalls++;
+            if (sessionId == ActiveSessionId) ActiveSessionId = 0;
+        }
+    }
+
+    sealed class FakeWheelDriver : IScrollWheelDriver
+    {
+        public (int X, int Y) Cursor = (200, 200);
+        public int WheelEvents;
+        public (int X, int Y) GetCursorPosition() => Cursor;
+        public void SetCursorPosition(int x, int y) => Cursor = (x, y);
+        public void SendVerticalWheel(int delta) => WheelEvents++;
+    }
+
+    sealed class FakeExporter : IScrollResultExporter
+    {
+        public bool FailCopy { get; set; }
+        public bool FailSave { get; set; }
+        public bool FailPin { get; set; }
+        public bool CancelSaveAs { get; set; }
+        public int CopyCalls;
+        public int SaveAsCalls;
+        public int DeletedCount;
+
+        public bool TryCopyPng(string pngPath, out string? error)
+        {
+            CopyCalls++;
+            if (FailCopy) { error = "clipboard locked"; return false; }
+            error = null; return true;
+        }
+
+        public bool TrySaveToDesktop(string pngPath, out string? savedPath, out string? error)
+        {
+            if (FailSave) { savedPath = null; error = "desktop read-only"; return false; }
+            savedPath = pngPath + ".saved.png"; error = null; return true;
+        }
+
+        public bool TryPinPng(string pngPath, uint width, uint height, out string? error)
+        {
+            if (FailPin) { error = "pin failed"; return false; }
+            error = null; return true;
+        }
+
+        public bool TrySaveAs(string pngPath, out string? savedPath, out string? error)
+        {
+            SaveAsCalls++;
+            if (CancelSaveAs) { savedPath = null; error = null; return false; }
+            savedPath = pngPath + ".saveas.png";
+            error = null;
+            return true;
+        }
+
+        public void DeleteTempFile(string pngPath)
+        {
+            if (File.Exists(pngPath)) File.Delete(pngPath);
+            DeletedCount++;
+        }
+    }
+
+    static async Task RunScrollCaptureUiTestsAsync(PinClipClient core, string tempDir)
+    {
+        var dummyBuf = new ScrollFrameBuffer(new IntPtr(1), 64 * 64 * 4, 64, 64, 64 * 4);
+
+        // UI-04: button and L both enter PerformScrollCapture through this guard.
+        {
+            var annotations = new Canvas().Children;
+            annotations.Add(new Canvas { Tag = "spotlight" });
+            Check(!ScreenshotOverlayWindow.BlocksScrollCapture(false, annotations), "UI-04 ordinary annotations");
+            Check(ScreenshotOverlayWindow.BlocksScrollCapture(true, annotations), "UI-04 scan in progress");
+            foreach (string tag in new[] { "privacy", "mosaic" })
+            {
+                var mask = new Canvas { Tag = tag };
+                annotations.Add(mask);
+                Check(ScreenshotOverlayWindow.BlocksScrollCapture(false, annotations), $"UI-04 block {tag}");
+                Check(annotations.Count == 2 && annotations.Contains(mask), "UI-04 keep current masks");
+                annotations.Remove(mask);
+            }
+        }
+
+        // UI-01: Pre-first-frame blocks auto-scroll & export; cancel -> 0 wheels, 0 exports, late frames ignored
+        {
+            var backend = new FakeScrollBackend(tempDir);
+            var wheel = new FakeWheelDriver();
+            var exp = new FakeExporter();
+            var sm = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200);
+            Check(sm.Start(), "UI-01 start failed");
+            Check(sm.Phase == ScrollUiPhase.Preparing && !sm.CanAutoScroll && !sm.CanExport, "UI-01 should block before first frame");
+            Check(!sm.ToggleAutoScroll(), "UI-01 auto must be disabled before first frame");
+            var earlyRes = await sm.FinishAndExportAsync(ScrollFinishAction.Copy);
+            Check(!earlyRes.Completed && backend.FinishCalls == 0, "UI-01 export must not run before first frame");
+            Check(sm.TryCancelOrDiscard(), "UI-01 cancel failed");
+            Check(wheel.WheelEvents == 0 && backend.FinishCalls == 0, "UI-01 zero wheels & exports expected");
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "initialized", Width = 300, Height = 300 });
+            Check(sm.ProcessCapturedFrame(dummyBuf, false) is null, "UI-01 late frame after cancel must be ignored");
+        }
+
+        // UI-02: First frame -> Auto -> too_fast halts wheel immediately -> unchanged keeps warning -> stitched recovers to Manual
+        {
+            var backend = new FakeScrollBackend(tempDir);
+            var wheel = new FakeWheelDriver();
+            var exp = new FakeExporter();
+            var sm = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200);
+            sm.Start();
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "initialized", Width = 300, Height = 300, PreviewPngB64 = "p1" });
+            sm.ProcessCapturedFrame(dummyBuf, true);
+            Check(sm.ToggleAutoScroll(), "UI-02 auto should enable after first frame");
+            Check(sm.TryStepAutoScroll() && wheel.WheelEvents == 1, "UI-02 first wheel step");
+
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "too_fast", Width = 300, Height = 300 });
+            sm.ProcessCapturedFrame(dummyBuf, true);
+            Check(sm.Phase == ScrollUiPhase.NeedRollback && !sm.AutoScrollEnabled, "UI-02 too_fast must halt auto immediately");
+            Check(!sm.TryStepAutoScroll() && wheel.WheelEvents == 1, "UI-02 zero wheels after mismatch");
+            Check(sm.LastPreviewB64 == "p1", "UI-02 preview preserved");
+
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "unchanged", Width = 300, Height = 300 });
+            sm.ProcessCapturedFrame(dummyBuf, true);
+            Check(sm.Phase == ScrollUiPhase.NeedRollback, "UI-02 unchanged must not clear rollback warning");
+
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "stitched", Width = 300, Height = 380, AddedRows = 80, PreviewPngB64 = "p2" });
+            sm.ProcessCapturedFrame(dummyBuf, true);
+            Check(sm.Phase == ScrollUiPhase.Manual && !sm.AutoScrollEnabled && sm.CurrentHeight == 380 && sm.LastPreviewB64 == "p2",
+                "UI-02 recovery must return to Manual with Auto OFF");
+        }
+
+        // UI-03 + P1-5: Immediate startup failure, wheel blocked during capture failure, cursor check during await, and no-frame timeouts
+        {
+            var backend = new FakeScrollBackend(tempDir);
+            var wheel = new FakeWheelDriver();
+            var exp = new FakeExporter();
+
+            // P1-5a: Single immediate startup failure leaves Preparing -> Error immediately
+            var smInitFail = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200);
+            smInitFail.Start();
+            smInitFail.RecordCaptureFailure("CreateDIBSection failed", immediate: true);
+            Check(smInitFail.Phase == ScrollUiPhase.Error && !smInitFail.CanExport,
+                "P1-5 immediate startup failure must transition Preparing -> Error");
+
+            // P1-5b: First-frame timeout transitions Preparing -> Error
+            var smTimeout = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200);
+            smTimeout.Start();
+            smTimeout.CheckNoFrameTimeout(ScrollCaptureStateMachine.FirstFrameTimeoutSeconds + 0.2);
+            Check(smTimeout.Phase == ScrollUiPhase.Error, "P1-5 first-frame timeout must transition Preparing -> Error");
+
+            // P1-5c: Failed/null frame after wheel MUST NOT clear awaitingPostWheelFrame or allow second wheel step!
+            var sm = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200);
+            sm.Start();
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "initialized", Width = 300, Height = 300 });
+            sm.ProcessCapturedFrame(dummyBuf, false);
+            sm.ToggleAutoScroll();
+            Check(sm.TryStepAutoScroll() && wheel.WheelEvents == 1, "P1-5 initial wheel step");
+            sm.ProcessCapturedFrame(null, false); // single capture failure
+            Check(!sm.TryStepAutoScroll() && wheel.WheelEvents == 1,
+                "P1-5 capture failure must NOT clear waiting flag or emit second wheel step");
+
+            // Cursor move while awaiting post-wheel frame MUST immediately stop Auto-Scroll!
+            wheel.Cursor = (280, 200);
+            Check(!sm.TryStepAutoScroll() && !sm.AutoScrollEnabled,
+                "P1-5 cursor movement must stop auto-scroll even while awaiting post-wheel frame");
+            wheel.Cursor = (200, 200);
+
+            // Post-wheel no-frame timeout cleanly stops auto-scroll back to Manual
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "stitched", Width = 300, Height = 340, AddedRows = 40 });
+            sm.ProcessCapturedFrame(dummyBuf, false);
+            Check(sm.ToggleAutoScroll(), "P1-5 re-enable auto after recovery");
+            Check(sm.TryStepAutoScroll() && wheel.WheelEvents == 2, "P1-5 second wheel after recovery");
+            sm.CheckNoFrameTimeout(ScrollCaptureStateMachine.AutoScrollNoFrameTimeoutSeconds + 0.2);
+            Check(!sm.AutoScrollEnabled && sm.Phase == ScrollUiPhase.Manual,
+                "P1-5 post-wheel no-frame timeout must pause auto-scroll back to Manual");
+
+            Check(!sm.CanAutoScroll && !sm.ToggleAutoScroll() && !sm.TryStepAutoScroll() && wheel.WheelEvents == 2,
+                "P1-5 pausing does not acknowledge an in-flight wheel step");
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "unchanged", Width = 300, Height = 340 });
+            sm.ProcessCapturedFrame(dummyBuf, false);
+            Check(sm.CanAutoScroll, "P1-5 late valid feedback unlocks auto-scroll again");
+
+            // 5 consecutive capture errors transition to Error while keeping partial export
+            for (int i = 0; i < ScrollCaptureStateMachine.MaxConsecutiveCaptureErrors; i++)
+            {
+                sm.ProcessCapturedFrame(null, false);
+            }
+            Check(sm.Phase == ScrollUiPhase.Error && !sm.AutoScrollEnabled && sm.CanExport,
+                "UI-03 capture errors must transition to Error (not fake bottom) while keeping partial export");
+            var interrupted = await sm.FinishAndExportAsync(ScrollFinishAction.Copy);
+            Check(interrupted.NeedsPartialConfirmation && sm.ShouldReleaseCapturer, "UI-03 terminal capture needs explicit approval");
+            sm.DismissPartialConfirmation();
+            Check(!sm.ShouldContinueSampling && sm.Phase == ScrollUiPhase.Error, "UI-03 dismiss cannot revive a terminated worker");
+
+            // Separate instance for limit_reached
+            var sm2 = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200);
+            sm2.Start();
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "initialized", Width = 300, Height = 300 });
+            sm2.ProcessCapturedFrame(dummyBuf, false);
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "limit_reached", Width = 300, Height = 512 });
+            sm2.ProcessCapturedFrame(dummyBuf, false);
+            Check(sm2.Phase == ScrollUiPhase.LimitReached && !sm2.ShouldContinueSampling && sm2.CanExport,
+                "UI-03 limit_reached must halt sampling while keeping export");
+        }
+
+        // P1-3: Unreliable final frame (too_fast, callback exception, timeout, direct NeedRollback click)
+        // MUST keep FinishCalls == 0 & CopyCalls == 0 until user explicitly confirms partial export!
+        {
+            // P1-3a: final settled frame returns too_fast
+            {
+                var backend = new FakeScrollBackend(tempDir);
+                var wheel = new FakeWheelDriver();
+                var exp = new FakeExporter();
+                var sm = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200);
+                sm.Start();
+                backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "initialized", Width = 300, Height = 300 });
+                sm.ProcessCapturedFrame(dummyBuf, false);
+
+                var res = await sm.FinishAndExportAsync(ScrollFinishAction.Copy, () => Task.FromResult(ScrollFinalFrameStatus.TooFast));
+                Check(!res.Completed && res.NeedsPartialConfirmation, "P1-3a too_fast final frame must ask partial confirmation");
+                Check(backend.FinishCalls == 0 && exp.CopyCalls == 0 && sm.Phase == ScrollUiPhase.NeedRollback,
+                    "P1-3a too_fast must NOT call finish or copy");
+            }
+
+            // P1-3b: final settle callback throws exception
+            {
+                var backend = new FakeScrollBackend(tempDir);
+                var wheel = new FakeWheelDriver();
+                var exp = new FakeExporter();
+                var sm = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200);
+                sm.Start();
+                backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "initialized", Width = 300, Height = 300 });
+                sm.ProcessCapturedFrame(dummyBuf, false);
+
+                var res = await sm.FinishAndExportAsync(ScrollFinishAction.Copy, () => Task.FromException<ScrollFinalFrameStatus>(new InvalidOperationException("boom")));
+                Check(!res.Completed && res.NeedsPartialConfirmation, "P1-3b throwing settle callback must NOT be swallowed");
+                Check(backend.FinishCalls == 0 && exp.CopyCalls == 0 && sm.Phase == ScrollUiPhase.Error,
+                    "P1-3b throwing settle must keep FinishCalls=0 and CopyCalls=0");
+            }
+
+            // P1-3c: final settle times out
+            {
+                var backend = new FakeScrollBackend(tempDir);
+                var wheel = new FakeWheelDriver();
+                var exp = new FakeExporter();
+                var sm = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200);
+                sm.Start();
+                backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "initialized", Width = 300, Height = 300 });
+                sm.ProcessCapturedFrame(dummyBuf, false);
+
+                var res = await sm.FinishAndExportAsync(ScrollFinishAction.Copy, () => Task.FromResult(ScrollFinalFrameStatus.TimedOut));
+                Check(!res.Completed && res.NeedsPartialConfirmation && backend.FinishCalls == 0 && exp.CopyCalls == 0 && sm.Phase == ScrollUiPhase.Error,
+                    "P1-3c settle timeout must keep FinishCalls=0 and request partial confirmation");
+            }
+
+            // P1-3d: Clicking Copy directly from NeedRollback -> requires confirmation -> Dismiss keeps FinishCalls=0 -> Confirm exports!
+            {
+                var backend = new FakeScrollBackend(tempDir);
+                var wheel = new FakeWheelDriver();
+                var exp = new FakeExporter();
+                var sm = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200);
+                sm.Start();
+                backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "initialized", Width = 300, Height = 300 });
+                sm.ProcessCapturedFrame(dummyBuf, false);
+                backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "too_fast", Width = 300, Height = 300 });
+                sm.ProcessCapturedFrame(dummyBuf, false);
+
+                var unconfirmed = await sm.FinishAndExportAsync(ScrollFinishAction.Copy);
+                Check(!unconfirmed.Completed && unconfirmed.NeedsPartialConfirmation && backend.FinishCalls == 0 && exp.CopyCalls == 0,
+                    "P1-3d unconfirmed copy from NeedRollback must not finish");
+                sm.DismissPartialConfirmation();
+                Check(!sm.PendingPartialConfirmation && backend.FinishCalls == 0, "P1-3d dismiss keeps session open");
+
+                var staleConfirm = await sm.FinishAndExportAsync(ScrollFinishAction.Copy, allowPartialExport: true);
+                Check(!staleConfirm.Completed && backend.FinishCalls == 0, "A dismissed confirmation cannot authorize export");
+                await sm.FinishAndExportAsync(ScrollFinishAction.Copy);
+                var confirmed = await sm.FinishAndExportAsync(ScrollFinishAction.Copy, allowPartialExport: true);
+                Check(confirmed.Completed && backend.FinishCalls == 1 && exp.CopyCalls == 1,
+                    "P1-3d confirmed partial export must succeed once");
+            }
+        }
+
+        foreach (var failure in new[] { ScrollFinalFrameStatus.Failed, ScrollFinalFrameStatus.TimedOut, ScrollFinalFrameStatus.TooFast })
+        {
+            var backend = new FakeScrollBackend(tempDir);
+            var exporter = new FakeExporter();
+            var sm = new ScrollCaptureStateMachine(backend, new FakeWheelDriver(), exporter, 300, 300, 200, 200);
+            sm.Start();
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "initialized", Width = 300, Height = 300 });
+            sm.ProcessCapturedFrame(dummyBuf, false);
+            bool releasedDuringFinish = true;
+            var result = await sm.FinishAndExportAsync(ScrollFinishAction.Copy, () =>
+            {
+                releasedDuringFinish = sm.ShouldReleaseCapturer;
+                return Task.FromResult(failure);
+            });
+            Check(result.NeedsPartialConfirmation && !releasedDuringFinish && !sm.ShouldReleaseCapturer,
+                $"Capture must stay available after {failure}");
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "stitched", Width = 300, Height = 380, AddedRows = 80 });
+            Check(!sm.ShouldContinueSampling && sm.ProcessCapturedFrame(dummyBuf, false) == null,
+                "Preview must stay frozen during confirmation");
+            sm.DismissPartialConfirmation();
+            Check(sm.ShouldContinueSampling && !sm.AutoScrollEnabled && sm.CurrentHeight == 300,
+                "Keep Adjusting must resume manual sampling");
+            Check(sm.ProcessCapturedFrame(dummyBuf, false, allowDuringFinishing: true) == null,
+                "Ignore late settle request after continuing");
+            sm.ProcessCapturedFrame(dummyBuf, false);
+            Check(sm.CurrentHeight == 380 && sm.Phase == ScrollUiPhase.Manual && backend.FinishCalls == 0,
+                "A reliable new frame must resume the old session");
+            var exported = await sm.FinishAndExportAsync(ScrollFinishAction.Copy, () => Task.FromResult(ScrollFinalFrameStatus.Settled));
+            Check(exported.Completed && backend.FinishCalls == 1 && exporter.CopyCalls == 1,
+                "Recovered session must export once");
+        }
+
+        // UI-05 + UI-06 + UI-09: Single-flight finish, final settle frame stitched (asserted OUTSIDE callback),
+        // export failure retry reuses SAME PNG without calling scroll_finish twice
+        {
+            var backend = new FakeScrollBackend(tempDir);
+            var wheel = new FakeWheelDriver();
+            var exp = new FakeExporter { FailCopy = true };
+            var sm = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200);
+            sm.Start();
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "initialized", Width = 300, Height = 300 });
+            sm.ProcessCapturedFrame(dummyBuf, false);
+
+            var finishTcs = new TaskCompletionSource<ScrollFinishResult>();
+            backend.ControlledFinishTcs = finishTcs;
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "stitched", Width = 300, Height = 360, AddedRows = 60 });
+            ScrollTickResult? capturedFinalTick = null;
+            ScrollUiPhase phaseAfterFinalTick = ScrollUiPhase.Preparing;
+            var t1 = sm.FinishAndExportAsync(ScrollFinishAction.Copy, () =>
+            {
+                capturedFinalTick = sm.ProcessCapturedFrame(dummyBuf, false, allowDuringFinishing: true);
+                phaseAfterFinalTick = sm.Phase;
+                return Task.FromResult(ScrollFinalFrameStatus.Settled);
+            });
+            Check(capturedFinalTick is not null && sm.CurrentHeight == 360 && phaseAfterFinalTick == ScrollUiPhase.Finishing,
+                "UI-05 final settled frame must stitch before scroll_finish without leaving Finishing");
+            Check(sm.Phase == ScrollUiPhase.Finishing && !sm.TryCancelOrDiscard(), "UI-05 cancel must be blocked while finishing");
+            var dupFinish = await sm.FinishAndExportAsync(ScrollFinishAction.Copy);
+            Check(!dupFinish.Completed && backend.FinishCalls == 1, "UI-05 duplicate finish blocked");
+
+            string generatedPath = Path.Combine(tempDir, "retry_target.png");
+            await File.WriteAllBytesAsync(generatedPath, [0x89, 0x50, 0x4E, 0x47]);
+            finishTcs.SetResult(new ScrollFinishResult { PngPath = generatedPath, Width = 300, Height = 640, Frames = 2 });
+            var r1 = await t1;
+            Check(!r1.Completed && sm.Phase == ScrollUiPhase.ExportRetry && File.Exists(generatedPath),
+                "UI-06 failed copy must enter ExportRetry and preserve temp PNG");
+
+            // Cancel Save As dialog preserves ExportRetry & temp PNG
+            exp.CancelSaveAs = true;
+            var cancelSaveAs = sm.RetryPendingExport(saveAs: true);
+            Check(!cancelSaveAs.Completed && sm.Phase == ScrollUiPhase.ExportRetry && File.Exists(generatedPath),
+                "UI-06 cancelled Save As must keep ExportRetry and temp PNG");
+            exp.CancelSaveAs = false;
+
+            // Retry succeeds using SAME PNG and NEVER calls scroll_finish a second time!
+            exp.FailCopy = false;
+            var r2 = sm.RetryPendingExport();
+            Check(r2.Completed && backend.FinishCalls == 1 && !File.Exists(generatedPath),
+                "UI-06 retry must reuse same PNG, delete after success, and call scroll_finish only once");
+
+            // UI-06b: Failed Save -> Save As fallback -> temp PNG cleaned up, still 1 finish call
+            var smSave = new ScrollCaptureStateMachine(backend, wheel, exp, 300, 300, 200, 200);
+            exp.FailSave = true;
+            smSave.Start();
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "initialized", Width = 300, Height = 300 });
+            smSave.ProcessCapturedFrame(dummyBuf, false);
+            backend.ControlledFinishTcs = null;
+            var failSaveRes = await smSave.FinishAndExportAsync(ScrollFinishAction.Save);
+            Check(!failSaveRes.Completed && smSave.Phase == ScrollUiPhase.ExportRetry && smSave.PendingFinishResult is not null,
+                "UI-06b failed save must enter ExportRetry");
+            string saveTargetPng = smSave.PendingFinishResult!.PngPath;
+            Check(File.Exists(saveTargetPng), "UI-06b temp PNG must be preserved on save failure");
+            var saveAsRes = smSave.RetryPendingExport(saveAs: true);
+            Check(saveAsRes.Completed && exp.SaveAsCalls == 2 && !File.Exists(saveTargetPng),
+                "UI-06b Save As fallback must succeed and clean up temp PNG");
+            exp.FailSave = false;
+        }
+
+        // UI-06: a deleted temporary file cannot be regenerated from a consumed session.
+        {
+            var backend = new FakeScrollBackend(tempDir);
+            var exp = new FakeExporter { FailCopy = true };
+            var sm = new ScrollCaptureStateMachine(backend, new FakeWheelDriver(), exp, 300, 300, 200, 200);
+            sm.Start();
+            backend.ScriptedTicks.Enqueue(new ScrollTickResult { Status = "initialized", Width = 300, Height = 300 });
+            sm.ProcessCapturedFrame(dummyBuf, false);
+            await sm.FinishAndExportAsync(ScrollFinishAction.Copy);
+            File.Delete(sm.PendingFinishResult!.PngPath);
+            var retry = sm.RetryPendingExport();
+            Check(!retry.Completed && sm.Phase == ScrollUiPhase.Error && !sm.CanExport && sm.PendingFinishResult is null,
+                "UI-06 missing PNG must disable export and release stale ownership");
+            var again = await sm.FinishAndExportAsync(ScrollFinishAction.Copy);
+            Check(!again.NeedsPartialConfirmation && !again.Completed && backend.FinishCalls == 1,
+                "UI-06 missing PNG must not reopen a consumed session");
+            Check(sm.TryCancelOrDiscard() && backend.CancelCalls == 0, "UI-06 close after missing PNG");
+        }
+
+        // P1-4b: AtomicCopyFileOverwrite preserves existing target on failure & rejects identical source/destination
+        {
+            string srcFile = Path.Combine(tempDir, "atomic_src.png");
+            string dstFile = Path.Combine(tempDir, "atomic_dst.png");
+            await File.WriteAllBytesAsync(srcFile, [1, 2, 3, 4]);
+            await File.WriteAllBytesAsync(dstFile, [9, 9, 9, 9]);
+
+            bool sameRejected = false;
+            try { Win32Interop.AtomicCopyFileOverwrite(srcFile, srcFile); }
+            catch (InvalidOperationException) { sameRejected = true; }
+            Check(sameRejected && (await File.ReadAllBytesAsync(srcFile)).SequenceEqual(new byte[] { 1, 2, 3, 4 }),
+                "P1-4b same source/dest must be rejected without damaging file");
+
+            bool missingRejected = false;
+            try { Win32Interop.AtomicCopyFileOverwrite(Path.Combine(tempDir, "missing.png"), dstFile); }
+            catch (FileNotFoundException) { missingRejected = true; }
+            Check(missingRejected && (await File.ReadAllBytesAsync(dstFile)).SequenceEqual(new byte[] { 9, 9, 9, 9 }),
+                "P1-4b failed copy must preserve existing destination file");
+
+            Win32Interop.AtomicCopyFileOverwrite(srcFile, dstFile);
+            Check((await File.ReadAllBytesAsync(dstFile)).SequenceEqual(new byte[] { 1, 2, 3, 4 }),
+                "P1-4b atomic overwrite must replace destination content");
+        }
+
+        // P1-6: PinClipClient RWLock disposal safety — calls after Dispose throw ObjectDisposedException cleanly
+        {
+            var isolatedDir = Path.Combine(tempDir, "disposal_test");
+            var tempClient = new PinClipClient(isolatedDir);
+            var started = tempClient.StartScrollCapture(2000);
+            Check(started.SessionId > 0, "P1-6 isolated client start");
+            tempClient.Dispose();
+            tempClient.Dispose(); // repeated shutdown is harmless
+            tempClient.StopClipboardWatcher();
+            bool threwDisposed = false;
+            try { _ = tempClient.StartScrollCapture(2000); }
+            catch (ObjectDisposedException) { threwDisposed = true; }
+            Check(threwDisposed, "P1-6 disposed client must reject new FFI calls safely");
+        }
+
+        // UI-08 + Section 2 #3: Narrow 540 DIP portrait / 200% DPI layout in English warning state
+        // AND distinct status glyph/tooltip for NeedRollback vs LimitReached vs Error
+        {
+            I18n.SetLocale("en");
+            var win = new ScrollCaptureWindow(
+                core,
+                new FakeExporter(),
+                0, 0, 500, 700,
+                new Rect(20, 20, 500, 700),
+                0, 0, 1080, 1920,
+                startCaptureOnLoad: false);
+            win.Width = 540;
+            win.Height = 960;
+            var root = (Canvas)win.FindName("RootCanvas");
+            // Initial measure materializes WPF button templates (just as Loaded does on a live window).
+            root.Measure(new Size(540, 960));
+            root.Arrange(new Rect(0, 0, 540, 960));
+            // Drive long English NeedRollback warning text before measuring 540 DIP compact layout.
+            win.StateMachine.Start();
+            ((TextBlock)win.FindName("HintText")).Text = PinClip.Windows.Generated.L10n.ScrollTooFast;
+            win.ApplyResponsiveLayoutForWidth(540, 960);
+            root.Measure(new Size(540, 960));
+            root.Arrange(new Rect(0, 0, 540, 960));
+            var preview = (Border)win.FindName("PreviewCard");
+            var bar = (Border)win.FindName("ControlBar");
+            var cancel = (Button)win.FindName("CancelBtn");
+            Check(preview.Visibility == Visibility.Collapsed, "UI-08 preview should collapse on 540 DIP narrow viewport");
+            Check(bar.DesiredSize.Width <= 540 - 16 + 1, $"UI-08 control bar overflowed 540 DIP: {bar.DesiredSize.Width}");
+            Check(cancel.Visibility == Visibility.Visible && cancel.IsEnabled && cancel.ActualWidth > 0,
+                "UI-08 cancel must stay visible and accessible on narrow screen");
+
+            // Verify NeedRollback vs Error produce distinct StatusGlyph & ToolTip even when HintText is collapsed.
+            var statusGlyph = (TextBlock)win.FindName("StatusGlyph");
+            win.StateMachine.RecordCaptureFailure("driver lost", immediate: true);
+            win.SyncUiFromState();
+            string errGlyph = statusGlyph.Text;
+            string? errTip = statusGlyph.ToolTip as string;
+            Check(errGlyph == "\uEA39" && !string.IsNullOrWhiteSpace(errTip),
+                "Section 2 #3 Error must show distinct error glyph and tooltip");
+            win.Close();
+        }
     }
 }

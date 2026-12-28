@@ -341,6 +341,28 @@ struct RecorderFinishResult: Codable, Equatable {
     let format: String
 }
 
+struct ScrollStartResult: Codable, Equatable {
+    let session_id: UInt64
+    let max_height: UInt32
+}
+
+struct ScrollTickResult: Codable, Equatable {
+    let status: String
+    let session_id: UInt64
+    let width: UInt32
+    let height: UInt32
+    let added_rows: UInt32
+    let frames: UInt32
+    let preview_png_b64: String?
+}
+
+struct ScrollFinishResult: Codable, Equatable {
+    let png_path: String
+    let width: UInt32
+    let height: UInt32
+    let frames: UInt32
+}
+
 struct SystemPermissionsStatus: Codable, Equatable {
     let platform: String
     let accessibility: Bool
@@ -385,8 +407,11 @@ enum PinClipCoreEvent: String {
 }
 
 /// Thread-safe Swift wrapper around the statically linked Rust `pinclip_ffi` core.
+/// Uses a POSIX reader-writer lock (`pthread_rwlock_t`) so concurrent FFI calls share read access
+/// while `shutdown()` acquires exclusive write access and drains every in-flight call before
+/// `pinclip_destroy` runs (P1-6).
 final class PinClipClient: ObservableObject {
-    private let handleLock = NSLock()
+    private var handleRWLock: pthread_rwlock_t
     private var handle: OpaquePointer?
 
     @Published private(set) var clipboardVersion: Int = 0
@@ -410,6 +435,8 @@ final class PinClipClient: ObservableObject {
             } ?? "Failed to initialize pinclip-core"
             throw PinClipCoreError.message(msg)
         }
+        handleRWLock = pthread_rwlock_t()
+        pthread_rwlock_init(&handleRWLock, nil)
         self.handle = created
 
         let unmanagedSelf = Unmanaged.passUnretained(self).toOpaque()
@@ -427,18 +454,25 @@ final class PinClipClient: ObservableObject {
 
     deinit {
         shutdown()
+        pthread_rwlock_destroy(&handleRWLock)
     }
 
     func shutdown() {
-        handleLock.lock()
-        let current = handle
+        pthread_rwlock_wrlock(&handleRWLock)
+        defer { pthread_rwlock_unlock(&handleRWLock) }
+        guard let current = handle else { return }
         handle = nil
-        handleLock.unlock()
+        pinclip_set_event_callback(current, nil, nil)
+        pinclip_destroy(current)
+    }
 
-        if let current {
-            pinclip_set_event_callback(current, nil, nil)
-            pinclip_destroy(current)
+    private func withReadHandle<R>(_ body: (OpaquePointer) throws -> R) throws -> R {
+        pthread_rwlock_rdlock(&handleRWLock)
+        defer { pthread_rwlock_unlock(&handleRWLock) }
+        guard let current = handle else {
+            throw PinClipCoreError.message("Core handle destroyed")
         }
+        return try body(current)
     }
 
     private func handleMainThreadEvent(_ event: PinClipCoreEvent) {
@@ -464,41 +498,28 @@ final class PinClipClient: ObservableObject {
     }
 
     func startClipboardWatcher() {
-        handleLock.lock()
-        let current = handle
-        handleLock.unlock()
-        if let current {
+        try? withReadHandle { current in
             pinclip_start_clipboard_watcher(current)
         }
     }
 
     func stopClipboardWatcher() {
-        handleLock.lock()
-        let current = handle
-        handleLock.unlock()
-        if let current {
+        try? withReadHandle { current in
             pinclip_stop_clipboard_watcher(current)
         }
     }
 
     private func rawInvoke(_ action: String, payload: [String: Any]) throws -> Data {
-        handleLock.lock()
-        let current = handle
-        handleLock.unlock()
-
-        guard let current else {
-            throw PinClipCoreError.message("Core handle destroyed")
-        }
-
         let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [])
         let jsonStr = String(data: jsonData, encoding: .utf8) ?? "{}"
 
-        guard let respPtr = pinclip_invoke(current, action, jsonStr) else {
-            throw PinClipCoreError.message("Null response from pinclip_invoke(\(action))")
+        return try withReadHandle { current in
+            guard let respPtr = pinclip_invoke(current, action, jsonStr) else {
+                throw PinClipCoreError.message("Null response from pinclip_invoke(\(action))")
+            }
+            defer { pinclip_string_free(respPtr) }
+            return Data(String(cString: respPtr).utf8)
         }
-        defer { pinclip_string_free(respPtr) }
-
-        return Data(String(cString: respPtr).utf8)
     }
 
     func invoke<T: Decodable>(_ action: String, payload: [String: Any] = [:]) throws -> T {
@@ -872,6 +893,59 @@ final class PinClipClient: ObservableObject {
 
     func cancelRecorder() {
         try? invokeVoid("recorder_cancel")
+    }
+
+    func startScrollCapture(maxHeight: UInt32? = nil) throws -> ScrollStartResult {
+        var payload: [String: Any] = [:]
+        if let maxHeight { payload["max_height"] = maxHeight }
+        return try invoke("scroll_start", payload: payload)
+    }
+
+    func pushScrollBgra(
+        sessionId: UInt64,
+        bytes: UnsafePointer<UInt8>,
+        bufferLen: Int,
+        width: UInt32,
+        height: UInt32,
+        stride: UInt32,
+        includePreview: Bool = true
+    ) throws -> ScrollTickResult {
+        let data: Data = try withReadHandle { current in
+            guard let ptr = pinclip_scroll_push_bgra_v2(
+                current,
+                sessionId,
+                bytes,
+                bufferLen,
+                width,
+                height,
+                stride,
+                includePreview
+            ) else {
+                throw PinClipCoreError.message("Null FFI response for scroll_push_bgra_v2")
+            }
+            defer { pinclip_string_free(ptr) }
+            return Data(String(cString: ptr).utf8)
+        }
+        let env = try JSONDecoder().decode(FfiEnvelope<ScrollTickResult>.self, from: data)
+        if !env.ok {
+            throw PinClipCoreError.message(env.error ?? "PinClip core error in scroll_push_bgra_v2")
+        }
+        guard let out = env.data else {
+            throw PinClipCoreError.message("Missing data in scroll_push_bgra_v2 response")
+        }
+        return out
+    }
+
+    func finishScrollCapture(sessionId: UInt64? = nil) throws -> ScrollFinishResult {
+        var payload: [String: Any] = [:]
+        if let sessionId { payload["session_id"] = sessionId }
+        return try invoke("scroll_finish", payload: payload)
+    }
+
+    func cancelScrollCapture(sessionId: UInt64? = nil) {
+        var payload: [String: Any] = [:]
+        if let sessionId { payload["session_id"] = sessionId }
+        try? invokeVoid("scroll_cancel", payload: payload)
     }
 
     func trimMemory() {

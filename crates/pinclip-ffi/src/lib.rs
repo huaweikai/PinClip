@@ -15,6 +15,7 @@ use pinclip_core::shortcuts::ShortcutConfig;
 use pinclip_core::packs;
 use pinclip_core::privacy;
 use pinclip_core::recorder;
+use pinclip_core::scroll_stitch::MIN_CAPTURE_DIM;
 use pinclip_core::translate::{ocr, TranslateRequest, TranslatedBlock};
 use pinclip_core::{default_data_dir, PinClipCore};
 use serde::{Deserialize, Serialize};
@@ -131,6 +132,7 @@ pub unsafe extern "C" fn pinclip_destroy(handle: *mut PinClipHandle) {
     }
     let boxed = unsafe { Box::from_raw(handle) };
     recorder::cancel_active();
+    boxed.core.scroll.cancel(None);
     boxed.core.stop_clipboard_watcher();
     if let Ok(mut guard) = boxed.callback.lock() {
         *guard = None;
@@ -191,6 +193,119 @@ pub unsafe extern "C" fn pinclip_string_free(ptr: *mut c_char) {
     }
 }
 
+fn validate_bgra_buffer_len(
+    width: u32,
+    height: u32,
+    stride: u32,
+    buffer_len: Option<usize>,
+) -> Result<usize, String> {
+    if width < MIN_CAPTURE_DIM || height < MIN_CAPTURE_DIM {
+        return Err("长截图选区过小（至少 48×48）".to_string());
+    }
+    let min_stride = (width as usize)
+        .checked_mul(4)
+        .ok_or_else(|| "长截图宽度溢出".to_string())?;
+    let stride_bytes = stride as usize;
+    if stride_bytes < min_stride {
+        return Err("帧行步长小于图像宽度".to_string());
+    }
+    let total_bytes = stride_bytes
+        .checked_mul(height as usize)
+        .ok_or_else(|| "帧缓冲区尺寸溢出".to_string())?;
+    if total_bytes > isize::MAX as usize {
+        return Err("帧缓冲区超出内存上限".to_string());
+    }
+    if let Some(len) = buffer_len {
+        if total_bytes > len {
+            return Err("帧缓冲区长度不足".to_string());
+        }
+    }
+    Ok(total_bytes)
+}
+
+/// # Safety
+/// `handle` must be a valid live `PinClipHandle`; `bgra` must point to at least `stride * height` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn pinclip_scroll_push_bgra(
+    handle: *mut PinClipHandle,
+    bgra: *const u8,
+    width: u32,
+    height: u32,
+    stride: u32,
+) -> *mut c_char {
+    if handle.is_null() || bgra.is_null() {
+        return to_c_string(err_envelope("Invalid scrolling frame buffer"));
+    }
+    let total_bytes = match validate_bgra_buffer_len(width, height, stride, None) {
+        Ok(n) => n,
+        Err(err) => return to_c_string(err_envelope(err)),
+    };
+    let handle = unsafe { &*handle };
+    let slice = unsafe { std::slice::from_raw_parts(bgra, total_bytes) };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        handle
+            .core
+            .scroll
+            .push_bgra(None, slice, width, height, stride, true)
+    }))
+    .unwrap_or_else(|p| {
+        Err(format!(
+            "Internal panic in scroll_push_bgra: {}",
+            panic_payload_message(p)
+        ))
+    });
+
+    match result {
+        Ok(val) => to_c_string(ok_envelope(val)),
+        Err(err) => to_c_string(err_envelope(err)),
+    }
+}
+
+/// # Safety
+/// `handle` must be a valid live `PinClipHandle`; `bgra` must point to at least `buffer_len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn pinclip_scroll_push_bgra_v2(
+    handle: *mut PinClipHandle,
+    session_id: u64,
+    bgra: *const u8,
+    buffer_len: usize,
+    width: u32,
+    height: u32,
+    stride: u32,
+    include_preview: bool,
+) -> *mut c_char {
+    if handle.is_null() || bgra.is_null() {
+        return to_c_string(err_envelope("Invalid scrolling frame buffer"));
+    }
+    let total_bytes = match validate_bgra_buffer_len(width, height, stride, Some(buffer_len)) {
+        Ok(n) => n,
+        Err(err) => return to_c_string(err_envelope(err)),
+    };
+    let handle = unsafe { &*handle };
+    let slice = unsafe { std::slice::from_raw_parts(bgra, total_bytes) };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        handle.core.scroll.push_bgra(
+            Some(session_id),
+            slice,
+            width,
+            height,
+            stride,
+            include_preview,
+        )
+    }))
+    .unwrap_or_else(|p| {
+        Err(format!(
+            "Internal panic in scroll_push_bgra_v2: {}",
+            panic_payload_message(p)
+        ))
+    });
+
+    match result {
+        Ok(val) => to_c_string(ok_envelope(val)),
+        Err(err) => to_c_string(err_envelope(err)),
+    }
+}
+
 /// # Safety
 /// `handle` must be a valid live `PinClipHandle`; `action_utf8` and `payload_json_utf8` must be valid UTF-8 C strings (or null).
 #[no_mangle]
@@ -205,7 +320,11 @@ pub unsafe extern "C" fn pinclip_invoke(
     let Some(action) = read_optional_cstr(action_utf8) else {
         return to_c_string(err_envelope("Missing or invalid UTF-8 action name"));
     };
-    let payload_str = read_optional_cstr(payload_json_utf8).unwrap_or_else(|| "{}".to_string());
+    let payload_str = match read_optional_cstr(payload_json_utf8) {
+        Some(value) => value,
+        None if payload_json_utf8.is_null() => String::new(),
+        None => return to_c_string(err_envelope("Invalid UTF-8 payload")),
+    };
     let payload: Value = if payload_str.trim().is_empty() {
         Value::Object(serde_json::Map::new())
     } else {
@@ -249,6 +368,21 @@ struct ImageTranslateFileResult {
 
 fn parse_payload<T: for<'de> Deserialize<'de>>(payload: Value) -> Result<T, String> {
     serde_json::from_value(payload).map_err(|e| format!("Invalid action payload: {e}"))
+}
+
+// Legacy callers pass an empty object. A malformed non-empty request must
+// never become an unconditional operation on the current capture.
+fn scroll_session_id(payload: &Value) -> Result<Option<u64>, String> {
+    match payload {
+        Value::Object(map) if map.is_empty() => Ok(None),
+        Value::Object(map) if map.len() == 1 => map
+            .get("session_id")
+            .and_then(Value::as_u64)
+            .filter(|&id| id > 0)
+            .map(Some)
+            .ok_or_else(|| "Invalid scroll session_id".to_string()),
+        _ => Err("Invalid scroll session payload".to_string()),
+    }
 }
 
 fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Value, String> {
@@ -994,6 +1128,27 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             Ok(Value::Null)
         }
 
+        "scroll_start" => {
+            #[derive(Deserialize, Default)]
+            struct Req {
+                #[serde(default)]
+                max_height: Option<u32>,
+            }
+            let req: Req = parse_payload(payload)?;
+            let started = core.scroll.start(req.max_height)?;
+            Ok(json!(started))
+        }
+
+        "scroll_finish" => {
+            let result = core.scroll.finish(scroll_session_id(&payload)?)?;
+            Ok(json!(result))
+        }
+
+        "scroll_cancel" => {
+            core.scroll.cancel(scroll_session_id(&payload)?);
+            Ok(Value::Null)
+        }
+
         "detect_qr_in_image_file" => {
             #[derive(Deserialize)]
             struct Req {
@@ -1095,6 +1250,149 @@ mod tests {
         assert!(patch["data"].as_str().unwrap().ends_with("-old\n+new"));
         let qr_error = invoke("dev_generate_qr_png", json!({"text": "x".repeat(2001)}));
         assert_eq!(qr_error["error"], "qr_too_long");
+
+        // Scrolling screenshot FFI roundtrip + R-06 per-handle/session isolation + R-07 bounds validation
+        let scroll_start = invoke("scroll_start", json!({"max_height": 2000}));
+        assert_eq!(scroll_start["ok"], true);
+        let sid1 = scroll_start["data"]["session_id"].as_u64().unwrap();
+        let bgra = vec![200u8; 64 * 64 * 4];
+
+        // R-07: undersized stride & short buffer_len rejected before slice construction
+        let bad_stride_ptr = unsafe {
+            pinclip_scroll_push_bgra_v2(
+                handle,
+                sid1,
+                bgra.as_ptr(),
+                bgra.len(),
+                64,
+                64,
+                60 * 4,
+                false,
+            )
+        };
+        let bad_stride: Value =
+            serde_json::from_slice(unsafe { CStr::from_ptr(bad_stride_ptr).to_bytes() }).unwrap();
+        unsafe { pinclip_string_free(bad_stride_ptr) };
+        assert_eq!(bad_stride["ok"], false);
+
+        let bad_len_ptr = unsafe {
+            pinclip_scroll_push_bgra_v2(
+                handle,
+                sid1,
+                bgra.as_ptr(),
+                bgra.len() - 1,
+                64,
+                64,
+                64 * 4,
+                false,
+            )
+        };
+        let bad_len: Value =
+            serde_json::from_slice(unsafe { CStr::from_ptr(bad_len_ptr).to_bytes() }).unwrap();
+        unsafe { pinclip_string_free(bad_len_ptr) };
+        assert_eq!(bad_len["ok"], false);
+
+        let push_ptr = unsafe {
+            pinclip_scroll_push_bgra_v2(
+                handle,
+                sid1,
+                bgra.as_ptr(),
+                bgra.len(),
+                64,
+                64,
+                64 * 4,
+                true,
+            )
+        };
+        let push_val: Value =
+            serde_json::from_slice(unsafe { CStr::from_ptr(push_ptr).to_bytes() }).unwrap();
+        unsafe { pinclip_string_free(push_ptr) };
+        assert_eq!(push_val["ok"], true);
+        assert_eq!(push_val["data"]["status"], "initialized");
+        assert_eq!(push_val["data"]["height"], 64);
+
+        // R-06: destroying an independent handle B must NOT cancel handle A's session!
+        let dir_b = std::env::temp_dir().join(format!(
+            "pinclip_ffi_test_b_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let c_dir_b = CString::new(dir_b.to_string_lossy().as_ref()).unwrap();
+        let mut err_b: *mut c_char = std::ptr::null_mut();
+        let handle_b = unsafe { pinclip_create(c_dir_b.as_ptr(), &mut err_b) };
+        assert!(!handle_b.is_null());
+        unsafe { pinclip_destroy(handle_b) };
+        let _ = fs::remove_dir_all(dir_b);
+
+        // Handle A must still accept frames & finish cleanly!
+        let push2_ptr = unsafe {
+            pinclip_scroll_push_bgra_v2(
+                handle,
+                sid1,
+                bgra.as_ptr(),
+                bgra.len(),
+                64,
+                64,
+                64 * 4,
+                false,
+            )
+        };
+        let push2_val: Value =
+            serde_json::from_slice(unsafe { CStr::from_ptr(push2_ptr).to_bytes() }).unwrap();
+        unsafe { pinclip_string_free(push2_ptr) };
+        assert_eq!(push2_val["ok"], true);
+
+        // Starting session 2 isolates stale session 1 cancel/finish/push calls
+        let scroll_start2 = invoke("scroll_start", json!({"max_height": 2000}));
+        let sid2 = scroll_start2["data"]["session_id"].as_u64().unwrap();
+        assert_ne!(sid1, sid2);
+        let stale_cancel = invoke("scroll_cancel", json!({"session_id": sid1}));
+        assert_eq!(stale_cancel["ok"], true);
+        let stale_finish = invoke("scroll_finish", json!({"session_id": sid1}));
+        assert_eq!(stale_finish["ok"], false);
+        assert_eq!(stale_finish["error"], "scroll_session_stale");
+
+        let push_s2_ptr = unsafe {
+            pinclip_scroll_push_bgra_v2(
+                handle,
+                sid2,
+                bgra.as_ptr(),
+                bgra.len(),
+                64,
+                64,
+                64 * 4,
+                false,
+            )
+        };
+        let push_s2: Value =
+            serde_json::from_slice(unsafe { CStr::from_ptr(push_s2_ptr).to_bytes() }).unwrap();
+        unsafe { pinclip_string_free(push_s2_ptr) };
+        assert_eq!(push_s2["ok"], true);
+
+        // Invalid payload types must NOT fall back to default and cancel/consume active session!
+        let bad_cancel = invoke("scroll_cancel", json!({"session_id": "invalid"}));
+        assert_eq!(bad_cancel["ok"], false);
+        let bad_finish = invoke("scroll_finish", json!({"session_id": "invalid"}));
+        assert_eq!(bad_finish["ok"], false);
+
+        for invalid in [
+            json!({"session_id": null}),
+            json!({"sessionId": sid1}),
+            json!(null),
+        ] {
+            assert_eq!(invoke("scroll_cancel", invalid.clone())["ok"], false);
+            assert_eq!(invoke("scroll_finish", invalid)["ok"], false);
+        }
+        assert_eq!(scroll_session_id(&json!({})), Ok(None));
+
+        // Active session 2 must still be intact and export cleanly.
+        let scroll_fin = invoke("scroll_finish", json!({"session_id": sid2}));
+        assert_eq!(scroll_fin["ok"], true);
+        let scroll_png = scroll_fin["data"]["png_path"].as_str().unwrap();
+        assert!(Path::new(scroll_png).is_file());
+        let _ = fs::remove_file(scroll_png);
 
         unsafe { pinclip_destroy(handle) };
         let _ = fs::remove_dir_all(dir);

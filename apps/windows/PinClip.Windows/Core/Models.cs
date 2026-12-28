@@ -731,3 +731,51 @@ public sealed class RecorderFinishResult
     [JsonPropertyName("format")]
     public string Format { get; set; } = "mp4";
 }
+
+public sealed class ScrollStartResult
+{
+    [JsonPropertyName("session_id")]
+    public ulong SessionId { get; set; }
+
+    [JsonPropertyName("max_height")]
+    public uint MaxHeight { get; set; }
+}
+
+public sealed class ScrollTickResult
+{
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "unchanged";
+
+    [JsonPropertyName("session_id")]
+    public ulong SessionId { get; set; }
+
+    [JsonPropertyName("width")]
+    public uint Width { get; set; }
+
+    [JsonPropertyName("height")]
+    public uint Height { get; set; }
+
+    [JsonPropertyName("added_rows")]
+    public uint AddedRows { get; set; }
+
+    [JsonPropertyName("frames")]
+    public uint Frames { get; set; }
+
+    [JsonPropertyName("preview_png_b64")]
+    public string? PreviewPngB64 { get; set; }
+}
+
+public sealed class ScrollFinishResult
+{
+    [JsonPropertyName("png_path")]
+    public string PngPath { get; set; } = string.Empty;
+
+    [JsonPropertyName("width")]
+    public uint Width { get; set; }
+
+    [JsonPropertyName("height")]
+    public uint Height { get; set; }
+
+    [JsonPropertyName("frames")]
+    public uint Frames { get; set; }
+}

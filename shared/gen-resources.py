@@ -953,6 +953,13 @@ def generate_tokens_xaml(tokens: dict[str, Any]) -> str:
         )
 
     lines.append("")
+    lines.append("    <!-- Shadow metrics -->")
+    for key, spec in tokens["shadow"].items():
+        for metric in ("blur", "y", "opacity"):
+            name = f"PinShadow{to_pascal(key)}{to_pascal(metric)}"
+            lines.append(f'    <sys:Double x:Key="{name}">{spec[metric]}</sys:Double>')
+
+    lines.append("")
     lines.append("    <!-- Type scale (tokens.json -> type) -->")
     for key, spec in type_scale.items():
         if not isinstance(spec, dict):

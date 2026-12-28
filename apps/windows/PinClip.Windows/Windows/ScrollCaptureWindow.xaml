@@ -1,0 +1,235 @@
+<Window x:Class="PinClip.Windows.Windows.ScrollCaptureWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:gen="clr-namespace:PinClip.Windows.Generated"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Window.Resources>
+        <Style x:Key="ScrollChipBtnStyle" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource PinCaptureControlBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource PinCaptureLabelBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="9,5" />
+            <Setter Property="FontSize" Value="{StaticResource PinTypeCaptionSize}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg"
+                                CornerRadius="{StaticResource PinRadiusCaptureButton}"
+                                Background="{TemplateBinding Background}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource PinCaptureHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ScrollPrimaryBtnStyle" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource PinCaptureSuccessBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource PinTextOnaccentBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="11,5" />
+            <Setter Property="FontSize" Value="{StaticResource PinTypeCaptionSize}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg"
+                                CornerRadius="{StaticResource PinRadiusCaptureButton}"
+                                Background="{TemplateBinding Background}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Opacity" Value="0.9" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Canvas x:Name="RootCanvas" Background="Transparent">
+        <!-- Outer border sits 3px outside the captured region so it is NEVER captured -->
+        <Border x:Name="RegionFrame"
+                BorderBrush="{DynamicResource PinCaptureSuccessBrush}"
+                BorderThickness="2"
+                CornerRadius="{StaticResource PinRadiusCaptureFrame}"
+                Background="Transparent"
+                IsHitTestVisible="False" />
+
+        <!-- Live Side Preview Card (hidden on narrow viewports so it never enters capture area) -->
+        <Border x:Name="PreviewCard"
+                Width="148"
+                MaxHeight="420"
+                CornerRadius="{StaticResource PinRadiusCapturePanel}"
+                Background="{DynamicResource PinCaptureSurfaceBrush}"
+                BorderBrush="{DynamicResource PinCaptureBorderBrush}"
+                BorderThickness="1"
+                Padding="6">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="{StaticResource PinShadowFloatBlur}" ShadowDepth="{StaticResource PinShadowFloatY}" Opacity="{StaticResource PinShadowFloatOpacity}" />
+            </Border.Effect>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Border Grid.Row="0"
+                        CornerRadius="{StaticResource PinRadiusCaptureButton}"
+                        Background="{DynamicResource PinCapturePreviewBrush}"
+                        ClipToBounds="True"
+                        MaxHeight="360"
+                        MinHeight="80">
+                    <Image x:Name="PreviewImage"
+                           Stretch="Uniform"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                </Border>
+                <TextBlock x:Name="PreviewMetaText"
+                           Grid.Row="1"
+                           Margin="2,6,2,1"
+                           Foreground="{DynamicResource PinCaptureSecondaryBrush}"
+                           FontSize="{StaticResource PinTypeCaptionSize}"
+                           FontFamily="{StaticResource PinMonoFont}"
+                           TextAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+            </Grid>
+        </Border>
+
+        <!-- Interactive Floating Control Bar -->
+        <Border x:Name="ControlBar"
+                CornerRadius="{StaticResource PinRadiusCapturePanel}"
+                Background="{DynamicResource PinCaptureSurfaceBrush}"
+                BorderBrush="{DynamicResource PinCaptureBorderBrush}"
+                BorderThickness="1"
+                Padding="8,5">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="{StaticResource PinShadowFloatBlur}" ShadowDepth="{StaticResource PinShadowFloatY}" Opacity="{StaticResource PinShadowFloatOpacity}" />
+            </Border.Effect>
+
+            <Grid>
+                <!-- Normal Capture / Rollback / Limit / Interrupted Controls -->
+                <StackPanel x:Name="CaptureControlsPanel" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="StatusGlyph"
+                               Text="{x:Static gen:PinClipIcons.ScrollReady}"
+                               FontFamily="{StaticResource PinIconFont}"
+                               FontSize="{StaticResource PinTypeCaptionSize}"
+                               Foreground="{DynamicResource PinCaptureSuccessBrush}"
+                               VerticalAlignment="Center"
+                               Margin="2,0,6,0" />
+                    <TextBlock x:Name="SizeText"
+                               Foreground="{DynamicResource PinTextOnaccentBrush}"
+                               FontSize="{StaticResource PinTypeCaptionSize}"
+                               FontWeight="SemiBold"
+                               FontFamily="{StaticResource PinMonoFont}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,8,0" />
+                    <TextBlock x:Name="HintText"
+                               Foreground="{DynamicResource PinCaptureMutedBrush}"
+                               FontSize="{StaticResource PinTypeCaptionSize}"
+                               VerticalAlignment="Center"
+                               MaxWidth="210"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="0,0,8,0" />
+
+                    <Border x:Name="LeftDivider" Width="1" Height="16" Background="{DynamicResource PinCaptureDividerBrush}" Margin="0,0,7,0" />
+
+                    <Button x:Name="AutoScrollBtn" Style="{StaticResource ScrollChipBtnStyle}" Margin="0,0,6,0" Click="AutoScrollBtn_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{x:Static gen:PinClipIcons.ScrollCapture}" FontFamily="{StaticResource PinIconFont}" FontSize="{StaticResource PinTypeCaptionSize}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="AutoScrollLabel" Margin="4,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Border x:Name="RightDivider" Width="1" Height="16" Background="{DynamicResource PinCaptureDividerBrush}" Margin="0,0,7,0" />
+
+                    <Button x:Name="PinBtn" Style="{StaticResource ScrollChipBtnStyle}" Margin="0,0,4,0" Click="PinBtn_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{x:Static gen:PinClipIcons.Pin}" FontFamily="{StaticResource PinIconFont}" FontSize="{StaticResource PinTypeCaptionSize}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="PinBtnLabel" Margin="4,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="SaveBtn" Style="{StaticResource ScrollChipBtnStyle}" Margin="0,0,5,0" Click="SaveBtn_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{x:Static gen:PinClipIcons.Save}" FontFamily="{StaticResource PinIconFont}" FontSize="{StaticResource PinTypeCaptionSize}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="SaveBtnLabel" Margin="4,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="CopyBtn" Style="{StaticResource ScrollPrimaryBtnStyle}" Margin="0,0,4,0" Click="CopyBtn_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{x:Static gen:PinClipIcons.ScrollReady}" FontFamily="{StaticResource PinIconFont}" FontSize="{StaticResource PinTypeCaptionSize}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="CopyBtnLabel" Margin="5,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="CancelBtn" Style="{StaticResource ScrollChipBtnStyle}" Background="Transparent" Padding="7,5" Click="CancelBtn_Click">
+                        <TextBlock Text="{x:Static gen:PinClipIcons.Dismiss}" FontFamily="{StaticResource PinIconFont}" FontSize="{StaticResource PinTypeCaptionSize}" Foreground="{DynamicResource PinCaptureAlertBrush}" />
+                    </Button>
+                </StackPanel>
+
+                <!-- Export Retry Controls (preserves generated PNG without calling scroll_finish again) -->
+                <StackPanel x:Name="ExportRetryPanel" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Static gen:PinClipIcons.ScrollWarning}"
+                               FontFamily="{StaticResource PinIconFont}"
+                               FontSize="{StaticResource PinTypeCaptionSize}"
+                               Foreground="{DynamicResource PinCaptureWarningBrush}"
+                               VerticalAlignment="Center"
+                               Margin="2,0,7,0" />
+                    <TextBlock x:Name="RetryMessageText"
+                               Foreground="{DynamicResource PinCaptureWarningBrush}"
+                               FontSize="{StaticResource PinTypeCaptionSize}"
+                               VerticalAlignment="Center"
+                               MaxWidth="240"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="0,0,10,0" />
+                    <Button x:Name="RetryExportBtn" Style="{StaticResource ScrollPrimaryBtnStyle}" Margin="0,0,5,0" Click="RetryExportBtn_Click" />
+                    <Button x:Name="SaveAsBtn" Style="{StaticResource ScrollChipBtnStyle}" Margin="0,0,5,0" Click="SaveAsBtn_Click" />
+                    <Button x:Name="DiscardBtn" Style="{StaticResource ScrollChipBtnStyle}" Foreground="{DynamicResource PinCaptureAlertBrush}" Click="DiscardBtn_Click" />
+                </StackPanel>
+
+                <!-- Partial Export Confirmation (shown when final frame is mismatched/timed out/interrupted) -->
+                <StackPanel x:Name="PartialConfirmPanel" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Static gen:PinClipIcons.ScrollWarning}"
+                               FontFamily="{StaticResource PinIconFont}"
+                               FontSize="{StaticResource PinTypeCaptionSize}"
+                               Foreground="{DynamicResource PinCaptureWarningBrush}"
+                               VerticalAlignment="Center"
+                               Margin="2,0,7,0" />
+                    <TextBlock x:Name="PartialConfirmText"
+                               Foreground="{DynamicResource PinCaptureWarningBrush}"
+                               FontSize="{StaticResource PinTypeCaptionSize}"
+                               VerticalAlignment="Center"
+                               MaxWidth="240"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="0,0,10,0" />
+                    <Button x:Name="ContinueAdjustBtn" Style="{StaticResource ScrollChipBtnStyle}" Margin="0,0,5,0" Click="ContinueAdjustBtn_Click" />
+                    <Button x:Name="ExportPartialBtn" Style="{StaticResource ScrollPrimaryBtnStyle}" Click="ExportPartialBtn_Click" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Canvas>
+</Window>

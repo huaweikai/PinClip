@@ -36,6 +36,25 @@ internal static class PinClipNative
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? payloadJsonUtf8);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr pinclip_scroll_push_bgra(
+        IntPtr handle,
+        IntPtr bgra,
+        uint width,
+        uint height,
+        uint stride);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr pinclip_scroll_push_bgra_v2(
+        IntPtr handle,
+        ulong sessionId,
+        IntPtr bgra,
+        nuint bufferLen,
+        uint width,
+        uint height,
+        uint stride,
+        [MarshalAs(UnmanagedType.I1)] bool includePreview);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void pinclip_string_free(IntPtr ptr);
 
     internal static string ReadAndFreeUtf8(IntPtr ptr)

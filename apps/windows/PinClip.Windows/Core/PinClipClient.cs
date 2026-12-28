@@ -15,6 +15,7 @@ public sealed class PinClipClient : IDisposable
 
     private IntPtr _handle;
     private readonly PinClipNative.EventCallbackDelegate _callbackDelegate;
+    private readonly ReaderWriterLockSlim _handleLock = new(LockRecursionPolicy.NoRecursion);
     private bool _disposed;
 
     public event Action? ClipboardChanged;
@@ -55,14 +56,30 @@ public sealed class PinClipClient : IDisposable
 
     public void StartClipboardWatcher()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        PinClipNative.pinclip_start_clipboard_watcher(_handle);
+        _handleLock.EnterReadLock();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == IntPtr.Zero, this);
+            PinClipNative.pinclip_start_clipboard_watcher(_handle);
+        }
+        finally
+        {
+            _handleLock.ExitReadLock();
+        }
     }
 
     public void StopClipboardWatcher()
     {
-        if (_disposed || _handle == IntPtr.Zero) return;
-        PinClipNative.pinclip_stop_clipboard_watcher(_handle);
+        _handleLock.EnterReadLock();
+        try
+        {
+            if (_disposed || _handle == IntPtr.Zero) return;
+            PinClipNative.pinclip_stop_clipboard_watcher(_handle);
+        }
+        finally
+        {
+            _handleLock.ExitReadLock();
+        }
     }
 
     private void OnCoreEvent(IntPtr eventNameUtf8, IntPtr _)
@@ -115,10 +132,19 @@ public sealed class PinClipClient : IDisposable
 
     public T Invoke<T>(string action, object? payload = null)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
         var jsonPayload = payload is null ? "{}" : JsonSerializer.Serialize(payload, JsonOptions);
-        var ptr = PinClipNative.pinclip_invoke(_handle, action, jsonPayload);
-        var raw = PinClipNative.ReadAndFreeUtf8(ptr);
+        string raw;
+        _handleLock.EnterReadLock();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == IntPtr.Zero, this);
+            var ptr = PinClipNative.pinclip_invoke(_handle, action, jsonPayload);
+            raw = PinClipNative.ReadAndFreeUtf8(ptr);
+        }
+        finally
+        {
+            _handleLock.ExitReadLock();
+        }
 
         var env = JsonSerializer.Deserialize<FfiEnvelope<T>>(raw, JsonOptions)
             ?? throw new InvalidOperationException($"Invalid FFI response for action '{action}'.");
@@ -264,17 +290,69 @@ public sealed class PinClipClient : IDisposable
     public Task<RecorderFinishResult> StopRecorderAsync()
         => InvokeAsync<RecorderFinishResult>("recorder_stop");
     public void CancelRecorder() => InvokeVoid("recorder_cancel");
+
+    public ScrollStartResult StartScrollCapture(uint? maxHeight = null)
+        => Invoke<ScrollStartResult>("scroll_start", maxHeight is null ? null : new { max_height = maxHeight });
+
+    public ScrollTickResult PushScrollBgra(
+        ulong sessionId,
+        IntPtr bgraPtr,
+        nuint bufferLen,
+        uint width,
+        uint height,
+        uint stride,
+        bool includePreview = true)
+    {
+        string raw;
+        _handleLock.EnterReadLock();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == IntPtr.Zero, this);
+            var ptr = PinClipNative.pinclip_scroll_push_bgra_v2(
+                _handle, sessionId, bgraPtr, bufferLen, width, height, stride, includePreview);
+            raw = PinClipNative.ReadAndFreeUtf8(ptr);
+        }
+        finally
+        {
+            _handleLock.ExitReadLock();
+        }
+
+        var env = JsonSerializer.Deserialize<FfiEnvelope<ScrollTickResult>>(raw, JsonOptions)
+            ?? throw new InvalidOperationException("Invalid FFI response for scroll_push_bgra_v2.");
+        if (!env.Ok)
+        {
+            throw new InvalidOperationException(env.Error ?? "PinClip core error in scroll_push_bgra_v2.");
+        }
+        return env.Data!;
+    }
+
+    public Task<ScrollFinishResult> FinishScrollCaptureAsync(ulong? sessionId = null)
+        => InvokeAsync<ScrollFinishResult>("scroll_finish", sessionId is null ? null : new { session_id = sessionId });
+
+    public void CancelScrollCapture(ulong? sessionId = null)
+        => InvokeVoid("scroll_cancel", sessionId is null ? null : new { session_id = sessionId });
+
     public void TrimMemory() => InvokeVoid("trim_memory");
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        if (_handle != IntPtr.Zero)
+        _handleLock.EnterWriteLock();
+        try
         {
-            PinClipNative.pinclip_set_event_callback(_handle, null, IntPtr.Zero);
-            PinClipNative.pinclip_destroy(_handle);
-            _handle = IntPtr.Zero;
+            if (_disposed) return;
+            _disposed = true;
+            if (_handle != IntPtr.Zero)
+            {
+                PinClipNative.pinclip_set_event_callback(_handle, null, IntPtr.Zero);
+                PinClipNative.pinclip_destroy(_handle);
+                _handle = IntPtr.Zero;
+            }
         }
+        finally
+        {
+            _handleLock.ExitWriteLock();
+        }
+        // Late callbacks may still enter the lock to observe _disposed.
+        // Disposing the lock itself races those callers and repeated Dispose calls.
     }
 }

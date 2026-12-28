@@ -408,6 +408,7 @@ flowchart LR
 
 ### P6 · Windows 对齐与总验收
 - [x] Windows 各窗口按同一组件规格与 Motion 参数对齐
+- [x] 双端滚动截图浮层使用共享状态配色、图标和双语提示，末帧未确认时暂停采样并提供导出选择
 - [ ] 第 7 节全部指标通过
 - [ ] ReduceMotion / 动效强度三档逐界面走查
 - [ ] Light / Dark × 中 / 英 截图对照「改版前」存档
@@ -489,3 +490,4 @@ flowchart LR
 | 2026-12-26 | 通用可选能力包底座（`pinclip-core::packs`）+ 隐私 NER 能力包（`privacy-ner`，AstrLink Guard int8，Apache-2.0，ONNX Runtime 1.23.0 + `ort` `load-dynamic`）：将原单包实现重构为可扩展的 `PackSpec` 注册表、通用清单（`kind` + `config` + `files`）、流式 zip 校验安装（64KB 分块 + `.take()` 防 OOM + 替换前完整目录校验）与通用 FFI（`packs_list` / `pack_install` / `pack_remove`），内置目录统一为 `packs/<id>`（Windows）与 `Contents/Resources/Packs/<id>`（macOS），双端设置页改为数据驱动的「扩展能力包」列表；同步修复 macOS `codesign` 改写 `libonnxruntime.dylib` 大小导致清单校验失败（签完 dylib 后 `--refresh-manifest` 再签 `.app` 并 `--verify-manifest`）、NER 会话空闲 90s 自动释放、去重短文本二次分词、长文本重叠切块+二分防超长、BIO 均值置信度、Windows 异步扫描选区变更竞态与双端扫描中 Toast 提前消失。 | macOS 侧本机无 Swift 工具链仅静态核对，需回 Mac 构建手测；`ORT_ENV` 进程内仅初始化一次，未来升级 ORT 大版本需重启生效；NER 仅消费 `private_person` / `private_address` / `common_secret` 三类实体，阈值取 `config.threshold`（默认 0.8） |
 | 2026-12-26 | 本地高精度 OCR 能力包（`ocr-ppocr`，PP-OCRv5 Mobile ONNX，Apache-2.0）：抽出共享 `ort_runtime.rs`（`privacy-ner` 与 `ocr-ppocr` 共用全局 `ORT_ENV` 与 Windows DLL 内容寻址防锁缓存），新增 `ocr_pack.rs` 注册到 `packs.rs` 及纯 Rust `ocr_onnx.rs`（16px 边缘复制补边 + DBNet 连通域与解析式 unclip 扩框 + 按宽高比排序动态批处理 SVTR/CRNN 识别 + CTC 贪心解码 + 90s 空闲卸载）；接入 `ocr.rs`、`privacy.rs`、`translate/mod.rs` 及 FFI `ocr_image_file` / `translate_image_file` 优先调用并无感回退系统 OCR，新增 `scripts/prepare_ocr_pack.py`（ModelScope 主源 + HuggingFace 备源 + SHA256 校验）并同步集成到双端发布构建与设置页能力包列表。 | 暂不加载 `cls` 180° 方向分类模型（面向桌面正向截图）；macOS 侧仅静态核对需回 Mac 构建验证；Windows x64 完成真实 PP-OCRv5 模型端到端识别实测 |
 | 2026-12-27 | 剪贴板开发工具双端同步。对比和二维码入口位于预览标题栏，Windows 英文按钮组可换行。对比层接管焦点，重新计算期间禁用复制和贴图。差异配色统一取自共享主题的 `diff` 组。 | 长文本按相同行折叠，预览最多 1200 行、512 KiB 正文。复制或贴图用原始快照重新生成完整对比。两侧共用 2 MiB 输入限制，每侧最多 10 万行，比较过于复杂时明确提示。二维码保留原文首尾空白。 |
+| 2026-12-28 | 滚动截图控制栏与预览统一采用共享 `capture` 深色背景和状态色，保证控件在不同桌面背景上可辨识。末帧未确认时冻结采样，继续调整后以手动模式恢复，保留已拼接内容。 | 采集通道中断后仅允许返回或导出已有部分。Windows 离屏测试已通过，双端实机焦点、多屏和缩放仍需验收。 |

@@ -26,6 +26,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="PinClip.Windows.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Resource Include="..\..\..\shared\icons\app\icon.ico" Link="Assets\icon.ico" />
     <Resource Include="..\..\..\shared\icons\app\app-icon.png" Link="Assets\app-icon.png" />
   </ItemGroup>

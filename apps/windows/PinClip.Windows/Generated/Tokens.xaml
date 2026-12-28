@@ -28,6 +28,9 @@
     <windows:CornerRadius x:Key="PinRadiusCard">11</windows:CornerRadius>
     <windows:CornerRadius x:Key="PinRadiusControl">8</windows:CornerRadius>
     <windows:CornerRadius x:Key="PinRadiusChip">999</windows:CornerRadius>
+    <windows:CornerRadius x:Key="PinRadiusCaptureFrame">3</windows:CornerRadius>
+    <windows:CornerRadius x:Key="PinRadiusCapturePanel">10</windows:CornerRadius>
+    <windows:CornerRadius x:Key="PinRadiusCaptureButton">6</windows:CornerRadius>
     <windows:CornerRadius x:Key="PinRadiusPinWindow">8</windows:CornerRadius>
 
     <!-- Spacing (tokens.json -> spacing) -->
@@ -45,6 +48,17 @@
     <windows:Thickness x:Key="PinSpace6Thickness">24</windows:Thickness>
     <sys:Double x:Key="PinSpace8">32</sys:Double>
     <windows:Thickness x:Key="PinSpace8Thickness">32</windows:Thickness>
+
+    <!-- Shadow metrics -->
+    <sys:Double x:Key="PinShadowFloatBlur">16</sys:Double>
+    <sys:Double x:Key="PinShadowFloatY">4</sys:Double>
+    <sys:Double x:Key="PinShadowFloatOpacity">0.12</sys:Double>
+    <sys:Double x:Key="PinShadowLiftedBlur">30</sys:Double>
+    <sys:Double x:Key="PinShadowLiftedY">10</sys:Double>
+    <sys:Double x:Key="PinShadowLiftedOpacity">0.22</sys:Double>
+    <sys:Double x:Key="PinShadowDraggingBlur">44</sys:Double>
+    <sys:Double x:Key="PinShadowDraggingY">18</sys:Double>
+    <sys:Double x:Key="PinShadowDraggingOpacity">0.3</sys:Double>
 
     <!-- Type scale (tokens.json -> type) -->
     <sys:Double x:Key="PinTypeDisplaySize">22</sys:Double>

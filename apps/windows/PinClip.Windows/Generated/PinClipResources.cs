@@ -506,6 +506,36 @@ public static class L10n
     public static string RecordToolRect => I18n.T("方框", "Rectangle");
     public static string RecordUndo => I18n.T("撤销", "Undo");
     public static string RecordClear => I18n.T("清空标注", "Clear drawings");
+    public static string CaptureActionScroll => I18n.T("长截图 (L)", "Scrolling Capture (L)");
+    public static string ScrollFirstFrameTimeout => I18n.T("等待首帧超时", "Timed out waiting for the first frame.");
+    public static string ScrollFileUnavailable => I18n.T("长截图临时文件不可用", "The captured image is unavailable.");
+    public static string ScrollSameDestination => I18n.T("请选择与源文件不同的目标文件", "Choose a different destination file.");
+    public static string ScrollPinFailed => I18n.T("无法打开贴图窗口", "Could not open the pin window.");
+    public static string ScrollPreparing => I18n.T("正在准备长截图…", "Preparing capture…");
+    public static string ScrollPrivacyBlocked => I18n.T("长截图会重新采集屏幕，无法保留当前遮罩。请返回检查。", "Scrolling capture cannot keep your redactions. Go back to review them.");
+    public static string ScrollHint => I18n.T("向下滚动页面自动拼接", "Scroll down to stitch automatically");
+    public static string ScrollTooFast => I18n.T("拼接已暂停，请稍向上回滚，再缓慢向下滚动", "Stitching paused. Scroll up a little, then slowly down.");
+    public static string ScrollLimitReached => I18n.T("已达最大长度上限", "Max height reached");
+    public static string ScrollCaptureInterrupted => I18n.T("采集已中断，已保留拼接结果", "Capture interrupted. Your stitched image is still available.");
+    public static string ScrollExportPartial => I18n.T("仅导出已拼接部分", "Export captured portion only");
+    public static string ScrollConfirmPartialHint => I18n.T("末帧未确认，可继续调整或仅导出已有部分", "Last frame unconfirmed. Adjust scroll or export captured part.");
+    public static string ScrollExportPartialBtn => I18n.T("仅导出已有", "Export Part");
+    public static string ScrollBack => I18n.T("返回", "Back");
+    public static string ScrollConfirmInterrupted => I18n.T("采集已中断，是否导出已有部分？", "Capture stopped. Export what was captured?");
+    public static string ScrollContinueAdjust => I18n.T("继续调整", "Keep Adjusting");
+    public static string ScrollExportRetry => I18n.T("导出失败，长图已保留。请重试或另存为。", "Export failed. Your image is still available. Retry or save as.");
+    public static string ScrollRetry => I18n.T("重试", "Retry");
+    public static string ScrollSaveAs => I18n.T("另存为", "Save As");
+    public static string ScrollDiscard => I18n.T("放弃", "Discard");
+    public static string ScrollAutoOn => I18n.T("自动滚动", "Auto");
+    public static string ScrollAutoStop => I18n.T("停止滚动", "Stop Auto");
+    public static string ScrollAutoTooltip => I18n.T("自动向下滚动，触底后自动停止", "Auto-scroll down until bottom");
+    public static string ScrollFinishCopy => I18n.T("复制", "Copy");
+    public static string ScrollFinishSave => I18n.T("保存", "Save");
+    public static string ScrollFinishPin => I18n.T("贴图", "Pin");
+    public static string ScrollCancel => I18n.T("取消", "Cancel");
+    public static string ScrollCopied => I18n.T("长截图已复制到剪贴板", "Scrolling capture copied");
+    public static string ScrollFailed => I18n.T("长截图失败", "Scrolling capture failed");
 }
 
 public static class DesignTokens
@@ -566,6 +596,21 @@ public static class DesignTokens
         ("PinStatusWarningsoftBrush", MediaColor.FromArgb(0x24, 0xF5, 0x9E, 0x0B)),
         ("PinStatusDangerBrush", MediaColor.FromRgb(0xF8, 0x71, 0x71)),
         ("PinStatusDangersoftBrush", MediaColor.FromArgb(0x24, 0xEF, 0x44, 0x44)),
+        ("PinCaptureSurfaceBrush", MediaColor.FromArgb(0xEC, 0x14, 0x18, 0x21)),
+        ("PinCaptureBorderBrush", MediaColor.FromArgb(0x38, 0xFF, 0xFF, 0xFF)),
+        ("PinCaptureControlBrush", MediaColor.FromArgb(0x1C, 0xFF, 0xFF, 0xFF)),
+        ("PinCaptureHoverBrush", MediaColor.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+        ("PinCapturePreviewBrush", MediaColor.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+        ("PinCaptureDividerBrush", MediaColor.FromArgb(0x2E, 0xFF, 0xFF, 0xFF)),
+        ("PinCaptureLabelBrush", MediaColor.FromRgb(0xE5, 0xE7, 0xEB)),
+        ("PinCaptureSecondaryBrush", MediaColor.FromRgb(0xCB, 0xD5, 0xE1)),
+        ("PinCaptureMutedBrush", MediaColor.FromRgb(0x9C, 0xA3, 0xAF)),
+        ("PinCaptureAlertBrush", MediaColor.FromRgb(0xFC, 0xA5, 0xA5)),
+        ("PinCaptureWarningBrush", MediaColor.FromRgb(0xFB, 0xBF, 0x24)),
+        ("PinCaptureSuccessBrush", MediaColor.FromRgb(0x10, 0xB9, 0x81)),
+        ("PinCaptureActiveBrush", MediaColor.FromRgb(0x3B, 0x82, 0xF6)),
+        ("PinCaptureLimitBrush", MediaColor.FromRgb(0x60, 0xA5, 0xFA)),
+        ("PinCaptureErrorBrush", MediaColor.FromRgb(0xF8, 0x71, 0x71)),
         ("PinDiffAddedBrush", MediaColor.FromArgb(0x28, 0x22, 0xC5, 0x5E)),
         ("PinDiffInsertBrush", MediaColor.FromArgb(0x66, 0x22, 0xC5, 0x5E)),
         ("PinDiffRemovedBrush", MediaColor.FromArgb(0x28, 0xEF, 0x44, 0x44)),
@@ -628,6 +673,21 @@ public static class DesignTokens
         ("PinStatusWarningsoftBrush", MediaColor.FromArgb(0x1A, 0xF5, 0x9E, 0x0B)),
         ("PinStatusDangerBrush", MediaColor.FromRgb(0xDC, 0x26, 0x26)),
         ("PinStatusDangersoftBrush", MediaColor.FromArgb(0x18, 0xDC, 0x26, 0x26)),
+        ("PinCaptureSurfaceBrush", MediaColor.FromArgb(0xEC, 0x14, 0x18, 0x21)),
+        ("PinCaptureBorderBrush", MediaColor.FromArgb(0x38, 0xFF, 0xFF, 0xFF)),
+        ("PinCaptureControlBrush", MediaColor.FromArgb(0x1C, 0xFF, 0xFF, 0xFF)),
+        ("PinCaptureHoverBrush", MediaColor.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+        ("PinCapturePreviewBrush", MediaColor.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+        ("PinCaptureDividerBrush", MediaColor.FromArgb(0x2E, 0xFF, 0xFF, 0xFF)),
+        ("PinCaptureLabelBrush", MediaColor.FromRgb(0xE5, 0xE7, 0xEB)),
+        ("PinCaptureSecondaryBrush", MediaColor.FromRgb(0xCB, 0xD5, 0xE1)),
+        ("PinCaptureMutedBrush", MediaColor.FromRgb(0x9C, 0xA3, 0xAF)),
+        ("PinCaptureAlertBrush", MediaColor.FromRgb(0xFC, 0xA5, 0xA5)),
+        ("PinCaptureWarningBrush", MediaColor.FromRgb(0xFB, 0xBF, 0x24)),
+        ("PinCaptureSuccessBrush", MediaColor.FromRgb(0x10, 0xB9, 0x81)),
+        ("PinCaptureActiveBrush", MediaColor.FromRgb(0x3B, 0x82, 0xF6)),
+        ("PinCaptureLimitBrush", MediaColor.FromRgb(0x60, 0xA5, 0xFA)),
+        ("PinCaptureErrorBrush", MediaColor.FromRgb(0xF8, 0x71, 0x71)),
         ("PinDiffAddedBrush", MediaColor.FromArgb(0x22, 0x16, 0xA3, 0x4A)),
         ("PinDiffInsertBrush", MediaColor.FromArgb(0x4D, 0x16, 0xA3, 0x4A)),
         ("PinDiffRemovedBrush", MediaColor.FromArgb(0x22, 0xDC, 0x26, 0x26)),
@@ -673,6 +733,9 @@ public static class DesignTokens
         public const double Card = 11;
         public const double Control = 8;
         public const double Chip = 999;
+        public const double CaptureFrame = 3;
+        public const double CapturePanel = 10;
+        public const double CaptureButton = 6;
         public const double PinWindow = 8;
     }
 
@@ -768,6 +831,12 @@ public static class PinClipIcons
     public const string Autostart = "\uE7E8";
     public const string Accessibility = "\uE776";
     public const string ScreenRecording = "\uE714";
+    public const string ScrollWait = "\uE895";
+    public const string ScrollWarning = "\uE7BA";
+    public const string ScrollLimit = "\uE74B";
+    public const string ScrollError = "\uEA39";
+    public const string ScrollReady = "\uE73E";
+    public const string ScrollCapture = "\uE8CB";
     public const string PrivacyShield = "\uE72E";
     public const string Storage = "\uEDA2";
     public const string RetentionClock = "\uE823";

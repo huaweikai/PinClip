@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
@@ -219,6 +220,10 @@ public static class Win32Interop
         int nXSrc,
         int nYSrc,
         uint dwRop);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GdiFlush();
 
     [DllImport("shcore.dll")]
     private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
@@ -501,6 +506,56 @@ public static class Win32Interop
     }
 
     /// <summary>
+    /// Writes an already-encoded PNG file directly to the Windows clipboard via STA-native WPF
+    /// Clipboard API (both Bitmap/DIB and original lossless PNG bytes) with retry backoff.
+    /// </summary>
+    public static bool TrySetClipboardPngFile(string pngPath)
+    {
+        if (string.IsNullOrWhiteSpace(pngPath) || !System.IO.File.Exists(pngPath)) return false;
+
+        byte[] pngBytes;
+        System.Windows.Media.Imaging.BitmapImage bmp;
+        try
+        {
+            pngBytes = System.IO.File.ReadAllBytes(pngPath);
+            bmp = new System.Windows.Media.Imaging.BitmapImage();
+            using (var ms = new System.IO.MemoryStream(pngBytes))
+            {
+                bmp.BeginInit();
+                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bmp.StreamSource = ms;
+                bmp.EndInit();
+            }
+            bmp.Freeze();
+        }
+        catch
+        {
+            return false;
+        }
+
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                var data = new System.Windows.DataObject();
+                data.SetImage(bmp);
+                data.SetData("PNG", new System.IO.MemoryStream(pngBytes), autoConvert: false);
+                System.Windows.Clipboard.SetDataObject(data, copy: true);
+                return true;
+            }
+            catch
+            {
+                if (attempt < 4)
+                {
+                    Thread.Sleep(25 * (attempt + 1));
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Returns the working area (in WPF DIPs) and exact Per-Monitor DPI scale of the monitor
     /// containing the cursor (safe to call before Window.Show()).
     /// </summary>
@@ -712,6 +767,144 @@ public static class Win32Interop
         }, IntPtr.Zero);
 
         return result;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int X, int Y);
+
+    [DllImport("user32.dll")]
+    private static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, UIntPtr dwExtraInfo);
+
+    private const uint MOUSEEVENTF_WHEEL = 0x0800;
+
+    public static void SetPhysicalCursorPos(int x, int y)
+    {
+        _ = SetCursorPos(x, y);
+    }
+
+    public static void SendVerticalMouseWheel(int wheelDelta)
+    {
+        mouse_event(MOUSEEVENTF_WHEEL, 0, 0, wheelDelta, UIntPtr.Zero);
+    }
+
+    /// <summary>
+    /// Reusable GDI region capturer for scrolling screenshots:
+    /// captures top-down 32-bit BGRA directly into a single native DIBSection using SRCCOPY
+    /// (excluding our transparent layered HUD window and the OS mouse cursor).
+    /// </summary>
+    public sealed class RegionBgraCapturer : IDisposable
+    {
+        private IntPtr _screenDc;
+        private IntPtr _memDc;
+        private IntPtr _dib;
+        private IntPtr _oldObj;
+        private IntPtr _bitsPtr;
+        private readonly int _x;
+        private readonly int _y;
+        private readonly int _width;
+        private readonly int _height;
+        private readonly int _stride;
+
+        public uint Width => (uint)_width;
+        public uint Height => (uint)_height;
+        public uint Stride => (uint)_stride;
+        public IntPtr BitsPtr => _bitsPtr;
+
+        public RegionBgraCapturer(int x, int y, int width, int height)
+        {
+            _x = x;
+            _y = y;
+            _width = Math.Max(48, width);
+            _height = Math.Max(48, height);
+            _stride = _width * 4;
+
+            _screenDc = GetDC(IntPtr.Zero);
+            if (_screenDc == IntPtr.Zero) throw new InvalidOperationException("GetDC failed.");
+            _memDc = CreateCompatibleDC(_screenDc);
+            if (_memDc == IntPtr.Zero)
+            {
+                Dispose();
+                throw new InvalidOperationException("CreateCompatibleDC failed.");
+            }
+
+            var bmi = new BITMAPINFO
+            {
+                bmiHeader = new BITMAPINFOHEADER
+                {
+                    biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                    biWidth = _width,
+                    biHeight = -_height,
+                    biPlanes = 1,
+                    biBitCount = 32,
+                    biCompression = 0,
+                    biSizeImage = (uint)(_stride * _height)
+                }
+            };
+            _dib = CreateDIBSection(_memDc, ref bmi, DIB_RGB_COLORS, out _bitsPtr, IntPtr.Zero, 0);
+            if (_dib == IntPtr.Zero || _bitsPtr == IntPtr.Zero)
+            {
+                Dispose();
+                throw new InvalidOperationException("CreateDIBSection failed.");
+            }
+            _oldObj = SelectObject(_memDc, _dib);
+        }
+
+        public bool CaptureFrame()
+        {
+            if (_memDc == IntPtr.Zero || _screenDc == IntPtr.Zero) return false;
+            return BitBlt(_memDc, 0, 0, _width, _height, _screenDc, _x, _y, SRCCOPY) && GdiFlush();
+        }
+
+        public void Dispose()
+        {
+            if (_oldObj != IntPtr.Zero && _memDc != IntPtr.Zero) { _ = SelectObject(_memDc, _oldObj); _oldObj = IntPtr.Zero; }
+            if (_dib != IntPtr.Zero) { _ = DeleteObject(_dib); _dib = IntPtr.Zero; }
+            if (_memDc != IntPtr.Zero) { _ = DeleteDC(_memDc); _memDc = IntPtr.Zero; }
+            if (_screenDc != IntPtr.Zero) { _ = ReleaseDC(IntPtr.Zero, _screenDc); _screenDc = IntPtr.Zero; }
+            _bitsPtr = IntPtr.Zero;
+        }
+    }
+
+    /// <summary>
+    /// Atomically copies `sourcePath` over `destinationPath` via a sibling temp file in the destination
+    /// directory. Rejects identical source/destination paths and preserves existing destination files on error.
+    /// </summary>
+    public static void AtomicCopyFileOverwrite(string sourcePath, string destinationPath)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath) || string.IsNullOrWhiteSpace(destinationPath))
+        {
+            throw new ArgumentException(Generated.L10n.ScrollFileUnavailable);
+        }
+        string fullSrc = Path.GetFullPath(sourcePath);
+        string fullDst = Path.GetFullPath(destinationPath);
+        if (string.Equals(fullSrc, fullDst, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(Generated.L10n.ScrollSameDestination);
+        }
+        if (!File.Exists(fullSrc))
+        {
+            throw new FileNotFoundException(Generated.L10n.ScrollFileUnavailable, fullSrc);
+        }
+
+        string dir = Path.GetDirectoryName(fullDst)
+            ?? throw new InvalidOperationException(Generated.L10n.ScrollFailed);
+        Directory.CreateDirectory(dir);
+        string tempSibling = Path.Combine(dir, $".pinclip_save_{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var srcStream = new FileStream(fullSrc, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var dstStream = new FileStream(tempSibling, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                srcStream.CopyTo(dstStream);
+                dstStream.Flush(flushToDisk: true);
+            }
+            File.Move(tempSibling, fullDst, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteFile(tempSibling);
+            throw;
+        }
     }
 
     /// <summary>

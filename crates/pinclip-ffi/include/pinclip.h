@@ -1,6 +1,7 @@
 #ifndef PINCLIP_FFI_H
 #define PINCLIP_FFI_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -32,6 +33,31 @@ void pinclip_stop_clipboard_watcher(PinClipHandle *handle);
  *   {"ok":true,"data":...} or {"ok":false,"error":"..."}
  * Caller MUST free the returned pointer with pinclip_string_free(). */
 char *pinclip_invoke(PinClipHandle *handle, const char *action_utf8, const char *payload_json_utf8);
+
+/* Feeds a top-down 32-bit BGRA frame directly into the active scrolling-screenshot session
+ * with zero JSON/Base64/PNG round-trip overhead (legacy v1 ABI preserved for compatibility).
+ * Returns a newly allocated UTF-8 JSON envelope (free with pinclip_string_free). */
+char *pinclip_scroll_push_bgra(
+    PinClipHandle *handle,
+    const uint8_t *bgra,
+    uint32_t width,
+    uint32_t height,
+    uint32_t stride
+);
+
+/* Versioned bounds-checked scrolling frame push bound to a specific per-handle `session_id`.
+ * Verifies `stride >= width * 4`, `stride * height <= buffer_len`, and session ownership before reading.
+ * Returns a newly allocated UTF-8 JSON envelope (free with pinclip_string_free). */
+char *pinclip_scroll_push_bgra_v2(
+    PinClipHandle *handle,
+    uint64_t session_id,
+    const uint8_t *bgra,
+    size_t buffer_len,
+    uint32_t width,
+    uint32_t height,
+    uint32_t stride,
+    bool include_preview
+);
 
 /* Frees any UTF-8 C string returned by pinclip_ffi. Safe to pass NULL. */
 void pinclip_string_free(char *ptr);
