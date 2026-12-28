@@ -174,9 +174,9 @@ static void *start_session_common(
         __block SCShareableContent *content = nil;
         __block NSError *contentErr = nil;
         dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-        [SCShareableContent getShareableContentWithExcludingDesktopWindows:NO
-                                                       onScreenWindowsOnly:YES
-                                                         completionHandler:^(SCShareableContent *c, NSError *err) {
+        [SCShareableContent getShareableContentExcludingDesktopWindows:NO
+                                                   onScreenWindowsOnly:YES
+                                                     completionHandler:^(SCShareableContent *c, NSError *err) {
             content = c;
             contentErr = err;
             dispatch_semaphore_signal(sem);
