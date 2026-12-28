@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef void (*PinClipGifFrameCallback)(
+typedef bool (*PinClipGifFrameCallback)(
     void *ctx,
     const uint8_t *bgra,
     uint32_t width,
@@ -35,15 +35,22 @@ static char *dup_nsstring(NSString *str) {
 @property (nonatomic, strong) AVAssetWriterInput *videoInput;
 @property (nonatomic, assign) BOOL isGifMode;
 @property (nonatomic, assign) BOOL sessionStarted;
-@property (nonatomic, assign) BOOL stopped;
-@property (nonatomic, assign) uint64_t frameCount;
+@property (atomic, assign) BOOL stopped;
+@property (atomic, assign) uint64_t frameCount;
 @property (nonatomic, assign) double startMonotonicSec;
+@property (nonatomic, assign) CMTime firstGifPresentationTime;
+@property (nonatomic, assign) uint64_t firstGifElapsedMs;
 @property (nonatomic, assign) PinClipGifFrameCallback gifCallback;
 @property (nonatomic, assign) void *gifContext;
 @property (nonatomic, assign) uint8_t *gifScratch;
 @property (nonatomic, assign) size_t gifScratchSize;
-@property (nonatomic, copy) NSString *runtimeError;
+@property (atomic, copy) NSString *runtimeError;
 @end
+
+static uint64_t elapsed_ms(PinClipMacRecorderSession *session) {
+    double now = NSProcessInfo.processInfo.systemUptime;
+    return (uint64_t)(MAX(0.0, now - session.startMonotonicSec) * 1000.0);
+}
 
 @implementation PinClipMacRecorderSession
 
@@ -64,7 +71,7 @@ static char *dup_nsstring(NSString *str) {
 - (void)stream:(SCStream *)stream
     didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                    ofType:(SCStreamOutputType)type {
-    if (self.stopped || type != SCStreamOutputTypeScreen) {
+    if (self.stopped || self.runtimeError || type != SCStreamOutputTypeScreen) {
         return;
     }
     if (!CMSampleBufferIsValid(sampleBuffer) || !CMSampleBufferDataIsReady(sampleBuffer)) {
@@ -79,48 +86,62 @@ static char *dup_nsstring(NSString *str) {
             if (statusNum) {
                 NSInteger status = 0;
                 CFNumberGetValue(statusNum, kCFNumberNSIntegerType, &status);
-                if (status != SCFrameStatusComplete) {
+                if (status != SCFrameStatusComplete && status != SCFrameStatusStarted) {
                     return;
                 }
             }
         }
     }
 
-    if (self.isGifMode) {
-        CVImageBufferRef imageBuf = CMSampleBufferGetImageBuffer(sampleBuffer);
-        if (!imageBuf || !self.gifCallback) return;
+    CVImageBufferRef imageBuf = CMSampleBufferGetImageBuffer(sampleBuffer);
+    if (!imageBuf) return;
 
-        CVPixelBufferLockBaseAddress(imageBuf, kCVPixelBufferLock_ReadOnly);
+    if (self.isGifMode) {
+        if (!self.gifCallback) return;
+        if (CVPixelBufferLockBaseAddress(imageBuf, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
+            self.runtimeError = @"无法读取 GIF 画面帧";
+            return;
+        }
         size_t w = CVPixelBufferGetWidth(imageBuf);
         size_t h = CVPixelBufferGetHeight(imageBuf);
         size_t bpr = CVPixelBufferGetBytesPerRow(imageBuf);
         const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(imageBuf);
-        if (base && w > 0 && h > 0) {
-            size_t rowBytes = w * 4;
-            size_t needed = rowBytes * h;
-            if (bpr == rowBytes) {
-                double now = CFAbsoluteTimeGetCurrent();
-                uint64_t elapsedMs = (uint64_t)((now - self.startMonotonicSec) * 1000.0);
-                self.gifCallback(self.gifContext, base, (uint32_t)w, (uint32_t)h, elapsedMs);
-                self.frameCount += 1;
-            } else {
-                if (self.gifScratchSize < needed) {
-                    uint8_t *buf = (uint8_t *)realloc(self.gifScratch, needed);
-                    if (buf) {
-                        self.gifScratch = buf;
-                        self.gifScratchSize = needed;
-                    }
-                }
-                if (self.gifScratch && self.gifScratchSize >= needed) {
-                    for (size_t row = 0; row < h; row++) {
-                        memcpy(self.gifScratch + row * rowBytes, base + row * bpr, rowBytes);
-                    }
-                    double now = CFAbsoluteTimeGetCurrent();
-                    uint64_t elapsedMs = (uint64_t)((now - self.startMonotonicSec) * 1000.0);
-                    self.gifCallback(self.gifContext, self.gifScratch, (uint32_t)w, (uint32_t)h, elapsedMs);
-                    self.frameCount += 1;
+        size_t rowBytes = w * 4;
+        size_t needed = rowBytes * h;
+        if (base && bpr > rowBytes) {
+            if (self.gifScratchSize < needed) {
+                uint8_t *buf = (uint8_t *)realloc(self.gifScratch, needed);
+                if (buf) {
+                    self.gifScratch = buf;
+                    self.gifScratchSize = needed;
                 }
             }
+            if (self.gifScratchSize >= needed) {
+                for (size_t row = 0; row < h; row++) {
+                    memcpy(self.gifScratch + row * rowBytes, base + row * bpr, rowBytes);
+                }
+                base = self.gifScratch;
+            } else {
+                base = NULL;
+            }
+        }
+        uint64_t elapsed = elapsed_ms(self);
+        CMTime pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
+        if (CMTIME_IS_NUMERIC(pts)) {
+            if (!CMTIME_IS_NUMERIC(self.firstGifPresentationTime)) {
+                self.firstGifPresentationTime = pts;
+                self.firstGifElapsedMs = elapsed;
+            }
+            CMTime delta = CMTimeSubtract(pts, self.firstGifPresentationTime);
+            if (CMTIME_IS_NUMERIC(delta)) {
+                elapsed = self.firstGifElapsedMs + (uint64_t)(MAX(0.0, CMTimeGetSeconds(delta)) * 1000.0);
+            }
+        }
+        if (base && w > 0 && h > 0 && bpr >= rowBytes
+            && self.gifCallback(self.gifContext, base, (uint32_t)w, (uint32_t)h, elapsed)) {
+            self.frameCount += 1;
+        } else {
+            self.runtimeError = @"写入 GIF 画面帧失败";
         }
         CVPixelBufferUnlockBaseAddress(imageBuf, kCVPixelBufferLock_ReadOnly);
         return;
@@ -130,7 +151,7 @@ static char *dup_nsstring(NSString *str) {
         return;
     }
     CMTime pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
-    if (!CMTIME_IS_VALID(pts)) {
+    if (!CMTIME_IS_NUMERIC(pts)) {
         return;
     }
     if (!self.sessionStarted) {
@@ -148,7 +169,11 @@ static char *dup_nsstring(NSString *str) {
     if (self.assetWriter.status == AVAssetWriterStatusWriting && self.videoInput.isReadyForMoreMediaData) {
         if ([self.videoInput appendSampleBuffer:sampleBuffer]) {
             self.frameCount += 1;
+        } else {
+            self.runtimeError = self.assetWriter.error.localizedDescription ?: @"写入 MP4 画面帧失败";
         }
+    } else if (self.assetWriter.status == AVAssetWriterStatusFailed) {
+        self.runtimeError = self.assetWriter.error.localizedDescription ?: @"MP4 编码中断";
     }
 }
 
@@ -250,7 +275,8 @@ static void *start_session_common(
         session.isGifMode = isGif;
         session.gifCallback = gif_cb;
         session.gifContext = gif_ctx;
-        session.startMonotonicSec = CFAbsoluteTimeGetCurrent();
+        session.startMonotonicSec = NSProcessInfo.processInfo.systemUptime;
+        session.firstGifPresentationTime = kCMTimeInvalid;
         session.sampleQueue = dispatch_queue_create("com.pinclip.recorder.samples", DISPATCH_QUEUE_SERIAL);
 
         if (!isGif) {
@@ -315,12 +341,16 @@ static void *start_session_common(
             startErr = err;
             dispatch_semaphore_signal(startSem);
         }];
-        if (dispatch_semaphore_wait(startSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC))) != 0) {
-            if (out_error) *out_error = dup_nsstring(@"启动录屏流超时");
-            return NULL;
-        }
-        if (startErr) {
-            if (out_error) *out_error = dup_nsstring(startErr.localizedDescription ?: @"启动录屏流失败");
+        BOOL started = dispatch_semaphore_wait(startSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC))) == 0;
+        if (!started || startErr) {
+            session.stopped = YES;
+            [stream stopCaptureWithCompletionHandler:nil];
+            // The caller may release the GIF callback context as soon as startup returns.
+            dispatch_sync(session.sampleQueue, ^{});
+            if (out_error) {
+                NSString *message = started ? startErr.localizedDescription : @"启动录屏流超时";
+                *out_error = dup_nsstring(message ?: @"启动录屏流失败");
+            }
             return NULL;
         }
 
@@ -370,34 +400,65 @@ uint64_t pinclip_mac_rec_frame_count(void *handle) {
     return session.frameCount;
 }
 
-bool pinclip_mac_rec_stop(void *handle, bool cancel, char **out_error) {
+uint64_t pinclip_mac_rec_elapsed_ms(void *handle) {
+    if (!handle) return 0;
+    return elapsed_ms((__bridge PinClipMacRecorderSession *)handle);
+}
+
+char *pinclip_mac_rec_copy_runtime_error(void *handle) {
+    if (!handle) return NULL;
+    @autoreleasepool {
+        PinClipMacRecorderSession *session = (__bridge PinClipMacRecorderSession *)handle;
+        NSString *message = session.runtimeError;
+        if (!message && session.assetWriter.status == AVAssetWriterStatusFailed) {
+            message = session.assetWriter.error.localizedDescription ?: @"MP4 编码中断";
+        }
+        return dup_nsstring(message);
+    }
+}
+
+bool pinclip_mac_rec_stop(void *handle, bool cancel, uint64_t *out_frame_count, char **out_error) {
     if (!handle) return true;
     @autoreleasepool {
         PinClipMacRecorderSession *session = (__bridge_transfer PinClipMacRecorderSession *)handle;
         session.stopped = YES;
 
         if (session.stream) {
+            __block NSError *stopError = nil;
             dispatch_semaphore_t stopSem = dispatch_semaphore_create(0);
             [session.stream stopCaptureWithCompletionHandler:^(NSError *err) {
-                (void)err;
+                stopError = err;
                 dispatch_semaphore_signal(stopSem);
             }];
-            dispatch_semaphore_wait(stopSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)));
+            BOOL stopped = dispatch_semaphore_wait(stopSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC))) == 0;
+            if (!cancel && !session.runtimeError) {
+                session.runtimeError = stopped ? stopError.localizedDescription : @"停止录屏流超时";
+            }
         }
 
         // Drain any in-flight sample callback before finalizing writer / freeing callback ctx.
         if (session.sampleQueue) {
             dispatch_sync(session.sampleQueue, ^{});
         }
+        if (out_frame_count) *out_frame_count = session.frameCount;
 
         if (session.isGifMode) {
-            return true;
+            if (cancel) return true;
+            if (!session.runtimeError && session.frameCount > 0) return true;
+            if (out_error) *out_error = dup_nsstring(session.runtimeError ?: @"未捕获到任何画面帧");
+            return false;
         }
 
         if (!session.assetWriter) {
             return true;
         }
-        if (cancel || !session.sessionStarted) {
+        if (session.assetWriter.status == AVAssetWriterStatusFailed) {
+            if (!cancel && out_error) {
+                *out_error = dup_nsstring(session.assetWriter.error.localizedDescription ?: @"MP4 编码中断");
+            }
+            return cancel;
+        }
+        if (cancel || session.runtimeError || session.frameCount == 0) {
             [session.assetWriter cancelWriting];
             if (!cancel && out_error) {
                 *out_error = dup_nsstring(session.runtimeError ?: @"未捕获到任何画面帧");
@@ -405,7 +466,7 @@ bool pinclip_mac_rec_stop(void *handle, bool cancel, char **out_error) {
             return cancel ? true : false;
         }
 
-        [session.videoInput markAsFinished];
+        // The writer finishes its inputs after all sample callbacks have drained.
         dispatch_semaphore_t finSem = dispatch_semaphore_create(0);
         [session.assetWriter finishWritingWithCompletionHandler:^{
             dispatch_semaphore_signal(finSem);

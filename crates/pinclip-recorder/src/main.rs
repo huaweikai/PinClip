@@ -109,6 +109,35 @@ pub fn emit_event(ev: &RecorderEvent) {
     }
 }
 
+pub fn emit_started(args: &RecordArgs, width: u32, height: u32) {
+    emit_event(&RecorderEvent::Started {
+        width,
+        height,
+        fps: args.fps,
+        format: args.format.as_str().into(),
+        output: args.output.to_string_lossy().into_owned(),
+    });
+}
+
+pub fn emit_finished(args: &RecordArgs, duration_ms: u64, frames: u64) -> Result<(), String> {
+    if frames == 0 {
+        return Err("未捕获到任何画面帧".into());
+    }
+    let file = std::fs::metadata(&args.output)
+        .map_err(|err| format!("无法读取录屏文件: {err}"))?;
+    if !file.is_file() || file.len() == 0 {
+        return Err("录屏文件为空".into());
+    }
+    emit_event(&RecorderEvent::Finished {
+        path: args.output.to_string_lossy().into_owned(),
+        duration_ms,
+        frames,
+        bytes: file.len(),
+        format: args.format.as_str().into(),
+    });
+    Ok(())
+}
+
 fn parse_args() -> Result<RecordArgs, String> {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let mut x: Option<i32> = None;

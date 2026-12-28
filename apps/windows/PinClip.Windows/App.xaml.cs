@@ -322,6 +322,7 @@ public partial class App : System.Windows.Application
         }
         if (_recordRegionWindow is not null)
         {
+            if (_recordRegionWindow.IsTransitioning) return;
             _recordRegionWindow.Close();
             _recordRegionWindow = null;
         }

@@ -3,10 +3,18 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::gif_enc::StreamingGifEncoder;
-use crate::{emit_event, RecordArgs, RecordFormat, RecorderEvent, CMD_CANCEL, CMD_RUNNING};
+use crate::{
+    emit_event, emit_finished, emit_started, RecordArgs, RecordFormat, RecorderEvent, CMD_CANCEL,
+    CMD_RUNNING,
+};
 
-type GifFrameCallback =
-    extern "C" fn(ctx: *mut c_void, bgra: *const u8, width: u32, height: u32, elapsed_ms: u64);
+type GifFrameCallback = extern "C" fn(
+    ctx: *mut c_void,
+    bgra: *const u8,
+    width: u32,
+    height: u32,
+    elapsed_ms: u64,
+) -> bool;
 
 extern "C" {
     fn pinclip_mac_rec_start_mp4(
@@ -39,10 +47,13 @@ extern "C" {
     ) -> *mut c_void;
 
     fn pinclip_mac_rec_frame_count(handle: *mut c_void) -> u64;
+    fn pinclip_mac_rec_elapsed_ms(handle: *mut c_void) -> u64;
+    fn pinclip_mac_rec_copy_runtime_error(handle: *mut c_void) -> *mut c_char;
 
     fn pinclip_mac_rec_stop(
         handle: *mut c_void,
         cancel: bool,
+        out_frame_count: *mut u64,
         out_error: *mut *mut c_char,
     ) -> bool;
 
@@ -61,9 +72,6 @@ unsafe fn take_error(ptr: *mut c_char, fallback: &str) -> String {
 struct GifCallbackState {
     encoder: Option<StreamingGifEncoder>,
     output_path: std::path::PathBuf,
-    nominal_delay_cs: u16,
-    last_elapsed_ms: Option<u64>,
-    frames: u64,
     error: Option<String>,
 }
 
@@ -73,39 +81,97 @@ extern "C" fn on_gif_frame(
     width: u32,
     height: u32,
     elapsed_ms: u64,
-) {
+) -> bool {
     if ctx.is_null() || bgra.is_null() || width == 0 || height == 0 {
-        return;
+        return false;
     }
+    // ScreenCaptureKit serializes these callbacks. Rust reads the state after native stop drains them.
     let state = unsafe { &mut *(ctx as *mut GifCallbackState) };
     if state.error.is_some() {
-        return;
+        return false;
     }
-    if state.encoder.is_none() {
-        match StreamingGifEncoder::create(&state.output_path, width, height, Some(width.max(height))) {
-            Ok(enc) => state.encoder = Some(enc),
-            Err(err) => {
-                state.error = Some(err);
-                return;
-            }
-        }
-    }
-    let delay_cs = match state.last_elapsed_ms {
-        Some(prev) => ((elapsed_ms.saturating_sub(prev)) / 10)
-            .max(u64::from(state.nominal_delay_cs))
-            .min(500) as u16,
-        None => state.nominal_delay_cs,
+    let Some(len) = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .filter(|&len| len <= isize::MAX as usize)
+    else {
+        state.error = Some("无效的 GIF 画面尺寸".into());
+        return false;
     };
-    state.last_elapsed_ms = Some(elapsed_ms);
-    let len = (width as usize) * (height as usize) * 4;
     let slice = unsafe { std::slice::from_raw_parts(bgra, len) };
-    if let Some(enc) = state.encoder.as_mut() {
-        if let Err(err) = enc.write_bgra_frame(slice, delay_cs) {
-            state.error = Some(err);
-            return;
+    let result = (|| {
+        if state.encoder.is_none() {
+            state.encoder = Some(StreamingGifEncoder::create(
+                &state.output_path,
+                width,
+                height,
+                Some(width.max(height)),
+            )?);
         }
-        state.frames += 1;
+        state
+            .encoder
+            .as_mut()
+            .expect("initialized GIF encoder")
+            .push_bgra_frame(slice, elapsed_ms)
+    })();
+    match result {
+        Ok(()) => true,
+        Err(error) => {
+            state.error = Some(error);
+            false
+        }
     }
+}
+
+fn monitor_capture(
+    handle: *mut c_void,
+    args: &RecordArgs,
+    width: u32,
+    height: u32,
+    control: &AtomicU8,
+) -> Result<u64, String> {
+    let waiting_since = Instant::now();
+    let mut started_at: Option<Instant> = None;
+    let mut last_progress = waiting_since;
+    while control.load(Ordering::SeqCst) == CMD_RUNNING {
+        let runtime_error = unsafe { pinclip_mac_rec_copy_runtime_error(handle) };
+        if !runtime_error.is_null() {
+            return Err(unsafe { take_error(runtime_error, "macOS 录屏中断") });
+        }
+
+        let frames = unsafe { pinclip_mac_rec_frame_count(handle) };
+        if let Some(start) = started_at {
+            if last_progress.elapsed() >= Duration::from_millis(400) {
+                last_progress = Instant::now();
+                emit_event(&RecorderEvent::Progress {
+                    elapsed_ms: start.elapsed().as_millis() as u64,
+                    frames,
+                });
+            }
+        } else if frames > 0 {
+            started_at = Some(Instant::now());
+            last_progress = Instant::now();
+            emit_started(args, width, height);
+        } else if waiting_since.elapsed() >= Duration::from_secs(4) {
+            return Err("等待录屏首帧超时".into());
+        }
+
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    Ok(started_at.map_or(0, |start| start.elapsed().as_millis() as u64))
+}
+
+fn stop_capture(handle: *mut c_void, discard: bool) -> Result<u64, String> {
+    let mut frames = 0;
+    let mut error = std::ptr::null_mut();
+    let ok = unsafe { pinclip_mac_rec_stop(handle, discard, &mut frames, &mut error) };
+    if !ok {
+        return Err(unsafe { take_error(error, "停止 macOS 录屏失败") });
+    }
+    if !error.is_null() {
+        unsafe { pinclip_mac_rec_free_cstr(error) };
+    }
+    Ok(frames)
 }
 
 pub fn run(args: &RecordArgs, control: &AtomicU8) -> Result<(), String> {
@@ -154,52 +220,18 @@ fn run_mp4(
         return Err(unsafe { take_error(err_ptr, "启动 macOS 区域录屏失败") });
     }
 
-    emit_event(&RecorderEvent::Started {
-        width: px_w,
-        height: px_h,
-        fps: args.fps,
-        format: "mp4".to_string(),
-        output: args.output.to_string_lossy().to_string(),
-    });
-
-    let start = Instant::now();
-    let mut last_progress = start;
-    while control.load(Ordering::SeqCst) == CMD_RUNNING {
-        std::thread::sleep(Duration::from_millis(30));
-        if last_progress.elapsed() >= Duration::from_millis(400) {
-            last_progress = Instant::now();
-            let frames = unsafe { pinclip_mac_rec_frame_count(handle) };
-            emit_event(&RecorderEvent::Progress {
-                elapsed_ms: start.elapsed().as_millis() as u64,
-                frames,
-            });
-        }
-    }
-
+    let capture = monitor_capture(handle, args, px_w, px_h, control);
     let cancelled = control.load(Ordering::SeqCst) == CMD_CANCEL;
-    let frames = unsafe { pinclip_mac_rec_frame_count(handle) };
-    let duration_ms = start.elapsed().as_millis() as u64;
-    let mut stop_err: *mut c_char = std::ptr::null_mut();
-    let ok = unsafe { pinclip_mac_rec_stop(handle, cancelled, &mut stop_err) };
+    let stopped = stop_capture(handle, cancelled || capture.is_err());
 
     if cancelled {
         let _ = std::fs::remove_file(&args.output);
         emit_event(&RecorderEvent::Cancelled);
         return Ok(());
     }
-    if !ok {
-        return Err(unsafe { take_error(stop_err, "封装 MP4 文件失败") });
-    }
-
-    let bytes = std::fs::metadata(&args.output).map(|m| m.len()).unwrap_or(0);
-    emit_event(&RecorderEvent::Finished {
-        path: args.output.to_string_lossy().to_string(),
-        duration_ms,
-        frames,
-        bytes,
-        format: "mp4".to_string(),
-    });
-    Ok(())
+    let duration_ms = capture?;
+    let frames = stopped?;
+    emit_finished(args, duration_ms, frames)
 }
 
 fn run_gif(
@@ -210,13 +242,9 @@ fn run_gif(
     h: f64,
     control: &AtomicU8,
 ) -> Result<(), String> {
-    let nominal_delay_cs = ((100.0 / f64::from(args.fps)).round() as u16).max(2);
     let mut gif_state = Box::new(GifCallbackState {
         encoder: None,
         output_path: args.output.clone(),
-        nominal_delay_cs,
-        last_elapsed_ms: None,
-        frames: 0,
         error: None,
     });
     let state_ptr = (&mut *gif_state as *mut GifCallbackState) as *mut c_void;
@@ -245,58 +273,24 @@ fn run_gif(
         return Err(unsafe { take_error(err_ptr, "启动 macOS GIF 录屏失败") });
     }
 
-    emit_event(&RecorderEvent::Started {
-        width: px_w,
-        height: px_h,
-        fps: args.fps,
-        format: "gif".to_string(),
-        output: args.output.to_string_lossy().to_string(),
-    });
-
-    let start = Instant::now();
-    let mut last_progress = start;
-    while control.load(Ordering::SeqCst) == CMD_RUNNING {
-        std::thread::sleep(Duration::from_millis(30));
-        if last_progress.elapsed() >= Duration::from_millis(400) {
-            last_progress = Instant::now();
-            let frames = unsafe { pinclip_mac_rec_frame_count(handle) };
-            emit_event(&RecorderEvent::Progress {
-                elapsed_ms: start.elapsed().as_millis() as u64,
-                frames,
-            });
-        }
-    }
-
+    let capture = monitor_capture(handle, args, px_w, px_h, control);
     let cancelled = control.load(Ordering::SeqCst) == CMD_CANCEL;
-    let duration_ms = start.elapsed().as_millis() as u64;
-    let mut stop_err: *mut c_char = std::ptr::null_mut();
-    let _ = unsafe { pinclip_mac_rec_stop(handle, cancelled, &mut stop_err) };
-    if !stop_err.is_null() {
-        unsafe { pinclip_mac_rec_free_cstr(stop_err) };
-    }
-
-    let frames = gif_state.frames;
-    let err = gif_state.error.take();
-    // Drop encoder to flush GIF trailer before checking file size.
-    gif_state.encoder = None;
+    let end_ms = unsafe { pinclip_mac_rec_elapsed_ms(handle) };
+    let stopped = stop_capture(handle, cancelled || capture.is_err());
+    let encoder = gif_state.encoder.take();
 
     if cancelled {
+        drop(encoder);
         let _ = std::fs::remove_file(&args.output);
         emit_event(&RecorderEvent::Cancelled);
         return Ok(());
     }
-    if let Some(msg) = err {
-        let _ = std::fs::remove_file(&args.output);
-        return Err(msg);
+    if let Some(error) = gif_state.error.take() {
+        return Err(error);
     }
-
-    let bytes = std::fs::metadata(&args.output).map(|m| m.len()).unwrap_or(0);
-    emit_event(&RecorderEvent::Finished {
-        path: args.output.to_string_lossy().to_string(),
-        duration_ms,
-        frames,
-        bytes,
-        format: "gif".to_string(),
-    });
-    Ok(())
+    capture?;
+    stopped?;
+    let encoder = encoder.ok_or("未捕获到任何画面帧")?;
+    let (frames, duration_ms) = encoder.finish(end_ms)?;
+    emit_finished(args, duration_ms, frames)
 }

@@ -801,10 +801,13 @@ final class RecordRegionController {
     private var isBusy = false
     private var didClose = false
     private var lastBarWidth: CGFloat = 0
-    private var startDate: Date?
+    private var startedAt: TimeInterval?
     private var tickTimer: Timer?
     private var dotDim = false
+    private var checkingRecorder = false
     private var keyMonitor: Any?
+
+    var isTransitioning: Bool { isBusy }
 
     private var currentFps: UInt32 {
         selectedFormat == "gif" ? gifFps : mp4Fps
@@ -1014,7 +1017,7 @@ final class RecordRegionController {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil
         }
-        if cancelIfRecording && isRecording {
+        if cancelIfRecording && isRecording && !isBusy {
             isRecording = false
             client.cancelRecorder()
         }
@@ -1550,13 +1553,18 @@ final class RecordRegionController {
                 )
             }
             DispatchQueue.main.async {
-                guard let self, !self.didClose else { return }
+                guard let self, !self.didClose else {
+                    if case .success = outcome {
+                        DispatchQueue.global(qos: .utility).async { clientRef.cancelRecorder() }
+                    }
+                    return
+                }
                 self.isBusy = false
                 self.setReadyControlsEnabled(true)
                 switch outcome {
                 case .success:
                     self.isRecording = true
-                    self.startDate = Date()
+                    self.startedAt = ProcessInfo.processInfo.systemUptime
                     self.timerLabel.stringValue = "00:00"
                     self.frameBorderView.layer?.borderColor = DesignTokens.Theme.Status.danger.light.cgColor
                     self.readyRow.isHidden = true
@@ -1594,7 +1602,7 @@ final class RecordRegionController {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let outcome = Result { try clientRef.stopRecorder() }
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, !self.didClose else { return }
                 self.isRecording = false
                 self.isBusy = false
                 self.closeAndCleanup(cancelIfRecording: false)
@@ -1616,11 +1624,28 @@ final class RecordRegionController {
     private func startTickTimer() {
         tickTimer?.invalidate()
         tickTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            guard let self, self.isRecording, let started = self.startDate else { return }
-            let sec = max(0, Int(Date().timeIntervalSince(started)))
+            guard let self, self.isRecording, let started = self.startedAt else { return }
+            let sec = max(0, Int(ProcessInfo.processInfo.systemUptime - started))
             self.timerLabel.stringValue = String(format: "%02d:%02d", sec / 60, sec % 60)
             self.dotDim.toggle()
             self.recDot.alphaValue = self.dotDim ? 0.35 : 1.0
+            if !self.dotDim { self.checkRecorderStatus() }
+        }
+    }
+
+    private func checkRecorderStatus() {
+        guard !checkingRecorder, !isBusy else { return }
+        checkingRecorder = true
+        let clientRef = client
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let recording = (try? clientRef.recorderStatus())?.recording
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.checkingRecorder = false
+                guard !self.didClose, self.isRecording, !self.isBusy, recording == false else { return }
+                // Stop collects the helper's terminal result and releases the session.
+                self.tapStop()
+            }
         }
     }
 }

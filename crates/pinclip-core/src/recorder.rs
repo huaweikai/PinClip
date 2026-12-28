@@ -16,6 +16,12 @@ const HELPER_BIN_NAME: &str = "pinclip-recorder.exe";
 #[cfg(not(target_os = "windows"))]
 const HELPER_BIN_NAME: &str = "pinclip-recorder";
 
+// ScreenCaptureKit enumerates displays and starts the stream before waiting for its first frame.
+#[cfg(target_os = "macos")]
+const START_TIMEOUT: Duration = Duration::from_secs(22);
+#[cfg(not(target_os = "macos"))]
+const START_TIMEOUT: Duration = Duration::from_secs(8);
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecorderStartParams {
     pub x: i32,
@@ -93,6 +99,7 @@ enum FinishOutcome {
 struct SharedProgress {
     elapsed_ms: u64,
     frames: u64,
+    terminated: bool,
 }
 
 struct ActiveRecording {
@@ -105,10 +112,35 @@ struct ActiveRecording {
     done_rx: mpsc::Receiver<FinishOutcome>,
 }
 
-static ACTIVE: OnceLock<Mutex<Option<ActiveRecording>>> = OnceLock::new();
+#[derive(Default)]
+struct RecorderState {
+    active: Option<ActiveRecording>,
+    ending: bool,
+}
 
-fn active_lock() -> &'static Mutex<Option<ActiveRecording>> {
-    ACTIVE.get_or_init(|| Mutex::new(None))
+static ACTIVE: OnceLock<Mutex<RecorderState>> = OnceLock::new();
+
+fn active_lock() -> &'static Mutex<RecorderState> {
+    ACTIVE.get_or_init(|| Mutex::new(RecorderState::default()))
+}
+
+struct EndingRecording(ActiveRecording);
+
+impl Drop for EndingRecording {
+    fn drop(&mut self) {
+        if let Ok(mut state) = active_lock().lock() {
+            state.ending = false;
+        }
+    }
+}
+
+fn take_active_recording() -> Result<Option<EndingRecording>, String> {
+    let mut state = active_lock().lock().map_err(|_| "录屏状态锁异常")?;
+    let Some(session) = state.active.take() else {
+        return Ok(None);
+    };
+    state.ending = true;
+    Ok(Some(EndingRecording(session)))
 }
 
 /// Locates the bundled short-lived `pinclip-recorder` helper binary.
@@ -196,18 +228,22 @@ pub fn status(helper_dir: Option<&Path>) -> RecorderStatus {
             output_path: None,
         };
     };
-    if let Some(rec) = guard.as_ref() {
-        let (elapsed_ms, frames) = rec
+    if let Some(rec) = guard.active.as_ref() {
+        let (elapsed_ms, frames, recording) = rec
             .progress
             .lock()
             .map(|p| {
-                let wall = rec.started_at.elapsed().as_millis() as u64;
-                (p.elapsed_ms.max(wall), p.frames)
+                let elapsed_ms = if p.terminated {
+                    p.elapsed_ms
+                } else {
+                    p.elapsed_ms.max(rec.started_at.elapsed().as_millis() as u64)
+                };
+                (elapsed_ms, p.frames, !p.terminated)
             })
-            .unwrap_or_else(|_| (rec.started_at.elapsed().as_millis() as u64, 0));
+            .unwrap_or((0, 0, false));
         RecorderStatus {
             available,
-            recording: true,
+            recording,
             elapsed_ms,
             frames,
             format: Some(rec.format.clone()),
@@ -243,7 +279,7 @@ pub fn start(
     let mut guard = active_lock()
         .lock()
         .map_err(|_| "录屏状态锁异常".to_string())?;
-    if guard.is_some() {
+    if guard.active.is_some() || guard.ending {
         return Err("当前已有正在进行的录屏任务".to_string());
     }
 
@@ -288,50 +324,49 @@ pub fn start(
         .spawn()
         .map_err(|e| format!("启动录屏引擎失败: {e}"))?;
     let stdin = child.stdin.take();
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "无法读取录屏引擎输出".to_string())?;
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("无法读取录屏引擎输出".to_string());
+    };
 
     let progress = Arc::new(Mutex::new(SharedProgress {
         elapsed_ms: 0,
         frames: 0,
+        terminated: false,
     }));
     let (start_tx, start_rx) = mpsc::channel::<Result<(), String>>();
     let (done_tx, done_rx) = mpsc::channel::<FinishOutcome>();
     let progress_bg = Arc::clone(&progress);
 
-    std::thread::Builder::new()
+    let listener = std::thread::Builder::new()
         .name("pinclip-recorder-io".to_string())
         .spawn(move || {
             let mut reader = BufReader::new(stdout);
             let mut line = String::new();
             let mut started_sent = false;
-            let mut finished_sent = false;
 
-            loop {
+            let outcome = loop {
                 line.clear();
                 match reader.read_line(&mut line) {
-                    Ok(0) => break,
+                    Ok(0) | Err(_) => {
+                        break FinishOutcome::Error("录屏进程意外结束".to_string());
+                    }
                     Ok(_) => {
-                        let trimmed = line.trim();
-                        if trimmed.is_empty() {
-                            continue;
-                        }
-                        let Ok(ev) = serde_json::from_str::<HelperEvent>(trimmed) else {
+                        let Ok(event) = serde_json::from_str::<HelperEvent>(line.trim()) else {
                             continue;
                         };
-                        match ev {
-                            HelperEvent::Started { .. } => {
+                        match event {
+                            HelperEvent::Started {} => {
                                 if !started_sent {
                                     let _ = start_tx.send(Ok(()));
                                     started_sent = true;
                                 }
                             }
                             HelperEvent::Progress { elapsed_ms, frames } => {
-                                if let Ok(mut p) = progress_bg.lock() {
-                                    p.elapsed_ms = elapsed_ms;
-                                    p.frames = frames;
+                                if let Ok(mut progress) = progress_bg.lock() {
+                                    progress.elapsed_ms = elapsed_ms;
+                                    progress.frames = frames;
                                 }
                             }
                             HelperEvent::Finished {
@@ -341,48 +376,40 @@ pub fn start(
                                 bytes,
                                 format,
                             } => {
-                                finished_sent = true;
-                                let _ = done_tx.send(FinishOutcome::Finished(
-                                    RecorderFinishResult {
-                                        path,
-                                        duration_ms,
-                                        frames,
-                                        bytes,
-                                        format,
-                                    },
-                                ));
-                                break;
+                                break FinishOutcome::Finished(RecorderFinishResult {
+                                    path,
+                                    duration_ms,
+                                    frames,
+                                    bytes,
+                                    format,
+                                });
                             }
-                            HelperEvent::Cancelled => {
-                                finished_sent = true;
-                                let _ = done_tx.send(FinishOutcome::Cancelled);
-                                break;
-                            }
-                            HelperEvent::Error { message } => {
-                                if !started_sent {
-                                    let _ = start_tx.send(Err(message.clone()));
-                                    started_sent = true;
-                                }
-                                finished_sent = true;
-                                let _ = done_tx.send(FinishOutcome::Error(message));
-                                break;
-                            }
+                            HelperEvent::Cancelled => break FinishOutcome::Cancelled,
+                            HelperEvent::Error { message } => break FinishOutcome::Error(message),
                         }
                     }
-                    Err(_) => break,
                 }
-            }
+            };
 
+            if let Ok(mut progress) = progress_bg.lock() {
+                progress.terminated = true;
+            }
             if !started_sent {
-                let _ = start_tx.send(Err("录屏引擎异常退出".to_string()));
+                let reason = match &outcome {
+                    FinishOutcome::Error(message) => message.clone(),
+                    _ => "录屏在首帧前已结束".to_string(),
+                };
+                let _ = start_tx.send(Err(reason));
             }
-            if !finished_sent {
-                let _ = done_tx.send(FinishOutcome::Error("录屏进程意外结束".to_string()));
-            }
-        })
-        .map_err(|e| format!("创建录屏通信线程失败: {e}"))?;
+            let _ = done_tx.send(outcome);
+        });
+    if let Err(err) = listener {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("创建录屏通信线程失败: {err}"));
+    }
 
-    match start_rx.recv_timeout(Duration::from_secs(8)) {
+    match start_rx.recv_timeout(START_TIMEOUT) {
         Ok(Ok(())) => {}
         Ok(Err(msg)) => {
             let _ = child.kill();
@@ -397,7 +424,7 @@ pub fn start(
     }
 
     let out_str = output_path.to_string_lossy().to_string();
-    *guard = Some(ActiveRecording {
+    guard.active = Some(ActiveRecording {
         child,
         stdin,
         started_at: Instant::now(),
@@ -418,14 +445,9 @@ pub fn start(
 }
 
 pub fn stop() -> Result<RecorderFinishResult, String> {
-    let mut session = {
-        let mut guard = active_lock()
-            .lock()
-            .map_err(|_| "录屏状态锁异常".to_string())?;
-        guard
-            .take()
-            .ok_or_else(|| "当前没有进行中的录屏任务".to_string())?
-    };
+    let mut ending = take_active_recording()?
+        .ok_or_else(|| "当前没有进行中的录屏任务".to_string())?;
+    let session = &mut ending.0;
 
     if let Some(mut stdin) = session.stdin.take() {
         let _ = writeln!(stdin, "stop");
@@ -433,28 +455,41 @@ pub fn stop() -> Result<RecorderFinishResult, String> {
     }
 
     let outcome = session.done_rx.recv_timeout(Duration::from_secs(20));
-    let _ = wait_child_bounded(&mut session.child, Duration::from_secs(5));
+    if !wait_child_bounded(&mut session.child, Duration::from_secs(5)) {
+        let _ = session.child.kill();
+        let _ = session.child.wait();
+    }
 
     match outcome {
-        Ok(FinishOutcome::Finished(result)) => Ok(result),
+        Ok(FinishOutcome::Finished(result)) => validate_finished_output(&session.output_path, result),
         Ok(FinishOutcome::Cancelled) => Err("录屏已取消".to_string()),
         Ok(FinishOutcome::Error(msg)) => Err(msg),
-        Err(_) => {
-            let _ = session.child.kill();
-            let _ = session.child.wait();
-            Err("停止录屏并保存文件超时".to_string())
-        }
+        Err(_) => Err("停止录屏并保存文件超时".to_string()),
     }
 }
 
+fn validate_finished_output(
+    path: &Path,
+    result: RecorderFinishResult,
+) -> Result<RecorderFinishResult, String> {
+    if result.frames == 0 {
+        return Err("未捕获到任何画面帧".into());
+    }
+    if Path::new(&result.path) != path {
+        return Err("录屏结果路径与当前任务不符".into());
+    }
+    let file = std::fs::metadata(path).map_err(|err| format!("无法读取录屏文件: {err}"))?;
+    if !file.is_file() || file.len() == 0 || file.len() != result.bytes {
+        return Err("录屏文件为空或未完整写入".into());
+    }
+    Ok(result)
+}
+
 pub fn cancel_active() {
-    let session = match active_lock().lock() {
-        Ok(mut guard) => guard.take(),
-        Err(_) => None,
-    };
-    let Some(mut session) = session else {
+    let Ok(Some(mut ending)) = take_active_recording() else {
         return;
     };
+    let session = &mut ending.0;
     if let Some(mut stdin) = session.stdin.take() {
         let _ = writeln!(stdin, "cancel");
         let _ = stdin.flush();

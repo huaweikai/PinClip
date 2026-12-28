@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::gif_enc::StreamingGifEncoder;
 use crate::{
-    compute_output_dimensions, emit_event, RecordArgs, RecordFormat, RecorderEvent, CMD_CANCEL,
+    compute_output_dimensions, emit_event, emit_finished, emit_started, RecordArgs, RecordFormat, RecorderEvent, CMD_CANCEL,
     CMD_RUNNING,
 };
 
@@ -532,14 +532,6 @@ fn run_mp4(
     )?;
     let writer = Mp4SinkWriter::create(&args.output, out_w, out_h, args.fps)?;
 
-    emit_event(&RecorderEvent::Started {
-        width: out_w,
-        height: out_h,
-        fps: args.fps,
-        format: "mp4".to_string(),
-        output: args.output.to_string_lossy().to_string(),
-    });
-
     let frame_period = Duration::from_secs_f64(1.0 / f64::from(args.fps));
     let start = Instant::now();
     let mut last_progress = start;
@@ -559,6 +551,9 @@ fn run_mp4(
         writer.write_frame(pixels, ts_100ns, dur_100ns)?;
         prev_ts_100ns = ts_100ns;
         frames += 1;
+        if frames == 1 {
+            emit_started(args, out_w, out_h);
+        }
 
         if last_progress.elapsed() >= Duration::from_millis(400) {
             last_progress = Instant::now();
@@ -581,17 +576,12 @@ fn run_mp4(
         return Ok(());
     }
 
+    if frames == 0 {
+        return Err("未捕获到任何画面帧".into());
+    }
     let duration_ms = start.elapsed().as_millis() as u64;
     writer.finalize()?;
-    let bytes = std::fs::metadata(&args.output).map(|m| m.len()).unwrap_or(0);
-    emit_event(&RecorderEvent::Finished {
-        path: args.output.to_string_lossy().to_string(),
-        duration_ms,
-        frames,
-        bytes,
-        format: "mp4".to_string(),
-    });
-    Ok(())
+    emit_finished(args, duration_ms, frames)
 }
 
 fn run_gif(
@@ -615,16 +605,7 @@ fn run_gif(
     let mut encoder = StreamingGifEncoder::create(&args.output, out_w, out_h, Some(out_w.max(out_h)))?;
     let (enc_w, enc_h) = encoder.dimensions();
 
-    emit_event(&RecorderEvent::Started {
-        width: enc_w,
-        height: enc_h,
-        fps: args.fps,
-        format: "gif".to_string(),
-        output: args.output.to_string_lossy().to_string(),
-    });
-
     let frame_period = Duration::from_secs_f64(1.0 / f64::from(args.fps));
-    let nominal_delay_cs = ((100.0 / f64::from(args.fps)).round() as u16).max(2);
     let start = Instant::now();
     let mut last_progress = start;
     let mut frames: u64 = 0;
@@ -632,12 +613,11 @@ fn run_gif(
     while control.load(Ordering::SeqCst) == CMD_RUNNING {
         let frame_start = Instant::now();
         let pixels = capturer.capture_frame()?;
-        let spent_capture = frame_start.elapsed();
-        let delay_cs = (spent_capture.as_millis() / 10)
-            .max(u128::from(nominal_delay_cs))
-            .min(500) as u16;
-        encoder.write_bgra_frame(pixels, delay_cs)?;
+        encoder.push_bgra_frame(pixels, frame_start.duration_since(start).as_millis() as u64)?;
         frames += 1;
+        if frames == 1 {
+            emit_started(args, enc_w, enc_h);
+        }
 
         if last_progress.elapsed() >= Duration::from_millis(400) {
             last_progress = Instant::now();
@@ -661,16 +641,8 @@ fn run_gif(
     }
 
     let duration_ms = start.elapsed().as_millis() as u64;
-    drop(encoder);
-    let bytes = std::fs::metadata(&args.output).map(|m| m.len()).unwrap_or(0);
-    emit_event(&RecorderEvent::Finished {
-        path: args.output.to_string_lossy().to_string(),
-        duration_ms,
-        frames,
-        bytes,
-        format: "gif".to_string(),
-    });
-    Ok(())
+    let (written_frames, duration_ms) = encoder.finish(duration_ms)?;
+    emit_finished(args, duration_ms, written_frames)
 }
 
 fn sleep_interruptible(total: Duration, control: &AtomicU8) {

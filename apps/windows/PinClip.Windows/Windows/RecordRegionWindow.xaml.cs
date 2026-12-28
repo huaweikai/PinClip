@@ -196,7 +196,7 @@ public partial class RecordRegionWindow : Window
     private readonly DispatcherTimer _tickTimer;
 
     private HwndSource? _hwndSource;
-    private DateTime _startedUtc;
+    private readonly System.Diagnostics.Stopwatch _recordingClock = new();
     private string _format = "mp4";
     private uint _mp4Fps = 30;
     private uint _gifFps = 15;
@@ -205,6 +205,10 @@ public partial class RecordRegionWindow : Window
     private bool _isRecording;
     private bool _isBusy;
     private bool _dotDim;
+    private bool _checkingRecorder;
+    private bool _closed;
+
+    internal bool IsTransitioning => _isBusy;
 
     // Live recording annotation state
     private bool _annotateMode;
@@ -252,14 +256,14 @@ public partial class RecordRegionWindow : Window
         _monH = monH;
 
         _tickTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-        _tickTimer.Tick += (_, _) =>
+        _tickTimer.Tick += async (_, _) =>
         {
             if (!_isRecording) return;
-            var elapsed = DateTime.UtcNow - _startedUtc;
-            int totalSec = Math.Max(0, (int)elapsed.TotalSeconds);
+            int totalSec = (int)_recordingClock.Elapsed.TotalSeconds;
             TimerText.Text = $"{totalSec / 60:D2}:{totalSec % 60:D2}";
             _dotDim = !_dotDim;
             RecDot.Opacity = _dotDim ? 0.35 : 1.0;
+            if (!_dotDim) await CheckRecorderStatusAsync();
         };
 
         ApplyLabels();
@@ -279,11 +283,12 @@ public partial class RecordRegionWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _closed = true;
         _tickTimer.Stop();
         ClearAllAnnotations(refreshUi: false);
         _hwndSource?.RemoveHook(WndProc);
         _hwndSource = null;
-        if (_isRecording)
+        if (_isRecording && !_isBusy)
         {
             _isRecording = false;
             try { _core.CancelRecorder(); } catch { /* ignore on close */ }
@@ -1341,7 +1346,7 @@ public partial class RecordRegionWindow : Window
 
     private async Task StartRecordingAsync()
     {
-        if (_isRecording || _isBusy) return;
+        if (_closed || _isRecording || _isBusy) return;
         _isBusy = true;
         SetReadyControlsEnabled(false);
 
@@ -1356,9 +1361,14 @@ public partial class RecordRegionWindow : Window
                 CurrentFps,
                 CurrentMaxEdge,
                 _showCursor);
+            if (_closed)
+            {
+                await Task.Run(_core.CancelRecorder);
+                return;
+            }
             _isRecording = true;
             _annotateMode = false;
-            _startedUtc = DateTime.UtcNow;
+            _recordingClock.Restart();
             TimerText.Text = "00:00";
             RecDot.Opacity = 1.0;
             RegionFrame.BorderBrush = RecordingFrameBrush;
@@ -1371,13 +1381,38 @@ public partial class RecordRegionWindow : Window
         catch (Exception ex)
         {
             _isRecording = false;
+            if (_closed) return;
             RecordingFailed?.Invoke(string.IsNullOrWhiteSpace(ex.Message) ? L10n.RecordFailed : ex.Message);
             Close();
         }
         finally
         {
             _isBusy = false;
-            SetReadyControlsEnabled(true);
+            if (!_closed) SetReadyControlsEnabled(true);
+        }
+    }
+
+    private async Task CheckRecorderStatusAsync()
+    {
+        if (_checkingRecorder || _isBusy) return;
+        _checkingRecorder = true;
+        RecorderStatus status;
+        try
+        {
+            status = await Task.Run(_core.GetRecorderStatus);
+        }
+        catch
+        {
+            // Retry on the next tick if the status request itself failed.
+            return;
+        }
+        finally
+        {
+            _checkingRecorder = false;
+        }
+        if (!_closed && _isRecording && !_isBusy && !status.Recording)
+        {
+            await StopRecordingAsync();
         }
     }
 
@@ -1388,7 +1423,7 @@ public partial class RecordRegionWindow : Window
 
     private async Task StopRecordingAsync()
     {
-        if (!_isRecording || _isBusy) return;
+        if (_closed || !_isRecording || _isBusy) return;
         _isBusy = true;
         _annotateMode = false;
         ClearAllAnnotations(refreshUi: false);
@@ -1403,12 +1438,14 @@ public partial class RecordRegionWindow : Window
         {
             var result = await _core.StopRecorderAsync();
             _isRecording = false;
+            if (_closed) return;
             Close();
             RecordingSaved?.Invoke(result);
         }
         catch (Exception ex)
         {
             _isRecording = false;
+            if (_closed) return;
             Close();
             RecordingFailed?.Invoke(string.IsNullOrWhiteSpace(ex.Message) ? L10n.RecordFailed : ex.Message);
         }

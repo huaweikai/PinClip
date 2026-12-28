@@ -467,6 +467,7 @@ final class AppCoordinator: NSObject {
             return
         }
         if let rec = recordRegionController {
+            guard !rec.isTransitioning else { return }
             rec.closeAndCleanup()
             recordRegionController = nil
             return
