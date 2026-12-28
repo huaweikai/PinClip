@@ -41,6 +41,7 @@ struct PinLiveTextImageSurface: NSViewRepresentable {
     let onDoubleClick: () -> Void
     let onDragChanged: (Bool) -> Void
     var onCopyText: ((String) -> Void)? = nil
+    var appendContextMenuItems: ((NSMenu) -> Void)? = nil
 
     func makeNSView(context: Context) -> PinLiveTextContainerView {
         let view = PinLiveTextContainerView(frame: .zero)
@@ -64,6 +65,7 @@ struct PinLiveTextImageSurface: NSViewRepresentable {
         view.onDoubleClick = onDoubleClick
         view.onDragChanged = onDragChanged
         view.onCopyText = onCopyText
+        view.appendContextMenuItems = appendContextMenuItems
         view.setImage(image)
         view.setLiveTextEnabled(liveTextEnabled)
         view.setLockTextSelection(lockTextSelection)
@@ -82,6 +84,9 @@ final class PinLiveTextContainerView: NSView {
     var onDragChanged: ((Bool) -> Void)?
     var onCopyText: ((String) -> Void)? {
         didSet { textOverlay.onCopyText = onCopyText }
+    }
+    var appendContextMenuItems: ((NSMenu) -> Void)? {
+        didSet { textOverlay.appendContextMenuItems = appendContextMenuItems }
     }
 
     private let imageView = NSImageView()
@@ -202,6 +207,13 @@ final class PinLiveTextContainerView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         handleBlankAreaMouseDown(with: event)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let appendContextMenuItems else { return nil }
+        let menu = NSMenu()
+        appendContextMenuItems(menu)
+        return menu.items.isEmpty ? nil : menu
     }
 
     private func handleBlankAreaMouseDown(with event: NSEvent) {

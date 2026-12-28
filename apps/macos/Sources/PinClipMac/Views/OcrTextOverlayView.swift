@@ -91,6 +91,7 @@ final class CustomLiveTextOverlayNSView: NSView {
     var lockTextSelection: Bool = false
     var onCopyText: ((String) -> Void)?
     var onBlankAreaMouseDown: ((NSEvent) -> Void)?
+    var appendContextMenuItems: ((NSMenu) -> Void)?
 
     private var layouts: [BlockLayout] = []
     private var selectionAnchor: TextPosition?
@@ -260,7 +261,6 @@ final class CustomLiveTextOverlayNSView: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let pt = convert(event.locationInWindow, from: nil)
         let hit = hitLayout(at: pt, padding: 4)
-        guard hasActiveSelection || hit != nil else { return nil }
 
         let menu = NSMenu()
         if hasActiveSelection {
@@ -282,7 +282,7 @@ final class CustomLiveTextOverlayNSView: NSView {
             menu.addItem(copyLine)
         }
 
-        if !layouts.isEmpty {
+        if (hasActiveSelection || hit != nil) && !layouts.isEmpty {
             let selectAllItem = NSMenuItem(
                 title: L10n.Pin.selectAll.resolve(isChinese: isChinese),
                 action: #selector(selectAll(_:)),
@@ -291,7 +291,15 @@ final class CustomLiveTextOverlayNSView: NSView {
             selectAllItem.target = self
             menu.addItem(selectAllItem)
         }
-        return menu
+
+        if let appendContextMenuItems {
+            if !menu.items.isEmpty {
+                menu.addItem(.separator())
+            }
+            appendContextMenuItems(menu)
+        }
+
+        return menu.items.isEmpty ? nil : menu
     }
 
     @objc private func copyClickedLine(_ sender: NSMenuItem) {

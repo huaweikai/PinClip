@@ -265,6 +265,13 @@ struct OcrBlock: Codable, Identifiable, Equatable {
     let text_color: String
 }
 
+struct OcrTableResult: Codable, Equatable {
+    let rows: Int
+    let cols: Int
+    let tsv: String
+    let markdown: String
+}
+
 struct PrivacyRegion: Codable, Equatable {
     let x: Double
     let y: Double
@@ -812,6 +819,17 @@ final class PinClipClient: ObservableObject {
 
     func ocrImageFile(_ pngPath: String, detailed: Bool = false) throws -> [OcrBlock] {
         try invoke("ocr_image_file", payload: Self.packsPayload(["png_path": pngPath, "detailed": detailed]))
+    }
+
+    func ocrBlocksToTable(_ blocks: [OcrBlock]) throws -> OcrTableResult {
+        let rawBlocks: [[String: Any]] = blocks.map {
+            ["text": $0.text, "x": $0.x, "y": $0.y, "width": $0.width, "height": $0.height]
+        }
+        return try invoke("ocr_blocks_to_table", payload: ["blocks": rawBlocks])
+    }
+
+    func ocrTableFromImageFile(_ pngPath: String) throws -> OcrTableResult {
+        try invoke("ocr_table_from_image_file", payload: Self.packsPayload(["png_path": pngPath]))
     }
 
     func detectQrInImageFile(_ pngPath: String) throws -> [String] {

@@ -288,6 +288,21 @@ public sealed class TranslateHistoryItem
     public long CreatedAt { get; set; }
 }
 
+public sealed class OcrTableResult
+{
+    [JsonPropertyName("rows")]
+    public int Rows { get; set; }
+
+    [JsonPropertyName("cols")]
+    public int Cols { get; set; }
+
+    [JsonPropertyName("tsv")]
+    public string Tsv { get; set; } = string.Empty;
+
+    [JsonPropertyName("markdown")]
+    public string Markdown { get; set; } = string.Empty;
+}
+
 public sealed class OcrBlock
 {
     [JsonPropertyName("text")]

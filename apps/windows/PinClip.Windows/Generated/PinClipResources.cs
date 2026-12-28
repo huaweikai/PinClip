@@ -401,7 +401,7 @@ public static class L10n
     public static string AboutCopyright => I18n.T("用 Rust · Swift · WPF 匠心打造", "Crafted with Rust · Swift · WPF");
     public static string TranslateNamingLabel => I18n.T("变量命名", "Naming");
     public static string TranslateNamingCopied => I18n.T("已复制命名", "Identifier copied");
-    public static string CaptureActionOcr => I18n.T("OCR 选字 (O)", "OCR Select (O)");
+    public static string CaptureActionOcr => I18n.T("OCR 选字 (O · 右键复制表格)", "OCR Select (O · Right-click table)");
     public static string DevInsightJwt => I18n.T("JWT", "JWT");
     public static string DevInsightJwtValid => I18n.T("有效", "Valid");
     public static string DevInsightJwtExpired => I18n.T("已过期", "Expired");
@@ -507,9 +507,17 @@ public static class L10n
     public static string PinToastRotated => I18n.T("已旋转 90°", "Rotated 90°");
     public static string PinToastFlipped => I18n.T("已水平翻转", "Flipped horizontally");
     public static string PinClipboardEmpty => I18n.T("剪贴板暂无可贴图的图片或文本", "Clipboard has no image or text to pin");
-    public static string CaptureActionBeautify => I18n.T("美化边距 (B)", "Beautify Frame (B)");
+    public static string PinCopyTableTsv => I18n.T("复制为表格 (TSV · Excel)", "Copy as Table (TSV · Excel)");
+    public static string PinCopyTableMd => I18n.T("复制为表格 (Markdown)", "Copy as Table (Markdown)");
+    public static string PinTableCopiedPrefix => I18n.T("已复制表格 ", "Copied table ");
+    public static string PinTableEmpty => I18n.T("未识别到表格内容", "No table text detected");
+    public static string CaptureActionBeautify => I18n.T("美化边距 (B · 右键切换风格 / Shift+B)", "Beautify Frame (B · Right-click presets / Shift+B)");
     public static string CaptureBeautifyOn => I18n.T("已开启美化边距", "Beautify frame on");
     public static string CaptureBeautifyOff => I18n.T("已关闭美化边距", "Beautify frame off");
+    public static string CaptureBeautifyPresetAurora => I18n.T("极光浅色", "Aurora Light");
+    public static string CaptureBeautifyPresetDark => I18n.T("深邃极光", "Aurora Dark");
+    public static string CaptureBeautifyPresetMinimal => I18n.T("纯白极简", "Minimal Light");
+    public static string CaptureBeautifyPresetTransparent => I18n.T("透明圆角阴影", "Transparent Shadow");
     public static string PinCopyAllText => I18n.T("复制全部文字 (O)", "Copy All Text (O)");
     public static string PinOcrReady => I18n.T("文字已就绪 · 可直接在图上框选", "Text ready · Drag on image to select");
     public static string PinOcrEmpty => I18n.T("未识别到文字", "No text detected");

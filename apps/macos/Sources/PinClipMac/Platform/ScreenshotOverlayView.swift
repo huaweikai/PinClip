@@ -8,11 +8,13 @@ struct ScreenshotCapturePayload {
     let annotations: [AnnotationItem]
     let mosaicImage: CGImage?
     let beautify: Bool
+    let beautifyPreset: BeautifyPreset
 }
 
 enum ScreenshotOverlayAction {
     case pin(ScreenshotCapturePayload)
     case ocr(ScreenshotCapturePayload)
+    case ocrTable(ScreenshotCapturePayload, PinTableExportFormat)
     case qr(ScreenshotCapturePayload)
     case translate(ScreenshotCapturePayload)
     case record(CGRect)
@@ -143,6 +145,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private var hidesPrivacyMasksInPreview = false
     private var cachedMosaicImage: CGImage?
     private var isBeautifyEnabled: Bool = false
+    private var beautifyPreset: BeautifyPreset = BeautifyPreset.lastSelected
     private var colorSampleFormat: ColorSampleFormat = .hex
     private var wasShiftPressed: Bool = false
 
@@ -531,12 +534,23 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         actionBar.addSubview(makeDivider(x: xCursor, y: 9, height: 20))
         xCursor += 7
 
-        // 2.5 Beautify frame toggle & QR code scan icon buttons
-        beautifyButton = makeIconButton(
-            symbol: PinClipIcons.beautify,
-            tooltip: L10n.Capture.actionBeautify.resolve(isChinese: isChinese),
-            selector: #selector(tapBeautify)
-        )
+        // 2.5 Beautify frame toggle (right-click for style presets) & QR code scan icon buttons
+        let beauBtn = RightClickIconButton()
+        beauBtn.bezelStyle = .rounded
+        beauBtn.isBordered = false
+        beauBtn.wantsLayer = true
+        beauBtn.layer?.cornerRadius = 6
+        beauBtn.target = self
+        beauBtn.action = #selector(tapBeautify)
+        beauBtn.toolTip = L10n.Capture.actionBeautify.resolve(isChinese: isChinese)
+        beauBtn.image = NSImage(systemSymbolName: PinClipIcons.beautify, accessibilityDescription: beauBtn.toolTip)
+        beauBtn.imagePosition = .imageOnly
+        beauBtn.contentTintColor = NSColor.white.withAlphaComponent(0.92)
+        beauBtn.title = ""
+        beauBtn.onRightClick = { [weak self] event in
+            self?.showBeautifyPresetMenu(from: event)
+        }
+        beautifyButton = beauBtn
         beautifyButton.frame = NSRect(x: xCursor, y: 5, width: 26, height: 28)
         actionBar.addSubview(beautifyButton)
         xCursor += 28
@@ -609,6 +623,12 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 action: spec.selector
             )
             btn.frame = NSRect(x: xCursor, y: 5, width: btn.idealWidth, height: 28)
+            if spec.selector == #selector(tapOcr) {
+                btn.onRightClick = { [weak self, weak btn] event in
+                    guard let self, let btn else { return }
+                    self.showOcrTableMenu(from: event, anchor: btn)
+                }
+            }
             actionBar.addSubview(btn)
             xCursor += btn.idealWidth + 4
         }
@@ -1588,6 +1608,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 triggerScroll(rect: rect)
             }
 
+        case kVK_ANSI_B where mods == .shift:
+            if case .selected = phase { cycleBeautifyPreset() }
+
         case kVK_ANSI_B where mods.isEmpty:
             if case .selected = phase { tapBeautify() }
 
@@ -1648,7 +1671,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     private func finalizeSelection(_ rect: CGRect) {
         if autoTranslateMode {
-            let payload = ScreenshotCapturePayload(rect: rect, annotations: [], mosaicImage: nil, beautify: false)
+            let payload = ScreenshotCapturePayload(rect: rect, annotations: [], mosaicImage: nil, beautify: false, beautifyPreset: beautifyPreset)
             confirmWithFlash(rect: rect) { [weak self] in
                 self?.onAction(.translate(payload))
             }
@@ -1896,7 +1919,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             rect: rect,
             annotations: annotations,
             mosaicImage: cachedMosaicImage,
-            beautify: isBeautifyEnabled
+            beautify: isBeautifyEnabled,
+            beautifyPreset: beautifyPreset
         )
         let action = builder(payload)
         confirmWithFlash(rect: rect) { [weak self] in
@@ -1984,6 +2008,34 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     @objc private func tapRedo() { redoAnnotation() }
     @objc private func tapPin() { emitSelectedAction { .pin($0) } }
     @objc private func tapOcr() { emitSelectedAction { .ocr($0) } }
+
+    private func showOcrTableMenu(from event: NSEvent, anchor: NSView) {
+        let menu = NSMenu()
+        let tsv = NSMenuItem(
+            title: L10n.Pin.copyTableTsv.resolve(isChinese: isChinese),
+            action: #selector(tapOcrTableTsv),
+            keyEquivalent: ""
+        )
+        tsv.target = self
+        menu.addItem(tsv)
+
+        let md = NSMenuItem(
+            title: L10n.Pin.copyTableMd.resolve(isChinese: isChinese),
+            action: #selector(tapOcrTableMd),
+            keyEquivalent: ""
+        )
+        md.target = self
+        menu.addItem(md)
+        NSMenu.popUpContextMenu(menu, with: event, for: anchor)
+    }
+
+    @objc private func tapOcrTableTsv() {
+        emitSelectedAction { .ocrTable($0, .tsv) }
+    }
+
+    @objc private func tapOcrTableMd() {
+        emitSelectedAction { .ocrTable($0, .markdown) }
+    }
     @objc private func tapQr() { emitSelectedAction { .qr($0) } }
     @objc private func tapPrivacyRedact() { performPrivacyRedaction() }
     @objc private func tapRecord() {
@@ -2026,6 +2078,49 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         isBeautifyEnabled.toggle()
         PinMotion.haptic(.alignment)
         refreshToolbarState()
+        let label = beautifyPreset.label.resolve(isChinese: isChinese)
+        let msg = isBeautifyEnabled
+            ? "\(L10n.Capture.beautifyOn.resolve(isChinese: isChinese)) · \(label)"
+            : L10n.Capture.beautifyOff.resolve(isChinese: isChinese)
+        showPrivacyToast(msg)
+    }
+
+    private func cycleBeautifyPreset() {
+        beautifyPreset = beautifyPreset.next()
+        BeautifyPreset.lastSelected = beautifyPreset
+        isBeautifyEnabled = true
+        PinMotion.haptic(.alignment)
+        refreshToolbarState()
+        let label = beautifyPreset.label.resolve(isChinese: isChinese)
+        showPrivacyToast("\(L10n.Capture.beautifyOn.resolve(isChinese: isChinese)) · \(label)")
+    }
+
+    private func showBeautifyPresetMenu(from event: NSEvent) {
+        let menu = NSMenu()
+        for (idx, preset) in BeautifyPreset.allCases.enumerated() {
+            let item = NSMenuItem(
+                title: preset.label.resolve(isChinese: isChinese),
+                action: #selector(selectBeautifyPreset(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.tag = idx
+            item.state = (isBeautifyEnabled && beautifyPreset == preset) ? .on : .off
+            menu.addItem(item)
+        }
+        NSMenu.popUpContextMenu(menu, with: event, for: beautifyButton)
+    }
+
+    @objc private func selectBeautifyPreset(_ sender: NSMenuItem) {
+        let all = BeautifyPreset.allCases
+        guard sender.tag >= 0, sender.tag < all.count else { return }
+        beautifyPreset = all[sender.tag]
+        BeautifyPreset.lastSelected = beautifyPreset
+        isBeautifyEnabled = true
+        PinMotion.haptic(.alignment)
+        refreshToolbarState()
+        let label = beautifyPreset.label.resolve(isChinese: isChinese)
+        showPrivacyToast("\(L10n.Capture.beautifyOn.resolve(isChinese: isChinese)) · \(label)")
     }
     @objc private func tapTranslate() { emitSelectedAction { .translate($0) } }
     @objc private func tapSave() { emitSelectedAction { .save($0) } }
@@ -2892,10 +2987,19 @@ private final class HudPillButton: NSButton {
     private let textSize: CGSize
     private var isHovered = false
     private var trackingRef: NSTrackingArea?
+    var onRightClick: ((NSEvent) -> Void)?
 
     let idealWidth: CGFloat
 
     override var isFlipped: Bool { true }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if let onRightClick {
+            onRightClick(event)
+        } else {
+            super.rightMouseDown(with: event)
+        }
+    }
 
     init(
         symbol: String,

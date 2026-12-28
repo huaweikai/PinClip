@@ -19,6 +19,7 @@ pub mod scroll_stitch;
 mod secret_store;
 pub mod settings;
 pub mod shortcuts;
+pub mod table_ocr;
 pub mod translate;
 
 use std::fs;

@@ -121,6 +121,9 @@ struct PinImageView: View {
             },
             onCopyText: { _ in
                 vm.notifyCopiedSnippet()
+            },
+            appendContextMenuItems: { [weak vm] menu in
+                vm?.appendContextMenuItems(to: menu)
             }
         )
         .frame(width: width, height: height)
@@ -211,6 +214,8 @@ struct PinImageView: View {
                 Divider()
                 Button(locale.str(L10n.Pin.annotate)) { vm.openAnnotateEditor() }
                 Button(locale.str(L10n.Pin.ocrRescan)) { vm.rescanOcr() }
+                Button(locale.str(L10n.Pin.copyTableTsv)) { vm.copyAsTable(.tsv) }
+                Button(locale.str(L10n.Pin.copyTableMd)) { vm.copyAsTable(.markdown) }
                 Divider()
                 Button(locale.str(L10n.Pin.copy)) { vm.copyImage() }
                 Button(locale.str(L10n.Pin.save)) { vm.saveToDesktop() }
@@ -558,6 +563,9 @@ struct PinImageView: View {
             ) { vm.toggleOcrSelectMode() }
                 .contextMenu {
                     Button(locale.str(L10n.Pin.ocrRescan)) { vm.rescanOcr() }
+                    Divider()
+                    Button(locale.str(L10n.Pin.copyTableTsv)) { vm.copyAsTable(.tsv) }
+                    Button(locale.str(L10n.Pin.copyTableMd)) { vm.copyAsTable(.markdown) }
                 }
 
             PinActionIconButton(

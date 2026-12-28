@@ -2,6 +2,30 @@ import AppKit
 import CoreGraphics
 import Foundation
 
+enum BeautifyPreset: String, CaseIterable {
+    case aurora
+    case auroraDark
+    case minimalLight
+    case transparent
+
+    static var lastSelected: BeautifyPreset = .aurora
+
+    var label: L10nText {
+        switch self {
+        case .aurora: return L10n.Capture.beautifyPresetAurora
+        case .auroraDark: return L10n.Capture.beautifyPresetDark
+        case .minimalLight: return L10n.Capture.beautifyPresetMinimal
+        case .transparent: return L10n.Capture.beautifyPresetTransparent
+        }
+    }
+
+    func next() -> BeautifyPreset {
+        let all = Self.allCases
+        guard let idx = all.firstIndex(of: self) else { return .aurora }
+        return all[(idx + 1) % all.count]
+    }
+}
+
 /// Pure CoreGraphics annotation renderer shared by the inline frozen screenshot overlay
 /// and offscreen Retina PNG export. All coordinates are in flipped (top-left origin) space.
 enum AnnotationRenderer {
@@ -98,8 +122,8 @@ enum AnnotationRenderer {
         }
     }
 
-    /// Wraps a cropped screenshot in a Vivid Glass rounded-corner card with soft shadow and subtle aurora-tinted frame.
-    static func beautifyImage(_ source: CGImage, backingScale: CGFloat) -> CGImage? {
+    /// Wraps a cropped screenshot in a Vivid Glass rounded-corner card with soft shadow and chosen style preset.
+    static func beautifyImage(_ source: CGImage, backingScale: CGFloat, preset: BeautifyPreset = .aurora) -> CGImage? {
         let srcW = CGFloat(source.width)
         let srcH = CGFloat(source.height)
         guard srcW >= 4, srcH >= 4 else { return nil }
@@ -121,31 +145,62 @@ enum AnnotationRenderer {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
 
-        // Subtle Vivid Glass aurora-tinted backdrop gradient (derived from DesignTokens.Aurora)
-        let c1 = DesignTokens.Aurora.start.cgColor(isDark: false)
-        let c2 = DesignTokens.Aurora.mid.cgColor(isDark: false)
-        let c3 = DesignTokens.Aurora.end.cgColor(isDark: false)
-        if let grad = CGGradient(colorsSpace: colorSpace, colors: [c1, c2, c3] as CFArray, locations: [0.0, 0.52, 1.0]) {
-            ctx.drawLinearGradient(
-                grad,
-                start: CGPoint(x: 0, y: CGFloat(outH)),
-                end: CGPoint(x: CGFloat(outW), y: 0),
-                options: []
-            )
+        let fullRect = CGRect(x: 0, y: 0, width: outW, height: outH)
+        switch preset {
+        case .aurora:
+            let c1 = DesignTokens.Aurora.start.cgColor(isDark: false)
+            let c2 = DesignTokens.Aurora.mid.cgColor(isDark: false)
+            let c3 = DesignTokens.Aurora.end.cgColor(isDark: false)
+            if let grad = CGGradient(colorsSpace: colorSpace, colors: [c1, c2, c3] as CFArray, locations: [0.0, 0.52, 1.0]) {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: 0, y: CGFloat(outH)),
+                    end: CGPoint(x: CGFloat(outW), y: 0),
+                    options: []
+                )
+            }
+            ctx.setFillColor(NSColor.white.withAlphaComponent(0.74).cgColor)
+            ctx.fill(fullRect)
+
+        case .auroraDark:
+            let d1 = NSColor(srgbRed: 0.059, green: 0.090, blue: 0.165, alpha: 1.0).cgColor
+            let d2 = NSColor(srgbRed: 0.118, green: 0.106, blue: 0.294, alpha: 1.0).cgColor
+            let d3 = NSColor(srgbRed: 0.192, green: 0.180, blue: 0.506, alpha: 1.0).cgColor
+            if let grad = CGGradient(colorsSpace: colorSpace, colors: [d1, d2, d3] as CFArray, locations: [0.0, 0.55, 1.0]) {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: 0, y: CGFloat(outH)),
+                    end: CGPoint(x: CGFloat(outW), y: 0),
+                    options: []
+                )
+            }
+
+        case .minimalLight:
+            let m1 = NSColor(srgbRed: 0.973, green: 0.980, blue: 0.988, alpha: 1.0).cgColor
+            let m2 = NSColor(srgbRed: 0.929, green: 0.945, blue: 0.965, alpha: 1.0).cgColor
+            if let grad = CGGradient(colorsSpace: colorSpace, colors: [m1, m2] as CFArray, locations: [0.0, 1.0]) {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: 0, y: CGFloat(outH)),
+                    end: CGPoint(x: CGFloat(outW), y: 0),
+                    options: []
+                )
+            }
+
+        case .transparent:
+            ctx.clear(fullRect)
         }
-        // Soft frosted overlay veil to keep the screenshot focal and restrained
-        ctx.setFillColor(NSColor.white.withAlphaComponent(0.74).cgColor)
-        ctx.fill(CGRect(x: 0, y: 0, width: outW, height: outH))
 
         let imgRect = CGRect(x: pad, y: pad, width: srcW, height: srcH)
         let cardPath = CGPath(roundedRect: imgRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
 
         // Elevated soft drop shadow
+        let shadowAlpha: CGFloat = preset == .auroraDark ? 0.48 : 0.26
         ctx.saveGState()
         ctx.setShadow(
             offset: CGSize(width: 0, height: -8 * scale),
             blur: 22 * scale,
-            color: NSColor.black.withAlphaComponent(0.28).cgColor
+            color: NSColor.black.withAlphaComponent(shadowAlpha).cgColor
         )
         ctx.setFillColor(NSColor.white.cgColor)
         ctx.addPath(cardPath)
@@ -160,8 +215,14 @@ enum AnnotationRenderer {
         ctx.restoreGState()
 
         // Crisp hairline inner highlight border
+        let borderColor: CGColor = switch preset {
+        case .auroraDark: NSColor.white.withAlphaComponent(0.24).cgColor
+        case .minimalLight: NSColor.black.withAlphaComponent(0.08).cgColor
+        case .transparent: NSColor.white.withAlphaComponent(0.38).cgColor
+        case .aurora: NSColor.white.withAlphaComponent(0.65).cgColor
+        }
         ctx.saveGState()
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.65).cgColor)
+        ctx.setStrokeColor(borderColor)
         ctx.setLineWidth(1.0 * scale)
         ctx.addPath(cardPath)
         ctx.strokePath()

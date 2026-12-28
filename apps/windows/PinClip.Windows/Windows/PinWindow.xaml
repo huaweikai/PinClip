@@ -78,6 +78,8 @@
                     <Separator />
                     <MenuItem x:Name="CtxEditMenuItem" Click="EditBtn_Click" />
                     <MenuItem x:Name="CtxOcrRescanMenuItem" Click="OcrRescanMenuItem_Click" />
+                    <MenuItem x:Name="CtxCopyTableTsvMenuItem" Click="CopyTableTsvMenuItem_Click" />
+                    <MenuItem x:Name="CtxCopyTableMdMenuItem" Click="CopyTableMdMenuItem_Click" />
                     <Separator />
                     <MenuItem x:Name="CtxCopyMenuItem" Click="CopyBtn_Click" />
                     <MenuItem x:Name="CtxSaveMenuItem" Click="SaveBtn_Click" />
@@ -141,6 +143,9 @@
                             <Button.ContextMenu>
                                 <ContextMenu>
                                     <MenuItem x:Name="OcrRescanMenuItem" InputGestureText="Shift+O" Click="OcrRescanMenuItem_Click" />
+                                    <Separator />
+                                    <MenuItem x:Name="OcrCopyTableTsvMenuItem" Click="CopyTableTsvMenuItem_Click" />
+                                    <MenuItem x:Name="OcrCopyTableMdMenuItem" Click="CopyTableMdMenuItem_Click" />
                                 </ContextMenu>
                             </Button.ContextMenu>
                             <controls:PinVectorIcon IconName="ocr" IconSize="13" />

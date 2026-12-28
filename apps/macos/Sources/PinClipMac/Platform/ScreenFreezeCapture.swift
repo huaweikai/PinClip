@@ -280,7 +280,8 @@ enum ScreenFreezeCapture {
         viewSize: CGSize,
         annotations: [AnnotationItem] = [],
         mosaicImage: CGImage? = nil,
-        beautify: Bool = false
+        beautify: Bool = false,
+        beautifyPreset: BeautifyPreset = .aurora
     ) -> String? {
         let image = snapshot.image
         let backingScale = snapshot.backingScale
@@ -347,7 +348,7 @@ enum ScreenFreezeCapture {
         }
 
         let finalImage: CGImage
-        if beautify, let beautified = AnnotationRenderer.beautifyImage(annotatedImage, backingScale: backingScale) {
+        if beautify, let beautified = AnnotationRenderer.beautifyImage(annotatedImage, backingScale: backingScale, preset: beautifyPreset) {
             finalImage = beautified
         } else {
             finalImage = annotatedImage

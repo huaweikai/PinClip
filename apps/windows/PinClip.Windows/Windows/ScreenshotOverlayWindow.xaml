@@ -304,7 +304,7 @@
                     <Border Width="1" Height="16" Background="#2EFFFFFF" Margin="5,0" />
 
                     <!-- Direct Output Actions -->
-                    <Button x:Name="BeautifyBtn" Style="{StaticResource HudToolButtonStyle}" Click="BeautifyBtn_Click">
+                    <Button x:Name="BeautifyBtn" Style="{StaticResource HudToolButtonStyle}" Click="BeautifyBtn_Click" PreviewMouseRightButtonUp="BeautifyBtn_RightClick">
                         <TextBlock Text="&#xE734;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
                     </Button>
                     <Button x:Name="QrBtn" Style="{StaticResource HudToolButtonStyle}" Click="QrBtn_Click">
@@ -322,7 +322,7 @@
                     <Button x:Name="PinBtn" Style="{StaticResource HudToolButtonStyle}" Click="PinBtn_Click">
                         <TextBlock Text="&#xE718;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
                     </Button>
-                    <Button x:Name="OcrBtn" Style="{StaticResource HudToolButtonStyle}" Click="OcrBtn_Click">
+                    <Button x:Name="OcrBtn" Style="{StaticResource HudToolButtonStyle}" Click="OcrBtn_Click" PreviewMouseRightButtonUp="OcrBtn_RightClick">
                         <TextBlock Text="&#xE8B4;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
                     </Button>
                     <Button x:Name="TranslateBtn" Style="{StaticResource HudToolButtonStyle}" Click="TranslateBtn_Click">

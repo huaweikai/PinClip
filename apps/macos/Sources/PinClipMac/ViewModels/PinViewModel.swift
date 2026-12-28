@@ -10,6 +10,11 @@ enum PinInitialMode {
     case translate
 }
 
+enum PinTableExportFormat {
+    case tsv
+    case markdown
+}
+
 struct PinCallbacks {
     let onZoomChanged: (_ zoom: CGFloat) -> Void
     let onBaseSizeChanged: (_ size: NSSize) -> Void
@@ -69,6 +74,7 @@ final class PinViewModel: ObservableObject {
     private let client: PinClipClient
     private let locale: ThemeLocaleService
     private let callbacks: PinCallbacks
+    private lazy var contextMenuTarget = PinContextMenuTarget(vm: self)
 
     private var liveTextTask: Task<Void, Never>?
     private var isRescanningOcr = false
@@ -487,6 +493,57 @@ final class PinViewModel: ObservableObject {
         }
     }
 
+    func copyAsTable(_ format: PinTableExportFormat) {
+        let clientRef = client
+        let cachedBlocks = liveTextBlocks
+        let path = imagePath
+        let label = format == .tsv ? "TSV" : "Markdown"
+
+        if !cachedBlocks.isEmpty {
+            do {
+                let table = try clientRef.ocrBlocksToTable(cachedBlocks)
+                finishCopyTable(table, format: format, label: label)
+            } catch {
+                showToast(locale.str(L10n.Pin.toastOcrFailed), icon: "exclamationmark.triangle.fill", isError: true)
+            }
+            return
+        }
+
+        showOcrScanBeam = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let table = try clientRef.ocrTableFromImageFile(path)
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.showOcrScanBeam = false
+                    self.finishCopyTable(table, format: format, label: label)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.showOcrScanBeam = false
+                    self.showToast(self.locale.str(L10n.Pin.toastOcrFailed), icon: "exclamationmark.triangle.fill", isError: true)
+                }
+            }
+        }
+    }
+
+    private func finishCopyTable(_ table: OcrTableResult, format: PinTableExportFormat, label: String) {
+        let output = format == .tsv ? table.tsv : table.markdown
+        guard table.rows > 0, !output.isEmpty else {
+            showToast(locale.str(L10n.Pin.tableEmpty), icon: "exclamationmark.circle.fill")
+            return
+        }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(output, forType: .string)
+        PinMotion.haptic(.generic)
+        showToast(
+            "\(locale.str(L10n.Pin.tableCopiedPrefix))\(table.rows)×\(table.cols) (\(label))",
+            icon: "checkmark.circle.fill"
+        )
+    }
+
     func openAnnotateEditor() {
         callbacks.onAnnotate(imagePath)
     }
@@ -594,6 +651,30 @@ final class PinViewModel: ObservableObject {
         return CGImageDestinationFinalize(dest)
     }
 
+    func appendContextMenuItems(to menu: NSMenu) {
+        guard !isClickThrough else { return }
+        let target = contextMenuTarget
+
+        func addItem(_ title: L10nText, action: Selector) {
+            let item = NSMenuItem(title: locale.str(title), action: action, keyEquivalent: "")
+            item.target = target
+            menu.addItem(item)
+        }
+
+        addItem(L10n.Pin.copyTableTsv, action: #selector(PinContextMenuTarget.copyTableTsv))
+        addItem(L10n.Pin.copyTableMd, action: #selector(PinContextMenuTarget.copyTableMd))
+        addItem(L10n.Pin.ocrRescan, action: #selector(PinContextMenuTarget.rescanOcr))
+        menu.addItem(.separator())
+        addItem(L10n.Pin.rotate, action: #selector(PinContextMenuTarget.rotateCW))
+        addItem(L10n.Pin.flipH, action: #selector(PinContextMenuTarget.flipH))
+        addItem(L10n.Pin.annotate, action: #selector(PinContextMenuTarget.annotate))
+        menu.addItem(.separator())
+        addItem(L10n.Pin.copy, action: #selector(PinContextMenuTarget.copyImage))
+        addItem(L10n.Pin.save, action: #selector(PinContextMenuTarget.saveImage))
+        menu.addItem(.separator())
+        addItem(L10n.Pin.close, action: #selector(PinContextMenuTarget.closePin))
+    }
+
     func close() {
         callbacks.onClose()
     }
@@ -611,4 +692,22 @@ final class PinViewModel: ObservableObject {
         toastClearWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + (isError ? 2.4 : 1.5), execute: work)
     }
+}
+
+private final class PinContextMenuTarget: NSObject {
+    weak var vm: PinViewModel?
+
+    init(vm: PinViewModel) {
+        self.vm = vm
+    }
+
+    @objc func copyTableTsv() { vm?.copyAsTable(.tsv) }
+    @objc func copyTableMd() { vm?.copyAsTable(.markdown) }
+    @objc func rescanOcr() { vm?.rescanOcr() }
+    @objc func rotateCW() { vm?.rotateClockwise90() }
+    @objc func flipH() { vm?.flipHorizontal() }
+    @objc func annotate() { vm?.openAnnotateEditor() }
+    @objc func copyImage() { vm?.copyImage() }
+    @objc func saveImage() { vm?.saveToDesktop() }
+    @objc func closePin() { vm?.close() }
 }

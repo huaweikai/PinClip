@@ -223,6 +223,8 @@ public partial class PinWindow : Window
         ClickThroughCloseBtn.ToolTip = L10n.PinClose;
         OcrBtn.ToolTip = $"{L10n.PinToggleOcr}\n{L10n.PinOcrRescanHelp}";
         OcrRescanMenuItem.Header = L10n.PinOcrRescan;
+        OcrCopyTableTsvMenuItem.Header = L10n.PinCopyTableTsv;
+        OcrCopyTableMdMenuItem.Header = L10n.PinCopyTableMd;
         TranslateBtn.ToolTip = L10n.PinTranslate;
         EditBtn.ToolTip = L10n.PinAnnotate;
         CopyBtn.ToolTip = L10n.PinCopyWin;
@@ -233,6 +235,8 @@ public partial class PinWindow : Window
         CtxFlipHMenuItem.Header = L10n.PinFlipH;
         CtxEditMenuItem.Header = L10n.PinAnnotate;
         CtxOcrRescanMenuItem.Header = L10n.PinOcrRescan;
+        CtxCopyTableTsvMenuItem.Header = L10n.PinCopyTableTsv;
+        CtxCopyTableMdMenuItem.Header = L10n.PinCopyTableMd;
         CtxCopyMenuItem.Header = L10n.PinCopyWin;
         CtxSaveMenuItem.Header = L10n.PinSaveWin;
         CtxCloseMenuItem.Header = L10n.PinClose;
@@ -660,6 +664,49 @@ public partial class PinWindow : Window
         catch
         {
             ShowToast(L10n.PinToastTranslateFailed, "\uE783");
+        }
+    }
+
+    private async void CopyTableTsvMenuItem_Click(object sender, RoutedEventArgs e) => await CopyAsTableAsync(markdown: false);
+    private async void CopyTableMdMenuItem_Click(object sender, RoutedEventArgs e) => await CopyAsTableAsync(markdown: true);
+
+    private async Task CopyAsTableAsync(bool markdown)
+    {
+        if (_isClosing) return;
+        string label = markdown ? "Markdown" : "TSV";
+        try
+        {
+            OcrTableResult table;
+            if (_cachedOcr is { Count: > 0 })
+            {
+                table = _core.OcrBlocksToTable(_cachedOcr);
+            }
+            else
+            {
+                OcrScanBeam.Start();
+                try
+                {
+                    table = await _core.OcrTableFromImageFileAsync(_pngPath);
+                }
+                finally
+                {
+                    OcrScanBeam.Stop();
+                }
+            }
+
+            if (_isClosing) return;
+            string output = markdown ? table.Markdown : table.Tsv;
+            if (table.Rows == 0 || string.IsNullOrEmpty(output))
+            {
+                ShowToast(L10n.PinTableEmpty, "\uE783");
+                return;
+            }
+            System.Windows.Clipboard.SetText(output);
+            ShowToast($"{L10n.PinTableCopiedPrefix}{table.Rows}×{table.Cols} ({label})", "\uE73E");
+        }
+        catch
+        {
+            if (!_isClosing) ShowToast(L10n.PinToastOcrFailed, "\uE783");
         }
     }
 

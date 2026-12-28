@@ -919,6 +919,38 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             serde_json::to_value(blocks).map_err(|e| e.to_string())
         }
 
+        "ocr_blocks_to_table" => {
+            #[derive(Deserialize)]
+            struct Req {
+                blocks: Vec<pinclip_core::table_ocr::TableOcrBlock>,
+            }
+            let req: Req = parse_payload(payload)?;
+            let table = pinclip_core::table_ocr::blocks_to_table(&req.blocks);
+            serde_json::to_value(table).map_err(|e| e.to_string())
+        }
+
+        "ocr_table_from_image_file" => {
+            #[derive(Deserialize)]
+            struct Req {
+                png_path: String,
+                #[serde(default)]
+                bundled_packs_dir: Option<String>,
+            }
+            let req: Req = parse_payload(payload)?;
+            let png_bytes = fs::read(&req.png_path).map_err(|e| format!("读取图片失败: {e}"))?;
+            let bundled = req
+                .bundled_packs_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            let blocks = ocr::recognize_png_text_only_with_pack(&png_bytes, &core.data_dir, bundled)?;
+            let table_blocks: Vec<pinclip_core::table_ocr::TableOcrBlock> =
+                blocks.iter().map(Into::into).collect();
+            let table = pinclip_core::table_ocr::blocks_to_table(&table_blocks);
+            serde_json::to_value(table).map_err(|e| e.to_string())
+        }
+
         "privacy_begin_selection" => {
             let mut state = handle.privacy_selections.lock().map_err(|_| "Privacy selection lock failed")?;
             state.next_id = state.next_id.checked_add(1).ok_or("Privacy selection ID exhausted")?;

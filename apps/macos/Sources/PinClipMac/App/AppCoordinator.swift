@@ -736,7 +736,8 @@ final class AppCoordinator: NSObject {
                 viewSize: viewSize,
                 annotations: payload.annotations,
                 mosaicImage: payload.mosaicImage,
-                beautify: payload.beautify
+                beautify: payload.beautify,
+                beautifyPreset: payload.beautifyPreset
             ) else { return }
             // Convert flipped top-left local overlay rect into AppKit bottom-left global screen rect for seamless in-place pinning
             let appKitRect = NSRect(
@@ -812,7 +813,8 @@ final class AppCoordinator: NSObject {
                 viewSize: viewSize,
                 annotations: payload.annotations,
                 mosaicImage: payload.mosaicImage,
-                beautify: payload.beautify
+                beautify: payload.beautify,
+                beautifyPreset: payload.beautifyPreset
             ) else { return }
             let appKitRect = NSRect(
                 x: screenFrame.origin.x + payload.rect.minX,
@@ -826,6 +828,61 @@ final class AppCoordinator: NSObject {
                 anchorScreenRect: appKitRect,
                 initialMode: .ocr
             )
+
+        case .ocrTable(let payload, let format):
+            recordLastCaptureRegion(displayID: snapshot.displayID, rect: payload.rect)
+            guard let clientRef = client else { return }
+            guard let path = ScreenFreezeCapture.exportCroppedPNG(
+                from: snapshot,
+                localRect: payload.rect,
+                viewSize: viewSize,
+                annotations: payload.annotations,
+                mosaicImage: payload.mosaicImage,
+                beautify: false
+            ) else { return }
+            let targetScreenFrame = screenFrame
+            let formatLabel = format == .tsv ? "TSV" : "Markdown"
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                defer { try? FileManager.default.removeItem(atPath: path) }
+                do {
+                    let table = try clientRef.ocrTableFromImageFile(path)
+                    let output = format == .tsv ? table.tsv : table.markdown
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        if table.rows == 0 || output.isEmpty {
+                            self.showTransientHud(
+                                text: self.themeLocale.str(L10n.Pin.tableEmpty),
+                                symbol: "exclamationmark.circle.fill",
+                                tint: DesignTokens.Theme.Status.warning.dynamic,
+                                screenFrame: targetScreenFrame
+                            )
+                        } else {
+                            let pb = NSPasteboard.general
+                            pb.clearContents()
+                            pb.setString(output, forType: .string)
+                            PinMotion.haptic(.levelChange)
+                            self.showTransientHud(
+                                text: "\(self.themeLocale.str(L10n.Pin.tableCopiedPrefix))\(table.rows)×\(table.cols) (\(formatLabel))",
+                                symbol: "checkmark.circle.fill",
+                                tint: DesignTokens.Theme.Status.success.dynamic,
+                                screenFrame: targetScreenFrame
+                            )
+                        }
+                        self.scheduleMemoryTrim(delay: 0.4)
+                    }
+                } catch {
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.showTransientHud(
+                            text: self.themeLocale.str(L10n.Pin.toastOcrFailed),
+                            symbol: "xmark.circle.fill",
+                            tint: DesignTokens.Theme.Status.danger.dynamic,
+                            screenFrame: targetScreenFrame
+                        )
+                        self.scheduleMemoryTrim(delay: 0.4)
+                    }
+                }
+            }
 
         case .translate(let payload):
             recordLastCaptureRegion(displayID: snapshot.displayID, rect: payload.rect)
@@ -977,7 +1034,8 @@ final class AppCoordinator: NSObject {
                 viewSize: viewSize,
                 annotations: payload.annotations,
                 mosaicImage: payload.mosaicImage,
-                beautify: payload.beautify
+                beautify: payload.beautify,
+                beautifyPreset: payload.beautifyPreset
             ) else { return }
             defer {
                 try? FileManager.default.removeItem(atPath: path)
@@ -993,7 +1051,8 @@ final class AppCoordinator: NSObject {
                 viewSize: viewSize,
                 annotations: payload.annotations,
                 mosaicImage: payload.mosaicImage,
-                beautify: payload.beautify
+                beautify: payload.beautify,
+                beautifyPreset: payload.beautifyPreset
             ) else { return }
             defer {
                 try? FileManager.default.removeItem(atPath: path)

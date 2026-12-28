@@ -404,7 +404,7 @@
   "translate_naming_label": "Naming",
   "translate_naming_copied": "Identifier copied",
 
-  "capture_action_ocr": "OCR Select (O)",
+  "capture_action_ocr": "OCR Select (O · Right-click table)",
 
   "dev_insight_jwt": "JWT",
   "dev_insight_jwt_valid": "Valid",
@@ -515,9 +515,17 @@
   "pin_toast_rotated": "Rotated 90°",
   "pin_toast_flipped": "Flipped horizontally",
   "pin_clipboard_empty": "Clipboard has no image or text to pin",
-  "capture_action_beautify": "Beautify Frame (B)",
+  "pin_copy_table_tsv": "Copy as Table (TSV · Excel)",
+  "pin_copy_table_md": "Copy as Table (Markdown)",
+  "pin_table_copied_prefix": "Copied table ",
+  "pin_table_empty": "No table text detected",
+  "capture_action_beautify": "Beautify Frame (B · Right-click presets / Shift+B)",
   "capture_beautify_on": "Beautify frame on",
   "capture_beautify_off": "Beautify frame off",
+  "capture_beautify_preset_aurora": "Aurora Light",
+  "capture_beautify_preset_dark": "Aurora Dark",
+  "capture_beautify_preset_minimal": "Minimal Light",
+  "capture_beautify_preset_transparent": "Transparent Shadow",
 
   "pin_copy_all_text": "Copy All Text (O)",
   "pin_ocr_ready": "Text ready · Drag on image to select",

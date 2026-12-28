@@ -114,9 +114,20 @@ public partial class ScreenshotOverlayWindow : Window
     private Point? _rulerStart;
     private Point? _rulerEnd;
 
+    private enum BeautifyPreset
+    {
+        Aurora,
+        AuroraDark,
+        MinimalLight,
+        Transparent
+    }
+
+    private static BeautifyPreset _lastBeautifyPreset = BeautifyPreset.Aurora;
+
     // Inline annotations
     private string? _activeTool;
     private bool _beautifyEnabled;
+    private BeautifyPreset _beautifyPreset = _lastBeautifyPreset;
     private readonly System.Windows.Shapes.Path _spotlightVeilPath = new()
     {
         Fill = new SolidColorBrush(MediaColor.FromArgb(0x85, 0x00, 0x00, 0x00)),
@@ -152,6 +163,7 @@ public partial class ScreenshotOverlayWindow : Window
     public event Action<string>? SaveCompleted;
     public event Action<string, double, double, bool, Rect?>? PinRequested;
     public event Action<string, double, double, bool, Rect?>? OcrRequested;
+    public event Action<string, bool>? TableOcrRequested;
     public event Action<string>? QrScanRequested;
     public event Action<string, uint, uint, bool>? TranslateRequested;
     public event Action<string>? ColorCopied;
@@ -2141,7 +2153,7 @@ public partial class ScreenshotOverlayWindow : Window
 
         if (allowBeautify && _beautifyEnabled)
         {
-            finalBitmap = ApplyBeautifyFrame(finalBitmap);
+            finalBitmap = ApplyBeautifyFrame(finalBitmap, _beautifyPreset);
             pw = finalBitmap.PixelWidth;
             ph = finalBitmap.PixelHeight;
         }
@@ -2170,7 +2182,16 @@ public partial class ScreenshotOverlayWindow : Window
         }
     }
 
-    private static BitmapSource ApplyBeautifyFrame(BitmapSource source)
+    private static string BeautifyPresetLabel(BeautifyPreset preset) => preset switch
+    {
+        BeautifyPreset.Aurora => L10n.CaptureBeautifyPresetAurora,
+        BeautifyPreset.AuroraDark => L10n.CaptureBeautifyPresetDark,
+        BeautifyPreset.MinimalLight => L10n.CaptureBeautifyPresetMinimal,
+        BeautifyPreset.Transparent => L10n.CaptureBeautifyPresetTransparent,
+        _ => L10n.CaptureBeautifyPresetAurora
+    };
+
+    private static BitmapSource ApplyBeautifyFrame(BitmapSource source, BeautifyPreset preset)
     {
         int srcW = source.PixelWidth;
         int srcH = source.PixelHeight;
@@ -2182,25 +2203,60 @@ public partial class ScreenshotOverlayWindow : Window
         var dv = new DrawingVisual();
         using (var dc = dv.RenderOpen())
         {
-            var bgGrad = new LinearGradientBrush(
-                new GradientStopCollection
-                {
-                    new(MediaColor.FromRgb(0x29, 0x73, 0xFC), 0.0),
-                    new(MediaColor.FromRgb(0x4F, 0x66, 0xF2), 0.52),
-                    new(MediaColor.FromRgb(0x8B, 0x5C, 0xF6), 1.0)
-                },
-                new Point(0, 0),
-                new Point(1, 1));
-            dc.DrawRectangle(bgGrad, null, new Rect(0, 0, outW, outH));
-            dc.DrawRectangle(new SolidColorBrush(MediaColor.FromArgb(0xBD, 0xFF, 0xFF, 0xFF)), null, new Rect(0, 0, outW, outH));
+            var fullRect = new Rect(0, 0, outW, outH);
+            switch (preset)
+            {
+                case BeautifyPreset.Aurora:
+                    var bgGrad = new LinearGradientBrush(
+                        new GradientStopCollection
+                        {
+                            new(MediaColor.FromRgb(0x29, 0x73, 0xFC), 0.0),
+                            new(MediaColor.FromRgb(0x4F, 0x66, 0xF2), 0.52),
+                            new(MediaColor.FromRgb(0x8B, 0x5C, 0xF6), 1.0)
+                        },
+                        new Point(0, 0),
+                        new Point(1, 1));
+                    dc.DrawRectangle(bgGrad, null, fullRect);
+                    dc.DrawRectangle(new SolidColorBrush(MediaColor.FromArgb(0xBD, 0xFF, 0xFF, 0xFF)), null, fullRect);
+                    break;
+
+                case BeautifyPreset.AuroraDark:
+                    var darkGrad = new LinearGradientBrush(
+                        new GradientStopCollection
+                        {
+                            new(MediaColor.FromRgb(0x0F, 0x17, 0x2A), 0.0),
+                            new(MediaColor.FromRgb(0x1E, 0x1B, 0x4B), 0.55),
+                            new(MediaColor.FromRgb(0x31, 0x2E, 0x81), 1.0)
+                        },
+                        new Point(0, 0),
+                        new Point(1, 1));
+                    dc.DrawRectangle(darkGrad, null, fullRect);
+                    break;
+
+                case BeautifyPreset.MinimalLight:
+                    var minGrad = new LinearGradientBrush(
+                        new GradientStopCollection
+                        {
+                            new(MediaColor.FromRgb(0xF8, 0xFA, 0xFC), 0.0),
+                            new(MediaColor.FromRgb(0xED, 0xF1, 0xF6), 1.0)
+                        },
+                        new Point(0, 0),
+                        new Point(1, 1));
+                    dc.DrawRectangle(minGrad, null, fullRect);
+                    break;
+
+                case BeautifyPreset.Transparent:
+                    break;
+            }
 
             var imgRect = new Rect(pad, pad, srcW, srcH);
             // Soft layered shadow under rounded screenshot card
+            int shadowBase = preset == BeautifyPreset.AuroraDark ? 42 : 22;
             for (int i = 3; i >= 1; i--)
             {
                 var shadowRect = new Rect(pad - i * 2, pad + i * 3, srcW + i * 4, srcH + i * 4);
                 dc.DrawRoundedRectangle(
-                    new SolidColorBrush(MediaColor.FromArgb((byte)(22 / i), 0x00, 0x00, 0x00)),
+                    new SolidColorBrush(MediaColor.FromArgb((byte)(shadowBase / i), 0x00, 0x00, 0x00)),
                     null,
                     shadowRect,
                     radius + i * 2,
@@ -2212,9 +2268,16 @@ public partial class ScreenshotOverlayWindow : Window
             dc.DrawImage(source, imgRect);
             dc.Pop();
 
+            MediaColor borderColor = preset switch
+            {
+                BeautifyPreset.AuroraDark => MediaColor.FromArgb(0x3D, 0xFF, 0xFF, 0xFF),
+                BeautifyPreset.MinimalLight => MediaColor.FromArgb(0x14, 0x00, 0x00, 0x00),
+                BeautifyPreset.Transparent => MediaColor.FromArgb(0x61, 0xFF, 0xFF, 0xFF),
+                _ => MediaColor.FromArgb(0xA6, 0xFF, 0xFF, 0xFF)
+            };
             dc.DrawRoundedRectangle(
                 null,
-                new System.Windows.Media.Pen(new SolidColorBrush(MediaColor.FromArgb(0xA6, 0xFF, 0xFF, 0xFF)), 1.2),
+                new System.Windows.Media.Pen(new SolidColorBrush(borderColor), 1.2),
                 imgRect,
                 radius,
                 radius);
@@ -2390,6 +2453,35 @@ public partial class ScreenshotOverlayWindow : Window
                 OcrRequested?.Invoke(res.Path, dispW, dispH, true, originScreenRect);
             }
         });
+    }
+
+    private void PerformOcrTable(bool markdown)
+    {
+        if (!CanExportSelection) return;
+        NotifySelectionCommitted();
+        var exported = ExportSelectionPng(allowBeautify: false);
+        PlayConfirmFlashThen(() =>
+        {
+            Close();
+            if (exported is { } res)
+            {
+                TableOcrRequested?.Invoke(res.Path, markdown);
+            }
+        });
+    }
+
+    private void OcrBtn_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        var menu = new ContextMenu();
+        var tsv = new MenuItem { Header = L10n.PinCopyTableTsv };
+        tsv.Click += (_, _) => PerformOcrTable(markdown: false);
+        var md = new MenuItem { Header = L10n.PinCopyTableMd };
+        md.Click += (_, _) => PerformOcrTable(markdown: true);
+        menu.Items.Add(tsv);
+        menu.Items.Add(md);
+        menu.PlacementTarget = OcrBtn;
+        menu.IsOpen = true;
     }
 
     private void PerformQrScan()
@@ -2918,6 +3010,48 @@ public partial class ScreenshotOverlayWindow : Window
     {
         _beautifyEnabled = !_beautifyEnabled;
         UpdateToolButtonHighlight();
+        string msg = _beautifyEnabled
+            ? $"{L10n.CaptureBeautifyOn} · {BeautifyPresetLabel(_beautifyPreset)}"
+            : L10n.CaptureBeautifyOff;
+        ShowPrivacyToast(msg);
+    }
+
+    private void CycleBeautifyPreset()
+    {
+        var all = Enum.GetValues<BeautifyPreset>();
+        int nextIdx = (Array.IndexOf(all, _beautifyPreset) + 1) % all.Length;
+        _beautifyPreset = all[nextIdx];
+        _lastBeautifyPreset = _beautifyPreset;
+        _beautifyEnabled = true;
+        UpdateToolButtonHighlight();
+        ShowPrivacyToast($"{L10n.CaptureBeautifyOn} · {BeautifyPresetLabel(_beautifyPreset)}");
+    }
+
+    private void BeautifyBtn_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        var menu = new ContextMenu();
+        foreach (var preset in Enum.GetValues<BeautifyPreset>())
+        {
+            var captured = preset;
+            var item = new MenuItem
+            {
+                Header = BeautifyPresetLabel(captured),
+                IsCheckable = true,
+                IsChecked = _beautifyEnabled && _beautifyPreset == captured
+            };
+            item.Click += (_, _) =>
+            {
+                _beautifyPreset = captured;
+                _lastBeautifyPreset = captured;
+                _beautifyEnabled = true;
+                UpdateToolButtonHighlight();
+                ShowPrivacyToast($"{L10n.CaptureBeautifyOn} · {BeautifyPresetLabel(captured)}");
+            };
+            menu.Items.Add(item);
+        }
+        menu.PlacementTarget = BeautifyBtn;
+        menu.IsOpen = true;
     }
     private void QrBtn_Click(object sender, RoutedEventArgs e) => PerformQrScan();
     private async void PrivacyBtn_Click(object sender, RoutedEventArgs e) => await PerformPrivacyRedactAsync();
@@ -3069,6 +3203,11 @@ public partial class ScreenshotOverlayWindow : Window
                 case Key.T: e.Handled = true; PerformTranslate(); break;
                 case Key.S: e.Handled = true; PerformSave(); break;
             }
+        }
+        else if (mods == ModifierKeys.Shift && e.Key == Key.B)
+        {
+            e.Handled = true;
+            CycleBeautifyPreset();
         }
         else if (mods == ModifierKeys.Control)
         {

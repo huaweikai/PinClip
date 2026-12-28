@@ -404,7 +404,7 @@
   "translate_naming_label": "变量命名",
   "translate_naming_copied": "已复制命名",
 
-  "capture_action_ocr": "OCR 选字 (O)",
+  "capture_action_ocr": "OCR 选字 (O · 右键复制表格)",
 
   "dev_insight_jwt": "JWT",
   "dev_insight_jwt_valid": "有效",
@@ -515,9 +515,17 @@
   "pin_toast_rotated": "已旋转 90°",
   "pin_toast_flipped": "已水平翻转",
   "pin_clipboard_empty": "剪贴板暂无可贴图的图片或文本",
-  "capture_action_beautify": "美化边距 (B)",
+  "pin_copy_table_tsv": "复制为表格 (TSV · Excel)",
+  "pin_copy_table_md": "复制为表格 (Markdown)",
+  "pin_table_copied_prefix": "已复制表格 ",
+  "pin_table_empty": "未识别到表格内容",
+  "capture_action_beautify": "美化边距 (B · 右键切换风格 / Shift+B)",
   "capture_beautify_on": "已开启美化边距",
   "capture_beautify_off": "已关闭美化边距",
+  "capture_beautify_preset_aurora": "极光浅色",
+  "capture_beautify_preset_dark": "深邃极光",
+  "capture_beautify_preset_minimal": "纯白极简",
+  "capture_beautify_preset_transparent": "透明圆角阴影",
 
   "pin_copy_all_text": "复制全部文字 (O)",
   "pin_ocr_ready": "文字已就绪 · 可直接在图上框选",

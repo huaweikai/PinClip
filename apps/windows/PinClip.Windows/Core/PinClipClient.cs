@@ -242,6 +242,13 @@ public sealed class PinClipClient : IDisposable
         => Invoke<CropResult>("crop_image_file", new { png_path = pngPath, rect = new { x, y, width, height } });
     public Task<List<OcrBlock>> OcrImageFileAsync(string pngPath, bool detailed = false)
         => InvokeAsync<List<OcrBlock>>("ocr_image_file", new { png_path = pngPath, detailed, bundled_packs_dir = BundledPacksDir });
+    public OcrTableResult OcrBlocksToTable(List<OcrBlock> blocks)
+        => Invoke<OcrTableResult>("ocr_blocks_to_table", new
+        {
+            blocks = blocks.Select(b => new { text = b.Text, x = b.X, y = b.Y, width = b.Width, height = b.Height }).ToList()
+        });
+    public Task<OcrTableResult> OcrTableFromImageFileAsync(string pngPath)
+        => InvokeAsync<OcrTableResult>("ocr_table_from_image_file", new { png_path = pngPath, bundled_packs_dir = BundledPacksDir });
     public Task<List<string>> DetectQrInImageFileAsync(string pngPath)
         => InvokeAsync<List<string>>("detect_qr_in_image_file", new { png_path = pngPath });
     public static string BundledPacksDir => Path.Combine(AppContext.BaseDirectory, "packs");
