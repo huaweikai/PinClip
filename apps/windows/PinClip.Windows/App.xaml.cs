@@ -25,6 +25,8 @@ public partial class App : System.Windows.Application
     private ClipboardWindow? _clipboardWindow;
     private TranslateWindow? _translateWindow;
     private ScreenshotOverlayWindow? _screenshotOverlay;
+    private DelayCaptureCountdownWindow? _delayCountdownWindow;
+    private (int CapX, int CapY, int CapW, int CapH, Rect DipRect)? _lastCaptureRegion;
     private RecordRegionWindow? _recordRegionWindow;
     private ScrollCaptureWindow? _scrollCaptureWindow;
     private EditorWindow? _editorWindow;
@@ -87,17 +89,20 @@ public partial class App : System.Windows.Application
             startScreenshotAnnotate: () => StartScreenshotFlow("annotate"),
             openSettings: OpenSettingsWindow,
             exitApp: ExitApplication,
-            unlockClickThrough: UnlockAllClickThroughPins);
+            unlockClickThrough: UnlockAllClickThroughPins,
+            repeatLastCapture: () => StartScreenshotFlow("annotate", useLastRegion: true),
+            startDelayCapture3s: () => StartDelayCapture(3, "annotate"),
+            startDelayCapture5s: () => StartDelayCapture(5, "annotate"));
 
         var shortcuts = Core.GetShortcuts();
         var hotkeyErrors = Hotkeys.ApplyConfig(shortcuts);
-        Tray.RefreshMenu(shortcuts, _clickThroughPins.Count);
+        RefreshTrayMenu(shortcuts);
 
         Core.LanguageChanged += () =>
         {
             var latest = Core.GetAppSettings();
             I18n.SetLocale(latest.ResolvedLocale);
-            Tray.RefreshMenu(Core.GetShortcuts(), _clickThroughPins.Count);
+            RefreshTrayMenu();
             _clipboardWindow?.RefreshLocalizedText();
             _translateWindow?.RefreshLocalizedText();
             _editorWindow?.RefreshLocalizedText();
@@ -138,7 +143,7 @@ public partial class App : System.Windows.Application
         {
             var latest = Core.GetShortcuts();
             Hotkeys.ApplyConfig(latest);
-            Tray.RefreshMenu(latest, _clickThroughPins.Count);
+            RefreshTrayMenu(latest);
         };
 
         Core.StartClipboardWatcher();
@@ -313,8 +318,45 @@ public partial class App : System.Windows.Application
         }
     }
 
-    public void StartScreenshotFlow(string mode)
+    private void RefreshTrayMenu(ShortcutConfig? shortcuts = null)
     {
+        Tray?.RefreshMenu(shortcuts ?? Core.GetShortcuts(), _clickThroughPins.Count, _lastCaptureRegion.HasValue);
+    }
+
+    public void StartDelayCapture(int seconds, string mode)
+    {
+        _delayCountdownWindow?.Cancel();
+        _delayCountdownWindow = null;
+        if (_screenshotOverlay is not null)
+        {
+            _screenshotOverlay.Close();
+            _screenshotOverlay = null;
+        }
+        _clipboardWindow?.Hide();
+
+        var countdown = new DelayCaptureCountdownWindow(
+            seconds,
+            onFire: () =>
+            {
+                _delayCountdownWindow = null;
+                StartScreenshotFlow(mode);
+            },
+            onCancel: () =>
+            {
+                _delayCountdownWindow = null;
+            });
+        _delayCountdownWindow = countdown;
+        countdown.Start();
+    }
+
+    public void StartScreenshotFlow(string mode, bool useLastRegion = false)
+    {
+        if (_delayCountdownWindow is not null)
+        {
+            _delayCountdownWindow.Cancel();
+            _delayCountdownWindow = null;
+            return;
+        }
         if (_screenshotOverlay is not null)
         {
             _screenshotOverlay.Close();
@@ -354,12 +396,35 @@ public partial class App : System.Windows.Application
                     (uint)capture.Height);
                 Dispatcher.Invoke(() =>
                 {
-                    _screenshotOverlay = new ScreenshotOverlayWindow(Core, capture, snapWindows, mode);
+                    Rect? matchedLast = null;
+                    if (_lastCaptureRegion is { } saved
+                        && saved.CapX == capture.X
+                        && saved.CapY == capture.Y
+                        && saved.CapW == capture.Width
+                        && saved.CapH == capture.Height)
+                    {
+                        matchedLast = saved.DipRect;
+                    }
+
+                    _screenshotOverlay = new ScreenshotOverlayWindow(
+                        Core,
+                        capture,
+                        snapWindows,
+                        mode,
+                        lastRegion: matchedLast,
+                        initialSelection: useLastRegion ? matchedLast : null);
                     _screenshotOverlay.Closed += (_, _) =>
                     {
                         _screenshotOverlay = null;
                         ScheduleMemoryTrim(delayMs: 250, compactLoh: true);
                     };
+                    _screenshotOverlay.SelectionCommitted += rect =>
+                    {
+                        bool wasEmpty = !_lastCaptureRegion.HasValue;
+                        _lastCaptureRegion = (capture.X, capture.Y, capture.Width, capture.Height, rect);
+                        if (wasEmpty) RefreshTrayMenu();
+                    };
+                    _screenshotOverlay.DelayCaptureRequested += secs => StartDelayCapture(secs, mode);
                     _screenshotOverlay.PinRequested += (p, w, h, owns, rect) => OpenPinWindow(p, w, h, owns, rect);
                     _screenshotOverlay.OcrRequested += (p, w, h, owns, rect) => OpenPinWindow(p, w, h, owns, rect, initialOcr: true);
                     _screenshotOverlay.QrScanRequested += RunQuickQrScan;
@@ -374,6 +439,18 @@ public partial class App : System.Windows.Application
                         {
                             System.Windows.Clipboard.SetText(hex);
                             Tray.ShowBalloon("PinClip", $"{L10n.PinToastCopied}: {hex}");
+                        }
+                        catch
+                        {
+                            // Ignore transient clipboard lock.
+                        }
+                    };
+                    _screenshotOverlay.MeasurementCopied += text =>
+                    {
+                        try
+                        {
+                            System.Windows.Clipboard.SetText(text);
+                            Tray.ShowBalloon("PinClip", $"{L10n.CaptureRulerCopied}: {text}");
                         }
                         catch
                         {
@@ -639,7 +716,7 @@ public partial class App : System.Windows.Application
         bool changed = enabled ? _clickThroughPins.Add(win) : _clickThroughPins.Remove(win);
         if (changed)
         {
-            Tray?.RefreshMenu(Core.GetShortcuts(), _clickThroughPins.Count);
+            RefreshTrayMenu();
         }
     }
 
@@ -651,7 +728,7 @@ public partial class App : System.Windows.Application
             else if (win is TextPinWindow txtPin) txtPin.SetClickThrough(false);
         }
         _clickThroughPins.Clear();
-        Tray?.RefreshMenu(Core.GetShortcuts(), 0);
+        RefreshTrayMenu();
     }
 
     public void OpenSettingsWindow()
@@ -688,6 +765,8 @@ public partial class App : System.Windows.Application
         _scrollCaptureWindow = null;
         try { _recordRegionWindow?.Close(); } catch { /* ignore */ }
         _recordRegionWindow = null;
+        try { _delayCountdownWindow?.Cancel(); } catch { /* ignore */ }
+        _delayCountdownWindow = null;
         try { _screenshotOverlay?.Close(); } catch { /* ignore */ }
         _screenshotOverlay = null;
         try { _clipboardWindow?.Close(); } catch { /* ignore */ }

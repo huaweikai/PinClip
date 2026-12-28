@@ -108,8 +108,21 @@
               MouseLeftButtonUp="CanvasHitLayer_MouseLeftButtonUp"
               MouseRightButtonDown="CanvasHitLayer_MouseRightButtonDown" />
 
-        <!-- 5. Non-Interactive HUD Overlays (Selection Border, 8 Handles, Badges, Magnifier) -->
+        <!-- 5. Non-Interactive HUD Overlays (Selection Border, 8 Handles, Ruler, Badges, Magnifier) -->
         <Canvas x:Name="HudCanvas" IsHitTestVisible="False">
+            <Path x:Name="RulerGuidePath"
+                  Visibility="Collapsed"
+                  Stroke="#A63B82F6"
+                  StrokeThickness="1.1"
+                  StrokeDashArray="4 3"
+                  IsHitTestVisible="False" />
+            <Path x:Name="RulerLinePath"
+                  Visibility="Collapsed"
+                  Stroke="#3B82F6"
+                  StrokeThickness="1.8"
+                  StrokeStartLineCap="Round"
+                  StrokeEndLineCap="Round"
+                  IsHitTestVisible="False" />
             <Border x:Name="SelectionBorder"
                     Visibility="Collapsed"
                     BorderBrush="#4F66F2"

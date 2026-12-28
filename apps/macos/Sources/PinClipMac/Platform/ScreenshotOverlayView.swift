@@ -20,6 +20,8 @@ enum ScreenshotOverlayAction {
     case save(ScreenshotCapturePayload)
     case copy(ScreenshotCapturePayload)
     case copyColor(String)
+    case copyMeasurement(String)
+    case delayCapture(Int)
     case cancel
 }
 
@@ -93,6 +95,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private let snapshot: FrozenScreenSnapshot
     private let isChinese: Bool
     private let autoTranslateMode: Bool
+    private let lastRegion: CGRect?
     private let client: PinClipClient
     private let onAction: (ScreenshotOverlayAction) -> Void
 
@@ -143,6 +146,12 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private var colorSampleFormat: ColorSampleFormat = .hex
     private var wasShiftPressed: Bool = false
 
+    // Pixel ruler measurement mode (toggled via `D` in hovering phase)
+    private var isRulerMode: Bool = false
+    private var rulerStartPt: CGPoint?
+    private var rulerEndPt: CGPoint?
+    private var isDraggingRuler: Bool = false
+
     // Inline native text field when `.text` tool is used or double-clicking existing text
     private weak var inlineTextField: NSTextField?
     private var inlineTextOrigin: CGPoint?
@@ -165,6 +174,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private let handlesLayer = CAShapeLayer()
     private let annotationOutlineLayer = CAShapeLayer()
     private let annotationHandleLayer = CAShapeLayer()
+    private let rulerGuideLayer = CAShapeLayer()
+    private let rulerLineLayer = CAShapeLayer()
     private let flashLayer = CALayer()
     private let badgeView = PassThroughBadgeView()
     private let hintBannerView = PassThroughHintBannerView()
@@ -216,6 +227,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             dimLayer.removeAllAnimations()
             selectionBorderLayer.removeAllAnimations()
             flashLayer.removeAllAnimations()
+            rulerLineLayer.path = nil
+            rulerGuideLayer.path = nil
             toolIndicator.removeFromSuperlayer()
             strokeIndicator.removeFromSuperlayer()
             frozenImageView.clearImage()
@@ -250,12 +263,15 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         snapshot: FrozenScreenSnapshot,
         isChinese: Bool,
         autoTranslateMode: Bool,
+        lastRegion: CGRect? = nil,
+        initialSelection: CGRect? = nil,
         client: PinClipClient,
         onAction: @escaping (ScreenshotOverlayAction) -> Void
     ) {
         self.snapshot = snapshot
         self.isChinese = isChinese
         self.autoTranslateMode = autoTranslateMode
+        self.lastRegion = lastRegion
         self.client = client
         self.onAction = onAction
 
@@ -272,7 +288,11 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         let localY = snapshot.screen.frame.height - (mouseGlobal.y - screenOrigin.y)
         cursorPt = CGPoint(x: localX, y: localY)
         hoveredCandidate = hitWindowCandidate(at: cursorPt)
-        refreshOverlayLayers()
+        if let initial = initialSelection, initial.width >= 6, initial.height >= 6 {
+            finalizeSelection(initial)
+        } else {
+            refreshOverlayLayers()
+        }
     }
 
     private func setupLayeredOverlay() {
@@ -333,6 +353,24 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         annotationHandleLayer.lineWidth = 1.4
         chromeHostView.layer?.addSublayer(annotationHandleLayer)
 
+        rulerGuideLayer.frame = bounds
+        rulerGuideLayer.fillColor = nil
+        rulerGuideLayer.strokeColor = DesignTokens.Aurora.start.cgColor(isDark: true).copy(alpha: 0.65)
+        rulerGuideLayer.lineWidth = 1.1
+        rulerGuideLayer.lineDashPattern = [4, 3]
+        chromeHostView.layer?.addSublayer(rulerGuideLayer)
+
+        rulerLineLayer.frame = bounds
+        rulerLineLayer.fillColor = DesignTokens.Aurora.start.cgColor(isDark: true)
+        rulerLineLayer.strokeColor = DesignTokens.Aurora.start.cgColor(isDark: true)
+        rulerLineLayer.lineWidth = 1.8
+        rulerLineLayer.lineCap = .round
+        rulerLineLayer.shadowColor = NSColor.black.cgColor
+        rulerLineLayer.shadowOpacity = 0.45
+        rulerLineLayer.shadowRadius = 2
+        rulerLineLayer.shadowOffset = CGSize(width: 0, height: 1)
+        chromeHostView.layer?.addSublayer(rulerLineLayer)
+
         flashLayer.backgroundColor = NSColor.white.cgColor
         flashLayer.opacity = 0
         flashLayer.isHidden = true
@@ -341,7 +379,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         badgeView.isHidden = true
         addSubview(badgeView)
 
-        hintBannerView.configure(text: L10n.Capture.hintSelect.resolve(isChinese: isChinese))
+        refreshHintBannerText()
         addSubview(hintBannerView)
 
         privacyToastView.isHidden = true
@@ -843,8 +881,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         let highlightLabel: String?
         switch phase {
         case .hovering:
-            cutoutRect = hoveredCandidate?.rect
-            highlightLabel = hoveredCandidate?.displayLabel
+            cutoutRect = isRulerMode ? nil : hoveredCandidate?.rect
+            highlightLabel = isRulerMode ? nil : hoveredCandidate?.displayLabel
         case .draggingNew(let anchor, let current):
             cutoutRect = normalizedRect(anchor, current)
             highlightLabel = nil
@@ -871,12 +909,16 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        let dimPath = CGMutablePath()
-        dimPath.addRect(bounds)
-        if let rect = validCutout {
-            dimPath.addRect(rect)
+        if isRulerMode {
+            dimLayer.path = nil
+        } else {
+            let dimPath = CGMutablePath()
+            dimPath.addRect(bounds)
+            if let rect = validCutout {
+                dimPath.addRect(rect)
+            }
+            dimLayer.path = dimPath
         }
-        dimLayer.path = dimPath
 
         if let rect = validCutout {
             selectionBorderLayer.path = CGPath(rect: rect.insetBy(dx: -1, dy: -1), transform: nil)
@@ -914,6 +956,36 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             annotationHandleLayer.path = nil
         }
 
+        if isRulerMode, let start = rulerStartPt, let end = rulerEndPt, hypot(end.x - start.x, end.y - start.y) >= 1 {
+            let linePath = CGMutablePath()
+            linePath.move(to: start)
+            linePath.addLine(to: end)
+            let dx = end.x - start.x
+            let dy = end.y - start.y
+            let len = hypot(dx, dy)
+            let nx = -dy / len * 6.0
+            let ny = dx / len * 6.0
+            linePath.move(to: CGPoint(x: start.x - nx, y: start.y - ny))
+            linePath.addLine(to: CGPoint(x: start.x + nx, y: start.y + ny))
+            linePath.move(to: CGPoint(x: end.x - nx, y: end.y - ny))
+            linePath.addLine(to: CGPoint(x: end.x + nx, y: end.y + ny))
+            rulerLineLayer.path = linePath
+
+            if abs(dx) >= 2 && abs(dy) >= 2 {
+                let guidePath = CGMutablePath()
+                let corner = CGPoint(x: end.x, y: start.y)
+                guidePath.move(to: start)
+                guidePath.addLine(to: corner)
+                guidePath.addLine(to: end)
+                rulerGuideLayer.path = guidePath
+            } else {
+                rulerGuideLayer.path = nil
+            }
+        } else {
+            rulerLineLayer.path = nil
+            rulerGuideLayer.path = nil
+        }
+
         CATransaction.commit()
 
         // 2. Annotation subview: only allocated & sized to cutoutRect when annotations exist
@@ -942,8 +1014,17 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             annotationView.clear()
         }
 
-        // 3. Dimension & window name pill
-        if let rect = validCutout {
+        // 3. Dimension & window name pill (or live pixel ruler readout)
+        if isRulerMode, let start = rulerStartPt, let end = rulerEndPt, hypot(end.x - start.x, end.y - start.y) >= 1 {
+            let readout = formatRulerReadout(from: start, to: end)
+            let pillSize = badgeView.update(text: readout.display)
+            let midX = (start.x + end.x) / 2
+            let midY = min(start.y, end.y)
+            let pillX = min(max(8, midX - pillSize.width / 2), bounds.width - pillSize.width - 8)
+            let pillY = midY >= pillSize.height + 16 ? midY - pillSize.height - 10 : max(start.y, end.y) + 10
+            badgeView.frame = CGRect(origin: CGPoint(x: round(pillX), y: round(min(pillY, bounds.height - pillSize.height - 8))), size: pillSize)
+            badgeView.isHidden = false
+        } else if let rect = validCutout {
             let pxW = Int(round(rect.width * snapshot.backingScale))
             let pxH = Int(round(rect.height * snapshot.backingScale))
             let badgeText: String
@@ -1070,6 +1151,13 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
         switch phase {
         case .hovering:
+            if isRulerMode {
+                rulerStartPt = pt
+                rulerEndPt = pt
+                isDraggingRuler = true
+                refreshOverlayLayers()
+                return
+            }
             pendingClickDownPt = pt
             pendingClickCandidate = hoveredCandidate
 
@@ -1169,6 +1257,14 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
         switch phase {
         case .hovering:
+            if isRulerMode && isDraggingRuler, let start = rulerStartPt {
+                let target = event.modifierFlags.contains(.shift)
+                    ? Self.snappedLineEnd(from: start, to: pt, in: bounds)
+                    : pt
+                rulerEndPt = target
+                refreshOverlayLayers()
+                return
+            }
             if let start = pendingClickDownPt, hypot(pt.x - start.x, pt.y - start.y) >= 4 {
                 phase = .draggingNew(anchor: start, current: pt)
                 pendingClickDownPt = nil
@@ -1259,6 +1355,11 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
         switch phase {
         case .hovering:
+            if isRulerMode {
+                isDraggingRuler = false
+                refreshOverlayLayers()
+                return
+            }
             if let candidate = pendingClickCandidate ?? hitWindowCandidate(at: pt) {
                 finalizeSelection(candidate.rect)
             }
@@ -1333,7 +1434,11 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 refreshOverlayLayers()
             }
         default:
-            cancelWithAnimation()
+            if isRulerMode {
+                toggleRulerMode(false)
+            } else {
+                cancelWithAnimation()
+            }
         }
     }
 
@@ -1341,6 +1446,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         let shiftDown = event.modifierFlags.contains(.shift)
         if shiftDown && !wasShiftPressed {
             switch phase {
+            case .hovering where isRulerMode && isDraggingRuler:
+                break
             case .hovering, .draggingNew, .resizingSelection:
                 colorSampleFormat = colorSampleFormat.next()
                 updateMagnifierLoupe(at: cursorPt)
@@ -1360,6 +1467,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         case kVK_Escape:
             if inlineTextField != nil {
                 cancelInlineTextInput()
+            } else if isRulerMode {
+                toggleRulerMode(false)
             } else if selectedAnnotationIndex != nil {
                 selectedAnnotationIndex = nil
                 annotationDrag = nil
@@ -1396,17 +1505,31 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         case kVK_ANSI_Z where mods == [.command, .shift]:
             redoAnnotation()
 
-        // Inline tool hotkeys (1-5)
+        // Inline tool hotkeys (1-0) & Hovering capture utilities (D ruler, Space repeat, 3/5 delay)
+        case kVK_ANSI_D where mods.isEmpty:
+            if case .hovering = phase { toggleRulerMode(!isRulerMode) }
+        case kVK_Space where mods.isEmpty:
+            if case .hovering = phase, !isRulerMode, let last = lastRegion {
+                finalizeSelection(last)
+            }
         case kVK_ANSI_1 where mods.isEmpty:
             if case .selected = phase { toggleAnnotationTool(.rect) }
         case kVK_ANSI_2 where mods.isEmpty:
             if case .selected = phase { toggleAnnotationTool(.arrow) }
         case kVK_ANSI_3 where mods.isEmpty:
-            if case .selected = phase { toggleAnnotationTool(.pen) }
+            if case .selected = phase {
+                toggleAnnotationTool(.pen)
+            } else if case .hovering = phase, !isRulerMode {
+                onAction(.delayCapture(3))
+            }
         case kVK_ANSI_4 where mods.isEmpty:
             if case .selected = phase { toggleAnnotationTool(.mosaic) }
         case kVK_ANSI_5 where mods.isEmpty:
-            if case .selected = phase { toggleAnnotationTool(.text) }
+            if case .selected = phase {
+                toggleAnnotationTool(.text)
+            } else if case .hovering = phase, !isRulerMode {
+                onAction(.delayCapture(5))
+            }
         case kVK_ANSI_6 where mods.isEmpty:
             if case .selected = phase { toggleAnnotationTool(.step) }
         case kVK_ANSI_7 where mods.isEmpty:
@@ -1418,16 +1541,21 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         case kVK_ANSI_0 where mods.isEmpty:
             if case .selected = phase { toggleAnnotationTool(.highlighter) }
 
-        // Color picker in hovering, Copy in selected
+        // Color picker / Ruler measurement copy in hovering, Copy in selected
         case kVK_ANSI_C where mods.isEmpty:
             if case .hovering = phase {
-                let scaleX = CGFloat(snapshot.image.width) / max(bounds.width, 1)
-                let scaleY = CGFloat(snapshot.image.height) / max(bounds.height, 1)
-                let sampled = samplePixelColor(
-                    pxX: Int(floor(cursorPt.x * scaleX)),
-                    pxY: Int(floor(cursorPt.y * scaleY))
-                )
-                onAction(.copyColor(sampled.formatted))
+                if isRulerMode, let start = rulerStartPt, let end = rulerEndPt, hypot(end.x - start.x, end.y - start.y) >= 1 {
+                    let readout = formatRulerReadout(from: start, to: end)
+                    onAction(.copyMeasurement(readout.copyValue))
+                } else {
+                    let scaleX = CGFloat(snapshot.image.width) / max(bounds.width, 1)
+                    let scaleY = CGFloat(snapshot.image.height) / max(bounds.height, 1)
+                    let sampled = samplePixelColor(
+                        pxX: Int(floor(cursorPt.x * scaleX)),
+                        pxY: Int(floor(cursorPt.y * scaleY))
+                    )
+                    onAction(.copyColor(sampled.formatted))
+                }
             } else if case .selected = phase {
                 tapCopy()
             }
@@ -1472,6 +1600,50 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         default:
             super.keyDown(with: event)
         }
+    }
+
+    private func toggleRulerMode(_ enabled: Bool) {
+        isRulerMode = enabled
+        isDraggingRuler = false
+        rulerStartPt = nil
+        rulerEndPt = nil
+        pendingClickDownPt = nil
+        pendingClickCandidate = nil
+        refreshHintBannerText()
+        refreshOverlayLayers()
+    }
+
+    private func refreshHintBannerText() {
+        if isRulerMode {
+            hintBannerView.configure(text: L10n.Capture.rulerHint.resolve(isChinese: isChinese))
+            return
+        }
+        var parts = [L10n.Capture.hintSelect.resolve(isChinese: isChinese)]
+        if lastRegion != nil {
+            parts.append(L10n.Capture.hintRepeatSuffix.resolve(isChinese: isChinese))
+        }
+        parts.append(L10n.Capture.hintToolsSuffix.resolve(isChinese: isChinese))
+        hintBannerView.configure(text: parts.joined(separator: " · "))
+    }
+
+    private func formatRulerReadout(from start: CGPoint, to end: CGPoint) -> (display: String, copyValue: String) {
+        let scaleX = CGFloat(snapshot.image.width) / max(bounds.width, 1)
+        let scaleY = CGFloat(snapshot.image.height) / max(bounds.height, 1)
+        let dxPx = Int(round(abs(end.x - start.x) * scaleX))
+        let dyPx = Int(round(abs(end.y - start.y) * scaleY))
+        let lenPx = Int(round(hypot(abs(end.x - start.x) * scaleX, abs(end.y - start.y) * scaleY)))
+        let lenPt = Int(round(hypot(end.x - start.x, end.y - start.y)))
+        let isRetina = snapshot.backingScale > 1.01
+
+        if dxPx == 0 || dyPx == 0 {
+            let primary = "\(lenPx) px"
+            let display = isRetina ? "\(primary)  ·  \(lenPt) pt" : primary
+            return (display, primary)
+        }
+        let deg = Int(round(abs(atan2(end.y - start.y, end.x - start.x)) * 180.0 / .pi))
+        let display = "\(dxPx) × \(dyPx) px  ·  L \(lenPx) px (\(deg)°)"
+        let copy = "\(dxPx) × \(dyPx) px (\(lenPx) px)"
+        return (display, copy)
     }
 
     private func finalizeSelection(_ rect: CGRect) {

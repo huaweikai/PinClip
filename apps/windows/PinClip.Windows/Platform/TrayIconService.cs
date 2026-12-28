@@ -50,6 +50,9 @@ public sealed class TrayIconService : IDisposable
     private readonly Action _openSettings;
     private readonly Action _exitApp;
     private readonly Action? _unlockClickThrough;
+    private readonly Action? _repeatLastCapture;
+    private readonly Action? _startDelayCapture3s;
+    private readonly Action? _startDelayCapture5s;
 
     private ContextMenu _contextMenu = new();
     private bool _iconAdded;
@@ -63,7 +66,10 @@ public sealed class TrayIconService : IDisposable
         Action startScreenshotAnnotate,
         Action openSettings,
         Action exitApp,
-        Action? unlockClickThrough = null)
+        Action? unlockClickThrough = null,
+        Action? repeatLastCapture = null,
+        Action? startDelayCapture3s = null,
+        Action? startDelayCapture5s = null)
     {
         _openClipboard = openClipboard;
         _openTranslate = openTranslate;
@@ -72,6 +78,9 @@ public sealed class TrayIconService : IDisposable
         _openSettings = openSettings;
         _exitApp = exitApp;
         _unlockClickThrough = unlockClickThrough;
+        _repeatLastCapture = repeatLastCapture;
+        _startDelayCapture3s = startDelayCapture3s;
+        _startDelayCapture5s = startDelayCapture5s;
 
         var parameters = new HwndSourceParameters("PinClipTrayHost")
         {
@@ -91,7 +100,7 @@ public sealed class TrayIconService : IDisposable
         AddTrayIcon();
     }
 
-    public void RefreshMenu(ShortcutConfig shortcuts, int clickThroughCount = 0)
+    public void RefreshMenu(ShortcutConfig shortcuts, int clickThroughCount = 0, bool hasLastCapture = false)
     {
         var menu = new ContextMenu();
 
@@ -104,6 +113,18 @@ public sealed class TrayIconService : IDisposable
         menu.Items.Add(CreateItem($"{L10n.MenuClipboard}   ({shortcuts.Clipboard})", _openClipboard));
         menu.Items.Add(CreateItem($"{L10n.MenuTranslate}   ({shortcuts.Translate})", _openTranslate));
         menu.Items.Add(CreateItem($"{L10n.MenuScreenshotPin}   ({shortcuts.Screenshot})", _startScreenshotAnnotate));
+        if (hasLastCapture && _repeatLastCapture is not null)
+        {
+            menu.Items.Add(CreateItem(L10n.MenuRepeatLastCapture, _repeatLastCapture));
+        }
+        if (_startDelayCapture3s is not null)
+        {
+            menu.Items.Add(CreateItem(L10n.MenuDelayCapture3s, _startDelayCapture3s));
+        }
+        if (_startDelayCapture5s is not null)
+        {
+            menu.Items.Add(CreateItem(L10n.MenuDelayCapture5s, _startDelayCapture5s));
+        }
         menu.Items.Add(CreateItem(L10n.MenuScreenshotTranslate, _startScreenshotTranslate));
         menu.Items.Add(new Separator());
         menu.Items.Add(CreateItem(L10n.MenuSettings, _openSettings));

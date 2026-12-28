@@ -83,6 +83,8 @@ public partial class ScreenshotOverlayWindow : Window
     private readonly int _capHeight;
     private readonly List<WindowSnapCandidate> _snapWindows;
     private readonly bool _autoTranslateMode;
+    private readonly Rect? _lastRegion;
+    private readonly Rect? _initialSelection;
 
     // Single frozen BitmapSource (0 bytes on .NET LOH); nulled immediately on Closed
     private BitmapSource? _sourceBitmap;
@@ -105,6 +107,12 @@ public partial class ScreenshotOverlayWindow : Window
     private Point? _pendingClickPt;
     private string _sampledHex = "#000000";
     private int _colorFormatIndex; // 0 = HEX, 1 = RGB, 2 = HSL
+
+    // Pixel ruler measurement mode (toggled via `D` in hovering phase)
+    private bool _isRulerMode;
+    private bool _isDraggingRuler;
+    private Point? _rulerStart;
+    private Point? _rulerEnd;
 
     // Inline annotations
     private string? _activeTool;
@@ -147,6 +155,9 @@ public partial class ScreenshotOverlayWindow : Window
     public event Action<string>? QrScanRequested;
     public event Action<string, uint, uint, bool>? TranslateRequested;
     public event Action<string>? ColorCopied;
+    public event Action<string>? MeasurementCopied;
+    public event Action<int>? DelayCaptureRequested;
+    public event Action<Rect>? SelectionCommitted;
     public event Action<int, int, uint, uint, Rect, int, int, int, int>? RecordRequested;
     public event Action<int, int, uint, uint, Rect, int, int, int, int>? ScrollRequested;
 
@@ -154,7 +165,9 @@ public partial class ScreenshotOverlayWindow : Window
         PinClipClient core,
         FrozenMonitorCapture capture,
         List<WindowSnapCandidate> snapWindows,
-        string mode)
+        string mode,
+        Rect? lastRegion = null,
+        Rect? initialSelection = null)
     {
         InitializeComponent();
         _privacyToastTimer.Tick += (_, _) =>
@@ -169,6 +182,8 @@ public partial class ScreenshotOverlayWindow : Window
         _capHeight = capture.Height;
         _snapWindows = snapWindows;
         _autoTranslateMode = string.Equals(mode, "translate", StringComparison.OrdinalIgnoreCase);
+        _lastRegion = lastRegion;
+        _initialSelection = initialSelection;
 
         _loupeBitmap = new WriteableBitmap(LoupeCols, LoupeRows, 96, 96, PixelFormats.Bgra32, null);
         MagnifierImage.Source = _loupeBitmap;
@@ -237,9 +252,7 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void ApplyLocalizedLabels()
     {
-        HintText.Text = _autoTranslateMode
-            ? L10n.CaptureHintTranslateWin
-            : L10n.CaptureHintSelect;
+        RefreshHintBannerText();
 
         ToolRectBtn.ToolTip = L10n.EditorToolRect;
         ToolArrowBtn.ToolTip = L10n.EditorToolArrow;
@@ -277,7 +290,72 @@ public partial class ScreenshotOverlayWindow : Window
         _cursorPt = new Point(Math.Clamp(localX, 0, dipW), Math.Clamp(localY, 0, dipH));
 
         _hoveredSnap = FindSnapCandidateAt(_cursorPt);
+        if (_initialSelection is { } initRect && initRect.Width >= 8 && initRect.Height >= 8)
+        {
+            var clamped = Rect.Intersect(initRect, new Rect(0, 0, dipW, dipH));
+            if (!clamped.IsEmpty && clamped.Width >= 8 && clamped.Height >= 8)
+            {
+                _selectionRect = clamped;
+                FinishSelectionTransition();
+                return;
+            }
+        }
         RenderOverlayState();
+    }
+
+    private void RefreshHintBannerText()
+    {
+        if (_isRulerMode)
+        {
+            HintText.Text = L10n.CaptureRulerHint;
+            return;
+        }
+        if (_autoTranslateMode)
+        {
+            HintText.Text = L10n.CaptureHintTranslateWin;
+            return;
+        }
+        var parts = new List<string> { L10n.CaptureHintSelect };
+        if (_lastRegion.HasValue)
+        {
+            parts.Add(L10n.CaptureHintRepeatSuffix);
+        }
+        parts.Add(L10n.CaptureHintToolsSuffix);
+        HintText.Text = string.Join(" · ", parts);
+    }
+
+    private void ToggleRulerMode(bool enabled)
+    {
+        _isRulerMode = enabled;
+        _isDraggingRuler = false;
+        _rulerStart = null;
+        _rulerEnd = null;
+        _pendingClickPt = null;
+        _pendingClickSnap = null;
+        RefreshHintBannerText();
+        RenderOverlayState();
+    }
+
+    private (string Display, string CopyValue) FormatRulerReadout(Point start, Point end)
+    {
+        double fullW = Math.Max(1, ActualWidth);
+        double fullH = Math.Max(1, ActualHeight);
+        double scaleX = _imgWidth / fullW;
+        double scaleY = _imgHeight / fullH;
+        int dxPx = (int)Math.Round(Math.Abs(end.X - start.X) * scaleX);
+        int dyPx = (int)Math.Round(Math.Abs(end.Y - start.Y) * scaleY);
+        int lenPx = (int)Math.Round(Math.Sqrt(Math.Pow((end.X - start.X) * scaleX, 2) + Math.Pow((end.Y - start.Y) * scaleY, 2)));
+        int lenDip = (int)Math.Round(Math.Sqrt(Math.Pow(end.X - start.X, 2) + Math.Pow(end.Y - start.Y, 2)));
+        bool isHiDpi = scaleX > 1.05;
+
+        if (dxPx == 0 || dyPx == 0)
+        {
+            string primary = $"{lenPx} px";
+            string display = isHiDpi ? $"{primary}  ·  {lenDip} dip" : primary;
+            return (display, primary);
+        }
+        int deg = (int)Math.Round(Math.Abs(Math.Atan2(end.Y - start.Y, end.X - start.X)) * 180.0 / Math.PI);
+        return ($"{dxPx} × {dyPx} px  ·  L {lenPx} px ({deg}°)", $"{dxPx} × {dyPx} px ({lenPx} px)");
     }
 
     // MARK: - Style Bar Construction (Colors + Stroke Presets)
@@ -416,7 +494,7 @@ public partial class ScreenshotOverlayWindow : Window
             case OverlayPhase.Hovering:
                 HintPill.Visibility = Visibility.Visible;
                 showMagnifier = true;
-                if (_hoveredSnap is not null)
+                if (!_isRulerMode && _hoveredSnap is not null)
                 {
                     cutout = SnapRectToDips(_hoveredSnap);
                     extraBadgeLabel = _hoveredSnap.Title;
@@ -459,11 +537,20 @@ public partial class ScreenshotOverlayWindow : Window
                 break;
         }
 
-        // Update dark scrim cutout
+        // Update dark scrim cutout & pixel ruler overlays
         var fullGeom = new RectangleGeometry(new Rect(0, 0, fullW, fullH));
         fullGeom.Freeze();
-        if (cutout.IsEmpty || cutout.Width < 1 || cutout.Height < 1)
+        if (_isRulerMode && _phase == OverlayPhase.Hovering)
         {
+            ScrimPath.Data = null;
+            SelectionBorder.Visibility = Visibility.Collapsed;
+            AnnotationCanvas.Clip = null;
+            RenderRulerOverlay(fullW, fullH);
+        }
+        else if (cutout.IsEmpty || cutout.Width < 1 || cutout.Height < 1)
+        {
+            RulerLinePath.Visibility = Visibility.Collapsed;
+            RulerGuidePath.Visibility = Visibility.Collapsed;
             ScrimPath.Data = fullGeom;
             SelectionBorder.Visibility = Visibility.Collapsed;
             SizeBadge.Visibility = Visibility.Collapsed;
@@ -471,6 +558,8 @@ public partial class ScreenshotOverlayWindow : Window
         }
         else
         {
+            RulerLinePath.Visibility = Visibility.Collapsed;
+            RulerGuidePath.Visibility = Visibility.Collapsed;
             var cutoutGeom = new RectangleGeometry(cutout);
             cutoutGeom.Freeze();
             var scrimGeom = new CombinedGeometry(GeometryCombineMode.Exclude, fullGeom, cutoutGeom);
@@ -517,6 +606,66 @@ public partial class ScreenshotOverlayWindow : Window
 
         UpdateToolButtonHighlight();
         UpdateAnnotationAdorner();
+    }
+
+    private void RenderRulerOverlay(double fullW, double fullH)
+    {
+        if (_rulerStart is not { } start || _rulerEnd is not { } end)
+        {
+            RulerLinePath.Visibility = Visibility.Collapsed;
+            RulerGuidePath.Visibility = Visibility.Collapsed;
+            SizeBadge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        double dx = end.X - start.X;
+        double dy = end.Y - start.Y;
+        double len = Math.Sqrt(dx * dx + dy * dy);
+        if (len < 1)
+        {
+            RulerLinePath.Visibility = Visibility.Collapsed;
+            RulerGuidePath.Visibility = Visibility.Collapsed;
+            SizeBadge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        double nx = -dy / len * 6.0;
+        double ny = dx / len * 6.0;
+        var lineGroup = new GeometryGroup();
+        lineGroup.Children.Add(new LineGeometry(start, end));
+        lineGroup.Children.Add(new LineGeometry(new Point(start.X - nx, start.Y - ny), new Point(start.X + nx, start.Y + ny)));
+        lineGroup.Children.Add(new LineGeometry(new Point(end.X - nx, end.Y - ny), new Point(end.X + nx, end.Y + ny)));
+        lineGroup.Freeze();
+        RulerLinePath.Data = lineGroup;
+        RulerLinePath.Visibility = Visibility.Visible;
+
+        if (Math.Abs(dx) >= 2 && Math.Abs(dy) >= 2)
+        {
+            var corner = new Point(end.X, start.Y);
+            var guideGroup = new GeometryGroup();
+            guideGroup.Children.Add(new LineGeometry(start, corner));
+            guideGroup.Children.Add(new LineGeometry(corner, end));
+            guideGroup.Freeze();
+            RulerGuidePath.Data = guideGroup;
+            RulerGuidePath.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            RulerGuidePath.Visibility = Visibility.Collapsed;
+        }
+
+        var readout = FormatRulerReadout(start, end);
+        SizeBadgeText.Text = readout.Display;
+        SizeBadge.Visibility = Visibility.Visible;
+        SizeBadge.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        double bw = SizeBadge.DesiredSize.Width;
+        double bh = SizeBadge.DesiredSize.Height;
+        double midX = (start.X + end.X) / 2.0;
+        double topY = Math.Min(start.Y, end.Y);
+        double bx = Math.Clamp(midX - bw / 2.0, 8, Math.Max(8, fullW - bw - 8));
+        double by = topY >= bh + 16 ? topY - bh - 10 : Math.Min(Math.Max(start.Y, end.Y) + 10, Math.Max(8, fullH - bh - 8));
+        Canvas.SetLeft(SizeBadge, bx);
+        Canvas.SetTop(SizeBadge, by);
     }
 
     private void UpdateResizeHandles(Rect rect)
@@ -1037,6 +1186,15 @@ public partial class ScreenshotOverlayWindow : Window
 
         if (_phase == OverlayPhase.Hovering)
         {
+            if (_isRulerMode)
+            {
+                _rulerStart = pt;
+                _rulerEnd = pt;
+                _isDraggingRuler = true;
+                CanvasHitLayer.CaptureMouse();
+                RenderOverlayState();
+                return;
+            }
             _pendingClickPt = pt;
             _pendingClickSnap = FindSnapCandidateAt(pt);
             _dragAnchor = pt;
@@ -1139,6 +1297,15 @@ public partial class ScreenshotOverlayWindow : Window
         var pt = e.GetPosition(RootGrid);
         _cursorPt = pt;
 
+        if (_phase == OverlayPhase.Hovering && _isRulerMode && _isDraggingRuler && _rulerStart is { } rStart)
+        {
+            var clamped = ClampToBounds(pt);
+            bool shiftHeld = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            _rulerEnd = shiftHeld ? SnapLineAngle(rStart, clamped, new Rect(0, 0, Math.Max(1, ActualWidth), Math.Max(1, ActualHeight))) : clamped;
+            RenderOverlayState();
+            return;
+        }
+
         // Detect drag threshold from initial hover click (distinguish window-snap click vs freeform drag)
         if (_phase == OverlayPhase.Hovering && _pendingClickPt.HasValue && e.LeftButton == MouseButtonState.Pressed)
         {
@@ -1204,6 +1371,13 @@ public partial class ScreenshotOverlayWindow : Window
         if (CanvasHitLayer.IsMouseCaptured)
         {
             CanvasHitLayer.ReleaseMouseCapture();
+        }
+
+        if (_phase == OverlayPhase.Hovering && _isRulerMode)
+        {
+            _isDraggingRuler = false;
+            RenderOverlayState();
+            return;
         }
 
         if (_phase == OverlayPhase.Hovering && _pendingClickPt.HasValue)
@@ -1300,6 +1474,12 @@ public partial class ScreenshotOverlayWindow : Window
             _phase = OverlayPhase.Hovering;
             _hoveredSnap = FindSnapCandidateAt(_cursorPt);
             RenderOverlayState();
+            return;
+        }
+
+        if (_phase == OverlayPhase.Hovering && _isRulerMode)
+        {
+            ToggleRulerMode(false);
             return;
         }
 
@@ -2123,9 +2303,18 @@ public partial class ScreenshotOverlayWindow : Window
 
     private bool CanExportSelection => !_isClosing && !_privacyBusy;
 
+    private void NotifySelectionCommitted()
+    {
+        if (!_selectionRect.IsEmpty && _selectionRect.Width >= 8 && _selectionRect.Height >= 8)
+        {
+            SelectionCommitted?.Invoke(_selectionRect);
+        }
+    }
+
     private void PerformCopy()
     {
         if (!CanExportSelection) return;
+        NotifySelectionCommitted();
         var rendered = RenderSelectionBitmap(includeHiddenPrivacyMasks: false);
         PlayConfirmFlashThen(() =>
         {
@@ -2143,6 +2332,7 @@ public partial class ScreenshotOverlayWindow : Window
     private void PerformSave()
     {
         if (!CanExportSelection) return;
+        NotifySelectionCommitted();
         var exported = ExportSelectionPng();
         PlayConfirmFlashThen(() =>
         {
@@ -2169,6 +2359,7 @@ public partial class ScreenshotOverlayWindow : Window
     private void PerformPin()
     {
         if (!CanExportSelection) return;
+        NotifySelectionCommitted();
         var exported = ExportSelectionPng();
         double dispW = _selectionRect.Width;
         double dispH = _selectionRect.Height;
@@ -2186,6 +2377,7 @@ public partial class ScreenshotOverlayWindow : Window
     private void PerformOcr()
     {
         if (!CanExportSelection) return;
+        NotifySelectionCommitted();
         var exported = ExportSelectionPng(allowBeautify: false);
         double dispW = _selectionRect.Width;
         double dispH = _selectionRect.Height;
@@ -2203,6 +2395,7 @@ public partial class ScreenshotOverlayWindow : Window
     private void PerformQrScan()
     {
         if (!CanExportSelection) return;
+        NotifySelectionCommitted();
         var exported = ExportSelectionPng(allowBeautify: false);
         PlayConfirmFlashThen(() =>
         {
@@ -2217,6 +2410,7 @@ public partial class ScreenshotOverlayWindow : Window
     private void PerformTranslate()
     {
         if (!CanExportSelection) return;
+        NotifySelectionCommitted();
         var exported = ExportSelectionPng(allowBeautify: false);
         PlayConfirmFlashThen(() =>
         {
@@ -2246,6 +2440,7 @@ public partial class ScreenshotOverlayWindow : Window
         int capX = _capX, capY = _capY, capW = _capWidth, capH = _capHeight;
 
         _isClosing = true;
+        NotifySelectionCommitted();
         Close();
         RecordRequested?.Invoke(screenPxX, screenPxY, pxW, pxH, dipRect, capX, capY, capW, capH);
     }
@@ -2277,6 +2472,7 @@ public partial class ScreenshotOverlayWindow : Window
         int capX = _capX, capY = _capY, capW = _capWidth, capH = _capHeight;
 
         _isClosing = true;
+        NotifySelectionCommitted();
         Close();
         ScrollRequested?.Invoke(screenPxX, screenPxY, pxW, pxH, dipRect, capX, capY, capW, capH);
     }
@@ -2745,7 +2941,11 @@ public partial class ScreenshotOverlayWindow : Window
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            if (_phase == OverlayPhase.Selected && _selectedAnnotation is not null)
+            if (_phase == OverlayPhase.Hovering && _isRulerMode)
+            {
+                ToggleRulerMode(false);
+            }
+            else if (_phase == OverlayPhase.Selected && _selectedAnnotation is not null)
             {
                 ClearAnnotationSelection();
             }
@@ -2763,6 +2963,7 @@ public partial class ScreenshotOverlayWindow : Window
 
         // Shift in Hovering/Dragging/Resizing cycles color format (HEX / RGB / HSL)
         if ((e.Key == Key.LeftShift || e.Key == Key.RightShift) && !e.IsRepeat
+            && !(_phase == OverlayPhase.Hovering && _isRulerMode && _isDraggingRuler)
             && _phase is OverlayPhase.Hovering or OverlayPhase.DraggingNew or OverlayPhase.ResizingSelection)
         {
             e.Handled = true;
@@ -2771,10 +2972,48 @@ public partial class ScreenshotOverlayWindow : Window
             return;
         }
 
-        // 'C' in Hovering/Dragging/Resizing copies sampled color directly
+        // Hovering capture utilities: D ruler, Space repeat last region, 3/5 delay capture
+        if (_phase == OverlayPhase.Hovering && mods == ModifierKeys.None)
+        {
+            if (e.Key == Key.D)
+            {
+                e.Handled = true;
+                ToggleRulerMode(!_isRulerMode);
+                return;
+            }
+            if (e.Key == Key.Space && !_isRulerMode && _lastRegion is { } last)
+            {
+                e.Handled = true;
+                var clamped = Rect.Intersect(last, new Rect(0, 0, Math.Max(1, ActualWidth), Math.Max(1, ActualHeight)));
+                if (!clamped.IsEmpty && clamped.Width >= 8 && clamped.Height >= 8)
+                {
+                    _selectionRect = clamped;
+                    FinishSelectionTransition();
+                }
+                return;
+            }
+            if ((e.Key == Key.D3 || e.Key == Key.D5) && !_isRulerMode)
+            {
+                e.Handled = true;
+                int seconds = e.Key == Key.D3 ? 3 : 5;
+                Close();
+                DelayCaptureRequested?.Invoke(seconds);
+                return;
+            }
+        }
+
+        // 'C' in Hovering/Dragging/Resizing copies ruler measurement or sampled color directly
         if (e.Key == Key.C && mods == ModifierKeys.None && _phase is OverlayPhase.Hovering or OverlayPhase.DraggingNew or OverlayPhase.ResizingSelection)
         {
             e.Handled = true;
+            if (_phase == OverlayPhase.Hovering && _isRulerMode && _rulerStart is { } rStart && _rulerEnd is { } rEnd
+                && Math.Sqrt(Math.Pow(rEnd.X - rStart.X, 2) + Math.Pow(rEnd.Y - rStart.Y, 2)) >= 1)
+            {
+                var readout = FormatRulerReadout(rStart, rEnd);
+                Close();
+                MeasurementCopied?.Invoke(readout.CopyValue);
+                return;
+            }
             var hex = _sampledHex;
             Close();
             ColorCopied?.Invoke(hex);

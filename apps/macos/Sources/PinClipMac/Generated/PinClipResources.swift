@@ -56,6 +56,9 @@ enum L10n {
         static let translate = L10nText(zh: "划词 / 文本翻译", en: "Selection Translate")
         static let screenshotPin = L10nText(zh: "截图 & 贴图", en: "Screenshot & Pin")
         static let screenshotTranslate = L10nText(zh: "截图翻译", en: "Screenshot Translate")
+        static let repeatLastCapture = L10nText(zh: "复用上次选区", en: "Repeat Last Region")
+        static let delayCapture3s = L10nText(zh: "延时截图 (3 秒)", en: "Delay Screenshot (3s)")
+        static let delayCapture5s = L10nText(zh: "延时截图 (5 秒)", en: "Delay Screenshot (5s)")
         static let settings = L10nText(zh: "设置...", en: "Settings...")
         static let about = L10nText(zh: "关于 PinClip", en: "About PinClip")
         static let quit = L10nText(zh: "退出 PinClip", en: "Quit PinClip")
@@ -423,6 +426,11 @@ enum L10n {
 
     enum Capture {
         static let hintSelect = L10nText(zh: "单击选中窗口 · 拖拽框选 · C 复制色值 · Esc 取消", en: "Click window · Drag region · C copy color · Esc cancel")
+        static let hintRepeatSuffix = L10nText(zh: "Space 复用上次", en: "Space repeat")
+        static let hintToolsSuffix = L10nText(zh: "D 标尺 · 3/5 延时", en: "D ruler · 3/5 delay")
+        static let delayHint = L10nText(zh: "秒后截屏 · 点击或 Esc 取消", en: "s to capture · Click or Esc to cancel")
+        static let rulerHint = L10nText(zh: "标尺测量：拖拽测距 · Shift 对齐角度 · C 复制 · D / Esc 退出", en: "Ruler: Drag to measure · Shift snap angle · C copy · D / Esc exit")
+        static let rulerCopied = L10nText(zh: "已复制尺寸", en: "Copied measurement")
         static let hintTranslateWin = L10nText(zh: "截图翻译：拖动框选文字区域 · 右键 / Esc 取消", en: "Screenshot Translate: Drag to select text · Right-click / Esc to cancel")
         static let hintAnnotateWin = L10nText(zh: "截图标注：拖动框选区域 · 右键 / Esc 取消", en: "Screenshot: Drag to select region · Right-click / Esc to cancel")
         static let actionAnnotate = L10nText(zh: "标注", en: "Annotate")
