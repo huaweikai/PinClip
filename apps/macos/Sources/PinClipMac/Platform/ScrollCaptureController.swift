@@ -155,31 +155,55 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
     private let framePanel: NSPanel
     private let previewPanel: NSPanel?
     private let previewImageView = NSImageView()
-    private let previewMetaLabel = NSTextField(labelWithString: "")
+    private let previewMetaLabel = CaptureHudLabel(
+        font: .monospacedSystemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .medium),
+        color: DesignTokens.Theme.Capture.secondary.dark,
+        alignment: .center
+    )
     private let controlPanel: NSPanel
 
     private let captureRow = NSView()
     private let statusIconView = NSImageView()
-    private let sizeLabel = NSTextField(labelWithString: "")
-    private let hintLabel = NSTextField(labelWithString: "")
-    private let leftDivider = NSView()
-    private let autoScrollButton = NSButton()
-    private let rightDivider = NSView()
-    private let pinButton = NSButton()
-    private let saveButton = NSButton()
-    private let copyButton = NSButton()
-    private let cancelButton = NSButton()
+    private let sizeLabel = CaptureHudLabel(
+        font: .monospacedSystemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .semibold),
+        color: DesignTokens.Theme.Text.onAccent.dark,
+        alignment: .left
+    )
+    private let hintLabel = CaptureHudLabel(
+        font: .systemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .regular),
+        color: DesignTokens.Theme.Capture.muted.dark,
+        alignment: .left
+    )
+    private let leftDivider = CaptureHudMetrics.makeDivider()
+    private let autoScrollButton: CaptureHudButton
+    private let rightDivider = CaptureHudMetrics.makeDivider()
+    private let pinButton: CaptureHudButton
+    private let saveButton: CaptureHudButton
+    private let copyButton: CaptureHudButton
+    private let cancelButton: CaptureHudButton
 
     private let retryRow = NSView()
-    private let retryLabel = NSTextField(labelWithString: "")
-    private let retryButton = NSButton()
-    private let saveAsButton = NSButton()
-    private let discardButton = NSButton()
+    private let retryWarnIcon = NSImageView()
+    private let retryLabel = CaptureHudLabel(
+        font: .systemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .medium),
+        color: DesignTokens.Theme.Capture.warning.dark,
+        alignment: .left
+    )
+    private let retryDivider = CaptureHudMetrics.makeDivider()
+    private let retryButton: CaptureHudButton
+    private let saveAsButton: CaptureHudButton
+    private let discardButton: CaptureHudButton
 
     private let partialConfirmRow = NSView()
-    private let partialConfirmLabel = NSTextField(labelWithString: "")
-    private let continueAdjustButton = NSButton()
-    private let exportPartialButton = NSButton()
+    private let partialWarnIcon = NSImageView()
+    private let partialConfirmLabel = CaptureHudLabel(
+        font: .systemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .medium),
+        color: DesignTokens.Theme.Capture.warning.dark,
+        alignment: .left
+    )
+    private let partialDivider = CaptureHudMetrics.makeDivider()
+    private let continueAdjustButton: CaptureHudButton
+    private let exportPartialButton: CaptureHudButton
 
     private static let sampleQueueKey = DispatchSpecificKey<Bool>()
     private let sampleQueue: DispatchQueue = {
@@ -239,8 +263,61 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
             isChinese: locale.isChinese
         )
 
+        self.autoScrollButton = CaptureHudButton(
+            title: locale.str(L10n.Scroll.autoOn),
+            symbol: PinClipIcons.scrollCapture,
+            style: .subtle,
+            tooltip: locale.str(L10n.Scroll.autoTooltip)
+        )
+        self.pinButton = CaptureHudButton(
+            title: locale.str(L10n.Scroll.finishPin),
+            symbol: PinClipIcons.pin,
+            style: .subtle,
+            tooltip: locale.str(L10n.Scroll.finishPin)
+        )
+        self.saveButton = CaptureHudButton(
+            title: locale.str(L10n.Scroll.finishSave),
+            symbol: PinClipIcons.save,
+            style: .subtle,
+            tooltip: locale.str(L10n.Scroll.finishSave)
+        )
+        self.copyButton = CaptureHudButton(
+            title: locale.str(L10n.Scroll.finishCopy),
+            symbol: PinClipIcons.copy,
+            style: .success,
+            tooltip: "\(locale.str(L10n.Scroll.finishCopy)) (↩)"
+        )
+        self.cancelButton = CaptureHudButton(
+            symbol: "xmark",
+            style: .dangerGhost,
+            iconOnly: true,
+            tooltip: locale.str(L10n.Scroll.cancel)
+        )
+        self.retryButton = CaptureHudButton(
+            title: locale.str(L10n.Scroll.retry),
+            style: .success
+        )
+        self.saveAsButton = CaptureHudButton(
+            title: locale.str(L10n.Scroll.saveAs),
+            symbol: PinClipIcons.save,
+            style: .subtle,
+            tooltip: locale.str(L10n.Scroll.saveAs)
+        )
+        self.discardButton = CaptureHudButton(
+            title: locale.str(L10n.Scroll.discard),
+            style: .dangerSubtle
+        )
+        self.continueAdjustButton = CaptureHudButton(
+            title: locale.str(L10n.Scroll.continueAdjust),
+            style: .subtle
+        )
+        self.exportPartialButton = CaptureHudButton(
+            title: locale.str(L10n.Scroll.exportPartialBtn),
+            style: .success
+        )
+
         // 1. Click-through emerald outer frame 3pt outside the captured region
-        let pad: CGFloat = 3
+        let pad: CGFloat = CaptureHudMetrics.frameOutset
         let outerRect = appKitRect.insetBy(dx: -pad, dy: -pad)
         let fPanel = NSPanel(
             contentRect: outerRect,
@@ -251,6 +328,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         fPanel.level = .floating
         fPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         fPanel.hidesOnDeactivate = false
+        fPanel.isReleasedWhenClosed = false
         fPanel.backgroundColor = .clear
         fPanel.isOpaque = false
         fPanel.hasShadow = false
@@ -265,19 +343,22 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         self.framePanel = fPanel
 
         // 2. Side live preview panel (only shown when space allows outside capture rect)
-        let previewW: CGFloat = 148
-        let previewH: CGFloat = min(380, max(200, appKitRect.height))
+        let previewW: CGFloat = 152
+        let previewH: CGFloat = min(380, max(200, outerRect.height))
+        let sideGap = CaptureHudMetrics.frameOutset + CaptureHudMetrics.panelGapFromFrame // 10pt outside border
+        let edgeInset = CaptureHudMetrics.screenEdgeInset
         let previewOriginX: CGFloat?
-        if appKitRect.maxX + 14 + previewW <= screenFrame.maxX - 8 {
-            previewOriginX = appKitRect.maxX + 14
-        } else if appKitRect.minX - 14 - previewW >= screenFrame.minX + 8 {
-            previewOriginX = appKitRect.minX - 14 - previewW
+        if appKitRect.maxX + sideGap + previewW <= screenFrame.maxX - edgeInset {
+            previewOriginX = round(appKitRect.maxX + sideGap)
+        } else if appKitRect.minX - sideGap - previewW >= screenFrame.minX + edgeInset {
+            previewOriginX = round(appKitRect.minX - sideGap - previewW)
         } else {
             previewOriginX = nil
         }
 
         if let px = previewOriginX {
-            let py = max(screenFrame.minY + 12, min(appKitRect.maxY - previewH, screenFrame.maxY - previewH - 12))
+            let alignedTopY = outerRect.maxY - previewH
+            let py = round(max(screenFrame.minY + edgeInset, min(alignedTopY, screenFrame.maxY - previewH - edgeInset)))
             let pPanel = NSPanel(
                 contentRect: NSRect(x: px, y: py, width: previewW, height: previewH),
                 styleMask: [.borderless, .nonactivatingPanel],
@@ -287,6 +368,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
             pPanel.level = .floating
             pPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
             pPanel.hidesOnDeactivate = false
+            pPanel.isReleasedWhenClosed = false
             pPanel.backgroundColor = .clear
             pPanel.isOpaque = false
             pPanel.hasShadow = true
@@ -296,9 +378,9 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         }
 
         // 3. Floating control bar
-        let initialBarW: CGFloat = min(584, max(360, screenFrame.width - 16))
+        let initialBarW: CGFloat = min(584, max(360, screenFrame.width - edgeInset * 2))
         let cPanel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: initialBarW, height: 38),
+            contentRect: NSRect(x: 0, y: 0, width: initialBarW, height: CaptureHudMetrics.barHeight),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -306,6 +388,7 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         cPanel.level = .statusBar
         cPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         cPanel.hidesOnDeactivate = false
+        cPanel.isReleasedWhenClosed = false
         cPanel.backgroundColor = .clear
         cPanel.isOpaque = false
         cPanel.hasShadow = true
@@ -401,42 +484,36 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
 
     private func setupPreviewPanel() {
         guard let panel = previewPanel else { return }
-        let host = NSView(frame: NSRect(origin: .zero, size: panel.frame.size))
-        host.wantsLayer = true
-        host.layer?.backgroundColor = Palette.surface.dark.cgColor
-        host.layer?.cornerRadius = DesignTokens.Radius.capturePanel
-        host.layer?.cornerCurve = .continuous
-        host.layer?.borderWidth = 1
-        host.layer?.borderColor = Palette.border.dark.cgColor
+        let host = CaptureHudMetrics.makeSurfaceHost(width: panel.frame.width, height: panel.frame.height)
         panel.contentView = host
 
-        let imgBox = NSView(frame: NSRect(x: 6, y: 26, width: host.bounds.width - 12, height: host.bounds.height - 32))
+        let inset = CaptureHudMetrics.outerPadding // 8pt top / left / right
+        let footerH: CGFloat = 28
+        let imgBox = NSView(frame: NSRect(
+            x: inset,
+            y: footerH,
+            width: host.bounds.width - inset * 2,
+            height: host.bounds.height - footerH - inset
+        ))
         imgBox.wantsLayer = true
         imgBox.layer?.cornerRadius = DesignTokens.Radius.captureButton
+        imgBox.layer?.cornerCurve = .continuous
         imgBox.layer?.backgroundColor = Palette.preview.dark.cgColor
         imgBox.layer?.masksToBounds = true
         host.addSubview(imgBox)
 
         previewImageView.frame = imgBox.bounds
+        previewImageView.autoresizingMask = [.width, .height]
         previewImageView.imageScaling = .scaleProportionallyUpOrDown
         previewImageView.imageAlignment = .alignCenter
         imgBox.addSubview(previewImageView)
 
-        previewMetaLabel.font = .monospacedSystemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .regular)
-        previewMetaLabel.textColor = Palette.secondary.dark
-        previewMetaLabel.alignment = .center
-        previewMetaLabel.frame = NSRect(x: 6, y: 6, width: host.bounds.width - 12, height: 15)
+        previewMetaLabel.frame = NSRect(x: inset, y: 5, width: host.bounds.width - inset * 2, height: 18)
         host.addSubview(previewMetaLabel)
     }
 
     private func setupControlBar() {
-        let host = NSView(frame: NSRect(x: 0, y: 0, width: 584, height: 38))
-        host.wantsLayer = true
-        host.layer?.backgroundColor = Palette.surface.dark.cgColor
-        host.layer?.cornerRadius = DesignTokens.Radius.capturePanel
-        host.layer?.cornerCurve = .continuous
-        host.layer?.borderWidth = 1
-        host.layer?.borderColor = Palette.border.dark.cgColor
+        let host = CaptureHudMetrics.makeSurfaceHost(width: 584)
         controlPanel.contentView = host
 
         // Normal capture row
@@ -444,67 +521,30 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         captureRow.autoresizingMask = [.width, .height]
         host.addSubview(captureRow)
 
-        statusIconView.frame = NSRect(x: 10, y: 12, width: 14, height: 14)
-        statusIconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        statusIconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
         captureRow.addSubview(statusIconView)
-
-        sizeLabel.font = .monospacedSystemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .semibold)
-        sizeLabel.textColor = DesignTokens.Theme.Text.onAccent.dark
         captureRow.addSubview(sizeLabel)
-
-        hintLabel.font = .systemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .regular)
-        hintLabel.lineBreakMode = .byTruncatingTail
         captureRow.addSubview(hintLabel)
-
-        configureDivider(leftDivider)
         captureRow.addSubview(leftDivider)
 
-        configureOptionPill(
-            autoScrollButton,
-            title: locale.str(L10n.Scroll.autoOn),
-            symbol: PinClipIcons.scrollCapture,
-            tooltip: locale.str(L10n.Scroll.autoTooltip),
-            action: #selector(tapAutoScroll)
-        )
+        autoScrollButton.target = self
+        autoScrollButton.action = #selector(tapAutoScroll)
         captureRow.addSubview(autoScrollButton)
 
-        configureDivider(rightDivider)
         captureRow.addSubview(rightDivider)
 
-        configureOptionPill(
-            pinButton,
-            title: locale.str(L10n.Scroll.finishPin),
-            symbol: PinClipIcons.pin,
-            tooltip: locale.str(L10n.Scroll.finishPin),
-            action: #selector(tapPin)
-        )
+        pinButton.target = self
+        pinButton.action = #selector(tapPin)
         captureRow.addSubview(pinButton)
 
-        configureOptionPill(
-            saveButton,
-            title: locale.str(L10n.Scroll.finishSave),
-            symbol: PinClipIcons.save,
-            tooltip: locale.str(L10n.Scroll.finishSave),
-            action: #selector(tapSave)
-        )
+        saveButton.target = self
+        saveButton.action = #selector(tapSave)
         captureRow.addSubview(saveButton)
 
-        copyButton.isBordered = false
-        copyButton.bezelStyle = .regularSquare
-        copyButton.wantsLayer = true
-        copyButton.layer?.cornerRadius = DesignTokens.Radius.captureButton
-        copyButton.layer?.backgroundColor = Palette.success.dark.cgColor
-        copyButton.toolTip = "\(locale.str(L10n.Scroll.finishCopy)) (↩)"
         copyButton.target = self
         copyButton.action = #selector(tapCopy)
         captureRow.addSubview(copyButton)
 
-        cancelButton.isBordered = false
-        cancelButton.bezelStyle = .regularSquare
-        cancelButton.image = NSImage(systemSymbolName: PinClipIcons.dismiss, accessibilityDescription: locale.str(L10n.Scroll.cancel))
-        cancelButton.contentTintColor = Palette.alert.dark
-        cancelButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-        cancelButton.toolTip = locale.str(L10n.Scroll.cancel)
         cancelButton.target = self
         cancelButton.action = #selector(tapCancel)
         captureRow.addSubview(cancelButton)
@@ -515,51 +555,21 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         retryRow.isHidden = true
         host.addSubview(retryRow)
 
-        let warnIcon = NSImageView(frame: NSRect(x: 10, y: 12, width: 14, height: 14))
-        warnIcon.image = NSImage(systemSymbolName: PinClipIcons.scrollWarning, accessibilityDescription: nil)
-        warnIcon.contentTintColor = Palette.warning.dark
-        retryRow.addSubview(warnIcon)
-
-        retryLabel.font = .systemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .medium)
-        retryLabel.textColor = Palette.warning.dark
-        retryLabel.lineBreakMode = .byTruncatingTail
-        retryLabel.frame = NSRect(x: 30, y: 11, width: 224, height: 16)
+        retryWarnIcon.image = NSImage(systemSymbolName: PinClipIcons.scrollWarning, accessibilityDescription: nil)
+        retryWarnIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        retryWarnIcon.contentTintColor = Palette.warning.dark
+        retryRow.addSubview(retryWarnIcon)
         retryRow.addSubview(retryLabel)
+        retryRow.addSubview(retryDivider)
 
-        retryButton.frame = NSRect(x: 260, y: 6, width: 64, height: 26)
-        retryButton.isBordered = false
-        retryButton.bezelStyle = .regularSquare
-        retryButton.wantsLayer = true
-        retryButton.layer?.cornerRadius = DesignTokens.Radius.captureButton
-        retryButton.layer?.backgroundColor = Palette.success.dark.cgColor
-        retryButton.attributedTitle = NSAttributedString(
-            string: locale.str(L10n.Scroll.retry),
-            attributes: [.foregroundColor: DesignTokens.Theme.Text.onAccent.dark, .font: NSFont.systemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .semibold)]
-        )
         retryButton.target = self
         retryButton.action = #selector(tapRetryExport)
         retryRow.addSubview(retryButton)
 
-        configureOptionPill(
-            saveAsButton,
-            title: locale.str(L10n.Scroll.saveAs),
-            symbol: PinClipIcons.save,
-            tooltip: locale.str(L10n.Scroll.saveAs),
-            action: #selector(tapSaveAs)
-        )
-        saveAsButton.frame = NSRect(x: 330, y: 6, width: 82, height: 26)
+        saveAsButton.target = self
+        saveAsButton.action = #selector(tapSaveAs)
         retryRow.addSubview(saveAsButton)
 
-        discardButton.frame = NSRect(x: 418, y: 6, width: 62, height: 26)
-        discardButton.isBordered = false
-        discardButton.bezelStyle = .regularSquare
-        discardButton.wantsLayer = true
-        discardButton.layer?.cornerRadius = DesignTokens.Radius.captureButton
-        discardButton.layer?.backgroundColor = Palette.control.dark.cgColor
-        discardButton.attributedTitle = NSAttributedString(
-            string: locale.str(L10n.Scroll.discard),
-            attributes: [.foregroundColor: Palette.alert.dark, .font: NSFont.systemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .semibold)]
-        )
         discardButton.target = self
         discardButton.action = #selector(tapDiscard)
         retryRow.addSubview(discardButton)
@@ -570,165 +580,169 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
         partialConfirmRow.isHidden = true
         host.addSubview(partialConfirmRow)
 
-        let pWarnIcon = NSImageView(frame: NSRect(x: 10, y: 12, width: 14, height: 14))
-        pWarnIcon.image = NSImage(systemSymbolName: PinClipIcons.scrollWarning, accessibilityDescription: nil)
-        pWarnIcon.contentTintColor = Palette.warning.dark
-        partialConfirmRow.addSubview(pWarnIcon)
+        partialWarnIcon.image = NSImage(systemSymbolName: PinClipIcons.scrollWarning, accessibilityDescription: nil)
+        partialWarnIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        partialWarnIcon.contentTintColor = Palette.warning.dark
+        partialConfirmRow.addSubview(partialWarnIcon)
 
-        partialConfirmLabel.font = .systemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .medium)
-        partialConfirmLabel.textColor = Palette.warning.dark
-        partialConfirmLabel.lineBreakMode = .byTruncatingTail
         partialConfirmLabel.stringValue = locale.str(L10n.Scroll.confirmPartialHint)
         partialConfirmRow.addSubview(partialConfirmLabel)
+        partialConfirmRow.addSubview(partialDivider)
 
-        continueAdjustButton.isBordered = false
-        continueAdjustButton.bezelStyle = .regularSquare
-        continueAdjustButton.wantsLayer = true
-        continueAdjustButton.layer?.cornerRadius = DesignTokens.Radius.captureButton
-        continueAdjustButton.layer?.backgroundColor = Palette.control.dark.cgColor
         continueAdjustButton.target = self
         continueAdjustButton.action = #selector(tapContinueAdjust)
         partialConfirmRow.addSubview(continueAdjustButton)
 
-        exportPartialButton.isBordered = false
-        exportPartialButton.bezelStyle = .regularSquare
-        exportPartialButton.wantsLayer = true
-        exportPartialButton.layer?.cornerRadius = DesignTokens.Radius.captureButton
-        exportPartialButton.layer?.backgroundColor = Palette.success.dark.cgColor
-        exportPartialButton.attributedTitle = NSAttributedString(
-            string: locale.str(L10n.Scroll.exportPartialBtn),
-            attributes: [.foregroundColor: DesignTokens.Theme.Text.onAccent.dark, .font: NSFont.systemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .semibold)]
-        )
         exportPartialButton.target = self
         exportPartialButton.action = #selector(tapExportPartial)
         partialConfirmRow.addSubview(exportPartialButton)
     }
 
-    private func configureDivider(_ v: NSView) {
-        v.wantsLayer = true
-        v.layer?.backgroundColor = Palette.divider.dark.cgColor
-    }
-
-    private func configureOptionPill(
-        _ btn: NSButton,
-        title: String,
-        symbol: String,
-        tooltip: String,
-        action: Selector
-    ) {
-        btn.isBordered = false
-        btn.bezelStyle = .regularSquare
-        btn.wantsLayer = true
-        btn.layer?.cornerRadius = DesignTokens.Radius.captureButton
-        btn.layer?.backgroundColor = Palette.control.dark.cgColor
-        btn.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-        btn.imagePosition = .imageLeading
-        btn.contentTintColor = Palette.label.dark
-        btn.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
-        btn.attributedTitle = NSAttributedString(
-            string: title,
-            attributes: [.foregroundColor: Palette.label.dark, .font: NSFont.systemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .semibold)]
-        )
-        btn.toolTip = tooltip
-        btn.target = self
-        btn.action = action
-    }
-
     private func layoutControlBar() {
-        let maxBarW = max(320, screenFrame.width - 16)
+        let maxBarW = max(320, screenFrame.width - CaptureHudMetrics.screenEdgeInset * 2)
+        let y = CaptureHudMetrics.controlY
+        let h = CaptureHudMetrics.controlHeight
+        let gap = CaptureHudMetrics.itemGap
+        let divGap = CaptureHudMetrics.dividerGap
+        let iconY = (CaptureHudMetrics.barHeight - 14) / 2
+
         if stateMachine.snapshot.phase == .exportRetry {
-            let w = min(490, maxBarW)
-            let discardW: CGFloat = 62
-            let saveAsW: CGFloat = 82
-            let retryW: CGFloat = 64
-            let buttonsTotal = retryW + 6 + saveAsW + 6 + discardW + 8
-            let labelX: CGFloat = 30
-            let labelW = max(60, w - labelX - buttonsTotal - 6)
-            retryLabel.frame = NSRect(x: labelX, y: 11, width: labelW, height: 16)
-            var bx = w - buttonsTotal + 2
-            retryButton.frame = NSRect(x: bx, y: 6, width: retryW, height: 26)
-            bx += retryW + 6
-            saveAsButton.frame = NSRect(x: bx, y: 6, width: saveAsW, height: 26)
-            bx += saveAsW + 6
-            discardButton.frame = NSRect(x: bx, y: 6, width: discardW, height: 26)
-            positionControlPanel(width: w)
+            let retryW = retryButton.idealWidth
+            let saveAsW = saveAsButton.idealWidth
+            let discardW = discardButton.idealWidth
+            let buttonsBlockW = retryW + gap + saveAsW + gap + discardW
+            let leadX = CaptureHudMetrics.opticalLeadingPadding
+            let labelX = leadX + 14 + gap
+            let fixedNonLabelW = labelX + divGap + 1 + divGap + buttonsBlockW + CaptureHudMetrics.outerPadding
+            let maxLabelW = max(80, min(240, maxBarW - fixedNonLabelW))
+            let labelW = min(maxLabelW, max(80, retryLabel.idealWidth))
+            let totalW = min(maxBarW, fixedNonLabelW + labelW)
+            let resolvedLabelW = max(60, totalW - fixedNonLabelW)
+
+            retryWarnIcon.frame = NSRect(x: leadX, y: iconY, width: 14, height: 14)
+            retryLabel.frame = NSRect(x: labelX, y: y, width: resolvedLabelW, height: h)
+            var x = labelX + resolvedLabelW + divGap
+            retryDivider.frame = NSRect(x: x, y: CaptureHudMetrics.dividerY, width: 1, height: CaptureHudMetrics.dividerHeight)
+            x += 1 + divGap
+            retryButton.frame = NSRect(x: x, y: y, width: retryW, height: h)
+            x += retryW + gap
+            saveAsButton.frame = NSRect(x: x, y: y, width: saveAsW, height: h)
+            x += saveAsW + gap
+            discardButton.frame = NSRect(x: x, y: y, width: discardW, height: h)
+
+            positionControlPanel(width: totalW)
             return
         }
 
         if stateMachine.snapshot.pendingPartialConfirmation {
-            let w = min(470, maxBarW)
-            let exportW: CGFloat = 88
-            let keepW: CGFloat = 94
-            let buttonsTotal = keepW + 6 + exportW + 8
-            let labelX: CGFloat = 30
-            let labelW = max(60, w - labelX - buttonsTotal - 6)
-            partialConfirmLabel.frame = NSRect(x: labelX, y: 11, width: labelW, height: 16)
-            var bx = w - buttonsTotal + 2
-            continueAdjustButton.frame = NSRect(x: bx, y: 6, width: keepW, height: 26)
-            bx += keepW + 6
-            exportPartialButton.frame = NSRect(x: bx, y: 6, width: exportW, height: 26)
-            positionControlPanel(width: w)
+            let keepW = continueAdjustButton.idealWidth
+            let exportW = exportPartialButton.idealWidth
+            let buttonsBlockW = keepW + gap + exportW
+            let leadX = CaptureHudMetrics.opticalLeadingPadding
+            let labelX = leadX + 14 + gap
+            let fixedNonLabelW = labelX + divGap + 1 + divGap + buttonsBlockW + CaptureHudMetrics.outerPadding
+            let maxLabelW = max(80, min(260, maxBarW - fixedNonLabelW))
+            let labelW = min(maxLabelW, max(80, partialConfirmLabel.idealWidth))
+            let totalW = min(maxBarW, fixedNonLabelW + labelW)
+            let resolvedLabelW = max(60, totalW - fixedNonLabelW)
+
+            partialWarnIcon.frame = NSRect(x: leadX, y: iconY, width: 14, height: 14)
+            partialConfirmLabel.frame = NSRect(x: labelX, y: y, width: resolvedLabelW, height: h)
+            var x = labelX + resolvedLabelW + divGap
+            partialDivider.frame = NSRect(x: x, y: CaptureHudMetrics.dividerY, width: 1, height: CaptureHudMetrics.dividerHeight)
+            x += 1 + divGap
+            continueAdjustButton.frame = NSRect(x: x, y: y, width: keepW, height: h)
+            x += keepW + gap
+            exportPartialButton.frame = NSRect(x: x, y: y, width: exportW, height: h)
+
+            positionControlPanel(width: totalW)
             return
         }
 
-        let compact = maxBarW < 560
-        hintLabel.isHidden = compact
+        // Measure full mode first; degrade gracefully to compact icon-only pills on very narrow displays.
+        autoScrollButton.iconOnly = false
+        pinButton.iconOnly = false
+        saveButton.iconOnly = false
 
-        var x: CGFloat = 10
-        statusIconView.frame = NSRect(x: x, y: 12, width: 14, height: 14)
-        x += 18
-        sizeLabel.frame = NSRect(x: x, y: 11, width: 78, height: 16)
-        x += 82
-        if !compact {
-            hintLabel.frame = NSRect(x: x, y: 11, width: 148, height: 16)
-            x += 154
+        let sizeW = max(62, sizeLabel.idealWidth)
+        let fullAutoW = autoScrollButton.idealWidth
+        let fullPinW = pinButton.idealWidth
+        let fullSaveW = saveButton.idealWidth
+        let copyW = copyButton.idealWidth
+        let cancelW = cancelButton.idealWidth
+
+        let leadX = CaptureHudMetrics.opticalLeadingPadding
+        let fixedWithoutHint =
+            leadX + 14 + gap + sizeW
+            + divGap + 1 + divGap
+            + fullAutoW
+            + divGap + 1 + divGap
+            + fullPinW + gap + fullSaveW + gap + copyW + gap + cancelW
+            + CaptureHudMetrics.outerPadding
+
+        let availableForHint = maxBarW - fixedWithoutHint - DesignTokens.Space.s2
+        let useCompact = availableForHint < 72
+        let showHint = !useCompact
+
+        hintLabel.isHidden = !showHint
+        autoScrollButton.iconOnly = useCompact
+        pinButton.iconOnly = useCompact
+        saveButton.iconOnly = useCompact
+
+        let autoW = autoScrollButton.idealWidth
+        let pinW = pinButton.idealWidth
+        let saveW = saveButton.idealWidth
+
+        var x = leadX
+        statusIconView.frame = NSRect(x: x, y: iconY, width: 14, height: 14)
+        x += 14 + gap
+
+        sizeLabel.frame = NSRect(x: x, y: y, width: sizeW, height: h)
+        x += sizeW
+
+        if showHint {
+            x += DesignTokens.Space.s2
+            let desiredHintW = min(220, max(72, hintLabel.idealWidth))
+            let hintW = min(desiredHintW, max(72, availableForHint))
+            hintLabel.frame = NSRect(x: x, y: y, width: hintW, height: h)
+            x += hintW
         }
-        leftDivider.frame = NSRect(x: x, y: 11, width: 1, height: 16)
-        x += 8
 
-        let autoW: CGFloat = compact ? 32 : 82
-        autoScrollButton.frame = NSRect(x: x, y: 6, width: autoW, height: 26)
-        autoScrollButton.imagePosition = compact ? .imageOnly : .imageLeading
-        x += autoW + 6
+        x += divGap
+        leftDivider.frame = NSRect(x: x, y: CaptureHudMetrics.dividerY, width: 1, height: CaptureHudMetrics.dividerHeight)
+        x += 1 + divGap
 
-        rightDivider.frame = NSRect(x: x, y: 11, width: 1, height: 16)
-        x += 8
+        autoScrollButton.frame = NSRect(x: x, y: y, width: autoW, height: h)
+        x += autoW + divGap
 
-        let pinW: CGFloat = compact ? 30 : 58
-        pinButton.frame = NSRect(x: x, y: 6, width: pinW, height: 26)
-        pinButton.imagePosition = compact ? .imageOnly : .imageLeading
-        x += pinW + 4
+        rightDivider.frame = NSRect(x: x, y: CaptureHudMetrics.dividerY, width: 1, height: CaptureHudMetrics.dividerHeight)
+        x += 1 + divGap
 
-        let saveW: CGFloat = compact ? 30 : 58
-        saveButton.frame = NSRect(x: x, y: 6, width: saveW, height: 26)
-        saveButton.imagePosition = compact ? .imageOnly : .imageLeading
-        x += saveW + 4
+        pinButton.frame = NSRect(x: x, y: y, width: pinW, height: h)
+        x += pinW + gap
 
-        let copyW: CGFloat = compact ? 52 : 66
-        copyButton.frame = NSRect(x: x, y: 6, width: copyW, height: 26)
-        x += copyW + 4
+        saveButton.frame = NSRect(x: x, y: y, width: saveW, height: h)
+        x += saveW + gap
 
-        cancelButton.frame = NSRect(x: x, y: 6, width: 24, height: 26)
-        x += 30
+        copyButton.frame = NSRect(x: x, y: y, width: copyW, height: h)
+        x += copyW + gap
+
+        cancelButton.frame = NSRect(x: x, y: y, width: cancelW, height: h)
+        x += cancelW + CaptureHudMetrics.outerPadding
 
         positionControlPanel(width: min(x, maxBarW))
     }
 
     private func positionControlPanel(width: CGFloat) {
-        let height: CGFloat = 38
-        var x = round(appKitRect.midX - width / 2)
-        x = min(max(screenFrame.minX + 8, x), max(screenFrame.minX + 8, screenFrame.maxX - width - 8))
-
-        let y: CGFloat
-        if appKitRect.minY - 12 - height >= screenFrame.minY + 8 {
-            y = appKitRect.minY - 12 - height
-        } else if appKitRect.maxY + 12 + height <= screenFrame.maxY - 8 {
-            y = appKitRect.maxY + 12
-        } else {
-            y = screenFrame.maxY - height - 16
+        let frame = CaptureHudMetrics.controlBarFrame(width: width, appKitRect: appKitRect, screenFrame: screenFrame)
+        if controlPanel.frame != frame {
+            controlPanel.setFrame(frame, display: true)
         }
-
-        controlPanel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+        if let bounds = controlPanel.contentView?.bounds {
+            if captureRow.frame != bounds { captureRow.frame = bounds }
+            if retryRow.frame != bounds { retryRow.frame = bounds }
+            if partialConfirmRow.frame != bounds { partialConfirmRow.frame = bounds }
+        }
     }
 
     private func installKeyMonitor() {
@@ -970,36 +984,20 @@ final class ScrollCaptureController: NSObject, SCStreamOutput, SCStreamDelegate 
             let interrupted = stateMachine.shouldReleaseCapturer
             partialConfirmLabel.stringValue = locale.str(interrupted ? L10n.Scroll.confirmInterrupted : L10n.Scroll.confirmPartialHint)
             partialConfirmLabel.toolTip = partialConfirmLabel.stringValue
-            continueAdjustButton.attributedTitle = NSAttributedString(
-                string: locale.str(interrupted ? L10n.Scroll.back : L10n.Scroll.continueAdjust),
-                attributes: [.foregroundColor: DesignTokens.Theme.Text.onAccent.dark, .font: NSFont.systemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .semibold)]
-            )
+            continueAdjustButton.pillTitle = locale.str(interrupted ? L10n.Scroll.back : L10n.Scroll.continueAdjust)
             layoutControlBar()
             return
         }
 
         autoScrollButton.isEnabled = stateMachine.canAutoScroll
-        autoScrollButton.alphaValue = stateMachine.canAutoScroll ? 1.0 : 0.4
-        autoScrollButton.layer?.backgroundColor = state.autoScrollEnabled
-            ? Palette.active.dark.cgColor
-            : Palette.control.dark.cgColor
-        let autoTitle = state.autoScrollEnabled ? locale.str(L10n.Scroll.autoStop) : locale.str(L10n.Scroll.autoOn)
-        autoScrollButton.attributedTitle = NSAttributedString(
-            string: autoTitle,
-            attributes: [.foregroundColor: DesignTokens.Theme.Text.onAccent.dark, .font: NSFont.systemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .semibold)]
-        )
+        autoScrollButton.style = state.autoScrollEnabled ? .active : .subtle
+        autoScrollButton.pillTitle = state.autoScrollEnabled ? locale.str(L10n.Scroll.autoStop) : locale.str(L10n.Scroll.autoOn)
 
         let canExport = stateMachine.canExport
         copyButton.isEnabled = canExport
-        copyButton.alphaValue = canExport ? 1.0 : 0.4
-        copyButton.attributedTitle = NSAttributedString(
-            string: locale.str(L10n.Scroll.finishCopy),
-            attributes: [.foregroundColor: DesignTokens.Theme.Text.onAccent.dark, .font: NSFont.systemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .semibold)]
-        )
+        copyButton.pillTitle = locale.str(L10n.Scroll.finishCopy)
         saveButton.isEnabled = canExport
-        saveButton.alphaValue = canExport ? 1.0 : 0.4
         pinButton.isEnabled = canExport
-        pinButton.alphaValue = canExport ? 1.0 : 0.4
         cancelButton.isEnabled = (state.phase != .finishing)
 
         let statusHint: String

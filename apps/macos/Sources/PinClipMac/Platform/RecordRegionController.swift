@@ -673,6 +673,52 @@ private final class RecordAnnotationCanvasView: NSView {
     }
 }
 
+private final class RecordColorSwatchButton: NSButton {
+    private let swatchColor: NSColor
+    var isSelectedSwatch: Bool = false {
+        didSet { needsDisplay = true }
+    }
+
+    init(color: NSColor, tag: Int, target: AnyObject?, action: Selector?) {
+        self.swatchColor = color
+        super.init(frame: NSRect(x: 0, y: 0, width: 18, height: 18))
+        self.isBordered = false
+        self.title = ""
+        self.tag = tag
+        self.target = target
+        self.action = action
+        self.wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dotRect = bounds.insetBy(dx: 2, dy: 2)
+        let dotPath = NSBezierPath(ovalIn: dotRect)
+        swatchColor.setFill()
+        dotPath.fill()
+
+        if isSelectedSwatch {
+            let ringPath = NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1))
+            ringPath.lineWidth = 1.8
+            NSColor.white.setStroke()
+            ringPath.stroke()
+        } else {
+            let borderPath = NSBezierPath(ovalIn: dotRect.insetBy(dx: 0.5, dy: 0.5))
+            borderPath.lineWidth = 1
+            DesignTokens.Theme.Capture.border.dark.setStroke()
+            borderPath.stroke()
+        }
+    }
+}
+
 /// Pure-AppKit floating Region Recording HUD for the built-in short-lived `pinclip-recorder` helper.
 /// Uses two lightweight borderless NSPanels:
 /// - `framePanel`: click-through border drawn 3pt outside the captured screen rect (never captured in video)
@@ -682,15 +728,10 @@ private final class RecordAnnotationCanvasView: NSView {
 final class RecordRegionController {
     private static let resolutionCaps: [UInt32] = [0, 1920, 1280] // Original, 1080p, 720p
     private static let drawColors: [NSColor] = [
-        NSColor(srgbRed: 0.937, green: 0.267, blue: 0.267, alpha: 1), // Red
-        NSColor(srgbRed: 0.980, green: 0.800, blue: 0.082, alpha: 1), // Amber
-        NSColor(srgbRed: 0.220, green: 0.741, blue: 0.973, alpha: 1), // Sky Blue
+        DesignTokens.annotationPalette[0], // Red
+        DesignTokens.annotationPalette[1], // Amber
+        DesignTokens.annotationPalette[3], // Blue
     ]
-
-    private static let readyBarWidth: CGFloat = 508
-    private static let recCollapsedBarWidth: CGFloat = 370
-    private static let recCollapsedQuickClearBarWidth: CGFloat = 398
-    private static let recExpandedBarWidth: CGFloat = 602
 
     private let client: PinClipClient
     private let locale: ThemeLocaleService
@@ -708,32 +749,45 @@ final class RecordRegionController {
     private let controlPanel: NSPanel
 
     private let readyRow = NSView()
-    private let mp4Button = NSButton()
-    private let gifButton = NSButton()
-    private let fpsButton = NSButton()
-    private let resButton = NSButton()
-    private let cursorButton = NSButton()
-    private let sizeLabel = NSTextField(labelWithString: "")
-    private let startButton = NSButton()
-    private let cancelReadyButton = NSButton()
+    private let formatTrack: CaptureHudSegmentedTrack
+    private let fpsButton: CaptureHudButton
+    private let resButton: CaptureHudButton
+    private let cursorButton: CaptureHudButton
+    private let readySizeDivider = CaptureHudMetrics.makeDivider()
+    private let sizeLabel = CaptureHudLabel(
+        font: .monospacedSystemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .medium),
+        color: DesignTokens.Theme.Capture.secondary.dark,
+        alignment: .center
+    )
+    private let readyActionDivider = CaptureHudMetrics.makeDivider()
+    private let startButton: CaptureHudButton
+    private let cancelReadyButton: CaptureHudButton
 
     private let recRow = NSView()
     private let recDot = NSView()
-    private let timerLabel = NSTextField(labelWithString: "00:00")
-    private let formatBadge = NSTextField(labelWithString: "MP4 · 30fps")
-    private let annotateToggleButton = NSButton()
-    private let quickClearButton = NSButton()
-    private let annotateToolsRow = NSView()
-    private let laserToolButton = NSButton()
-    private let penToolButton = NSButton()
-    private let arrowToolButton = NSButton()
-    private let rectToolButton = NSButton()
-    private var colorSwatchButtons: [NSButton] = []
-    private let undoDrawButton = NSButton()
-    private let clearDrawButton = NSButton()
-    private let recActionDivider = NSView()
-    private let stopButton = NSButton()
-    private let cancelRecButton = NSButton()
+    private let timerLabel = CaptureHudLabel(
+        text: "00:00",
+        font: .monospacedSystemFont(ofSize: DesignTokens.TypeScale.mono.size, weight: .semibold),
+        color: DesignTokens.Theme.Text.onAccent.dark,
+        alignment: .left
+    )
+    private let formatBadge = CaptureHudBadge()
+    private let recLeadDivider = CaptureHudMetrics.makeDivider()
+    private let annotateToggleButton: CaptureHudButton
+    private let quickClearButton: CaptureHudButton
+    private let annotateDivider = CaptureHudMetrics.makeDivider()
+    private let laserToolButton: CaptureHudButton
+    private let penToolButton: CaptureHudButton
+    private let arrowToolButton: CaptureHudButton
+    private let rectToolButton: CaptureHudButton
+    private let swatchDivider = CaptureHudMetrics.makeDivider()
+    private var colorSwatchButtons: [RecordColorSwatchButton] = []
+    private let editToolsDivider = CaptureHudMetrics.makeDivider()
+    private let undoDrawButton: CaptureHudButton
+    private let clearDrawButton: CaptureHudButton
+    private let recActionDivider = CaptureHudMetrics.makeDivider()
+    private let stopButton: CaptureHudButton
+    private let cancelRecButton: CaptureHudButton
 
     private var selectedFormat: String = "mp4"
     private var mp4Fps: UInt32 = 30
@@ -782,8 +836,101 @@ final class RecordRegionController {
         self.onFailed = onFailed
         self.onClose = onClose
 
+        self.formatTrack = CaptureHudSegmentedTrack(titles: [
+            locale.str(L10n.Record.formatMp4),
+            locale.str(L10n.Record.formatGif)
+        ])
+        self.fpsButton = CaptureHudButton(
+            title: "30fps",
+            style: .subtle,
+            font: .monospacedSystemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .semibold),
+            tooltip: locale.str(L10n.Record.fpsTooltip)
+        )
+        self.resButton = CaptureHudButton(
+            title: locale.str(L10n.Record.resOriginal),
+            style: .subtle,
+            tooltip: locale.str(L10n.Record.resTooltip)
+        )
+        self.cursorButton = CaptureHudButton(
+            title: locale.str(L10n.Record.cursorOn),
+            symbol: "cursorarrow",
+            style: .activeSoft,
+            tooltip: locale.str(L10n.Record.cursorTooltip)
+        )
+        self.startButton = CaptureHudButton(
+            title: locale.str(L10n.Record.start),
+            symbol: "record.circle",
+            style: .danger
+        )
+        self.cancelReadyButton = CaptureHudButton(
+            symbol: "xmark",
+            style: .ghost,
+            iconOnly: true,
+            tooltip: locale.str(L10n.Record.cancel)
+        )
+
+        self.annotateToggleButton = CaptureHudButton(
+            title: locale.str(L10n.Record.annotate),
+            symbol: "pencil.tip",
+            style: .subtle,
+            tooltip: locale.str(L10n.Record.annotateTooltip)
+        )
+        self.quickClearButton = CaptureHudButton(
+            symbol: PinClipIcons.trash,
+            style: .dangerGhost,
+            iconOnly: true,
+            tooltip: locale.str(L10n.Record.clear)
+        )
+        self.laserToolButton = CaptureHudButton(
+            symbol: PinClipIcons.beautify,
+            style: .ghost,
+            iconOnly: true,
+            tooltip: "\(locale.str(L10n.Record.toolLaser)) (1)"
+        )
+        self.penToolButton = CaptureHudButton(
+            symbol: "scribble",
+            style: .ghost,
+            iconOnly: true,
+            tooltip: "\(locale.str(L10n.Record.toolPen)) (2)"
+        )
+        self.arrowToolButton = CaptureHudButton(
+            symbol: PinClipIcons.toolArrow,
+            style: .ghost,
+            iconOnly: true,
+            tooltip: "\(locale.str(L10n.Record.toolArrow)) (3)"
+        )
+        self.rectToolButton = CaptureHudButton(
+            symbol: PinClipIcons.toolRect,
+            style: .ghost,
+            iconOnly: true,
+            tooltip: "\(locale.str(L10n.Record.toolRect)) (4)"
+        )
+        self.undoDrawButton = CaptureHudButton(
+            symbol: PinClipIcons.undo,
+            style: .ghost,
+            iconOnly: true,
+            tooltip: "\(locale.str(L10n.Record.undo)) (⌘Z)"
+        )
+        self.clearDrawButton = CaptureHudButton(
+            symbol: PinClipIcons.trash,
+            style: .dangerGhost,
+            iconOnly: true,
+            tooltip: "\(locale.str(L10n.Record.clear)) (C)"
+        )
+        self.stopButton = CaptureHudButton(
+            title: locale.str(L10n.Record.stop),
+            symbol: "stop.fill",
+            style: .danger
+        )
+        self.cancelRecButton = CaptureHudButton(
+            symbol: "xmark",
+            style: .ghost,
+            iconOnly: true,
+            tooltip: locale.str(L10n.Record.cancel)
+        )
+
         // 1. Click-through recording region frame drawn 3pt OUTSIDE the capture rect
-        let pad: CGFloat = 3
+        let pad: CGFloat = CaptureHudMetrics.frameOutset
         let outerRect = appKitRect.insetBy(dx: -pad, dy: -pad)
         let fPanel = RecordFrameOverlayPanel(
             contentRect: outerRect,
@@ -793,6 +940,8 @@ final class RecordRegionController {
         )
         fPanel.level = .floating
         fPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        fPanel.hidesOnDeactivate = false
+        fPanel.isReleasedWhenClosed = false
         fPanel.backgroundColor = .clear
         fPanel.isOpaque = false
         fPanel.hasShadow = false
@@ -801,8 +950,8 @@ final class RecordRegionController {
         let borderView = NSView(frame: NSRect(origin: .zero, size: outerRect.size))
         borderView.wantsLayer = true
         borderView.layer?.borderWidth = 2
-        borderView.layer?.cornerRadius = 3
-        borderView.layer?.borderColor = NSColor(srgbRed: 0.231, green: 0.510, blue: 0.965, alpha: 1).cgColor
+        borderView.layer?.cornerRadius = DesignTokens.Radius.captureFrame
+        borderView.layer?.borderColor = DesignTokens.Theme.Capture.active.dark.cgColor
 
         let canvas = RecordAnnotationCanvasView(
             frame: NSRect(x: pad, y: pad, width: appKitRect.width, height: appKitRect.height)
@@ -816,13 +965,15 @@ final class RecordRegionController {
 
         // 2. Floating interactive control pill
         let cPanel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: Self.readyBarWidth, height: 38),
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: CaptureHudMetrics.barHeight),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
         cPanel.level = .statusBar
         cPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        cPanel.hidesOnDeactivate = false
+        cPanel.isReleasedWhenClosed = false
         cPanel.backgroundColor = .clear
         cPanel.isOpaque = false
         cPanel.hasShadow = true
@@ -839,7 +990,7 @@ final class RecordRegionController {
         setupControlBar()
         updateOptionsUI()
         updateDrawControlsUI()
-        positionControlPanel(width: Self.readyBarWidth)
+        layoutControlBar()
     }
 
     deinit {
@@ -875,13 +1026,7 @@ final class RecordRegionController {
     }
 
     private func setupControlBar() {
-        let host = NSView(frame: NSRect(x: 0, y: 0, width: Self.readyBarWidth, height: 38))
-        host.wantsLayer = true
-        host.layer?.backgroundColor = NSColor(srgbRed: 0.078, green: 0.094, blue: 0.129, alpha: 0.93).cgColor
-        host.layer?.cornerRadius = 10
-        host.layer?.cornerCurve = .continuous
-        host.layer?.borderWidth = 1
-        host.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        let host = CaptureHudMetrics.makeSurfaceHost(width: 520)
         controlPanel.contentView = host
 
         // Ready row
@@ -889,208 +1034,109 @@ final class RecordRegionController {
         readyRow.autoresizingMask = [.width, .height]
         host.addSubview(readyRow)
 
-        let fmtTrack = NSView(frame: NSRect(x: 8, y: 6, width: 84, height: 26))
-        fmtTrack.wantsLayer = true
-        fmtTrack.layer?.cornerRadius = 6
-        fmtTrack.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.11).cgColor
-        readyRow.addSubview(fmtTrack)
+        formatTrack.onSelect = { [weak self] idx in
+            guard let self, !self.isRecording, !self.isBusy else { return }
+            self.selectedFormat = (idx == 1) ? "gif" : "mp4"
+            self.updateOptionsUI()
+        }
+        readyRow.addSubview(formatTrack)
 
-        configureChip(mp4Button, title: locale.str(L10n.Record.formatMp4), frame: NSRect(x: 2, y: 2, width: 40, height: 22), action: #selector(tapMp4))
-        configureChip(gifButton, title: locale.str(L10n.Record.formatGif), frame: NSRect(x: 42, y: 2, width: 40, height: 22), action: #selector(tapGif))
-        fmtTrack.addSubview(mp4Button)
-        fmtTrack.addSubview(gifButton)
-
-        configureOptionPill(fpsButton, frame: NSRect(x: 98, y: 6, width: 52, height: 26), tooltip: locale.str(L10n.Record.fpsTooltip), action: #selector(tapFps))
+        fpsButton.target = self
+        fpsButton.action = #selector(tapFps)
         readyRow.addSubview(fpsButton)
 
-        configureOptionPill(resButton, frame: NSRect(x: 156, y: 6, width: 58, height: 26), tooltip: locale.str(L10n.Record.resTooltip), action: #selector(tapResolution))
+        resButton.target = self
+        resButton.action = #selector(tapResolution)
         readyRow.addSubview(resButton)
 
-        configureOptionPill(cursorButton, frame: NSRect(x: 220, y: 6, width: 72, height: 26), tooltip: locale.str(L10n.Record.cursorTooltip), action: #selector(tapCursor))
-        cursorButton.image = NSImage(systemSymbolName: "cursorarrow", accessibilityDescription: nil)
-        cursorButton.imagePosition = .imageLeading
-        cursorButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
+        cursorButton.target = self
+        cursorButton.action = #selector(tapCursor)
         readyRow.addSubview(cursorButton)
 
-        sizeLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
-        sizeLabel.textColor = NSColor.white.withAlphaComponent(0.68)
-        sizeLabel.alignment = .center
-        sizeLabel.frame = NSRect(x: 298, y: 11, width: 78, height: 16)
+        readyRow.addSubview(readySizeDivider)
         readyRow.addSubview(sizeLabel)
+        readyRow.addSubview(readyActionDivider)
 
-        configurePrimaryRed(startButton, title: "● \(locale.str(L10n.Record.start))", frame: NSRect(x: 382, y: 6, width: 92, height: 26), action: #selector(tapStart))
+        startButton.target = self
+        startButton.action = #selector(tapStart)
         readyRow.addSubview(startButton)
 
-        configureCloseIcon(cancelReadyButton, frame: NSRect(x: 478, y: 6, width: 24, height: 26), action: #selector(tapCancel))
+        cancelReadyButton.customIconTint = DesignTokens.Theme.Capture.secondary.dark
+        cancelReadyButton.target = self
+        cancelReadyButton.action = #selector(tapCancel)
         readyRow.addSubview(cancelReadyButton)
 
-        // Recording row (dynamically shifts trailing Stop/Cancel for Quick Clear or expanded Annotate tools)
-        recRow.frame = NSRect(x: 0, y: 0, width: Self.recCollapsedBarWidth, height: 38)
+        // Recording row (must match host.bounds initially so autoresizing never shrinks hit-testing bounds)
+        recRow.frame = host.bounds
         recRow.autoresizingMask = [.width, .height]
         recRow.isHidden = true
         host.addSubview(recRow)
 
-        recDot.frame = NSRect(x: 12, y: 15, width: 8, height: 8)
+        recDot.frame = NSRect(x: 0, y: 0, width: 8, height: 8)
         recDot.wantsLayer = true
         recDot.layer?.cornerRadius = 4
-        recDot.layer?.backgroundColor = NSColor.systemRed.cgColor
+        recDot.layer?.backgroundColor = DesignTokens.Theme.Status.danger.light.cgColor
         recRow.addSubview(recDot)
 
-        timerLabel.font = .monospacedSystemFont(ofSize: 12.5, weight: .semibold)
-        timerLabel.textColor = .white
-        timerLabel.frame = NSRect(x: 26, y: 10, width: 48, height: 18)
         recRow.addSubview(timerLabel)
-
-        formatBadge.font = .monospacedSystemFont(ofSize: 10, weight: .semibold)
-        formatBadge.textColor = NSColor.white.withAlphaComponent(0.88)
-        formatBadge.alignment = .center
-        formatBadge.wantsLayer = true
-        formatBadge.layer?.cornerRadius = 4
-        formatBadge.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
-        formatBadge.frame = NSRect(x: 78, y: 10, width: 76, height: 18)
         recRow.addSubview(formatBadge)
+        recRow.addSubview(recLeadDivider)
 
-        recRow.addSubview(makeDivider(x: 162))
-
-        configureOptionPill(
-            annotateToggleButton,
-            frame: NSRect(x: 170, y: 6, width: 64, height: 26),
-            tooltip: locale.str(L10n.Record.annotateTooltip),
-            action: #selector(tapAnnotateToggle)
-        )
-        annotateToggleButton.image = NSImage(systemSymbolName: "pencil.tip", accessibilityDescription: nil)
-        annotateToggleButton.imagePosition = .imageLeading
-        annotateToggleButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
+        annotateToggleButton.target = self
+        annotateToggleButton.action = #selector(tapAnnotateToggle)
         recRow.addSubview(annotateToggleButton)
 
-        // Quick Clear button shown when collapsed (click-through) if annotations remain
-        configureToolIcon(
-            quickClearButton,
-            symbol: "trash",
-            tooltip: locale.str(L10n.Record.clear),
-            frame: NSRect(x: 240, y: 7, width: 24, height: 24),
-            action: #selector(tapClearDraw)
-        )
-        quickClearButton.contentTintColor = NSColor(srgbRed: 0.988, green: 0.647, blue: 0.647, alpha: 1)
+        quickClearButton.target = self
+        quickClearButton.action = #selector(tapClearDraw)
         quickClearButton.isHidden = true
         recRow.addSubview(quickClearButton)
 
-        // Expandable live annotation tool strip
-        annotateToolsRow.frame = NSRect(x: 240, y: 0, width: 232, height: 38)
-        annotateToolsRow.isHidden = true
-        recRow.addSubview(annotateToolsRow)
+        recRow.addSubview(annotateDivider)
 
-        configureToolIcon(laserToolButton, symbol: "sparkles", tooltip: "\(locale.str(L10n.Record.toolLaser)) (1)", frame: NSRect(x: 0, y: 7, width: 26, height: 24), action: #selector(tapToolLaser))
-        configureToolIcon(penToolButton, symbol: "scribble", tooltip: "\(locale.str(L10n.Record.toolPen)) (2)", frame: NSRect(x: 28, y: 7, width: 26, height: 24), action: #selector(tapToolPen))
-        configureToolIcon(arrowToolButton, symbol: "arrow.up.right", tooltip: "\(locale.str(L10n.Record.toolArrow)) (3)", frame: NSRect(x: 56, y: 7, width: 26, height: 24), action: #selector(tapToolArrow))
-        configureToolIcon(rectToolButton, symbol: "rectangle", tooltip: "\(locale.str(L10n.Record.toolRect)) (4)", frame: NSRect(x: 84, y: 7, width: 26, height: 24), action: #selector(tapToolRect))
-        annotateToolsRow.addSubview(laserToolButton)
-        annotateToolsRow.addSubview(penToolButton)
-        annotateToolsRow.addSubview(arrowToolButton)
-        annotateToolsRow.addSubview(rectToolButton)
+        laserToolButton.target = self
+        laserToolButton.action = #selector(tapToolLaser)
+        recRow.addSubview(laserToolButton)
 
-        annotateToolsRow.addSubview(makeDivider(x: 115, height: 14, y: 12))
+        penToolButton.target = self
+        penToolButton.action = #selector(tapToolPen)
+        recRow.addSubview(penToolButton)
+
+        arrowToolButton.target = self
+        arrowToolButton.action = #selector(tapToolArrow)
+        recRow.addSubview(arrowToolButton)
+
+        rectToolButton.target = self
+        rectToolButton.action = #selector(tapToolRect)
+        recRow.addSubview(rectToolButton)
+
+        recRow.addSubview(swatchDivider)
 
         colorSwatchButtons = Self.drawColors.enumerated().map { idx, color in
-            let btn = NSButton(frame: NSRect(x: 122 + CGFloat(idx) * 18, y: 12, width: 14, height: 14))
-            btn.isBordered = false
-            btn.title = ""
-            btn.wantsLayer = true
-            btn.layer?.cornerRadius = 7
-            btn.layer?.backgroundColor = color.cgColor
-            btn.tag = idx
-            btn.target = self
-            btn.action = #selector(tapDrawColor(_:))
-            annotateToolsRow.addSubview(btn)
+            let btn = RecordColorSwatchButton(color: color, tag: idx, target: self, action: #selector(tapDrawColor(_:)))
+            recRow.addSubview(btn)
             return btn
         }
 
-        configureToolIcon(undoDrawButton, symbol: "arrow.uturn.backward", tooltip: "\(locale.str(L10n.Record.undo)) (⌘Z)", frame: NSRect(x: 178, y: 7, width: 24, height: 24), action: #selector(tapUndoDraw))
-        configureToolIcon(clearDrawButton, symbol: "trash", tooltip: "\(locale.str(L10n.Record.clear)) (C)", frame: NSRect(x: 204, y: 7, width: 24, height: 24), action: #selector(tapClearDraw))
-        annotateToolsRow.addSubview(undoDrawButton)
-        annotateToolsRow.addSubview(clearDrawButton)
+        recRow.addSubview(editToolsDivider)
 
-        recActionDivider.wantsLayer = true
-        recActionDivider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        undoDrawButton.target = self
+        undoDrawButton.action = #selector(tapUndoDraw)
+        recRow.addSubview(undoDrawButton)
+
+        clearDrawButton.target = self
+        clearDrawButton.action = #selector(tapClearDraw)
+        recRow.addSubview(clearDrawButton)
+
         recRow.addSubview(recActionDivider)
 
-        configurePrimaryRed(stopButton, title: "■ \(locale.str(L10n.Record.stop))", frame: NSRect(x: 248, y: 6, width: 88, height: 26), action: #selector(tapStop))
+        stopButton.target = self
+        stopButton.action = #selector(tapStop)
         recRow.addSubview(stopButton)
 
-        configureCloseIcon(cancelRecButton, frame: NSRect(x: 340, y: 6, width: 24, height: 26), action: #selector(tapCancel))
+        cancelRecButton.customIconTint = DesignTokens.Theme.Capture.secondary.dark
+        cancelRecButton.target = self
+        cancelRecButton.action = #selector(tapCancel)
         recRow.addSubview(cancelRecButton)
-    }
-
-    private func makeDivider(x: CGFloat, height: CGFloat = 16, y: CGFloat = 11) -> NSView {
-        let v = NSView(frame: NSRect(x: x, y: y, width: 1, height: height))
-        v.wantsLayer = true
-        v.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.18).cgColor
-        return v
-    }
-
-    private func configureChip(_ btn: NSButton, title: String, frame: NSRect, action: Selector) {
-        btn.frame = frame
-        btn.isBordered = false
-        btn.bezelStyle = .regularSquare
-        btn.wantsLayer = true
-        btn.layer?.cornerRadius = 5
-        btn.title = title
-        btn.font = .systemFont(ofSize: 11, weight: .semibold)
-        btn.target = self
-        btn.action = action
-    }
-
-    private func configureOptionPill(_ btn: NSButton, frame: NSRect, tooltip: String, action: Selector) {
-        btn.frame = frame
-        btn.isBordered = false
-        btn.bezelStyle = .regularSquare
-        btn.wantsLayer = true
-        btn.layer?.cornerRadius = 6
-        btn.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.11).cgColor
-        btn.toolTip = tooltip
-        btn.target = self
-        btn.action = action
-    }
-
-    private func configureToolIcon(_ btn: NSButton, symbol: String, tooltip: String, frame: NSRect, action: Selector) {
-        btn.frame = frame
-        btn.isBordered = false
-        btn.bezelStyle = .regularSquare
-        btn.wantsLayer = true
-        btn.layer?.cornerRadius = 5
-        btn.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        btn.contentTintColor = NSColor.white.withAlphaComponent(0.9)
-        btn.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-        btn.toolTip = tooltip
-        btn.target = self
-        btn.action = action
-    }
-
-    private func configurePrimaryRed(_ btn: NSButton, title: String, frame: NSRect, action: Selector) {
-        btn.frame = frame
-        btn.isBordered = false
-        btn.bezelStyle = .regularSquare
-        btn.wantsLayer = true
-        btn.layer?.cornerRadius = 6
-        btn.layer?.backgroundColor = NSColor(srgbRed: 0.937, green: 0.267, blue: 0.267, alpha: 1).cgColor
-        btn.attributedTitle = NSAttributedString(
-            string: title,
-            attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold)]
-        )
-        btn.target = self
-        btn.action = action
-    }
-
-    private func configureCloseIcon(_ btn: NSButton, frame: NSRect, action: Selector) {
-        btn.frame = frame
-        btn.isBordered = false
-        btn.bezelStyle = .regularSquare
-        btn.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
-        btn.contentTintColor = NSColor.white.withAlphaComponent(0.75)
-        btn.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-        btn.toolTip = locale.str(L10n.Record.cancel)
-        btn.target = self
-        btn.action = action
     }
 
     private func computePreviewDimensions() -> (Int, Int) {
@@ -1116,22 +1162,9 @@ final class RecordRegionController {
 
     private func updateOptionsUI() {
         let isMp4 = (selectedFormat == "mp4")
-        let activeBg = NSColor(srgbRed: 0.231, green: 0.510, blue: 0.965, alpha: 1).cgColor
-        mp4Button.layer?.backgroundColor = isMp4 ? activeBg : NSColor.clear.cgColor
-        gifButton.layer?.backgroundColor = !isMp4 ? activeBg : NSColor.clear.cgColor
-        mp4Button.attributedTitle = NSAttributedString(
-            string: locale.str(L10n.Record.formatMp4),
-            attributes: [.foregroundColor: isMp4 ? NSColor.white : NSColor.white.withAlphaComponent(0.75), .font: NSFont.systemFont(ofSize: 11, weight: .semibold)]
-        )
-        gifButton.attributedTitle = NSAttributedString(
-            string: locale.str(L10n.Record.formatGif),
-            attributes: [.foregroundColor: !isMp4 ? NSColor.white : NSColor.white.withAlphaComponent(0.75), .font: NSFont.systemFont(ofSize: 11, weight: .semibold)]
-        )
+        formatTrack.selectedIndex = isMp4 ? 0 : 1
 
-        fpsButton.attributedTitle = NSAttributedString(
-            string: "\(currentFps)fps",
-            attributes: [.foregroundColor: NSColor.white.withAlphaComponent(0.92), .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .semibold)]
-        )
+        fpsButton.pillTitle = "\(currentFps)fps"
 
         let resTitle: String
         switch resIndex {
@@ -1139,25 +1172,23 @@ final class RecordRegionController {
         case 2: resTitle = locale.str(L10n.Record.res720p)
         default: resTitle = locale.str(L10n.Record.resOriginal)
         }
-        resButton.attributedTitle = NSAttributedString(
-            string: resTitle,
-            attributes: [.foregroundColor: NSColor.white.withAlphaComponent(0.92), .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold)]
-        )
+        resButton.pillTitle = resTitle
 
-        cursorButton.layer?.backgroundColor = showCursor
-            ? NSColor(srgbRed: 0.231, green: 0.510, blue: 0.965, alpha: 0.35).cgColor
-            : NSColor.white.withAlphaComponent(0.11).cgColor
-        cursorButton.contentTintColor = showCursor ? .white : NSColor.white.withAlphaComponent(0.55)
-        cursorButton.attributedTitle = NSAttributedString(
-            string: locale.str(L10n.Record.cursorOn),
-            attributes: [.foregroundColor: showCursor ? NSColor.white : NSColor.white.withAlphaComponent(0.55), .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold)]
-        )
+        cursorButton.style = showCursor ? .activeSoft : .subtle
+        cursorButton.customTextColor = showCursor
+            ? DesignTokens.Theme.Text.onAccent.dark
+            : DesignTokens.Theme.Capture.muted.dark
+        cursorButton.customIconTint = showCursor
+            ? DesignTokens.Theme.Text.onAccent.dark
+            : DesignTokens.Theme.Capture.muted.dark
 
         let (pw, ph) = computePreviewDimensions()
         sizeLabel.stringValue = "\(pw)×\(ph)"
 
         let fmtStr = isMp4 ? locale.str(L10n.Record.formatMp4) : locale.str(L10n.Record.formatGif)
-        formatBadge.stringValue = "\(fmtStr) · \(currentFps)fps"
+        formatBadge.text = "\(fmtStr) · \(currentFps)fps"
+
+        layoutControlBar()
     }
 
     private func setAnnotateMode(_ enabled: Bool) {
@@ -1173,79 +1204,184 @@ final class RecordRegionController {
     }
 
     private func updateDrawControlsUI() {
-        let activeBlue = NSColor(srgbRed: 0.231, green: 0.510, blue: 0.965, alpha: 1).cgColor
-        let activeToolBg = NSColor(srgbRed: 0.231, green: 0.510, blue: 0.965, alpha: 0.42).cgColor
-        let idleBg = NSColor.clear.cgColor
-
-        annotateToggleButton.layer?.backgroundColor = annotateMode
-            ? activeBlue
-            : NSColor.white.withAlphaComponent(0.11).cgColor
-        annotateToggleButton.contentTintColor = .white
-        annotateToggleButton.attributedTitle = NSAttributedString(
-            string: locale.str(L10n.Record.annotate),
-            attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold)]
-        )
+        annotateToggleButton.style = annotateMode ? .active : .subtle
 
         let showQuickClear = isRecording && !annotateMode && annotationCanvas.canClear
         quickClearButton.isHidden = !showQuickClear
-        annotateToolsRow.isHidden = !annotateMode
 
-        laserToolButton.layer?.backgroundColor = (selectedDrawTool == .laser) ? activeToolBg : idleBg
-        penToolButton.layer?.backgroundColor = (selectedDrawTool == .pen) ? activeToolBg : idleBg
-        arrowToolButton.layer?.backgroundColor = (selectedDrawTool == .arrow) ? activeToolBg : idleBg
-        rectToolButton.layer?.backgroundColor = (selectedDrawTool == .rect) ? activeToolBg : idleBg
-
+        let showDrawTools = isRecording && annotateMode
+        annotateDivider.isHidden = !showDrawTools
+        laserToolButton.isHidden = !showDrawTools
+        penToolButton.isHidden = !showDrawTools
+        arrowToolButton.isHidden = !showDrawTools
+        rectToolButton.isHidden = !showDrawTools
+        swatchDivider.isHidden = !showDrawTools
         for (idx, btn) in colorSwatchButtons.enumerated() {
-            let active = (idx == selectedDrawColorIndex)
-            btn.layer?.borderWidth = active ? 2 : 1
-            btn.layer?.borderColor = active ? NSColor.white.cgColor : NSColor.white.withAlphaComponent(0.35).cgColor
+            btn.isHidden = !showDrawTools
+            btn.isSelectedSwatch = (idx == selectedDrawColorIndex)
         }
+        editToolsDivider.isHidden = !showDrawTools
+        undoDrawButton.isHidden = !showDrawTools
+        clearDrawButton.isHidden = !showDrawTools
+
+        laserToolButton.style = (selectedDrawTool == .laser) ? .activeSoft : .ghost
+        penToolButton.style = (selectedDrawTool == .pen) ? .activeSoft : .ghost
+        arrowToolButton.style = (selectedDrawTool == .arrow) ? .activeSoft : .ghost
+        rectToolButton.style = (selectedDrawTool == .rect) ? .activeSoft : .ghost
 
         undoDrawButton.isEnabled = annotationCanvas.canUndo
-        undoDrawButton.alphaValue = annotationCanvas.canUndo ? 1.0 : 0.35
         clearDrawButton.isEnabled = annotationCanvas.canClear
-        clearDrawButton.alphaValue = annotationCanvas.canClear ? 1.0 : 0.35
 
         annotationCanvas.activeTool = selectedDrawTool
         annotationCanvas.activeColor = Self.drawColors[selectedDrawColorIndex]
 
-        let trailingBaseX: CGFloat
-        let targetWidth: CGFloat
-        if annotateMode {
-            trailingBaseX = 474
-            targetWidth = Self.recExpandedBarWidth
-        } else if showQuickClear {
-            trailingBaseX = 270
-            targetWidth = Self.recCollapsedQuickClearBarWidth
-        } else {
-            trailingBaseX = 242
-            targetWidth = Self.recCollapsedBarWidth
+        if isRecording {
+            layoutControlBar()
         }
-        recActionDivider.frame = NSRect(x: trailingBaseX, y: 11, width: 1, height: 16)
-        stopButton.frame = NSRect(x: trailingBaseX + 8, y: 6, width: 88, height: 26)
-        cancelRecButton.frame = NSRect(x: trailingBaseX + 100, y: 6, width: 24, height: 26)
+    }
 
-        if isRecording && abs(lastBarWidth - targetWidth) > 0.5 {
+    private func layoutControlBar() {
+        let targetWidth = isRecording ? layoutRecRow() : layoutReadyRow()
+        if abs(lastBarWidth - targetWidth) > 0.5 || controlPanel.frame.width != targetWidth {
             positionControlPanel(width: targetWidth)
         }
     }
 
-    private func positionControlPanel(width: CGFloat) {
-        lastBarWidth = width
-        let height: CGFloat = 38
-        var x = round(appKitRect.midX - width / 2)
-        x = min(max(screenFrame.minX + 8, x), max(screenFrame.minX + 8, screenFrame.maxX - width - 8))
+    private func layoutReadyRow() -> CGFloat {
+        let y = CaptureHudMetrics.controlY
+        let h = CaptureHudMetrics.controlHeight
+        let gap = CaptureHudMetrics.itemGap
+        let divGap = CaptureHudMetrics.dividerGap
+        var x = CaptureHudMetrics.outerPadding
 
-        let y: CGFloat
-        if appKitRect.minY - 12 - height >= screenFrame.minY + 8 {
-            y = appKitRect.minY - 12 - height
-        } else if appKitRect.maxY + 12 + height <= screenFrame.maxY - 8 {
-            y = appKitRect.maxY + 12
-        } else {
-            y = screenFrame.maxY - height - 16
+        let fmtW = formatTrack.idealWidth
+        formatTrack.frame = NSRect(x: x, y: y, width: fmtW, height: h)
+        x += fmtW + gap
+
+        let fpsW = max(50, fpsButton.idealWidth)
+        fpsButton.frame = NSRect(x: x, y: y, width: fpsW, height: h)
+        x += fpsW + gap
+
+        let resW = max(56, resButton.idealWidth)
+        resButton.frame = NSRect(x: x, y: y, width: resW, height: h)
+        x += resW + gap
+
+        let cursorW = cursorButton.idealWidth
+        cursorButton.frame = NSRect(x: x, y: y, width: cursorW, height: h)
+        x += cursorW + divGap
+
+        readySizeDivider.frame = NSRect(x: x, y: CaptureHudMetrics.dividerY, width: 1, height: CaptureHudMetrics.dividerHeight)
+        x += 1 + divGap
+
+        let sizeW = max(62, sizeLabel.idealWidth)
+        sizeLabel.frame = NSRect(x: x, y: y, width: sizeW, height: h)
+        x += sizeW + divGap
+
+        readyActionDivider.frame = NSRect(x: x, y: CaptureHudMetrics.dividerY, width: 1, height: CaptureHudMetrics.dividerHeight)
+        x += 1 + divGap
+
+        let startW = startButton.idealWidth
+        startButton.frame = NSRect(x: x, y: y, width: startW, height: h)
+        x += startW + gap
+
+        let cancelW = cancelReadyButton.idealWidth
+        cancelReadyButton.frame = NSRect(x: x, y: y, width: cancelW, height: h)
+        x += cancelW + CaptureHudMetrics.outerPadding
+
+        return x
+    }
+
+    private func layoutRecRow() -> CGFloat {
+        let y = CaptureHudMetrics.controlY
+        let h = CaptureHudMetrics.controlHeight
+        let gap = CaptureHudMetrics.itemGap
+        let tight = CaptureHudMetrics.tightGap
+        let divGap = CaptureHudMetrics.dividerGap
+        var x = CaptureHudMetrics.opticalLeadingPadding
+
+        recDot.frame = NSRect(x: x, y: (CaptureHudMetrics.barHeight - 8) / 2, width: 8, height: 8)
+        x += 8 + gap
+
+        let timerW = max(42, timerLabel.idealWidth)
+        timerLabel.frame = NSRect(x: x, y: y, width: timerW, height: h)
+        x += timerW + DesignTokens.Space.s2
+
+        let badgeW = formatBadge.idealWidth
+        let badgeY = (CaptureHudMetrics.barHeight - CaptureHudBadge.badgeHeight) / 2
+        formatBadge.frame = NSRect(x: x, y: badgeY, width: badgeW, height: CaptureHudBadge.badgeHeight)
+        x += badgeW + divGap
+
+        recLeadDivider.frame = NSRect(x: x, y: CaptureHudMetrics.dividerY, width: 1, height: CaptureHudMetrics.dividerHeight)
+        x += 1 + divGap
+
+        let annotateW = annotateToggleButton.idealWidth
+        annotateToggleButton.frame = NSRect(x: x, y: y, width: annotateW, height: h)
+        x += annotateW
+
+        let showQuickClear = !quickClearButton.isHidden
+        if showQuickClear {
+            x += gap
+            let clearW = quickClearButton.idealWidth
+            quickClearButton.frame = NSRect(x: x, y: y, width: clearW, height: h)
+            x += clearW
         }
 
-        controlPanel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+        if annotateMode {
+            x += divGap
+            annotateDivider.frame = NSRect(x: x, y: CaptureHudMetrics.dividerY, width: 1, height: CaptureHudMetrics.dividerHeight)
+            x += 1 + divGap
+
+            for (idx, btn) in [laserToolButton, penToolButton, arrowToolButton, rectToolButton].enumerated() {
+                if idx > 0 { x += tight }
+                btn.frame = NSRect(x: x, y: y, width: h, height: h)
+                x += h
+            }
+
+            x += divGap
+            swatchDivider.frame = NSRect(x: x, y: CaptureHudMetrics.dividerY, width: 1, height: CaptureHudMetrics.dividerHeight)
+            x += 1 + divGap
+
+            let swatchSize: CGFloat = 18
+            let swatchY = (CaptureHudMetrics.barHeight - swatchSize) / 2
+            for (idx, btn) in colorSwatchButtons.enumerated() {
+                if idx > 0 { x += DesignTokens.Space.s1 }
+                btn.frame = NSRect(x: x, y: swatchY, width: swatchSize, height: swatchSize)
+                x += swatchSize
+            }
+
+            x += divGap
+            editToolsDivider.frame = NSRect(x: x, y: CaptureHudMetrics.dividerY, width: 1, height: CaptureHudMetrics.dividerHeight)
+            x += 1 + divGap
+
+            undoDrawButton.frame = NSRect(x: x, y: y, width: h, height: h)
+            x += h + tight
+            clearDrawButton.frame = NSRect(x: x, y: y, width: h, height: h)
+            x += h
+        }
+
+        x += divGap
+        recActionDivider.frame = NSRect(x: x, y: CaptureHudMetrics.dividerY, width: 1, height: CaptureHudMetrics.dividerHeight)
+        x += 1 + divGap
+
+        let stopW = stopButton.idealWidth
+        stopButton.frame = NSRect(x: x, y: y, width: stopW, height: h)
+        x += stopW + gap
+
+        let cancelW = cancelRecButton.idealWidth
+        cancelRecButton.frame = NSRect(x: x, y: y, width: cancelW, height: h)
+        x += cancelW + CaptureHudMetrics.outerPadding
+
+        return x
+    }
+
+    private func positionControlPanel(width: CGFloat) {
+        let frame = CaptureHudMetrics.controlBarFrame(width: width, appKitRect: appKitRect, screenFrame: screenFrame)
+        lastBarWidth = frame.width
+        controlPanel.setFrame(frame, display: true)
+        if let bounds = controlPanel.contentView?.bounds {
+            readyRow.frame = bounds
+            recRow.frame = bounds
+        }
     }
 
     private func installKeyMonitor() {
@@ -1309,18 +1445,6 @@ final class RecordRegionController {
                 return event
             }
         }
-    }
-
-    @objc private func tapMp4() {
-        guard !isRecording && !isBusy else { return }
-        selectedFormat = "mp4"
-        updateOptionsUI()
-    }
-
-    @objc private func tapGif() {
-        guard !isRecording && !isBusy else { return }
-        selectedFormat = "gif"
-        updateOptionsUI()
     }
 
     @objc private func tapFps() {
@@ -1390,8 +1514,7 @@ final class RecordRegionController {
 
     private func setReadyControlsEnabled(_ enabled: Bool) {
         startButton.isEnabled = enabled
-        mp4Button.isEnabled = enabled
-        gifButton.isEnabled = enabled
+        formatTrack.isEnabled = enabled
         fpsButton.isEnabled = enabled
         resButton.isEnabled = enabled
         cursorButton.isEnabled = enabled
@@ -1435,7 +1558,7 @@ final class RecordRegionController {
                     self.isRecording = true
                     self.startDate = Date()
                     self.timerLabel.stringValue = "00:00"
-                    self.frameBorderView.layer?.borderColor = NSColor.systemRed.cgColor
+                    self.frameBorderView.layer?.borderColor = DesignTokens.Theme.Status.danger.light.cgColor
                     self.readyRow.isHidden = true
                     self.recRow.isHidden = false
                     self.setAnnotateMode(false)
@@ -1462,10 +1585,9 @@ final class RecordRegionController {
         cancelRecButton.isEnabled = false
         annotateToggleButton.isEnabled = false
         quickClearButton.isHidden = true
-        stopButton.attributedTitle = NSAttributedString(
-            string: locale.str(L10n.Record.saving),
-            attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 11, weight: .semibold)]
-        )
+        stopButton.symbolName = nil
+        stopButton.pillTitle = locale.str(L10n.Record.saving)
+        layoutControlBar()
         let clientRef = client
         let frame = screenFrame
 
