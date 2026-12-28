@@ -377,6 +377,12 @@ enum L10n {
         static let toolStep = L10nText(zh: "序号气泡 (6)", en: "Step Badge (6)")
         static let toolSpotlightShort = L10nText(zh: "聚焦", en: "Focus")
         static let toolSpotlight = L10nText(zh: "聚焦遮罩 (7)", en: "Spotlight (7)")
+        static let toolEllipseShort = L10nText(zh: "椭圆", en: "Ellipse")
+        static let toolEllipse = L10nText(zh: "椭圆 (8 · 按住 Shift 正圆)", en: "Ellipse (8 · Hold Shift for circle)")
+        static let toolLineShort = L10nText(zh: "直线", en: "Line")
+        static let toolLine = L10nText(zh: "直线 (9 · 按住 Shift 对齐角度)", en: "Line (9 · Hold Shift to snap angle)")
+        static let toolHighlighterShort = L10nText(zh: "荧光笔", en: "Highlight")
+        static let toolHighlighter = L10nText(zh: "荧光笔 (0)", en: "Highlighter (0)")
     }
 
     enum Pin {
@@ -403,6 +409,8 @@ enum L10n {
         static let clickThroughOff = L10nText(zh: "已解除鼠标穿透", en: "Click-through off")
         static let textTitle = L10nText(zh: "文本贴图", en: "Pinned Note")
         static let textCopied = L10nText(zh: "已复制文本", en: "Text copied")
+        static let annotate = L10nText(zh: "标注编辑 (E)", en: "Annotate (E)")
+        static let toastEditFailed = L10nText(zh: "打开标注编辑失败", en: "Failed to open editor")
         static let copyAllText = L10nText(zh: "复制全部文字 (O)", en: "Copy All Text (O)")
         static let ocrReady = L10nText(zh: "文字已就绪 · 可直接在图上框选", en: "Text ready · Drag on image to select")
         static let ocrEmpty = L10nText(zh: "未识别到文字", en: "No text detected")
@@ -1015,6 +1023,9 @@ enum PinClipIcons {
     static let toolText = "t.square"
     static let toolStep = "1.circle"
     static let toolSpotlight = "viewfinder.circle"
+    static let toolEllipse = "circle"
+    static let toolLine = "line.diagonal"
+    static let toolHighlighter = "highlighter"
     static let beautify = "sparkles"
     static let diffSwap = "arrow.left.arrow.right"
     static let dismiss = "xmark.circle.fill"

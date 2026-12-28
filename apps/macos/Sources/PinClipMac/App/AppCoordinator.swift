@@ -19,6 +19,7 @@ final class AppCoordinator: NSObject {
     private var clipboardController: ClipboardPanelController?
     private var translateController: TranslatePanelController?
     private var settingsController: SettingsWindowController?
+    private var editorController: EditorWindowController?
     private var screenshotController: ScreenshotOverlayController?
     private var recordRegionController: RecordRegionController?
     private var scrollCaptureController: ScrollCaptureController?
@@ -132,6 +133,8 @@ final class AppCoordinator: NSObject {
         translateController = nil
         settingsController?.close()
         settingsController = nil
+        editorController?.closeAndCleanup()
+        editorController = nil
         screenshotController?.closeAndCleanup()
         screenshotController = nil
         recordRegionController?.closeAndCleanup()
@@ -910,6 +913,9 @@ final class AppCoordinator: NSObject {
             onClickThroughChanged: { [weak self] pinId, enabled in
                 self?.handlePinClickThroughChanged(id: pinId, enabled: enabled)
             },
+            onAnnotate: { [weak self] pinId, sourcePath in
+                self?.openEditorFromPin(pinId: pinId, imagePath: sourcePath)
+            },
             onClose: { [weak self] closedId in
                 self?.pinControllers[closedId] = nil
                 self?.handlePinClickThroughChanged(id: closedId, enabled: false)
@@ -923,6 +929,58 @@ final class AppCoordinator: NSObject {
         }
         pinControllers[id] = pin
         pin.show()
+        return true
+    }
+
+    private func openEditorFromPin(pinId: UUID, imagePath: String) {
+        let tmpPath = NSTemporaryDirectory() + "pinclip_pin_edit_\(Int(Date().timeIntervalSince1970 * 1000))_\(UUID().uuidString.prefix(6)).png"
+        do {
+            try FileManager.default.copyItem(atPath: imagePath, toPath: tmpPath)
+        } catch {
+            let cursor = NSEvent.mouseLocation
+            if let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main {
+                showTransientHud(
+                    text: themeLocale.str(L10n.Pin.toastEditFailed),
+                    symbol: "exclamationmark.triangle.fill",
+                    tint: DesignTokens.Theme.Status.danger.dynamic,
+                    screenFrame: screen.visibleFrame
+                )
+            }
+            return
+        }
+        if openEditor(imagePath: tmpPath, isOwnedTempFile: true) {
+            pinControllers[pinId]?.closeAnimated()
+        }
+    }
+
+    @discardableResult
+    private func openEditor(imagePath: String, isOwnedTempFile: Bool) -> Bool {
+        editorController?.closeAndCleanup()
+        editorController = nil
+
+        guard let controller = EditorWindowController(
+            client: client,
+            locale: themeLocale,
+            pngPath: imagePath,
+            isOwnedTempFile: isOwnedTempFile,
+            onPin: { [weak self] pinnedPath, owns in
+                self?.openPinPanel(imagePath: pinnedPath, isOwnedTempFile: owns)
+            },
+            onTranslate: { [weak self] transPath, owns in
+                self?.openPinPanel(imagePath: transPath, isOwnedTempFile: owns, initialMode: .translate)
+            },
+            onClose: { [weak self] in
+                self?.editorController = nil
+                self?.scheduleMemoryTrim()
+            }
+        ) else {
+            if isOwnedTempFile {
+                try? FileManager.default.removeItem(atPath: imagePath)
+            }
+            return false
+        }
+        editorController = controller
+        controller.show()
         return true
     }
 
@@ -1371,6 +1429,7 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         anchorScreenRect: NSRect? = nil,
         initialMode: PinInitialMode = .pin,
         onClickThroughChanged: @escaping (UUID, Bool) -> Void,
+        onAnnotate: @escaping (UUID, String) -> Void,
         onClose: @escaping (UUID) -> Void
     ) {
         self.id = id
@@ -1451,6 +1510,9 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
             },
             onTranslateBarChanged: { active in
                 weakBox.controller?.setTranslateBarVisible(active)
+            },
+            onAnnotate: {
+                onAnnotate(id, imagePath)
             },
             onClose: { [weak floatingPanel] in
                 if let escape = floatingPanel?.onEscape {
@@ -1655,6 +1717,9 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
             case kVK_ANSI_T where mods.isEmpty:
                 self.viewModel.toggleTranslate()
                 return nil
+            case kVK_ANSI_E where mods.isEmpty:
+                self.viewModel.openAnnotateEditor()
+                return nil
             case kVK_ANSI_X where mods.isEmpty:
                 self.viewModel.toggleClickThrough()
                 return nil
@@ -1755,6 +1820,85 @@ private final class ScreenshotOverlayController: NSObject, NSWindowDelegate {
         panel.setFrame(NSRect(x: 0, y: 0, width: 1, height: 1), display: false)
         panel.contentView = nil
         overlayView = nil
+        onClose()
+    }
+}
+
+private final class EditorWindowController: NSObject, NSWindowDelegate {
+    private let window: NSWindow
+    private var viewModel: EditorViewModel?
+    private let onClose: () -> Void
+    private var didClose = false
+
+    init?(
+        client: PinClipClient,
+        locale: ThemeLocaleService,
+        pngPath: String,
+        isOwnedTempFile: Bool,
+        onPin: @escaping (String, Bool) -> Void,
+        onTranslate: @escaping (String, Bool) -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        self.onClose = onClose
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = locale.str(L10n.Editor.windowTitle)
+        win.isReleasedWhenClosed = false
+        win.minSize = NSSize(width: 860, height: 500)
+
+        let callbacks = EditorCallbacks(
+            onPin: onPin,
+            onTranslate: onTranslate,
+            onClose: { [weak win] in
+                win?.close()
+            }
+        )
+        guard let vm = EditorViewModel(
+            client: client,
+            pngPath: pngPath,
+            isOwnedTempFile: isOwnedTempFile,
+            callbacks: callbacks
+        ) else {
+            return nil
+        }
+
+        self.window = win
+        self.viewModel = vm
+        super.init()
+
+        win.delegate = self
+        win.contentViewController = NSHostingController(rootView: EditorView(vm: vm, locale: locale))
+
+        let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }) ?? NSScreen.main
+        let visible = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let screenScale = max(targetScreen?.backingScaleFactor ?? 2.0, 1.0)
+        let imgLogicalW = CGFloat(vm.imageWidth) / screenScale
+        let imgLogicalH = CGFloat(vm.imageHeight) / screenScale
+        let desiredW = min(visible.width * 0.9, max(960, imgLogicalW + 120))
+        let desiredH = min(visible.height * 0.88, max(640, imgLogicalH + 180))
+        win.setContentSize(NSSize(width: round(desiredW), height: round(desiredH)))
+        win.center()
+    }
+
+    func show() {
+        window.makeKeyAndOrderFront(nil)
+        ThemeLocaleService.activateApp()
+    }
+
+    func closeAndCleanup() {
+        window.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard !didClose else { return }
+        didClose = true
+        window.delegate = nil
+        window.contentViewController = nil
+        viewModel = nil
         onClose()
     }
 }

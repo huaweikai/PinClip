@@ -5,8 +5,11 @@ import UniformTypeIdentifiers
 
 enum AnnotationTool: String, CaseIterable, Identifiable {
     case rect
+    case ellipse
+    case line
     case arrow
     case pen
+    case highlighter
     case mosaic
     case text
     case step
@@ -17,8 +20,11 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
 
 enum AnnotationItem {
     case rect(CGRect, NSColor, CGFloat)
+    case ellipse(CGRect, NSColor, CGFloat)
+    case line(CGPoint, CGPoint, NSColor, CGFloat)
     case arrow(CGPoint, CGPoint, NSColor, CGFloat)
     case pen([CGPoint], NSColor, CGFloat)
+    case highlighter([CGPoint], NSColor, CGFloat)
     case mosaic([CGPoint], CGFloat)
     case text(CGPoint, String, NSColor, CGFloat)
     case step(CGPoint, Int, NSColor, CGFloat)
@@ -60,6 +66,7 @@ final class EditorViewModel: ObservableObject {
     private var mosaicCGImage: CGImage?
     private var committedItems: [AnnotationItem] = []
     private var redoStack: [AnnotationItem] = []
+    private var editingHiddenIndex: Int?
     private var cachedOcrBlocks: [OcrBlock]?
     private let ownsSourceTempFile: Bool
     private let client: PinClipClient
@@ -134,19 +141,55 @@ final class EditorViewModel: ObservableObject {
         rebuildOffscreenComposite()
     }
 
+    func hitTextAnnotation(at imgPt: CGPoint) -> (index: Int, origin: CGPoint, text: String, color: NSColor, fontSize: CGFloat)? {
+        for index in stride(from: committedItems.count - 1, through: 0, by: -1) {
+            if case .text(let origin, let string, let color, let fontSize) = committedItems[index] {
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+                ]
+                let size = (string as NSString).size(withAttributes: attrs)
+                let rect = CGRect(x: origin.x, y: origin.y, width: max(12, size.width), height: max(12, size.height))
+                    .insetBy(dx: -6, dy: -6)
+                if rect.contains(imgPt) {
+                    return (index, origin, string, color, fontSize)
+                }
+            }
+        }
+        return nil
+    }
+
+    func updateTextAnnotation(at index: Int, newText: String, origin: CGPoint, color: NSColor, fontSize: CGFloat) {
+        guard committedItems.indices.contains(index) else { return }
+        if newText.isEmpty {
+            committedItems.remove(at: index)
+        } else {
+            committedItems[index] = .text(origin, newText, color, fontSize)
+        }
+        redoStack.removeAll()
+        rebuildOffscreenComposite()
+    }
+
+    func setEditingHiddenIndex(_ index: Int?) {
+        editingHiddenIndex = index
+        rebuildOffscreenComposite()
+    }
+
     func undo() {
+        editingHiddenIndex = nil
         guard let last = committedItems.popLast() else { return }
         redoStack.append(last)
         rebuildOffscreenComposite()
     }
 
     func redo() {
+        editingHiddenIndex = nil
         guard let next = redoStack.popLast() else { return }
         committedItems.append(next)
         rebuildOffscreenComposite()
     }
 
     func resetAnnotations() {
+        editingHiddenIndex = nil
         guard !committedItems.isEmpty else { return }
         committedItems.removeAll()
         redoStack.removeAll()
@@ -192,13 +235,19 @@ final class EditorViewModel: ObservableObject {
         ctx.translateBy(x: 0, y: CGFloat(imageHeight))
         ctx.scaleBy(x: 1, y: -1)
         let imgBounds = CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight)
-        let mosaic = committedItems.contains(where: {
+        let visibleItems: [AnnotationItem]
+        if let hiddenIdx = editingHiddenIndex, committedItems.indices.contains(hiddenIdx) {
+            visibleItems = committedItems.enumerated().compactMap { $0.offset == hiddenIdx ? nil : $0.element }
+        } else {
+            visibleItems = committedItems
+        }
+        let mosaic = visibleItems.contains(where: {
             if case .mosaic = $0 { return true }
             if case .redaction(_, solid: false) = $0 { return true }
             return false
         }) ? ensureMosaicImage() : nil
         AnnotationRenderer.drawAll(
-            committedItems,
+            visibleItems,
             in: ctx,
             canvasBounds: imgBounds,
             mosaicImage: mosaic,
@@ -344,6 +393,10 @@ final class EditorViewModel: ObservableObject {
     }
 
     private func exportFlattenedTempPNG(alwaysCreateFreshCopy: Bool = false) -> (path: String, isTemp: Bool)? {
+        if editingHiddenIndex != nil {
+            editingHiddenIndex = nil
+            rebuildOffscreenComposite()
+        }
         if committedItems.isEmpty && !alwaysCreateFreshCopy {
             return (sourcePngPath, false)
         }

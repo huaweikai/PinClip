@@ -36,6 +36,17 @@ internal static class AnnotationTransform
         {
             case Rectangle rect:
                 return FromCanvas(rect, rect.Width, rect.Height);
+            case Ellipse ellipse:
+                return FromCanvas(ellipse, ellipse.Width, ellipse.Height);
+            case Line line:
+                double lMinX = Math.Min(line.X1, line.X2);
+                double lMinY = Math.Min(line.Y1, line.Y2);
+                double lPad = Math.Max(4.0, line.StrokeThickness * 1.2);
+                return new Rect(
+                    lMinX - lPad,
+                    lMinY - lPad,
+                    Math.Max(2, Math.Abs(line.X2 - line.X1) + lPad * 2),
+                    Math.Max(2, Math.Abs(line.Y2 - line.Y1) + lPad * 2));
             case Path path:
                 if (path.Data is null) return null;
                 var bounds = path.Data.Bounds;
@@ -89,6 +100,17 @@ internal static class AnnotationTransform
         {
             case Rectangle:
                 return new Snapshot { Element = element, Kind = "rect", Bounds = bounds };
+            case Ellipse:
+                return new Snapshot { Element = element, Kind = "ellipse", Bounds = bounds };
+            case Line line:
+                return new Snapshot
+                {
+                    Element = element,
+                    Kind = "line",
+                    Bounds = bounds,
+                    Start = new Point(line.X1, line.Y1),
+                    End = new Point(line.X2, line.Y2),
+                };
             case Path path:
                 if (path.Data is GeometryGroup group)
                 {
@@ -174,6 +196,22 @@ internal static class AnnotationTransform
                 Canvas.SetTop(rect, target.Y);
                 rect.Width = Math.Max(1, target.Width);
                 rect.Height = Math.Max(1, target.Height);
+                return true;
+            case "ellipse":
+                if (snapshot.Element is not Ellipse ellipse) return false;
+                Canvas.SetLeft(ellipse, target.X);
+                Canvas.SetTop(ellipse, target.Y);
+                ellipse.Width = Math.Max(1, target.Width);
+                ellipse.Height = Math.Max(1, target.Height);
+                return true;
+            case "line":
+                if (snapshot.Element is not Line line) return false;
+                var lStart = MapPoint(snapshot.Start, snapshot.Bounds, target);
+                var lEnd = MapPoint(snapshot.End, snapshot.Bounds, target);
+                line.X1 = lStart.X;
+                line.Y1 = lStart.Y;
+                line.X2 = lEnd.X;
+                line.Y2 = lEnd.Y;
                 return true;
             case "arrow":
                 if (snapshot.Element is not Path path) return false;

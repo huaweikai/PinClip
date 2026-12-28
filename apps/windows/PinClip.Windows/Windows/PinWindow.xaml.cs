@@ -63,6 +63,7 @@ public partial class PinWindow : Window
     private readonly bool _initialOcrMode;
 
     public event Action<string, uint, uint, bool>? TranslateRequested;
+    public event Action<string, uint, uint, bool>? EditRequested;
     public event Action<PinWindow, bool>? ClickThroughChanged;
 
     public PinWindow(
@@ -223,6 +224,7 @@ public partial class PinWindow : Window
         OcrBtn.ToolTip = $"{L10n.PinToggleOcr}\n{L10n.PinOcrRescanHelp}";
         OcrRescanMenuItem.Header = L10n.PinOcrRescan;
         TranslateBtn.ToolTip = L10n.PinTranslate;
+        EditBtn.ToolTip = L10n.PinAnnotate;
         CopyBtn.ToolTip = L10n.PinCopyWin;
         SaveBtn.ToolTip = L10n.PinSaveWin;
         CloseBtn.ToolTip = L10n.PinClose;
@@ -653,6 +655,23 @@ public partial class PinWindow : Window
         }
     }
 
+    private void EditBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var copyPath = Path.Combine(
+                Path.GetTempPath(),
+                $"pinclip_pin_edit_{Guid.NewGuid():N}.png");
+            File.Copy(_pngPath, copyPath, overwrite: true);
+            EditRequested?.Invoke(copyPath, _imageWidth, _imageHeight, true);
+            CloseAnimated();
+        }
+        catch
+        {
+            ShowToast(L10n.PinToastEditFailed, "\uE783");
+        }
+    }
+
     public void SetClickThrough(bool enabled)
     {
         if (_clickThrough == enabled) return;
@@ -732,6 +751,11 @@ public partial class PinWindow : Window
         {
             e.Handled = true;
             await ToggleOcrAsync();
+        }
+        else if (e.Key == Key.E && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            EditBtn_Click(sender, e);
         }
         else if (e.Key == Key.X && Keyboard.Modifiers == ModifierKeys.None)
         {

@@ -5,18 +5,21 @@ import SwiftUI
 /// draws only `[cachedCommittedCGImage] + [activeInProgressStroke]` during drags for 120fps responsiveness.
 struct AnnotationCanvasView: NSViewRepresentable {
     @ObservedObject var vm: EditorViewModel
+    let textPlaceholder: String
 
     func makeNSView(context: Context) -> AnnotationCanvasNSView {
-        AnnotationCanvasNSView(viewModel: vm)
+        AnnotationCanvasNSView(viewModel: vm, textPlaceholder: textPlaceholder)
     }
 
     func updateNSView(_ nsView: AnnotationCanvasNSView, context: Context) {
+        nsView.textPlaceholder = textPlaceholder
         nsView.syncFromViewModel(revision: vm.canvasRevision, ocrActive: vm.isOcrActive)
     }
 }
 
 final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
     private let vm: EditorViewModel
+    var textPlaceholder: String
     private var lastRevision: Int = -1
     private var ocrActive: Bool = false
 
@@ -26,12 +29,15 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
 
     private weak var inlineTextField: NSTextField?
     private var inlineTextImgOrigin: CGPoint?
+    private var editingTextTarget: (index: Int, origin: CGPoint, color: NSColor, fontSize: CGFloat)?
+    private var isCancellingInlineText: Bool = false
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
-    init(viewModel: EditorViewModel) {
+    init(viewModel: EditorViewModel, textPlaceholder: String) {
         self.vm = viewModel
+        self.textPlaceholder = textPlaceholder
         super.init(frame: .zero)
         wantsLayer = true
     }
@@ -104,6 +110,12 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
 
         let imgPt = viewToImagePoint(viewPt, imgRect: imgRect)
 
+        // Double-clicking an existing text annotation opens it for in-place editing
+        if event.clickCount == 2, let hit = vm.hitTextAnnotation(at: imgPt) {
+            beginEditingTextAnnotation(hit, imgRect: imgRect)
+            return
+        }
+
         if vm.activeTool == .text {
             beginInlineTextInput(atViewPoint: viewPt, imagePoint: imgPt, imgRect: imgRect)
             return
@@ -133,6 +145,8 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
         let scaleToImg = CGFloat(vm.imageWidth) / max(imgRect.width, 1)
         let pixelStroke = vm.activeStrokeWidth * scaleToImg
 
+        let shiftHeld = event.modifierFlags.contains(.shift)
+
         switch vm.activeTool {
         case .rect:
             let rect = CGRect(
@@ -143,6 +157,14 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
             )
             activePreviewItem = .rect(rect, vm.activeColor, pixelStroke)
 
+        case .ellipse:
+            let rect = Self.constrainedRect(from: start, to: imgPt, square: shiftHeld)
+            activePreviewItem = .ellipse(rect, vm.activeColor, pixelStroke)
+
+        case .line:
+            let end = shiftHeld ? Self.snappedAnglePoint(from: start, to: imgPt) : imgPt
+            activePreviewItem = .line(start, end, vm.activeColor, pixelStroke)
+
         case .arrow:
             activePreviewItem = .arrow(start, imgPt, vm.activeColor, pixelStroke)
 
@@ -151,6 +173,12 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
                 dragPointsImg.append(imgPt)
             }
             activePreviewItem = .pen(dragPointsImg, vm.activeColor, pixelStroke)
+
+        case .highlighter:
+            if let last = dragPointsImg.last, hypot(imgPt.x - last.x, imgPt.y - last.y) >= 1.5 {
+                dragPointsImg.append(imgPt)
+            }
+            activePreviewItem = .highlighter(dragPointsImg, vm.activeColor, pixelStroke * 3.8)
 
         case .mosaic:
             if let last = dragPointsImg.last, hypot(imgPt.x - last.x, imgPt.y - last.y) >= 2.0 {
@@ -187,14 +215,22 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
 
     // MARK: - Inline Native Text Input
 
-    private func beginInlineTextInput(atViewPoint viewPt: CGPoint, imagePoint: CGPoint, imgRect: CGRect) {
+    private func beginInlineTextInput(
+        atViewPoint viewPt: CGPoint,
+        imagePoint: CGPoint,
+        imgRect: CGRect,
+        initialText: String = "",
+        color: NSColor? = nil,
+        displayFontSize: CGFloat? = nil
+    ) {
         cancelInlineTextInput()
 
-        let fontSize = max(14, vm.activeStrokeWidth * 3.6)
-        let width = min(260, max(120, imgRect.maxX - viewPt.x - 8))
-        let field = NSTextField(frame: NSRect(x: viewPt.x, y: viewPt.y - fontSize * 0.5, width: width, height: fontSize + 12))
+        let resolvedColor = color ?? vm.activeColor
+        let fontSize = displayFontSize ?? max(14, vm.activeStrokeWidth * 3.6)
+        let width = min(280, max(120, imgRect.maxX - viewPt.x - 8))
+        let field = NSTextField(frame: NSRect(x: viewPt.x, y: viewPt.y - fontSize * 0.2, width: width, height: fontSize + 12))
         field.font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
-        field.textColor = vm.activeColor
+        field.textColor = resolvedColor
         field.backgroundColor = NSColor.black.withAlphaComponent(0.55)
         field.drawsBackground = true
         field.isBordered = true
@@ -203,14 +239,38 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
         field.wantsLayer = true
         field.layer?.cornerRadius = 5
         field.layer?.borderWidth = 1.2
-        field.layer?.borderColor = vm.activeColor.cgColor
-        field.placeholderString = "输入文字，回车确认"
+        field.layer?.borderColor = resolvedColor.cgColor
+        field.placeholderString = textPlaceholder
+        field.stringValue = initialText
         field.delegate = self
 
         addSubview(field)
         inlineTextField = field
         inlineTextImgOrigin = imagePoint
         window?.makeFirstResponder(field)
+        field.currentEditor()?.selectAll(nil)
+    }
+
+    private func beginEditingTextAnnotation(
+        _ hit: (index: Int, origin: CGPoint, text: String, color: NSColor, fontSize: CGFloat),
+        imgRect: CGRect
+    ) {
+        let scaleFromImg = imgRect.width / max(CGFloat(vm.imageWidth), 1)
+        let viewPt = CGPoint(
+            x: imgRect.minX + hit.origin.x * scaleFromImg,
+            y: imgRect.minY + hit.origin.y * scaleFromImg
+        )
+        let displayFont = max(12, hit.fontSize * scaleFromImg)
+        beginInlineTextInput(
+            atViewPoint: viewPt,
+            imagePoint: hit.origin,
+            imgRect: imgRect,
+            initialText: hit.text,
+            color: hit.color,
+            displayFontSize: displayFont
+        )
+        editingTextTarget = (hit.index, hit.origin, hit.color, hit.fontSize)
+        vm.setEditingHiddenIndex(hit.index)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -226,31 +286,74 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
+        guard !isCancellingInlineText else { return }
         commitInlineTextIfNeeded()
     }
 
     private func commitInlineTextIfNeeded() {
         guard let field = inlineTextField, let origin = inlineTextImgOrigin else { return }
         let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = editingTextTarget
         let imgRect = currentImageRect
         let scaleToImg = CGFloat(vm.imageWidth) / max(imgRect.width, 1)
         let pixelFontSize = max(14, vm.activeStrokeWidth * 3.6) * scaleToImg
 
+        isCancellingInlineText = true
         field.delegate = nil
         field.removeFromSuperview()
         inlineTextField = nil
         inlineTextImgOrigin = nil
+        editingTextTarget = nil
+        isCancellingInlineText = false
+        window?.makeFirstResponder(self)
 
-        if !text.isEmpty {
+        if let target {
+            vm.setEditingHiddenIndex(nil)
+            vm.updateTextAnnotation(at: target.index, newText: text, origin: target.origin, color: target.color, fontSize: target.fontSize)
+        } else if !text.isEmpty {
             vm.commit(.text(origin, text, vm.activeColor, pixelFontSize))
         }
     }
 
     private func cancelInlineTextInput() {
+        let hadEditing = editingTextTarget != nil
+        isCancellingInlineText = true
         inlineTextField?.delegate = nil
         inlineTextField?.removeFromSuperview()
         inlineTextField = nil
         inlineTextImgOrigin = nil
+        editingTextTarget = nil
+        isCancellingInlineText = false
+        if hadEditing {
+            vm.setEditingHiddenIndex(nil)
+        }
+    }
+
+    private static func constrainedRect(from start: CGPoint, to end: CGPoint, square: Bool) -> CGRect {
+        var dx = end.x - start.x
+        var dy = end.y - start.y
+        if square {
+            let side = max(abs(dx), abs(dy))
+            dx = dx < 0 ? -side : side
+            dy = dy < 0 ? -side : side
+        }
+        let target = CGPoint(x: start.x + dx, y: start.y + dy)
+        return CGRect(
+            x: min(start.x, target.x),
+            y: min(start.y, target.y),
+            width: abs(target.x - start.x),
+            height: abs(target.y - start.y)
+        )
+    }
+
+    private static func snappedAnglePoint(from start: CGPoint, to end: CGPoint) -> CGPoint {
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let len = hypot(dx, dy)
+        guard len > 1 else { return end }
+        let angle = atan2(dy, dx)
+        let snapped = (angle / (.pi / 4)).rounded() * (.pi / 4)
+        return CGPoint(x: start.x + cos(snapped) * len, y: start.y + sin(snapped) * len)
     }
 
     private func viewToImagePoint(_ pt: CGPoint, imgRect: CGRect) -> CGPoint {

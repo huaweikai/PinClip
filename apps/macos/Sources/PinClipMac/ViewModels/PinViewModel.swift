@@ -12,6 +12,7 @@ struct PinCallbacks {
     let onOpacityChanged: (_ alpha: CGFloat) -> Void
     let onClickThroughChanged: (_ enabled: Bool) -> Void
     let onTranslateBarChanged: (_ active: Bool) -> Void
+    let onAnnotate: () -> Void
     let onClose: () -> Void
 }
 
@@ -480,6 +481,10 @@ final class PinViewModel: ObservableObject {
         } catch {
             showToast(locale.str(L10n.Pin.toastSaveFailed), icon: "exclamationmark.triangle.fill", isError: true)
         }
+    }
+
+    func openAnnotateEditor() {
+        callbacks.onAnnotate()
     }
 
     func close() {

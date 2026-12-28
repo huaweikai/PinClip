@@ -127,6 +127,7 @@ public partial class ScreenshotOverlayWindow : Window
     private Polyline? _activePolyline;
     private Canvas? _activeMosaicGroup;
     private System.Windows.Controls.TextBox? _inlineTextBox;
+    private TextBlock? _editingTextBlock;
     private bool _isCancellingInlineText;
     private bool _actionBarShown;
     private bool _styleBarShown;
@@ -247,6 +248,9 @@ public partial class ScreenshotOverlayWindow : Window
         ToolTextBtn.ToolTip = L10n.EditorToolText;
         ToolStepBtn.ToolTip = L10n.EditorToolStep;
         ToolSpotlightBtn.ToolTip = L10n.EditorToolSpotlight;
+        ToolEllipseBtn.ToolTip = L10n.EditorToolEllipse;
+        ToolLineBtn.ToolTip = L10n.EditorToolLine;
+        ToolHighlighterBtn.ToolTip = L10n.EditorToolHighlighter;
         UndoBtn.ToolTip = L10n.EditorUndoWin;
         RedoBtn.ToolTip = L10n.EditorRedoWin;
         BeautifyBtn.ToolTip = L10n.CaptureActionBeautify;
@@ -352,7 +356,11 @@ public partial class ScreenshotOverlayWindow : Window
     {
         var idleBrush = System.Windows.Media.Brushes.Transparent;
 
-        foreach (var btn in new[] { ToolRectBtn, ToolArrowBtn, ToolPenBtn, ToolMosaicBtn, ToolTextBtn, ToolStepBtn, ToolSpotlightBtn })
+        foreach (var btn in new[]
+        {
+            ToolRectBtn, ToolArrowBtn, ToolPenBtn, ToolMosaicBtn, ToolTextBtn,
+            ToolStepBtn, ToolSpotlightBtn, ToolEllipseBtn, ToolLineBtn, ToolHighlighterBtn
+        })
         {
             bool selected = btn.Tag is string t && t == _activeTool;
             btn.Background = selected ? ActiveToolBgBrush : idleBrush;
@@ -1060,6 +1068,13 @@ public partial class ScreenshotOverlayWindow : Window
 
             if (_selectionRect.Contains(pt))
             {
+                // Double-clicking an existing text annotation re-opens it for in-place editing
+                if (e.ClickCount == 2 && HitTestTextAnnotationAt(pt) is { } existingText)
+                {
+                    BeginEditingTextAnnotation(existingText);
+                    return;
+                }
+
                 if (_selectedAnnotation is not null
                     && AnnotationTransform.GetBounds(_selectedAnnotation) is { } selectedBounds
                     && selectedBounds.Contains(pt))
@@ -1354,6 +1369,35 @@ public partial class ScreenshotOverlayWindow : Window
                 _activeElement = rect;
                 break;
 
+            case "ellipse":
+                var ellipse = new Ellipse
+                {
+                    Stroke = brush,
+                    StrokeThickness = _strokeSize,
+                    Fill = System.Windows.Media.Brushes.Transparent
+                };
+                Canvas.SetLeft(ellipse, pt.X);
+                Canvas.SetTop(ellipse, pt.Y);
+                AnnotationCanvas.Children.Add(ellipse);
+                _activeElement = ellipse;
+                break;
+
+            case "line":
+                var line = new Line
+                {
+                    Stroke = brush,
+                    StrokeThickness = _strokeSize,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    X1 = pt.X,
+                    Y1 = pt.Y,
+                    X2 = pt.X,
+                    Y2 = pt.Y
+                };
+                AnnotationCanvas.Children.Add(line);
+                _activeElement = line;
+                break;
+
             case "arrow":
                 var path = new Path
                 {
@@ -1380,6 +1424,24 @@ public partial class ScreenshotOverlayWindow : Window
                 AnnotationCanvas.Children.Add(poly);
                 _activePolyline = poly;
                 _activeElement = poly;
+                break;
+
+            case "highlighter":
+                var hi = new Polyline
+                {
+                    Tag = "highlighter",
+                    Stroke = brush,
+                    Opacity = 0.38,
+                    StrokeThickness = _strokeSize * 3.8,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    StrokeLineJoin = PenLineJoin.Round
+                };
+                hi.Points.Add(pt);
+                Panel.SetZIndex(hi, -1);
+                AnnotationCanvas.Children.Add(hi);
+                _activePolyline = hi;
+                _activeElement = hi;
                 break;
 
             case "mosaic":
@@ -1412,6 +1474,7 @@ public partial class ScreenshotOverlayWindow : Window
     private void UpdateDrawingAnnotation(Point pt)
     {
         if (_activeElement is null) return;
+        bool shiftHeld = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         switch (_activeTool)
         {
             case "rect" when _activeElement is Rectangle rect:
@@ -1422,11 +1485,26 @@ public partial class ScreenshotOverlayWindow : Window
                 rect.Height = r.Height;
                 break;
 
+            case "ellipse" when _activeElement is Ellipse ellipse:
+                var er = MakeConstrainedRect(_dragAnchor, pt, shiftHeld, _selectionRect);
+                Canvas.SetLeft(ellipse, er.X);
+                Canvas.SetTop(ellipse, er.Y);
+                ellipse.Width = er.Width;
+                ellipse.Height = er.Height;
+                break;
+
+            case "line" when _activeElement is Line line:
+                var endPt = shiftHeld ? SnapLineAngle(_dragAnchor, pt, _selectionRect) : pt;
+                line.X2 = endPt.X;
+                line.Y2 = endPt.Y;
+                break;
+
             case "arrow" when _activeElement is Path path:
                 path.Data = AnnotationTransform.BuildArrowGeometry(_dragAnchor, pt, _strokeSize * 3.4);
                 break;
 
             case "pen" when _activePolyline is not null:
+            case "highlighter" when _activePolyline is not null:
                 _activePolyline.Points.Add(pt);
                 break;
 
@@ -1534,7 +1612,7 @@ public partial class ScreenshotOverlayWindow : Window
 
         _spotlightVeilPath.Data = group;
         _spotlightVeilPath.Visibility = Visibility.Visible;
-        Panel.SetZIndex(_spotlightVeilPath, -1);
+        Panel.SetZIndex(_spotlightVeilPath, -2);
         if (!AnnotationCanvas.Children.Contains(_spotlightVeilPath))
         {
             AnnotationCanvas.Children.Insert(0, _spotlightVeilPath);
@@ -1570,10 +1648,109 @@ public partial class ScreenshotOverlayWindow : Window
         return $"#{r:X2}{g:X2}{b:X2}";
     }
 
+    private static Rect MakeConstrainedRect(Point start, Point end, bool square, Rect limit)
+    {
+        double dx = end.X - start.X;
+        double dy = end.Y - start.Y;
+        if (square)
+        {
+            double maxSideX = dx < 0 ? (start.X - limit.Left) : (limit.Right - start.X);
+            double maxSideY = dy < 0 ? (start.Y - limit.Top) : (limit.Bottom - start.Y);
+            double side = Math.Min(Math.Max(Math.Abs(dx), Math.Abs(dy)), Math.Max(0, Math.Min(maxSideX, maxSideY)));
+            dx = dx < 0 ? -side : side;
+            dy = dy < 0 ? -side : side;
+        }
+        var target = new Point(
+            Math.Clamp(start.X + dx, limit.Left, limit.Right),
+            Math.Clamp(start.Y + dy, limit.Top, limit.Bottom));
+        return MakeNormalizedRect(start, target);
+    }
+
+    private static Point SnapLineAngle(Point start, Point end, Rect limit)
+    {
+        double dx = end.X - start.X;
+        double dy = end.Y - start.Y;
+        double len = Math.Sqrt(dx * dx + dy * dy);
+        if (len < 1) return end;
+        double angle = Math.Atan2(dy, dx);
+        double snapped = Math.Round(angle / (Math.PI / 4.0)) * (Math.PI / 4.0);
+        return new Point(
+            Math.Clamp(start.X + Math.Cos(snapped) * len, limit.Left, limit.Right),
+            Math.Clamp(start.Y + Math.Sin(snapped) * len, limit.Top, limit.Bottom));
+    }
+
+    private TextBlock? HitTestTextAnnotationAt(Point pt)
+    {
+        for (int i = AnnotationCanvas.Children.Count - 1; i >= 0; i--)
+        {
+            if (AnnotationCanvas.Children[i] is not TextBlock tb) continue;
+            if (tb.Visibility != Visibility.Visible) continue;
+            if (AnnotationTransform.GetBounds(tb) is { } b)
+            {
+                b.Inflate(4, 4);
+                if (b.Contains(pt)) return tb;
+            }
+        }
+        return null;
+    }
+
+    private void BeginEditingTextAnnotation(TextBlock existing)
+    {
+        CommitInlineTextIfActive();
+        _isCancellingInlineText = false;
+        _editingTextBlock = existing;
+        existing.Visibility = Visibility.Collapsed;
+        SetSelectedAnnotation(existing);
+        AnnotationHandleCanvas.Children.Clear();
+
+        double x = Canvas.GetLeft(existing);
+        double y = Canvas.GetTop(existing);
+        if (double.IsNaN(x)) x = _selectionRect.Left + 4;
+        if (double.IsNaN(y)) y = _selectionRect.Top + 4;
+
+        var fg = existing.Foreground as SolidColorBrush ?? new SolidColorBrush(_activeColor);
+        var tb = new System.Windows.Controls.TextBox
+        {
+            MinWidth = 110,
+            Text = existing.Text,
+            FontSize = existing.FontSize,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = fg,
+            Background = new SolidColorBrush(MediaColor.FromArgb(0x99, 0x0F, 0x17, 0x2A)),
+            BorderBrush = fg,
+            BorderThickness = new Thickness(1.2),
+            Padding = new Thickness(6, 3, 6, 3),
+            AcceptsReturn = false
+        };
+
+        tb.PreviewKeyDown += (_, ke) =>
+        {
+            if (ke.Key == Key.Enter)
+            {
+                ke.Handled = true;
+                CommitInlineTextIfActive();
+            }
+            else if (ke.Key == Key.Escape)
+            {
+                ke.Handled = true;
+                CancelInlineTextInput();
+            }
+        };
+        tb.LostFocus += (_, _) => CommitInlineTextIfActive();
+
+        Canvas.SetLeft(tb, x);
+        Canvas.SetTop(tb, y);
+        _inlineTextBox = tb;
+        InteractiveCanvas.Children.Add(tb);
+        tb.Focus();
+        tb.SelectAll();
+    }
+
     private void PlaceInlineTextInput(Point pos)
     {
         CommitInlineTextIfActive();
         _isCancellingInlineText = false;
+        _editingTextBlock = null;
 
         var tb = new System.Windows.Controls.TextBox
         {
@@ -1588,40 +1765,12 @@ public partial class ScreenshotOverlayWindow : Window
             AcceptsReturn = false
         };
 
-        void Commit()
-        {
-            if (_isCancellingInlineText || _inlineTextBox != tb) return;
-            _inlineTextBox = null;
-            InteractiveCanvas.Children.Remove(tb);
-
-            var text = tb.Text.Trim();
-            if (string.IsNullOrEmpty(text)) return;
-
-            var label = new TextBlock
-            {
-                Text = text,
-                FontSize = tb.FontSize,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(_activeColor)
-            };
-            Canvas.SetLeft(label, pos.X);
-            Canvas.SetTop(label, pos.Y);
-            AnnotationCanvas.Children.Add(label);
-            _undoStack.Push(label);
-            _redoStack.Clear();
-            _selectedAnnotation = label;
-            _annotationDragSnapshot = null;
-            _annotationHandle = ResizeHandle.None;
-            UpdateToolButtonHighlight();
-            UpdateAnnotationAdorner();
-        }
-
         tb.PreviewKeyDown += (_, ke) =>
         {
             if (ke.Key == Key.Enter)
             {
                 ke.Handled = true;
-                Commit();
+                CommitInlineTextIfActive();
             }
             else if (ke.Key == Key.Escape)
             {
@@ -1629,7 +1778,7 @@ public partial class ScreenshotOverlayWindow : Window
                 CancelInlineTextInput();
             }
         };
-        tb.LostFocus += (_, _) => Commit();
+        tb.LostFocus += (_, _) => CommitInlineTextIfActive();
 
         Canvas.SetLeft(tb, pos.X);
         Canvas.SetTop(tb, pos.Y);
@@ -1640,14 +1789,39 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void CommitInlineTextIfActive()
     {
-        if (_inlineTextBox is null) return;
+        if (_isCancellingInlineText || _inlineTextBox is null) return;
         var tb = _inlineTextBox;
+        var editing = _editingTextBlock;
         double x = Canvas.GetLeft(tb);
         double y = Canvas.GetTop(tb);
         _inlineTextBox = null;
+        _editingTextBlock = null;
         InteractiveCanvas.Children.Remove(tb);
 
         var text = tb.Text.Trim();
+        if (editing is not null)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                AnnotationCanvas.Children.Remove(editing);
+                _undoStack = WithoutAnnotation(_undoStack, editing);
+                _redoStack = WithoutAnnotation(_redoStack, editing);
+                ClearAnnotationSelection();
+            }
+            else
+            {
+                editing.Text = text;
+                editing.Foreground = tb.Foreground;
+                editing.Visibility = Visibility.Visible;
+                _selectedAnnotation = editing;
+                _annotationDragSnapshot = null;
+                _annotationHandle = ResizeHandle.None;
+            }
+            UpdateToolButtonHighlight();
+            UpdateAnnotationAdorner();
+            return;
+        }
+
         if (string.IsNullOrEmpty(text)) return;
 
         var label = new TextBlock
@@ -1675,6 +1849,13 @@ public partial class ScreenshotOverlayWindow : Window
         _isCancellingInlineText = true;
         InteractiveCanvas.Children.Remove(_inlineTextBox);
         _inlineTextBox = null;
+        if (_editingTextBlock is not null)
+        {
+            _editingTextBlock.Visibility = Visibility.Visible;
+            _selectedAnnotation = _editingTextBlock;
+            _editingTextBlock = null;
+            UpdateAnnotationAdorner();
+        }
         _isCancellingInlineText = false;
     }
 
@@ -2635,6 +2816,9 @@ public partial class ScreenshotOverlayWindow : Window
                 case Key.D5: e.Handled = true; ToggleTool("text"); break;
                 case Key.D6: e.Handled = true; ToggleTool("step"); break;
                 case Key.D7: e.Handled = true; ToggleTool("spotlight"); break;
+                case Key.D8: e.Handled = true; ToggleTool("ellipse"); break;
+                case Key.D9: e.Handled = true; ToggleTool("line"); break;
+                case Key.D0: e.Handled = true; ToggleTool("highlighter"); break;
                 case Key.Enter: e.Handled = true; PerformCopy(); break;
                 case Key.B: e.Handled = true; BeautifyBtn_Click(sender, e); break;
                 case Key.P: e.Handled = true; PerformPin(); break;

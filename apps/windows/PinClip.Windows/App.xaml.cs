@@ -606,6 +606,7 @@ public partial class App : System.Windows.Application
     {
         var pin = new PinWindow(Core, pngPath, displayWidth, displayHeight, ownsTempFile, sourceScreenRect, initialOcr);
         pin.TranslateRequested += OpenTranslateWithImageFile;
+        pin.EditRequested += (p, w, h, owns) => OpenEditorWithImageFile(p, w, h, owns);
         pin.ClickThroughChanged += (w, enabled) => HandlePinClickThroughChanged(w, enabled);
         pin.Closed += (_, _) =>
         {

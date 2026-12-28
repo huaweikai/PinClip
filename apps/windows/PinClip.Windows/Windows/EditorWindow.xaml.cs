@@ -88,8 +88,8 @@ public partial class EditorWindow : Window
         RefreshLocalizedText();
 
         double scaleGuess = width > 1600 || height > 1000 ? 2.0 : 1.0;
-        Width = Math.Clamp(width / scaleGuess + 96, 720, 1220);
-        Height = Math.Clamp(height / scaleGuess + 170, 480, 860);
+        Width = Math.Clamp(width / scaleGuess + 120, 1000, 1280);
+        Height = Math.Clamp(height / scaleGuess + 180, 560, 880);
         StatusText.Text = $"{width} × {height} px";
     }
 
@@ -155,6 +155,9 @@ public partial class EditorWindow : Window
             new PinSegmentItem("pen", L10n.EditorToolPenShort),
             new PinSegmentItem("mosaic", L10n.EditorToolMosaicShort),
             new PinSegmentItem("text", L10n.EditorToolTextShort),
+            new PinSegmentItem("ellipse", L10n.EditorToolEllipseShort),
+            new PinSegmentItem("line", L10n.EditorToolLineShort),
+            new PinSegmentItem("highlighter", L10n.EditorToolHighlighterShort),
         ]);
         ToolSegment.SelectedKey = _activeTool;
         _suppressSegmentEvents = false;
@@ -236,6 +239,13 @@ public partial class EditorWindow : Window
         if (OcrToggleBtn.IsChecked == true) return;
 
         _startPoint = e.GetPosition(AnnotationCanvas);
+        if (e.ClickCount == 2 && HitTestTextBlock(_startPoint) is { } existingText)
+        {
+            double lx = Canvas.GetLeft(existingText);
+            double ly = Canvas.GetTop(existingText);
+            PlaceTextInput(new Point(double.IsNaN(lx) ? 0 : lx, double.IsNaN(ly) ? 0 : ly), existingText);
+            return;
+        }
         if (_activeTool == "text")
         {
             PlaceTextInput(_startPoint);
@@ -261,6 +271,35 @@ public partial class EditorWindow : Window
                 Canvas.SetTop(rect, _startPoint.Y);
                 AnnotationCanvas.Children.Add(rect);
                 _activeElement = rect;
+                break;
+
+            case "ellipse":
+                var ellipse = new Ellipse
+                {
+                    Stroke = brush,
+                    StrokeThickness = _strokeSize,
+                    Fill = System.Windows.Media.Brushes.Transparent
+                };
+                Canvas.SetLeft(ellipse, _startPoint.X);
+                Canvas.SetTop(ellipse, _startPoint.Y);
+                AnnotationCanvas.Children.Add(ellipse);
+                _activeElement = ellipse;
+                break;
+
+            case "line":
+                var line = new Line
+                {
+                    Stroke = brush,
+                    StrokeThickness = _strokeSize,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    X1 = _startPoint.X,
+                    Y1 = _startPoint.Y,
+                    X2 = _startPoint.X,
+                    Y2 = _startPoint.Y
+                };
+                AnnotationCanvas.Children.Add(line);
+                _activeElement = line;
                 break;
 
             case "arrow":
@@ -291,6 +330,23 @@ public partial class EditorWindow : Window
                 _activeElement = poly;
                 break;
 
+            case "highlighter":
+                var hi = new Polyline
+                {
+                    Stroke = brush,
+                    Opacity = 0.38,
+                    StrokeThickness = _strokeSize * 3.8,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    StrokeLineJoin = PenLineJoin.Round
+                };
+                hi.Points.Add(_startPoint);
+                Panel.SetZIndex(hi, -1);
+                AnnotationCanvas.Children.Add(hi);
+                _activePolyline = hi;
+                _activeElement = hi;
+                break;
+
             case "mosaic":
                 var group = new Canvas { IsHitTestVisible = false };
                 AnnotationCanvas.Children.Add(group);
@@ -305,6 +361,7 @@ public partial class EditorWindow : Window
     {
         if (!_isDrawing || _activeElement is null) return;
         var pt = e.GetPosition(AnnotationCanvas);
+        bool shiftHeld = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
 
         switch (_activeTool)
         {
@@ -317,11 +374,46 @@ public partial class EditorWindow : Window
                 rect.Height = Math.Abs(pt.Y - _startPoint.Y);
                 break;
 
+            case "ellipse" when _activeElement is Ellipse ellipse:
+                double dx = pt.X - _startPoint.X;
+                double dy = pt.Y - _startPoint.Y;
+                if (shiftHeld)
+                {
+                    double side = Math.Max(Math.Abs(dx), Math.Abs(dy));
+                    dx = dx < 0 ? -side : side;
+                    dy = dy < 0 ? -side : side;
+                }
+                double ex = Math.Min(_startPoint.X, _startPoint.X + dx);
+                double ey = Math.Min(_startPoint.Y, _startPoint.Y + dy);
+                Canvas.SetLeft(ellipse, ex);
+                Canvas.SetTop(ellipse, ey);
+                ellipse.Width = Math.Abs(dx);
+                ellipse.Height = Math.Abs(dy);
+                break;
+
+            case "line" when _activeElement is Line line:
+                var endPt = pt;
+                if (shiftHeld)
+                {
+                    double ldx = pt.X - _startPoint.X;
+                    double ldy = pt.Y - _startPoint.Y;
+                    double len = Math.Sqrt(ldx * ldx + ldy * ldy);
+                    if (len >= 1)
+                    {
+                        double snapped = Math.Round(Math.Atan2(ldy, ldx) / (Math.PI / 4.0)) * (Math.PI / 4.0);
+                        endPt = new Point(_startPoint.X + Math.Cos(snapped) * len, _startPoint.Y + Math.Sin(snapped) * len);
+                    }
+                }
+                line.X2 = endPt.X;
+                line.Y2 = endPt.Y;
+                break;
+
             case "arrow" when _activeElement is Path path:
                 path.Data = BuildArrowGeometry(_startPoint, pt, _strokeSize * 3.4);
                 break;
 
             case "pen" when _activePolyline is not null:
+            case "highlighter" when _activePolyline is not null:
                 _activePolyline.Points.Add(pt);
                 break;
 
@@ -347,16 +439,36 @@ public partial class EditorWindow : Window
         _activeMosaicGroup = null;
     }
 
-    private void PlaceTextInput(Point pos)
+    private TextBlock? HitTestTextBlock(Point pt)
     {
+        for (int i = AnnotationCanvas.Children.Count - 1; i >= 0; i--)
+        {
+            if (AnnotationCanvas.Children[i] is not TextBlock tb || tb.Visibility != Visibility.Visible) continue;
+            if (AnnotationTransform.GetBounds(tb) is { } b)
+            {
+                b.Inflate(4, 4);
+                if (b.Contains(pt)) return tb;
+            }
+        }
+        return null;
+    }
+
+    private void PlaceTextInput(Point pos, TextBlock? editingExisting = null)
+    {
+        if (editingExisting is not null)
+        {
+            editingExisting.Visibility = Visibility.Collapsed;
+        }
+        var fg = editingExisting?.Foreground as SolidColorBrush ?? new SolidColorBrush(_activeColor);
         var tb = new System.Windows.Controls.TextBox
         {
             MinWidth = 90,
-            FontSize = Math.Clamp(_strokeSize * 4.0, 14, 34),
+            Text = editingExisting?.Text ?? string.Empty,
+            FontSize = editingExisting?.FontSize ?? Math.Clamp(_strokeSize * 4.0, 14, 34),
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(_activeColor),
+            Foreground = fg,
             Background = new SolidColorBrush(MediaColor.FromArgb(0x66, 0x00, 0x00, 0x00)),
-            BorderBrush = new SolidColorBrush(_activeColor),
+            BorderBrush = fg,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(4, 2, 4, 2),
             AcceptsReturn = false
@@ -364,8 +476,22 @@ public partial class EditorWindow : Window
 
         void Commit()
         {
+            if (!AnnotationCanvas.Children.Contains(tb)) return;
             AnnotationCanvas.Children.Remove(tb);
             var text = tb.Text.Trim();
+            if (editingExisting is not null)
+            {
+                if (string.IsNullOrEmpty(text))
+                {
+                    AnnotationCanvas.Children.Remove(editingExisting);
+                }
+                else
+                {
+                    editingExisting.Text = text;
+                    editingExisting.Visibility = Visibility.Visible;
+                }
+                return;
+            }
             if (string.IsNullOrEmpty(text)) return;
 
             var label = new TextBlock
@@ -373,7 +499,7 @@ public partial class EditorWindow : Window
                 Text = text,
                 FontSize = tb.FontSize,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(_activeColor)
+                Foreground = fg
             };
             Canvas.SetLeft(label, pos.X);
             Canvas.SetTop(label, pos.Y);
@@ -393,6 +519,7 @@ public partial class EditorWindow : Window
             {
                 ke.Handled = true;
                 AnnotationCanvas.Children.Remove(tb);
+                if (editingExisting is not null) editingExisting.Visibility = Visibility.Visible;
             }
         };
         tb.LostFocus += (_, _) =>
@@ -404,6 +531,7 @@ public partial class EditorWindow : Window
         Canvas.SetTop(tb, pos.Y);
         AnnotationCanvas.Children.Add(tb);
         tb.Focus();
+        if (editingExisting is not null) tb.SelectAll();
     }
 
     private void StampMosaicAt(Point pt)
@@ -688,6 +816,29 @@ public partial class EditorWindow : Window
         {
             e.Handled = true;
             OcrToggleBtn.IsChecked = !(OcrToggleBtn.IsChecked == true);
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.None)
+        {
+            var mappedTool = e.Key switch
+            {
+                Key.D1 => "rect",
+                Key.D2 => "arrow",
+                Key.D3 => "pen",
+                Key.D4 => "mosaic",
+                Key.D5 => "text",
+                Key.D8 => "ellipse",
+                Key.D9 => "line",
+                Key.D0 => "highlighter",
+                _ => null
+            };
+            if (mappedTool is not null)
+            {
+                e.Handled = true;
+                _activeTool = mappedTool;
+                _suppressSegmentEvents = true;
+                ToolSegment.SelectedKey = mappedTool;
+                _suppressSegmentEvents = false;
+            }
         }
         else if (Keyboard.Modifiers == ModifierKeys.Control)
         {

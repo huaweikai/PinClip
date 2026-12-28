@@ -21,7 +21,10 @@ struct EditorView: View {
             PinSegmentedOption(value: .mosaic, icon: PinClipIcons.toolMosaic, help: locale.str(L10n.Editor.toolMosaic)),
             PinSegmentedOption(value: .text, icon: PinClipIcons.toolText, help: locale.str(L10n.Editor.toolText)),
             PinSegmentedOption(value: .step, icon: PinClipIcons.toolStep, help: locale.str(L10n.Editor.toolStep)),
-            PinSegmentedOption(value: .spotlight, icon: PinClipIcons.toolSpotlight, help: locale.str(L10n.Editor.toolSpotlight))
+            PinSegmentedOption(value: .spotlight, icon: PinClipIcons.toolSpotlight, help: locale.str(L10n.Editor.toolSpotlight)),
+            PinSegmentedOption(value: .ellipse, icon: PinClipIcons.toolEllipse, help: locale.str(L10n.Editor.toolEllipse)),
+            PinSegmentedOption(value: .line, icon: PinClipIcons.toolLine, help: locale.str(L10n.Editor.toolLine)),
+            PinSegmentedOption(value: .highlighter, icon: PinClipIcons.toolHighlighter, help: locale.str(L10n.Editor.toolHighlighter))
         ]
     }
 
@@ -38,7 +41,7 @@ struct EditorView: View {
             bottomActionBar
         }
         .background(DesignTokens.Theme.Surface.solid.color)
-        .frame(minWidth: 680, minHeight: 460)
+        .frame(minWidth: 860, idealWidth: 960, minHeight: 500, idealHeight: 640)
         .onChange(of: vm.copySuccessCounter) { _ in
             copyMorph.trigger()
             vm.showHud(locale.str(L10n.Pin.toastCopied))
@@ -69,7 +72,7 @@ struct EditorView: View {
                 DesignTokens.Theme.Surface.base.color
 
                 // AppKit NSView canvas stays completely free of SwiftUI animations (AGENTS.md 120fps rule)
-                AnnotationCanvasView(vm: vm)
+                AnnotationCanvasView(vm: vm, textPlaceholder: locale.str(L10n.Capture.textPlaceholder))
                     .padding(EdgeInsets(top: stageTopPad, leading: stageSidePad, bottom: stageBottomPad, trailing: stageSidePad))
 
                 if vm.isOcrLoading {
@@ -134,6 +137,9 @@ struct EditorView: View {
                 Button("") { selectTool(.text) }.keyboardShortcut("5", modifiers: [])
                 Button("") { selectTool(.step) }.keyboardShortcut("6", modifiers: [])
                 Button("") { selectTool(.spotlight) }.keyboardShortcut("7", modifiers: [])
+                Button("") { selectTool(.ellipse) }.keyboardShortcut("8", modifiers: [])
+                Button("") { selectTool(.line) }.keyboardShortcut("9", modifiers: [])
+                Button("") { selectTool(.highlighter) }.keyboardShortcut("0", modifiers: [])
             }
             .frame(width: 0, height: 0)
             .opacity(0)
@@ -279,6 +285,7 @@ struct EditorView: View {
         }
         .padding(.horizontal, DesignTokens.Space.s3)
         .padding(.vertical, 6)
+        .fixedSize(horizontal: true, vertical: false)
         .background(.regularMaterial, in: Capsule())
         .overlay(
             Capsule()

@@ -77,8 +77,16 @@ enum AnnotationRenderer {
             ctx.restoreGState()
         }
 
+        // Draw highlighters before opaque strokes so markers never wash out arrows or labels.
+        for item in items {
+            if case .highlighter = item {
+                draw(item, in: ctx, mosaicImage: mosaicImage, mosaicBounds: mosaicBounds)
+            }
+        }
+
         for item in items {
             if case .spotlight = item { continue }
+            if case .highlighter = item { continue }
             if case .redaction(_, solid: true) = item { continue }
             draw(item, in: ctx, mosaicImage: mosaicImage, mosaicBounds: mosaicBounds)
         }
@@ -184,6 +192,21 @@ enum AnnotationRenderer {
             ctx.setLineWidth(lineWidth)
             ctx.stroke(rect.standardized)
 
+        case .ellipse(let rect, let color, let lineWidth):
+            let s = rect.standardized
+            guard s.width >= 1, s.height >= 1 else { break }
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(lineWidth)
+            ctx.strokeEllipse(in: s)
+
+        case .line(let start, let end, let color, let lineWidth):
+            guard hypot(end.x - start.x, end.y - start.y) > 1 else { break }
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(lineWidth)
+            ctx.move(to: start)
+            ctx.addLine(to: end)
+            ctx.strokePath()
+
         case .arrow(let start, let end, let color, let lineWidth):
             let dx = end.x - start.x
             let dy = end.y - start.y
@@ -224,6 +247,18 @@ enum AnnotationRenderer {
             guard points.count >= 2 else { break }
             ctx.setStrokeColor(color.cgColor)
             ctx.setLineWidth(lineWidth)
+            ctx.move(to: points[0])
+            for pt in points.dropFirst() {
+                ctx.addLine(to: pt)
+            }
+            ctx.strokePath()
+
+        case .highlighter(let points, let color, let lineWidth):
+            guard points.count >= 2 else { break }
+            ctx.setStrokeColor(color.withAlphaComponent(0.38).cgColor)
+            ctx.setLineWidth(lineWidth)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
             ctx.move(to: points[0])
             for pt in points.dropFirst() {
                 ctx.addLine(to: pt)

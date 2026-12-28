@@ -557,6 +557,17 @@ struct PinImageView: View {
                 help: locale.str(L10n.Pin.translateToggle)
             ) { vm.toggleTranslate() }
 
+            if !compact {
+                PinActionIconButton(
+                    spec: PinVectorIcons.edit,
+                    size: iconSz,
+                    hitSize: hitSz,
+                    cornerRadius: hitSz * 0.5,
+                    tone: .darkGlass,
+                    help: locale.str(L10n.Pin.annotate)
+                ) { vm.openAnnotateEditor() }
+            }
+
             // ⭐5 Copy image button with Vector Check Morph
             PinActionIconButton(
                 spec: PinVectorIcons.copy,

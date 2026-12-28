@@ -134,6 +134,9 @@
                         <Button x:Name="TranslateBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="TranslateBtn_Click">
                             <controls:PinVectorIcon IconName="translate" IconSize="13" />
                         </Button>
+                        <Button x:Name="EditBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="EditBtn_Click">
+                            <controls:PinVectorIcon IconName="edit" IconSize="13" />
+                        </Button>
                         <Button x:Name="CopyBtn" Style="{StaticResource PinHudIconButtonStyle}" Click="CopyBtn_Click">
                             <controls:PinVectorIcon x:Name="CopyBtnIcon" IconName="copy" IconSize="13" />
                         </Button>

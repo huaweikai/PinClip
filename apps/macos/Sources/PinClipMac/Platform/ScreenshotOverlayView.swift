@@ -143,9 +143,12 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private var colorSampleFormat: ColorSampleFormat = .hex
     private var wasShiftPressed: Bool = false
 
-    // Inline native text field when `.text` tool is used
+    // Inline native text field when `.text` tool is used or double-clicking existing text
     private weak var inlineTextField: NSTextField?
     private var inlineTextOrigin: CGPoint?
+    private var editingTextAnnotationIndex: Int?
+    private var editingTextColor: NSColor?
+    private var editingTextFontSize: CGFloat?
     private var isCancellingInlineText = false
 
     // Zero-backing-store layered subviews (avoids a duplicate 35-60 MB full-screen CABackingStore):
@@ -434,7 +437,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         actionBar.addSubview(toolIndicatorHost)
         var xCursor: CGFloat = 6
 
-        // 1. Inline annotation tools: Rect, Arrow, Pen, Mosaic, Text, Step Badge, Spotlight
+        // 1. Inline annotation tools: Rect, Arrow, Pen, Mosaic, Text, Step Badge, Spotlight, Ellipse, Line, Highlighter
         let toolSpecs: [(tool: AnnotationTool, icon: String, tip: L10nText, tag: Int)] = [
             (.rect, PinClipIcons.toolRect, L10n.Editor.toolRect, 0),
             (.arrow, PinClipIcons.toolArrow, L10n.Editor.toolArrow, 1),
@@ -442,7 +445,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             (.mosaic, PinClipIcons.toolMosaic, L10n.Editor.toolMosaic, 3),
             (.text, PinClipIcons.toolText, L10n.Editor.toolText, 4),
             (.step, PinClipIcons.toolStep, L10n.Editor.toolStep, 5),
-            (.spotlight, PinClipIcons.toolSpotlight, L10n.Editor.toolSpotlight, 6)
+            (.spotlight, PinClipIcons.toolSpotlight, L10n.Editor.toolSpotlight, 6),
+            (.ellipse, PinClipIcons.toolEllipse, L10n.Editor.toolEllipse, 7),
+            (.line, PinClipIcons.toolLine, L10n.Editor.toolLine, 8),
+            (.highlighter, PinClipIcons.toolHighlighter, L10n.Editor.toolHighlighter, 9)
         ]
 
         for spec in toolSpecs {
@@ -889,7 +895,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             handlesLayer.path = nil
         }
 
-        if let selIndex = selectedAnnotationIndex, selIndex < committedAnnotations.count, validCutout != nil {
+        if let selIndex = selectedAnnotationIndex,
+           selIndex < committedAnnotations.count,
+           editingTextAnnotationIndex != selIndex,
+           validCutout != nil {
             let selBounds = annotationBounds(for: committedAnnotations[selIndex])
             let outline = CGMutablePath()
             outline.addRect(selBounds.insetBy(dx: -4, dy: -4))
@@ -908,8 +917,14 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         CATransaction.commit()
 
         // 2. Annotation subview: only allocated & sized to cutoutRect when annotations exist
+        let sourceAnnotations: [AnnotationItem]
+        if let editIdx = editingTextAnnotationIndex, committedAnnotations.indices.contains(editIdx) {
+            sourceAnnotations = committedAnnotations.enumerated().compactMap { $0.offset == editIdx ? nil : $0.element }
+        } else {
+            sourceAnnotations = committedAnnotations
+        }
         let previewAnnotations = Self.visibleAnnotations(
-            committedAnnotations, hidingPrivacyMasks: hidesPrivacyMasksInPreview
+            sourceAnnotations, hidingPrivacyMasks: hidesPrivacyMasksInPreview
         )
         if let rect = validCutout, (!previewAnnotations.isEmpty || activePreviewAnnotation != nil) {
             annotationView.isHidden = false
@@ -1080,6 +1095,12 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             }
 
             if rect.contains(pt) {
+                // Double-clicking an existing text annotation opens it for in-place re-editing
+                if event.clickCount == 2, let textIdx = hitTextAnnotationIndex(at: pt) {
+                    beginEditingTextAnnotation(at: textIdx, in: rect)
+                    return
+                }
+
                 // Dragging inside the currently selected annotation always moves it first
                 if isPointInsideSelectedAnnotation(pt) {
                     beginAnnotationDrag(mode: .moving, at: pt)
@@ -1179,11 +1200,20 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 y: min(max(rect.minY, pt.y), rect.maxY)
             )
             let stroke = activeStrokeWidth
+            let shiftHeld = event.modifierFlags.contains(.shift)
 
             switch tool {
             case .rect:
                 let r = normalizedRect(startPt, clamped)
                 activePreviewAnnotation = .rect(r, activeColor, stroke)
+
+            case .ellipse:
+                let r = Self.constrainedEllipseRect(from: startPt, to: clamped, in: rect, circle: shiftHeld)
+                activePreviewAnnotation = .ellipse(r, activeColor, stroke)
+
+            case .line:
+                let endPt = shiftHeld ? Self.snappedLineEnd(from: startPt, to: clamped, in: rect) : clamped
+                activePreviewAnnotation = .line(startPt, endPt, activeColor, stroke)
 
             case .arrow:
                 activePreviewAnnotation = .arrow(startPt, clamped, activeColor, stroke)
@@ -1194,6 +1224,13 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 }
                 phase = .drawingAnnotation(rect: rect, tool: tool, startPt: startPt, points: points)
                 activePreviewAnnotation = .pen(points, activeColor, stroke)
+
+            case .highlighter:
+                if let last = points.last, hypot(clamped.x - last.x, clamped.y - last.y) >= 1.5 {
+                    points.append(clamped)
+                }
+                phase = .drawingAnnotation(rect: rect, tool: tool, startPt: startPt, points: points)
+                activePreviewAnnotation = .highlighter(points, activeColor, stroke * 3.8)
 
             case .mosaic:
                 if let last = points.last, hypot(clamped.x - last.x, clamped.y - last.y) >= 2.0 {
@@ -1374,6 +1411,12 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             if case .selected = phase { toggleAnnotationTool(.step) }
         case kVK_ANSI_7 where mods.isEmpty:
             if case .selected = phase { toggleAnnotationTool(.spotlight) }
+        case kVK_ANSI_8 where mods.isEmpty:
+            if case .selected = phase { toggleAnnotationTool(.ellipse) }
+        case kVK_ANSI_9 where mods.isEmpty:
+            if case .selected = phase { toggleAnnotationTool(.line) }
+        case kVK_ANSI_0 where mods.isEmpty:
+            if case .selected = phase { toggleAnnotationTool(.highlighter) }
 
         // Color picker in hovering, Copy in selected
         case kVK_ANSI_C where mods.isEmpty:
@@ -1514,19 +1557,31 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         refreshOverlayLayers()
     }
 
-    private func beginInlineTextInput(at pt: CGPoint, in rect: CGRect) {
+    private func beginInlineTextInput(
+        at pt: CGPoint,
+        in rect: CGRect,
+        initialText: String = "",
+        color: NSColor? = nil,
+        fontSize: CGFloat? = nil,
+        editingIndex: Int? = nil
+    ) {
         cancelInlineTextInput()
 
-        let fontSize = max(14, activeStrokeWidth * 3.4)
-        let fieldH = fontSize + 12
+        let resolvedFontSize = fontSize ?? max(14, activeStrokeWidth * 3.4)
+        let resolvedColor = color ?? activeColor
+        let fieldH = resolvedFontSize + 12
         let maxW = max(110, rect.maxX - pt.x - 8)
-        let width = min(260, maxW)
-        let originX = min(pt.x, max(rect.minX + 4, rect.maxX - width - 4))
-        let originY = min(max(rect.minY + 4, pt.y - fontSize * 0.5), max(rect.minY + 4, rect.maxY - fieldH - 4))
+        let width = min(280, maxW)
+        let originX = editingIndex != nil
+            ? min(max(rect.minX + 2, pt.x - 3), max(rect.minX + 2, rect.maxX - width - 2))
+            : min(pt.x, max(rect.minX + 4, rect.maxX - width - 4))
+        let originY = editingIndex != nil
+            ? min(max(rect.minY + 2, pt.y - 3), max(rect.minY + 2, rect.maxY - fieldH - 2))
+            : min(max(rect.minY + 4, pt.y - resolvedFontSize * 0.5), max(rect.minY + 4, rect.maxY - fieldH - 4))
 
         let field = NSTextField(frame: NSRect(x: originX, y: originY, width: width, height: fieldH))
-        field.font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
-        field.textColor = activeColor
+        field.font = NSFont.systemFont(ofSize: resolvedFontSize, weight: .semibold)
+        field.textColor = resolvedColor
         field.backgroundColor = NSColor.black.withAlphaComponent(0.62)
         field.drawsBackground = true
         field.isBordered = false
@@ -1535,14 +1590,53 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         field.wantsLayer = true
         field.layer?.cornerRadius = 5
         field.layer?.borderWidth = 1.25
-        field.layer?.borderColor = activeColor.cgColor
+        field.layer?.borderColor = resolvedColor.cgColor
         field.placeholderString = L10n.Capture.textPlaceholder.resolve(isChinese: isChinese)
+        field.stringValue = initialText
         field.delegate = self
 
         addSubview(field)
         inlineTextField = field
-        inlineTextOrigin = CGPoint(x: originX + 3, y: originY + 3)
+        inlineTextOrigin = editingIndex != nil ? pt : CGPoint(x: originX + 3, y: originY + 3)
+        editingTextAnnotationIndex = editingIndex
+        editingTextColor = resolvedColor
+        editingTextFontSize = resolvedFontSize
         window?.makeFirstResponder(field)
+        if !initialText.isEmpty {
+            field.currentEditor()?.selectAll(nil)
+        }
+        if editingIndex != nil {
+            refreshOverlayLayers()
+        }
+    }
+
+    private func beginEditingTextAnnotation(at index: Int, in rect: CGRect) {
+        guard committedAnnotations.indices.contains(index),
+              case .text(let origin, let existing, let color, let fontSize) = committedAnnotations[index] else {
+            return
+        }
+        selectedAnnotationIndex = index
+        annotationDrag = nil
+        beginInlineTextInput(
+            at: origin,
+            in: rect,
+            initialText: existing,
+            color: color,
+            fontSize: fontSize,
+            editingIndex: index
+        )
+    }
+
+    private func hitTextAnnotationIndex(at pt: CGPoint) -> Int? {
+        guard !committedAnnotations.isEmpty else { return nil }
+        for index in stride(from: committedAnnotations.count - 1, through: 0, by: -1) {
+            let item = committedAnnotations[index]
+            guard case .text = item else { continue }
+            if annotationBounds(for: item).insetBy(dx: -4, dy: -4).contains(pt) {
+                return index
+            }
+        }
+        return nil
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -1565,30 +1659,54 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private func commitInlineTextIfNeeded() {
         guard let field = inlineTextField, let origin = inlineTextOrigin else { return }
         let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fontSize = max(14, activeStrokeWidth * 3.4)
+        let editIdx = editingTextAnnotationIndex
+        let color = editingTextColor ?? activeColor
+        let fontSize = editingTextFontSize ?? max(14, activeStrokeWidth * 3.4)
 
         isCancellingInlineText = true
         field.delegate = nil
         field.removeFromSuperview()
         inlineTextField = nil
         inlineTextOrigin = nil
+        editingTextAnnotationIndex = nil
+        editingTextColor = nil
+        editingTextFontSize = nil
         isCancellingInlineText = false
         window?.makeFirstResponder(self)
 
-        if !text.isEmpty {
-            commitAnnotation(.text(origin, text, activeColor, fontSize))
+        if let editIdx, committedAnnotations.indices.contains(editIdx) {
+            if text.isEmpty {
+                committedAnnotations.remove(at: editIdx)
+                selectedAnnotationIndex = nil
+            } else {
+                committedAnnotations[editIdx] = .text(origin, text, color, fontSize)
+                selectedAnnotationIndex = editIdx
+            }
+            redoAnnotations.removeAll()
+            annotationDrag = nil
+            refreshToolbarState()
+            refreshOverlayLayers()
+        } else if !text.isEmpty {
+            commitAnnotation(.text(origin, text, color, fontSize))
         }
     }
 
     private func cancelInlineTextInput() {
         guard let field = inlineTextField else { return }
+        let wasEditing = editingTextAnnotationIndex != nil
         isCancellingInlineText = true
         field.delegate = nil
         field.removeFromSuperview()
         inlineTextField = nil
         inlineTextOrigin = nil
+        editingTextAnnotationIndex = nil
+        editingTextColor = nil
+        editingTextFontSize = nil
         isCancellingInlineText = false
         window?.makeFirstResponder(self)
+        if wasEditing {
+            refreshOverlayLayers()
+        }
     }
 
     private func emitSelectedAction(
@@ -1669,7 +1787,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     // MARK: - Action & Style Bar Handlers
 
     @objc private func tapAnnotationTool(_ sender: NSButton) {
-        let tools: [AnnotationTool] = [.rect, .arrow, .pen, .mosaic, .text, .step, .spotlight]
+        let tools: [AnnotationTool] = [.rect, .arrow, .pen, .mosaic, .text, .step, .spotlight, .ellipse, .line, .highlighter]
         guard sender.tag >= 0, sender.tag < tools.count else { return }
         toggleAnnotationTool(tools[sender.tag])
     }
@@ -1679,6 +1797,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         refreshStyleBarState()
         PinMotion.pop(layer: sender.layer, peakScale: 1.26)
         if let field = inlineTextField {
+            editingTextColor = activeColor
             field.textColor = activeColor
             field.layer?.borderColor = activeColor.cgColor
         }
@@ -2303,6 +2422,17 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         switch item {
         case .rect(let rect, _, let lineWidth):
             return rect.standardized.insetBy(dx: -lineWidth * 0.5, dy: -lineWidth * 0.5)
+        case .ellipse(let rect, _, let lineWidth):
+            return rect.standardized.insetBy(dx: -lineWidth * 0.5, dy: -lineWidth * 0.5)
+        case .line(let start, let end, _, let lineWidth):
+            let box = CGRect(
+                x: min(start.x, end.x),
+                y: min(start.y, end.y),
+                width: abs(end.x - start.x),
+                height: abs(end.y - start.y)
+            )
+            let pad = max(6, lineWidth * 1.5)
+            return box.insetBy(dx: -pad, dy: -pad)
         case .arrow(let start, let end, _, let lineWidth):
             let box = CGRect(
                 x: min(start.x, end.x),
@@ -2314,6 +2444,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             return box.insetBy(dx: -pad, dy: -pad)
         case .pen(let points, _, let lineWidth):
             return boundsOfPoints(points, padding: max(2, lineWidth * 0.5)) ?? .zero
+        case .highlighter(let points, _, let lineWidth):
+            return boundsOfPoints(points, padding: max(4, lineWidth * 0.5)) ?? .zero
         case .mosaic(let points, let brushWidth):
             return boundsOfPoints(points, padding: max(2, brushWidth * 0.5)) ?? .zero
         case .text(let origin, let string, _, let fontSize):
@@ -2385,6 +2517,15 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         switch item {
         case .rect(let rect, let color, let lineWidth):
             return .rect(mapRect(rect, from: source, to: target), color, lineWidth)
+        case .ellipse(let rect, let color, let lineWidth):
+            return .ellipse(mapRect(rect, from: source, to: target), color, lineWidth)
+        case .line(let start, let end, let color, let lineWidth):
+            return .line(
+                mapPoint(start, from: source, to: target),
+                mapPoint(end, from: source, to: target),
+                color,
+                lineWidth
+            )
         case .arrow(let start, let end, let color, let lineWidth):
             return .arrow(
                 mapPoint(start, from: source, to: target),
@@ -2394,6 +2535,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             )
         case .pen(let points, let color, let lineWidth):
             return .pen(points.map { mapPoint($0, from: source, to: target) }, color, lineWidth)
+        case .highlighter(let points, let color, let lineWidth):
+            return .highlighter(points.map { mapPoint($0, from: source, to: target) }, color, max(4, lineWidth * scale))
         case .mosaic(let points, let brushWidth):
             return .mosaic(points.map { mapPoint($0, from: source, to: target) }, max(4, brushWidth * scale))
         case .text(let origin, let string, let color, let fontSize):
@@ -2419,6 +2562,41 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         case .redaction(let rect, let solid):
             return .redaction(mapRect(rect, from: source, to: target), solid: solid)
         }
+    }
+
+    private static func constrainedEllipseRect(from start: CGPoint, to end: CGPoint, in limit: CGRect, circle: Bool) -> CGRect {
+        var dx = end.x - start.x
+        var dy = end.y - start.y
+        if circle {
+            let maxSideX = dx < 0 ? (start.x - limit.minX) : (limit.maxX - start.x)
+            let maxSideY = dy < 0 ? (start.y - limit.minY) : (limit.maxY - start.y)
+            let side = min(max(abs(dx), abs(dy)), max(0, min(maxSideX, maxSideY)))
+            dx = dx < 0 ? -side : side
+            dy = dy < 0 ? -side : side
+        }
+        let target = CGPoint(
+            x: min(max(limit.minX, start.x + dx), limit.maxX),
+            y: min(max(limit.minY, start.y + dy), limit.maxY)
+        )
+        return CGRect(
+            x: min(start.x, target.x),
+            y: min(start.y, target.y),
+            width: abs(target.x - start.x),
+            height: abs(target.y - start.y)
+        )
+    }
+
+    private static func snappedLineEnd(from start: CGPoint, to end: CGPoint, in limit: CGRect) -> CGPoint {
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let len = hypot(dx, dy)
+        guard len > 1 else { return end }
+        let angle = atan2(dy, dx)
+        let snapped = (angle / (.pi / 4)).rounded() * (.pi / 4)
+        return CGPoint(
+            x: min(max(limit.minX, start.x + cos(snapped) * len), limit.maxX),
+            y: min(max(limit.minY, start.y + sin(snapped) * len), limit.maxY)
+        )
     }
 
     private func deleteSelectedAnnotation() {

@@ -481,6 +481,14 @@ public static class L10n
     public static string EditorToolStep => I18n.T("序号气泡 (6)", "Step Badge (6)");
     public static string EditorToolSpotlightShort => I18n.T("聚焦", "Focus");
     public static string EditorToolSpotlight => I18n.T("聚焦遮罩 (7)", "Spotlight (7)");
+    public static string EditorToolEllipseShort => I18n.T("椭圆", "Ellipse");
+    public static string EditorToolEllipse => I18n.T("椭圆 (8 · 按住 Shift 正圆)", "Ellipse (8 · Hold Shift for circle)");
+    public static string EditorToolLineShort => I18n.T("直线", "Line");
+    public static string EditorToolLine => I18n.T("直线 (9 · 按住 Shift 对齐角度)", "Line (9 · Hold Shift to snap angle)");
+    public static string EditorToolHighlighterShort => I18n.T("荧光笔", "Highlight");
+    public static string EditorToolHighlighter => I18n.T("荧光笔 (0)", "Highlighter (0)");
+    public static string PinAnnotate => I18n.T("标注编辑 (E)", "Annotate (E)");
+    public static string PinToastEditFailed => I18n.T("打开标注编辑失败", "Failed to open editor");
     public static string CaptureActionBeautify => I18n.T("美化边距 (B)", "Beautify Frame (B)");
     public static string CaptureBeautifyOn => I18n.T("已开启美化边距", "Beautify frame on");
     public static string CaptureBeautifyOff => I18n.T("已关闭美化边距", "Beautify frame off");
@@ -873,6 +881,9 @@ public static class PinClipIcons
     public const string ToolText = "\uE8D2";
     public const string ToolStep = "\uF146";
     public const string ToolSpotlight = "\uE754";
+    public const string ToolEllipse = "\uEA3A";
+    public const string ToolLine = "\uE949";
+    public const string ToolHighlighter = "\uE7E6";
     public const string Beautify = "\uE734";
     public const string DiffSwap = "\uE8AB";
     public const string Dismiss = "\uE711";
