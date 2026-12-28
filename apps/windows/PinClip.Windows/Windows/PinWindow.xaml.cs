@@ -38,13 +38,13 @@ public partial class PinWindow : Window
     }
 
     private readonly PinClipClient _core;
-    private readonly string _pngPath;
-    private readonly bool _ownsTempFile;
-    private readonly double _baseImgWidth;
-    private readonly double _baseImgHeight;
+    private string _pngPath;
+    private bool _ownsTempFile;
+    private double _baseImgWidth;
+    private double _baseImgHeight;
     private readonly double _minZoom;
-    private readonly uint _imageWidth;
-    private readonly uint _imageHeight;
+    private uint _imageWidth;
+    private uint _imageHeight;
     private readonly DispatcherTimer _hoverLeaveTimer;
     private readonly DispatcherTimer _liveTextHoverTimer;
     private readonly DispatcherTimer _pinBadgeTimer;
@@ -228,6 +228,14 @@ public partial class PinWindow : Window
         CopyBtn.ToolTip = L10n.PinCopyWin;
         SaveBtn.ToolTip = L10n.PinSaveWin;
         CloseBtn.ToolTip = L10n.PinClose;
+
+        CtxRotateMenuItem.Header = L10n.PinRotate;
+        CtxFlipHMenuItem.Header = L10n.PinFlipH;
+        CtxEditMenuItem.Header = L10n.PinAnnotate;
+        CtxOcrRescanMenuItem.Header = L10n.PinOcrRescan;
+        CtxCopyMenuItem.Header = L10n.PinCopyWin;
+        CtxSaveMenuItem.Header = L10n.PinSaveWin;
+        CtxCloseMenuItem.Header = L10n.PinClose;
     }
 
     private void PinContentGrid_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -655,6 +663,77 @@ public partial class PinWindow : Window
         }
     }
 
+    private void RotateMenuItem_Click(object sender, RoutedEventArgs e) => RotateClockwise90();
+    private void FlipHMenuItem_Click(object sender, RoutedEventArgs e) => FlipHorizontal();
+
+    private void RotateClockwise90() => ApplyImageTransform(rotate90CW: true);
+    private void FlipHorizontal() => ApplyImageTransform(rotate90CW: false);
+
+    private void ApplyImageTransform(bool rotate90CW)
+    {
+        if (PinImage.Source is not BitmapSource currentBmp) return;
+        try
+        {
+            Transform transform = rotate90CW
+                ? new RotateTransform(90)
+                : new ScaleTransform(-1, 1);
+            var transformed = new TransformedBitmap(currentBmp, transform);
+            transformed.Freeze();
+
+            var nextPath = Path.Combine(
+                Path.GetTempPath(),
+                $"pinclip_pin_xf_{Guid.NewGuid():N}.png");
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(transformed));
+            using (var fs = File.Create(nextPath))
+            {
+                encoder.Save(fs);
+            }
+
+            string oldPath = _pngPath;
+            bool oldOwned = _ownsTempFile;
+            _pngPath = nextPath;
+            _ownsTempFile = true;
+            if (oldOwned)
+            {
+                Win32Interop.TryDeleteFile(oldPath);
+            }
+
+            PinImage.Source = transformed;
+            _imageWidth = (uint)transformed.PixelWidth;
+            _imageHeight = (uint)transformed.PixelHeight;
+            if (rotate90CW)
+            {
+                (_baseImgWidth, _baseImgHeight) = (_baseImgHeight, _baseImgWidth);
+                double centerX = Left + Width / 2.0;
+                double centerY = Top + Height / 2.0;
+                ApplySize();
+                var (workArea, _, _) = Win32Interop.GetMonitorInfoAtCursor(this);
+                double minLeft = workArea.Left - HaloPadding;
+                double maxLeft = Math.Max(minLeft, workArea.Right - Width + HaloPadding);
+                double minTop = workArea.Top - HaloPadding;
+                double maxTop = Math.Max(minTop, workArea.Bottom - Height + HaloPadding);
+                Left = Math.Round(Math.Clamp(centerX - Width / 2.0, minLeft, maxLeft));
+                Top = Math.Round(Math.Clamp(centerY - Height / 2.0, minTop, maxTop));
+            }
+
+            // Invalidate cached OCR so subsequent selection/rescan matches transformed geometry
+            _cachedOcr = null;
+            _ocrTask = null;
+            OcrOverlayCanvas.Children.Clear();
+            if (_ocrActive && !_clickThrough)
+            {
+                _ = EnsureOcrAsync();
+            }
+
+            ShowToast(rotate90CW ? L10n.PinToastRotated : L10n.PinToastFlipped, "\uE73E");
+        }
+        catch
+        {
+            // Keep existing image intact on transform/IO error.
+        }
+    }
+
     private void EditBtn_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -756,6 +835,16 @@ public partial class PinWindow : Window
         {
             e.Handled = true;
             EditBtn_Click(sender, e);
+        }
+        else if (e.Key == Key.R && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            RotateClockwise90();
+        }
+        else if (e.Key == Key.H && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            FlipHorizontal();
         }
         else if (e.Key == Key.X && Keyboard.Modifiers == ModifierKeys.None)
         {

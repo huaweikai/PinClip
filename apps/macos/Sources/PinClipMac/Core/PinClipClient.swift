@@ -26,6 +26,27 @@ struct ShortcutConfig: Codable, Equatable {
     var clipboard: String
     var screenshot: String
     var translate: String
+    var pin_clipboard: String
+
+    init(
+        clipboard: String = "Alt+V",
+        screenshot: String = "Alt+A",
+        translate: String = "Alt+T",
+        pin_clipboard: String = "Alt+P"
+    ) {
+        self.clipboard = clipboard
+        self.screenshot = screenshot
+        self.translate = translate
+        self.pin_clipboard = pin_clipboard
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        clipboard = try c.decodeIfPresent(String.self, forKey: .clipboard) ?? "Alt+V"
+        screenshot = try c.decodeIfPresent(String.self, forKey: .screenshot) ?? "Alt+A"
+        translate = try c.decodeIfPresent(String.self, forKey: .translate) ?? "Alt+T"
+        pin_clipboard = try c.decodeIfPresent(String.self, forKey: .pin_clipboard) ?? "Alt+P"
+    }
 }
 
 struct ClipItem: Codable, Identifiable, Equatable {

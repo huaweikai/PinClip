@@ -20,6 +20,7 @@ enum ShortcutField: String, CaseIterable, Identifiable {
     case clipboard
     case translate
     case screenshot
+    case pinClipboard
 
     var id: String { rawValue }
 }
@@ -61,7 +62,8 @@ final class SettingsViewModel: ObservableObject {
     @Published var shortcuts = ShortcutConfig(
         clipboard: "Alt+V",
         screenshot: "Alt+A",
-        translate: "Alt+T"
+        translate: "Alt+T",
+        pin_clipboard: "Alt+P"
     )
 
     @Published private(set) var recordingField: ShortcutField?
@@ -329,6 +331,7 @@ final class SettingsViewModel: ObservableObject {
         case .clipboard: return shortcuts.clipboard
         case .translate: return shortcuts.translate
         case .screenshot: return shortcuts.screenshot
+        case .pinClipboard: return shortcuts.pin_clipboard
         }
     }
 
@@ -337,6 +340,7 @@ final class SettingsViewModel: ObservableObject {
         case .clipboard: shortcuts.clipboard = value
         case .translate: shortcuts.translate = value
         case .screenshot: shortcuts.screenshot = value
+        case .pinClipboard: shortcuts.pin_clipboard = value
         }
     }
 

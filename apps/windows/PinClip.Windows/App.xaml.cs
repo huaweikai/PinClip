@@ -34,6 +34,7 @@ public partial class App : System.Windows.Application
     private readonly List<PinWindow> _pinWindows = [];
     private readonly List<TextPinWindow> _textPinWindows = [];
     private readonly HashSet<Window> _clickThroughPins = [];
+    private bool _pinsHidden;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -90,6 +91,8 @@ public partial class App : System.Windows.Application
             openSettings: OpenSettingsWindow,
             exitApp: ExitApplication,
             unlockClickThrough: UnlockAllClickThroughPins,
+            toggleAllPins: ToggleAllPinsVisibility,
+            pinClipboard: PinCurrentClipboard,
             repeatLastCapture: () => StartScreenshotFlow("annotate", useLastRegion: true),
             startDelayCapture3s: () => StartDelayCapture(3, "annotate"),
             startDelayCapture5s: () => StartDelayCapture(5, "annotate"));
@@ -226,7 +229,100 @@ public partial class App : System.Windows.Application
             case HotkeyAction.ScreenshotAnnotate:
                 StartScreenshotFlow("annotate");
                 break;
+            case HotkeyAction.PinClipboard:
+                PinCurrentClipboard();
+                break;
         }
+    }
+
+    public void ToggleAllPinsVisibility()
+    {
+        int total = _pinWindows.Count + _textPinWindows.Count;
+        if (total == 0)
+        {
+            _pinsHidden = false;
+            RefreshTrayMenu();
+            return;
+        }
+        _pinsHidden = !_pinsHidden;
+        foreach (var pin in _pinWindows)
+        {
+            if (_pinsHidden) pin.Hide();
+            else pin.Show();
+        }
+        foreach (var pin in _textPinWindows)
+        {
+            if (_pinsHidden) pin.Hide();
+            else pin.Show();
+        }
+        RefreshTrayMenu();
+    }
+
+    public void PinCurrentClipboard()
+    {
+        try
+        {
+            if (System.Windows.Clipboard.ContainsImage())
+            {
+                var img = System.Windows.Clipboard.GetImage();
+                if (img is not null)
+                {
+                    var tmpPath = Path.Combine(Path.GetTempPath(), $"pinclip_cb_pin_{Guid.NewGuid():N}.png");
+                    var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(img));
+                    using (var fs = File.Create(tmpPath))
+                    {
+                        encoder.Save(fs);
+                    }
+                    OpenPinWindow(tmpPath, img.PixelWidth, img.PixelHeight, ownsTempFile: true);
+                    return;
+                }
+            }
+
+            if (System.Windows.Clipboard.ContainsFileDropList())
+            {
+                var files = System.Windows.Clipboard.GetFileDropList();
+                if (files is not null && files.Count > 0 && files[0] is string path && File.Exists(path))
+                {
+                    var ext = Path.GetExtension(path).ToLowerInvariant();
+                    if (ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".webp" or ".tiff" or ".tif")
+                    {
+                        var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                        bmp.BeginInit();
+                        bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                        bmp.UriSource = new Uri(path);
+                        bmp.EndInit();
+                        bmp.Freeze();
+                        var tmpPath = Path.Combine(Path.GetTempPath(), $"pinclip_cb_pin_{Guid.NewGuid():N}.png");
+                        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                        using (var fs = File.Create(tmpPath))
+                        {
+                            encoder.Save(fs);
+                        }
+                        OpenPinWindow(tmpPath, bmp.PixelWidth, bmp.PixelHeight, ownsTempFile: true);
+                        return;
+                    }
+                }
+            }
+
+            if (System.Windows.Clipboard.ContainsText())
+            {
+                var text = System.Windows.Clipboard.GetText();
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    bool isCode = text.Contains('\n') && (text.Contains('{') || text.Contains("func ") || text.Contains("const ") || text.Contains("def ") || text.Contains("SELECT "));
+                    OpenTextPinWindow(text, isCode);
+                    return;
+                }
+            }
+        }
+        catch
+        {
+            // Ignore transient clipboard lock.
+        }
+
+        Tray?.ShowBalloon("PinClip", L10n.PinClipboardEmpty);
     }
 
     public void ToggleClipboardWindow()
@@ -320,7 +416,13 @@ public partial class App : System.Windows.Application
 
     private void RefreshTrayMenu(ShortcutConfig? shortcuts = null)
     {
-        Tray?.RefreshMenu(shortcuts ?? Core.GetShortcuts(), _clickThroughPins.Count, _lastCaptureRegion.HasValue);
+        int totalPins = _pinWindows.Count + _textPinWindows.Count;
+        Tray?.RefreshMenu(
+            shortcuts ?? Core.GetShortcuts(),
+            _clickThroughPins.Count,
+            _lastCaptureRegion.HasValue,
+            totalPins,
+            _pinsHidden);
     }
 
     public void StartDelayCapture(int seconds, string mode)
@@ -689,11 +791,14 @@ public partial class App : System.Windows.Application
         {
             _pinWindows.Remove(pin);
             HandlePinClickThroughChanged(pin, false);
+            if (_pinWindows.Count == 0 && _textPinWindows.Count == 0) _pinsHidden = false;
+            RefreshTrayMenu();
             ScheduleMemoryTrim();
         };
         _pinWindows.Add(pin);
         pin.Show();
         pin.Activate();
+        RefreshTrayMenu();
     }
 
     public void OpenTextPinWindow(string text, bool isCode)
@@ -704,11 +809,14 @@ public partial class App : System.Windows.Application
         {
             _textPinWindows.Remove(pin);
             HandlePinClickThroughChanged(pin, false);
+            if (_pinWindows.Count == 0 && _textPinWindows.Count == 0) _pinsHidden = false;
+            RefreshTrayMenu();
             ScheduleMemoryTrim();
         };
         _textPinWindows.Add(pin);
         pin.Show();
         pin.Activate();
+        RefreshTrayMenu();
     }
 
     private void HandlePinClickThroughChanged(Window win, bool enabled)

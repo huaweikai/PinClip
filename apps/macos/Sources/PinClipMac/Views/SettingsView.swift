@@ -643,6 +643,15 @@ struct SettingsView: View {
                         title: locale.t("截图 & 贴图", "Screenshot & Pin"),
                         subtitle: locale.t("框选区域进行标注、贴图、OCR 或翻译", "Select region to annotate, pin, OCR, or translate")
                     )
+                    Divider().padding(.leading, 56)
+
+                    shortcutRecorderRow(
+                        field: .pinClipboard,
+                        icon: PinClipIcons.pin,
+                        tint: .orange,
+                        title: locale.str(L10n.Settings.scPinClipboardTitle),
+                        subtitle: locale.str(L10n.Settings.scPinClipboardDesc)
+                    )
                 }
             }
 

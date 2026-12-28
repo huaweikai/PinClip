@@ -50,6 +50,8 @@ public sealed class TrayIconService : IDisposable
     private readonly Action _openSettings;
     private readonly Action _exitApp;
     private readonly Action? _unlockClickThrough;
+    private readonly Action? _toggleAllPins;
+    private readonly Action? _pinClipboard;
     private readonly Action? _repeatLastCapture;
     private readonly Action? _startDelayCapture3s;
     private readonly Action? _startDelayCapture5s;
@@ -67,6 +69,8 @@ public sealed class TrayIconService : IDisposable
         Action openSettings,
         Action exitApp,
         Action? unlockClickThrough = null,
+        Action? toggleAllPins = null,
+        Action? pinClipboard = null,
         Action? repeatLastCapture = null,
         Action? startDelayCapture3s = null,
         Action? startDelayCapture5s = null)
@@ -78,6 +82,8 @@ public sealed class TrayIconService : IDisposable
         _openSettings = openSettings;
         _exitApp = exitApp;
         _unlockClickThrough = unlockClickThrough;
+        _toggleAllPins = toggleAllPins;
+        _pinClipboard = pinClipboard;
         _repeatLastCapture = repeatLastCapture;
         _startDelayCapture3s = startDelayCapture3s;
         _startDelayCapture5s = startDelayCapture5s;
@@ -100,19 +106,41 @@ public sealed class TrayIconService : IDisposable
         AddTrayIcon();
     }
 
-    public void RefreshMenu(ShortcutConfig shortcuts, int clickThroughCount = 0, bool hasLastCapture = false)
+    public void RefreshMenu(
+        ShortcutConfig shortcuts,
+        int clickThroughCount = 0,
+        bool hasLastCapture = false,
+        int totalPinCount = 0,
+        bool pinsHidden = false)
     {
         var menu = new ContextMenu();
 
+        bool addedPinBanner = false;
         if (clickThroughCount > 0 && _unlockClickThrough is not null)
         {
             menu.Items.Add(CreateItem($"{L10n.MenuUnlockPinPassthrough} ({clickThroughCount})", _unlockClickThrough));
+            addedPinBanner = true;
+        }
+        if (totalPinCount > 0 && _toggleAllPins is not null)
+        {
+            string pinToggleLabel = pinsHidden
+                ? $"{L10n.MenuShowAllPins} ({totalPinCount})"
+                : $"{L10n.MenuHideAllPins} ({totalPinCount})";
+            menu.Items.Add(CreateItem(pinToggleLabel, _toggleAllPins));
+            addedPinBanner = true;
+        }
+        if (addedPinBanner)
+        {
             menu.Items.Add(new Separator());
         }
 
         menu.Items.Add(CreateItem($"{L10n.MenuClipboard}   ({shortcuts.Clipboard})", _openClipboard));
         menu.Items.Add(CreateItem($"{L10n.MenuTranslate}   ({shortcuts.Translate})", _openTranslate));
         menu.Items.Add(CreateItem($"{L10n.MenuScreenshotPin}   ({shortcuts.Screenshot})", _startScreenshotAnnotate));
+        if (_pinClipboard is not null)
+        {
+            menu.Items.Add(CreateItem($"{L10n.MenuPinClipboard}   ({shortcuts.PinClipboard})", _pinClipboard));
+        }
         if (hasLastCapture && _repeatLastCapture is not null)
         {
             menu.Items.Add(CreateItem(L10n.MenuRepeatLastCapture, _repeatLastCapture));

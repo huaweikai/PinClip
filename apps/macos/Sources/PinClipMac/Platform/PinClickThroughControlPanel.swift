@@ -68,6 +68,15 @@ final class PinClickThroughControlPanel {
         panel.setFrame(NSRect(origin: origin, size: Self.pillSize), display: true)
     }
 
+    func setHidden(_ hidden: Bool) {
+        guard let panel else { return }
+        if hidden {
+            panel.orderOut(nil)
+        } else {
+            panel.orderFrontRegardless()
+        }
+    }
+
     func detach() {
         if let panel {
             if let parent = parentWindow {

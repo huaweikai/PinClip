@@ -409,13 +409,23 @@
                         </Grid>
                     </Border>
 
-                    <Border Style="{StaticResource SettingsCardStyle}" Margin="0,0,0,18">
+                    <Border Style="{StaticResource SettingsCardStyle}">
                         <Grid>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock x:Name="ScShotAnnotateLabel" Text="截图 &amp; 贴图" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
                                 <TextBlock x:Name="ScShotAnnotateHint" Text="框选区域进行标注、贴图、OCR 或翻译" FontSize="11.5" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
                             </StackPanel>
                             <TextBox x:Name="ScShotAnnotateBox" Width="170" HorizontalAlignment="Right" IsReadOnly="True" Style="{StaticResource ShortcutRecorderStyle}" GotFocus="ShortcutBox_GotFocus" LostFocus="ShortcutBox_LostFocus" PreviewKeyDown="ShortcutBox_PreviewKeyDown" />
+                        </Grid>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingsCardStyle}" Margin="0,0,0,18">
+                        <Grid>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="ScPinClipboardLabel" Text="贴图剪贴板" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                <TextBlock x:Name="ScPinClipboardHint" Text="直接将当前剪贴板图片或文本贴到桌面" FontSize="11.5" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                            </StackPanel>
+                            <TextBox x:Name="ScPinClipboardBox" Width="170" HorizontalAlignment="Right" IsReadOnly="True" Style="{StaticResource ShortcutRecorderStyle}" GotFocus="ShortcutBox_GotFocus" LostFocus="ShortcutBox_LostFocus" PreviewKeyDown="ShortcutBox_PreviewKeyDown" />
                         </Grid>
                     </Border>
 

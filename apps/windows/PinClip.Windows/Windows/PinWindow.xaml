@@ -71,6 +71,20 @@
                 CornerRadius="{StaticResource PinRadiusPinWindow}"
                 Background="Transparent"
                 MouseLeftButtonDown="FrameBorder_MouseLeftButtonDown">
+            <Border.ContextMenu>
+                <ContextMenu x:Name="PinContextMenu">
+                    <MenuItem x:Name="CtxRotateMenuItem" Click="RotateMenuItem_Click" />
+                    <MenuItem x:Name="CtxFlipHMenuItem" Click="FlipHMenuItem_Click" />
+                    <Separator />
+                    <MenuItem x:Name="CtxEditMenuItem" Click="EditBtn_Click" />
+                    <MenuItem x:Name="CtxOcrRescanMenuItem" Click="OcrRescanMenuItem_Click" />
+                    <Separator />
+                    <MenuItem x:Name="CtxCopyMenuItem" Click="CopyBtn_Click" />
+                    <MenuItem x:Name="CtxSaveMenuItem" Click="SaveBtn_Click" />
+                    <Separator />
+                    <MenuItem x:Name="CtxCloseMenuItem" Click="CloseBtn_Click" />
+                </ContextMenu>
+            </Border.ContextMenu>
             <Grid x:Name="PinContentGrid" SizeChanged="PinContentGrid_SizeChanged">
                 <Image x:Name="PinImage"
                        Stretch="Fill"

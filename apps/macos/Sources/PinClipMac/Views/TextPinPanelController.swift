@@ -84,6 +84,18 @@ final class TextPinPanelController: NSObject, NSWindowDelegate {
         installKeyMonitor()
     }
 
+    func setHidden(_ hidden: Bool) {
+        if hidden {
+            clickThroughPill?.setHidden(true)
+            panel.orderOut(nil)
+        } else {
+            panel.orderFrontRegardless()
+            if isClickThrough {
+                clickThroughPill?.setHidden(false)
+            }
+        }
+    }
+
     func setClickThrough(_ enabled: Bool) {
         guard isClickThrough != enabled else { return }
         isClickThrough = enabled

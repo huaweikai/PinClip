@@ -246,6 +246,8 @@ public partial class SettingsWindow : Window
         ScTranslateHint.Text = L10n.SettingsScTranslateDesc;
         ScShotAnnotateLabel.Text = L10n.MenuScreenshotPin;
         ScShotAnnotateHint.Text = L10n.SettingsScScreenshotDesc;
+        ScPinClipboardLabel.Text = L10n.SettingsScPinClipboardTitle;
+        ScPinClipboardHint.Text = L10n.SettingsScPinClipboardDesc;
         SaveShortcutsBtn.Content = L10n.SettingsScSave;
         ResetShortcutsBtn.Content = L10n.SettingsScReset;
 
@@ -343,6 +345,7 @@ public partial class SettingsWindow : Window
         ScClipboardBox.Text = shortcuts.Clipboard;
         ScTranslateBox.Text = shortcuts.Translate;
         ScShotAnnotateBox.Text = shortcuts.Screenshot;
+        ScPinClipboardBox.Text = shortcuts.PinClipboard;
 
         QuickClipHint.Text = shortcuts.Clipboard;
         QuickTransHint.Text = shortcuts.Translate;
@@ -576,7 +579,7 @@ public partial class SettingsWindow : Window
         parts.Add(keyStr);
 
         string candidate = string.Join("+", parts);
-        var others = new[] { ScClipboardBox, ScTranslateBox, ScShotAnnotateBox };
+        var others = new[] { ScClipboardBox, ScTranslateBox, ScShotAnnotateBox, ScPinClipboardBox };
         foreach (var other in others)
         {
             if (!ReferenceEquals(other, tb)
@@ -628,7 +631,8 @@ public partial class SettingsWindow : Window
             {
                 Clipboard = ScClipboardBox.Text.Trim(),
                 Translate = ScTranslateBox.Text.Trim(),
-                Screenshot = ScShotAnnotateBox.Text.Trim()
+                Screenshot = ScShotAnnotateBox.Text.Trim(),
+                PinClipboard = ScPinClipboardBox.Text.Trim()
             });
             ApplyShortcutsToUi(saved);
             ShowStatus(L10n.SettingsStatusShortcutsSaved);

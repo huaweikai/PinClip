@@ -1,7 +1,9 @@
 import AppKit
 import Carbon
 import Darwin
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Central Coordinator owning app services and deterministic window lifecycles.
 /// - Clipboard panel: hybrid lifecycle (hides for 0ms re-open; tears down VM + cache after 20s idle)
@@ -29,6 +31,7 @@ final class AppCoordinator: NSObject {
     private var pinControllers: [UUID: PinPanelController] = [:]
     private var textPinControllers: [UUID: TextPinPanelController] = [:]
     private var clickThroughPinIds: Set<UUID> = []
+    private var arePinsHidden = false
     private var memoryTrimWorkItem: DispatchWorkItem?
     private var autoBackupTimer: DispatchSourceTimer?
     private var transientHudPanel: NSPanel?
@@ -277,7 +280,8 @@ final class AppCoordinator: NSObject {
         {
           "clipboard": "Ctrl+Alt+V",
           "screenshot": "Ctrl+Alt+A",
-          "translate": "Ctrl+Alt+T"
+          "translate": "Ctrl+Alt+T",
+          "pin_clipboard": "Ctrl+Alt+P"
         }
         """
         try? defaultDebugJson.write(to: shortcutsURL, atomically: true, encoding: .utf8)
@@ -350,21 +354,36 @@ final class AppCoordinator: NSObject {
         let sc = (try? client.getShortcuts()) ?? ShortcutConfig(
             clipboard: "Alt+V",
             screenshot: "Alt+A",
-            translate: "Alt+T"
+            translate: "Alt+T",
+            pin_clipboard: "Alt+P"
         )
         let clipKey = HotKeyManager.formatDisplay(sc.clipboard)
         let transKey = HotKeyManager.formatDisplay(sc.translate)
         let shotPinKey = HotKeyManager.formatDisplay(sc.screenshot)
+        let pinClipKey = HotKeyManager.formatDisplay(sc.pin_clipboard)
 
         let menu = NSMenu()
+        let totalPins = pinControllers.count + textPinControllers.count
+        var addedPinBanner = false
         if !clickThroughPinIds.isEmpty {
             let unlockTitle = "\(themeLocale.str(L10n.Menu.unlockPinPassthrough)) (\(clickThroughPinIds.count))"
             menu.addItem(withTitle: unlockTitle, action: #selector(menuUnlockPinPassthrough), keyEquivalent: "")
+            addedPinBanner = true
+        }
+        if totalPins > 0 {
+            let toggleTitle = arePinsHidden
+                ? "\(themeLocale.str(L10n.Menu.showAllPins)) (\(totalPins))"
+                : "\(themeLocale.str(L10n.Menu.hideAllPins)) (\(totalPins))"
+            menu.addItem(withTitle: toggleTitle, action: #selector(menuToggleAllPins), keyEquivalent: "")
+            addedPinBanner = true
+        }
+        if addedPinBanner {
             menu.addItem(.separator())
         }
         menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.clipboard)) (\(clipKey))", action: #selector(menuClipboard), keyEquivalent: "")
         menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.translate)) (\(transKey))", action: #selector(menuTranslate), keyEquivalent: "")
         menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.screenshotPin)) (\(shotPinKey))", action: #selector(menuScreenshotPin), keyEquivalent: "")
+        menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.pinClipboard)) (\(pinClipKey))", action: #selector(menuPinClipboard), keyEquivalent: "")
         if lastCaptureRegion != nil {
             menu.addItem(withTitle: themeLocale.str(L10n.Menu.repeatLastCapture), action: #selector(menuRepeatLastCapture), keyEquivalent: "")
         }
@@ -381,6 +400,8 @@ final class AppCoordinator: NSObject {
 
     @objc private func menuClipboard() { toggleClipboardPanel() }
     @objc private func menuUnlockPinPassthrough() { unlockAllClickThroughPins() }
+    @objc private func menuToggleAllPins() { toggleAllPinsVisibility() }
+    @objc private func menuPinClipboard() { pinCurrentClipboard() }
     @objc private func menuTranslate() { openTranslate(text: "") }
     @objc private func menuScreenshotTranslate() { triggerNativeMacScreenshot(forTranslate: true) }
     @objc private func menuScreenshotPin() { triggerNativeMacScreenshot(forTranslate: false) }
@@ -401,7 +422,85 @@ final class AppCoordinator: NSObject {
             triggerSelectionTranslate()
         case .screenshotAnnotate:
             triggerNativeMacScreenshot(forTranslate: false)
+        case .pinClipboard:
+            pinCurrentClipboard()
         }
+    }
+
+    private func toggleAllPinsVisibility() {
+        let total = pinControllers.count + textPinControllers.count
+        guard total > 0 else {
+            arePinsHidden = false
+            refreshStatusMenu()
+            return
+        }
+        arePinsHidden.toggle()
+        for (_, pin) in pinControllers {
+            pin.setHidden(arePinsHidden)
+        }
+        for (_, textPin) in textPinControllers {
+            textPin.setHidden(arePinsHidden)
+        }
+        refreshStatusMenu()
+    }
+
+    private func pinCurrentClipboard() {
+        let pb = NSPasteboard.general
+        let imageExts: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tiff", "tif", "heic"]
+
+        // 1. Check copied file URLs first so Finder file icons (TIFF) don't shadow actual image files
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            if let first = urls.first,
+               imageExts.contains(first.pathExtension.lowercased()),
+               let nsImg = NSImage(contentsOf: first),
+               let pngPath = Self.writeNSImageToTempPNG(nsImg) {
+                openPinPanel(imagePath: pngPath, isOwnedTempFile: true)
+                return
+            }
+        } else if let nsImg = NSImage(pasteboard: pb),
+                  let pngPath = Self.writeNSImageToTempPNG(nsImg) {
+            // 2. Direct image on clipboard (PNG / TIFF / NSImage)
+            openPinPanel(imagePath: pngPath, isOwnedTempFile: true)
+            return
+        }
+
+        // 3. Non-empty text on clipboard -> Text Pin
+        if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let isCode = text.contains("\n") && (text.contains("{") || text.contains("func ") || text.contains("const ") || text.contains("def ") || text.contains("SELECT "))
+            openTextPin(text: text, isCode: isCode)
+            return
+        }
+
+        // 4. Empty clipboard feedback
+        let cursor = NSEvent.mouseLocation
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main {
+            showTransientHud(
+                text: themeLocale.str(L10n.Pin.clipboardEmpty),
+                symbol: "exclamationmark.circle.fill",
+                tint: DesignTokens.Theme.Status.warning.dynamic,
+                screenFrame: screen.visibleFrame
+            )
+        }
+    }
+
+    private static func writeNSImageToTempPNG(_ image: NSImage) -> String? {
+        var rect = NSRect(origin: .zero, size: image.size)
+        guard let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else {
+            return nil
+        }
+        let tmpPath = NSTemporaryDirectory()
+            + "pinclip_cb_pin_\(Int(Date().timeIntervalSince1970 * 1000))_\(UUID().uuidString.prefix(6)).png"
+        let url = URL(fileURLWithPath: tmpPath)
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, cg, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        return tmpPath
     }
 
     private func toggleClipboardPanel() {
@@ -1013,9 +1112,14 @@ final class AppCoordinator: NSObject {
                 self?.openEditorFromPin(pinId: pinId, imagePath: sourcePath)
             },
             onClose: { [weak self] closedId in
-                self?.pinControllers[closedId] = nil
-                self?.handlePinClickThroughChanged(id: closedId, enabled: false)
-                self?.scheduleMemoryTrim()
+                guard let self else { return }
+                self.pinControllers[closedId] = nil
+                self.handlePinClickThroughChanged(id: closedId, enabled: false)
+                if self.pinControllers.isEmpty && self.textPinControllers.isEmpty {
+                    self.arePinsHidden = false
+                }
+                self.refreshStatusMenu()
+                self.scheduleMemoryTrim()
             }
         ) else {
             if isOwnedTempFile && deleteTempFileOnInitFailure {
@@ -1025,6 +1129,7 @@ final class AppCoordinator: NSObject {
         }
         pinControllers[id] = pin
         pin.show()
+        refreshStatusMenu()
         return true
     }
 
@@ -1091,13 +1196,19 @@ final class AppCoordinator: NSObject {
                 self?.handlePinClickThroughChanged(id: pinId, enabled: enabled)
             },
             onClose: { [weak self] closedId in
-                self?.textPinControllers[closedId] = nil
-                self?.handlePinClickThroughChanged(id: closedId, enabled: false)
-                self?.scheduleMemoryTrim()
+                guard let self else { return }
+                self.textPinControllers[closedId] = nil
+                self.handlePinClickThroughChanged(id: closedId, enabled: false)
+                if self.pinControllers.isEmpty && self.textPinControllers.isEmpty {
+                    self.arePinsHidden = false
+                }
+                self.refreshStatusMenu()
+                self.scheduleMemoryTrim()
             }
         )
         textPinControllers[id] = controller
         controller.show()
+        refreshStatusMenu()
     }
 
     private func handlePinClickThroughChanged(id: UUID, enabled: Bool) {
@@ -1507,8 +1618,8 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
     private let locale: ThemeLocaleService
     private let viewModel: PinViewModel
     private let panel: FloatingPanel
-    private let baseImgW: CGFloat
-    private let baseImgH: CGFloat
+    private var baseImgW: CGFloat
+    private var baseImgH: CGFloat
     private let onClose: (UUID) -> Void
     private var clickThroughPill: PinClickThroughControlPanel?
     private var keyMonitor: Any?
@@ -1596,6 +1707,9 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
             onZoomChanged: { zoom in
                 weakBox.controller?.resizePanelForCurrentState(zoom: zoom, anchorImageBottom: false)
             },
+            onBaseSizeChanged: { newSize in
+                weakBox.controller?.updateBaseImageSize(newSize)
+            },
             onOpacityChanged: { [weak floatingPanel] alpha in
                 floatingPanel?.alphaValue = alpha
             },
@@ -1607,8 +1721,8 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
             onTranslateBarChanged: { active in
                 weakBox.controller?.setTranslateBarVisible(active)
             },
-            onAnnotate: {
-                onAnnotate(id, imagePath)
+            onAnnotate: { latestPath in
+                onAnnotate(id, latestPath)
             },
             onClose: { [weak floatingPanel] in
                 if let escape = floatingPanel?.onEscape {
@@ -1669,6 +1783,12 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         if previousProviderId != viewModel.selectedProviderId {
             viewModel.handleProviderOrLanguageChanged()
         }
+    }
+
+    private func updateBaseImageSize(_ size: NSSize) {
+        baseImgW = size.width
+        baseImgH = size.height
+        resizePanelForCurrentState(zoom: viewModel.zoom, anchorImageBottom: false)
     }
 
     private func setTranslateBarVisible(_ visible: Bool) {
@@ -1732,6 +1852,18 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         panel.makeKeyAndOrderFront(nil)
         viewModel.isFocused = panel.isKeyWindow
         installKeyMonitor()
+    }
+
+    func setHidden(_ hidden: Bool) {
+        if hidden {
+            clickThroughPill?.setHidden(true)
+            panel.orderOut(nil)
+        } else {
+            panel.orderFrontRegardless()
+            if viewModel.isClickThrough {
+                clickThroughPill?.setHidden(false)
+            }
+        }
     }
 
     func closeAnimated() {
@@ -1815,6 +1947,12 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
                 return nil
             case kVK_ANSI_E where mods.isEmpty:
                 self.viewModel.openAnnotateEditor()
+                return nil
+            case kVK_ANSI_R where mods.isEmpty:
+                self.viewModel.rotateClockwise90()
+                return nil
+            case kVK_ANSI_H where mods.isEmpty:
+                self.viewModel.flipHorizontal()
                 return nil
             case kVK_ANSI_X where mods.isEmpty:
                 self.viewModel.toggleClickThrough()

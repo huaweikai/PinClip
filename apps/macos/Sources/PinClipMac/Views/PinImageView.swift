@@ -204,6 +204,20 @@ struct PinImageView: View {
             x: 0,
             y: showAuroraGlow ? 2 : shadowSpec.y / 2
         )
+        .contextMenu {
+            if !vm.isClickThrough {
+                Button(locale.str(L10n.Pin.rotate)) { vm.rotateClockwise90() }
+                Button(locale.str(L10n.Pin.flipH)) { vm.flipHorizontal() }
+                Divider()
+                Button(locale.str(L10n.Pin.annotate)) { vm.openAnnotateEditor() }
+                Button(locale.str(L10n.Pin.ocrRescan)) { vm.rescanOcr() }
+                Divider()
+                Button(locale.str(L10n.Pin.copy)) { vm.copyImage() }
+                Button(locale.str(L10n.Pin.save)) { vm.saveToDesktop() }
+                Divider()
+                Button(locale.str(L10n.Pin.close)) { vm.close() }
+            }
+        }
     }
 
     // MARK: - Inline L2 Glass Translation Control Bar (Above Image)

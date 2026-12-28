@@ -57,6 +57,9 @@ public sealed class ShortcutConfig
 
     [JsonPropertyName("translate")]
     public string Translate { get; set; } = "Alt+T";
+
+    [JsonPropertyName("pin_clipboard")]
+    public string PinClipboard { get; set; } = "Alt+P";
 }
 
 public sealed class ClipQuery

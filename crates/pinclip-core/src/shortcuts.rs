@@ -5,11 +5,17 @@ use std::sync::{Arc, RwLock};
 
 use serde::{Deserialize, Serialize};
 
+fn default_pin_clipboard() -> String {
+    "Alt+P".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShortcutConfig {
     pub clipboard: String,
     pub screenshot: String,
     pub translate: String,
+    #[serde(default = "default_pin_clipboard")]
+    pub pin_clipboard: String,
 }
 
 impl Default for ShortcutConfig {
@@ -18,6 +24,7 @@ impl Default for ShortcutConfig {
             clipboard: "Alt+V".to_string(),
             screenshot: "Alt+A".to_string(),
             translate: "Alt+T".to_string(),
+            pin_clipboard: default_pin_clipboard(),
         }
     }
 }
@@ -159,12 +166,14 @@ pub fn validate_shortcut_config(cfg: &ShortcutConfig) -> Result<ShortcutConfig, 
     let clipboard = NormalizedShortcut::parse("剪贴板历史", &cfg.clipboard)?;
     let translate = NormalizedShortcut::parse("划词 / 文本翻译", &cfg.translate)?;
     let screenshot = NormalizedShortcut::parse("截图 & 贴图", &cfg.screenshot)?;
+    let pin_clipboard = NormalizedShortcut::parse("贴图剪贴板", &cfg.pin_clipboard)?;
 
     let mut seen = HashSet::new();
     for (name, sc) in [
         ("剪贴板历史", &clipboard),
         ("划词 / 文本翻译", &translate),
         ("截图 & 贴图", &screenshot),
+        ("贴图剪贴板", &pin_clipboard),
     ] {
         if !seen.insert(sc) {
             return Err(format!("快捷键冲突：「{name}」与其他功能的快捷键重复"));
@@ -175,7 +184,25 @@ pub fn validate_shortcut_config(cfg: &ShortcutConfig) -> Result<ShortcutConfig, 
         clipboard: clipboard.canonical_string(),
         screenshot: screenshot.canonical_string(),
         translate: translate.canonical_string(),
+        pin_clipboard: pin_clipboard.canonical_string(),
     })
+}
+
+/// Validates a loaded config, resolving a legacy migration collision if an older `shortcuts.json`
+/// lacked `pin_clipboard` and already bound `Alt+P` to another action.
+pub fn migrate_and_validate_loaded(mut cfg: ShortcutConfig) -> Option<ShortcutConfig> {
+    if let Ok(valid) = validate_shortcut_config(&cfg) {
+        return Some(valid);
+    }
+    if cfg.pin_clipboard == default_pin_clipboard() {
+        for fallback in ["Alt+Shift+P", "Ctrl+Alt+P", "Alt+F3"] {
+            cfg.pin_clipboard = fallback.to_string();
+            if let Ok(valid) = validate_shortcut_config(&cfg) {
+                return Some(valid);
+            }
+        }
+    }
+    None
 }
 
 pub struct ShortcutStore {
@@ -192,7 +219,7 @@ impl ShortcutStore {
             fs::read_to_string(&config_path)
                 .ok()
                 .and_then(|s| serde_json::from_str::<ShortcutConfig>(&s).ok())
-                .and_then(|c| validate_shortcut_config(&c).ok())
+                .and_then(migrate_and_validate_loaded)
                 .unwrap_or_default()
         } else {
             ShortcutConfig::default()
@@ -233,7 +260,8 @@ impl ShortcutStore {
             .map_err(|e| format!("Failed to read shortcuts: {e}"))?;
         let parsed: ShortcutConfig = serde_json::from_str(&raw)
             .map_err(|e| format!("Invalid shortcuts file: {e}"))?;
-        let canonical = validate_shortcut_config(&parsed)?;
+        let canonical = migrate_and_validate_loaded(parsed)
+            .ok_or_else(|| "Invalid shortcuts file".to_string())?;
         if let Ok(mut guard) = self.config.write() {
             *guard = canonical.clone();
         }
@@ -251,11 +279,13 @@ mod tests {
             clipboard: "option+v".to_string(),
             screenshot: "Ctrl+Shift+a".to_string(),
             translate: "alt+f2".to_string(),
+            pin_clipboard: "option+p".to_string(),
         };
         let normalized = validate_shortcut_config(&cfg).unwrap();
         assert_eq!(normalized.clipboard, "Alt+V");
         assert_eq!(normalized.screenshot, "Ctrl+Shift+A");
         assert_eq!(normalized.translate, "Alt+F2");
+        assert_eq!(normalized.pin_clipboard, "Alt+P");
     }
 
     #[test]
@@ -264,6 +294,7 @@ mod tests {
             clipboard: "Alt+V".to_string(),
             screenshot: "Option+v".to_string(),
             translate: "Alt+T".to_string(),
+            pin_clipboard: "Alt+P".to_string(),
         };
         assert!(validate_shortcut_config(&dup).is_err());
 
@@ -272,5 +303,14 @@ mod tests {
             ..ShortcutConfig::default()
         };
         assert!(validate_shortcut_config(&no_mod).is_err());
+    }
+
+    #[test]
+    fn migrates_legacy_shortcuts_json_without_pin_clipboard() {
+        let legacy = r#"{"clipboard":"Alt+V","screenshot":"Alt+P","translate":"Alt+T"}"#;
+        let parsed: ShortcutConfig = serde_json::from_str(legacy).unwrap();
+        let migrated = migrate_and_validate_loaded(parsed).unwrap();
+        assert_eq!(migrated.screenshot, "Alt+P");
+        assert_eq!(migrated.pin_clipboard, "Alt+Shift+P");
     }
 }

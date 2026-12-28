@@ -5,6 +5,7 @@ enum MacHotKeyAction: UInt32, CaseIterable {
     case clipboard = 1
     case translate = 2
     case screenshotAnnotate = 4
+    case pinClipboard = 8
 }
 
 struct ParsedMacShortcut {
@@ -66,7 +67,8 @@ final class HotKeyManager {
         let entries: [(MacHotKeyAction, String, String)] = [
             (.clipboard, "Clipboard", config.clipboard),
             (.translate, "Translate", config.translate),
-            (.screenshotAnnotate, "Screenshot & Pin", config.screenshot)
+            (.screenshotAnnotate, "Screenshot & Pin", config.screenshot),
+            (.pinClipboard, "Pin Clipboard", config.pin_clipboard)
         ]
 
         var errors: [String] = []

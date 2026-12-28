@@ -1,5 +1,8 @@
 import AppKit
+import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 enum PinInitialMode {
     case pin
@@ -9,10 +12,11 @@ enum PinInitialMode {
 
 struct PinCallbacks {
     let onZoomChanged: (_ zoom: CGFloat) -> Void
+    let onBaseSizeChanged: (_ size: NSSize) -> Void
     let onOpacityChanged: (_ alpha: CGFloat) -> Void
     let onClickThroughChanged: (_ enabled: Bool) -> Void
     let onTranslateBarChanged: (_ active: Bool) -> Void
-    let onAnnotate: () -> Void
+    let onAnnotate: (_ imagePath: String) -> Void
     let onClose: () -> Void
 }
 
@@ -53,15 +57,15 @@ final class PinViewModel: ObservableObject {
     @Published var isFocused: Bool = true
     @Published var isDragging: Bool = false
 
-    let image: NSImage
-    let imagePath: String
-    let baseImageSize: NSSize
+    @Published private(set) var image: NSImage
+    @Published private(set) var baseImageSize: NSSize
+    private(set) var imagePath: String
     let minZoom: CGFloat
     let maxZoom: CGFloat = 3.0
     let initialMode: PinInitialMode
     let liveTextHandle = PinLiveTextHandle()
 
-    private let ownsTempFile: Bool
+    private var ownsTempFile: Bool
     private let client: PinClipClient
     private let locale: ThemeLocaleService
     private let callbacks: PinCallbacks
@@ -484,7 +488,110 @@ final class PinViewModel: ObservableObject {
     }
 
     func openAnnotateEditor() {
-        callbacks.onAnnotate()
+        callbacks.onAnnotate(imagePath)
+    }
+
+    func rotateClockwise90() {
+        applyImageTransform(rotate90CW: true)
+    }
+
+    func flipHorizontal() {
+        applyImageTransform(rotate90CW: false)
+    }
+
+    private func applyImageTransform(rotate90CW: Bool) {
+        guard let srcCG = loadCurrentCGImage() else { return }
+        let srcW = srcCG.width
+        let srcH = srcCG.height
+        guard srcW > 0, srcH > 0 else { return }
+
+        let dstW = rotate90CW ? srcH : srcW
+        let dstH = rotate90CW ? srcW : srcH
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: dstW,
+            height: dstH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+
+        if rotate90CW {
+            // Rotate 90° clockwise in CG bottom-left coordinate space
+            ctx.translateBy(x: 0, y: CGFloat(dstH))
+            ctx.rotate(by: -.pi / 2)
+            ctx.draw(srcCG, in: CGRect(x: 0, y: 0, width: srcW, height: srcH))
+        } else {
+            // Mirror horizontally
+            ctx.translateBy(x: CGFloat(dstW), y: 0)
+            ctx.scaleBy(x: -1, y: 1)
+            ctx.draw(srcCG, in: CGRect(x: 0, y: 0, width: srcW, height: srcH))
+        }
+
+        guard let outCG = ctx.makeImage() else { return }
+
+        let nextPath = NSTemporaryDirectory()
+            + "pinclip_pin_xf_\(Int(Date().timeIntervalSince1970 * 1000))_\(UUID().uuidString.prefix(6)).png"
+        guard Self.writePNG(outCG, to: nextPath) else { return }
+
+        let oldPath = imagePath
+        let oldOwned = ownsTempFile
+        imagePath = nextPath
+        ownsTempFile = true
+        if oldOwned {
+            try? FileManager.default.removeItem(atPath: oldPath)
+        }
+
+        let nextSize = rotate90CW
+            ? NSSize(width: baseImageSize.height, height: baseImageSize.width)
+            : baseImageSize
+        let nextNSImage = NSImage(cgImage: outCG, size: nextSize)
+        image = nextNSImage
+        if rotate90CW {
+            baseImageSize = nextSize
+            callbacks.onBaseSizeChanged(nextSize)
+        }
+
+        // Invalidate cached OCR & translation since image geometry changed
+        liveTextTask?.cancel()
+        resetLiveTextAnalysis()
+        liveTextBlocks = []
+        liveTextTranscript = nil
+        liveTextHandle.resetSelection()
+        cachedTranslation = nil
+        if isOcrSelectMode && isLiveTextInteractive {
+            startSilentLiveText()
+        }
+        if isTranslateActive {
+            handleProviderOrLanguageChanged()
+        }
+
+        PinMotion.haptic(.generic)
+        showToast(
+            locale.str(rotate90CW ? L10n.Pin.toastRotated : L10n.Pin.toastFlipped),
+            icon: "checkmark.circle.fill"
+        )
+    }
+
+    private func loadCurrentCGImage() -> CGImage? {
+        let url = URL(fileURLWithPath: imagePath)
+        if let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+           let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+            return cg
+        }
+        var rect = NSRect(origin: .zero, size: image.size)
+        return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+    }
+
+    private static func writePNG(_ cgImage: CGImage, to path: String) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            return false
+        }
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        return CGImageDestinationFinalize(dest)
     }
 
     func close() {

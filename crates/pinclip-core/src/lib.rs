@@ -508,7 +508,8 @@ impl PinClipCore {
             let raw = fs::read_to_string(&shortcuts_src).map_err(|e| e.to_string())?;
             let parsed: shortcuts::ShortcutConfig = serde_json::from_str(&raw)
                 .map_err(|e| format!("Backup contains invalid shortcuts: {e}"))?;
-            shortcuts::validate_shortcut_config(&parsed)?;
+            shortcuts::migrate_and_validate_loaded(parsed)
+                .ok_or_else(|| "Backup contains invalid shortcuts".to_string())?;
         }
         if extracted.has_plugin_state {
             let raw = fs::read_to_string(workspace.join("plugin_state.json"))

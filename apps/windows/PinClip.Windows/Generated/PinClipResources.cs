@@ -44,6 +44,9 @@ public static class L10n
     public static string MenuRepeatLastCapture => I18n.T("复用上次选区", "Repeat Last Region");
     public static string MenuDelayCapture3s => I18n.T("延时截图 (3 秒)", "Delay Screenshot (3s)");
     public static string MenuDelayCapture5s => I18n.T("延时截图 (5 秒)", "Delay Screenshot (5s)");
+    public static string MenuPinClipboard => I18n.T("贴图剪贴板", "Pin Clipboard");
+    public static string MenuHideAllPins => I18n.T("隐藏所有贴图", "Hide All Pins");
+    public static string MenuShowAllPins => I18n.T("显示所有贴图", "Show All Pins");
     public static string MenuSettings => I18n.T("设置...", "Settings...");
     public static string MenuAbout => I18n.T("关于 PinClip", "About PinClip");
     public static string MenuQuit => I18n.T("退出 PinClip", "Quit PinClip");
@@ -175,6 +178,8 @@ public static class L10n
     public static string SettingsScClipboardDesc => I18n.T("唤起或隐藏悬浮剪贴板面板", "Toggle floating clipboard history panel");
     public static string SettingsScTranslateDesc => I18n.T("无污染抓取选中文本并立即翻译", "Capture selected text cleanly and translate");
     public static string SettingsScScreenshotDesc => I18n.T("框选区域进行标注、贴图、OCR 或翻译", "Select region to annotate, pin, OCR, or translate");
+    public static string SettingsScPinClipboardTitle => I18n.T("贴图剪贴板", "Pin Clipboard");
+    public static string SettingsScPinClipboardDesc => I18n.T("直接将当前剪贴板图片或文本贴到桌面", "Pin current clipboard image or text directly to screen");
     public static string SettingsScRecording => I18n.T("按下组合键...", "Press keys...");
     public static string SettingsScSave => I18n.T("保存快捷键", "Save Shortcuts");
     public static string SettingsScReset => I18n.T("恢复默认", "Reset Defaults");
@@ -497,6 +502,11 @@ public static class L10n
     public static string EditorToolHighlighter => I18n.T("荧光笔 (0)", "Highlighter (0)");
     public static string PinAnnotate => I18n.T("标注编辑 (E)", "Annotate (E)");
     public static string PinToastEditFailed => I18n.T("打开标注编辑失败", "Failed to open editor");
+    public static string PinRotate => I18n.T("顺时针旋转 90° (R)", "Rotate 90° CW (R)");
+    public static string PinFlipH => I18n.T("水平翻转 (H)", "Flip Horizontal (H)");
+    public static string PinToastRotated => I18n.T("已旋转 90°", "Rotated 90°");
+    public static string PinToastFlipped => I18n.T("已水平翻转", "Flipped horizontally");
+    public static string PinClipboardEmpty => I18n.T("剪贴板暂无可贴图的图片或文本", "Clipboard has no image or text to pin");
     public static string CaptureActionBeautify => I18n.T("美化边距 (B)", "Beautify Frame (B)");
     public static string CaptureBeautifyOn => I18n.T("已开启美化边距", "Beautify frame on");
     public static string CaptureBeautifyOff => I18n.T("已关闭美化边距", "Beautify frame off");
