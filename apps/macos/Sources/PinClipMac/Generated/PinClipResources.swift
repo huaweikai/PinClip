@@ -282,6 +282,15 @@ enum L10n {
         static let privacyAvatarsDesc = L10nText(zh: "一键隐私打码时同时识别人脸与聊天/列表头像（截图工具栏右键可临时切换）", en: "Detect and mask faces and chat/list avatars during Privacy Redact (right-click toolbar button to override)")
         static let statusPrivacyAvatarsUpdated = L10nText(zh: "头像打码设置已更新", en: "Avatar redaction preference updated")
         static let scConflict = L10nText(zh: "快捷键冲突，请使用不同的组合键", en: "Shortcut conflict — choose a distinct combination")
+        static let historyFilterAll = L10nText(zh: "全部", en: "All")
+        static let historyFilterStarred = L10nText(zh: "已收藏", en: "Starred")
+        static let historyStarTooltip = L10nText(zh: "收藏（免受 200 条上限清理）", en: "Star (exempt from 200-item trim)")
+        static let historyExportMd = L10nText(zh: "导出 Markdown", en: "Export Markdown")
+        static let historyExportCsv = L10nText(zh: "导出 CSV", en: "Export CSV")
+        static let historyExported = L10nText(zh: "已导出翻译记录", en: "Translation history exported")
+        static let historyExportEmpty = L10nText(zh: "暂无可导出的翻译记录", en: "No translation records to export")
+        static let historyClearUnstarred = L10nText(zh: "清空未收藏", en: "Clear Unstarred")
+        static let historyConfirmKeepStarred = L10nText(zh: "仅清空未收藏的历史记录，已收藏的生词本条目会保留。", en: "Only unstarred items will be cleared; starred vocabulary entries are preserved.")
     }
 
     enum Clipboard {
@@ -405,6 +414,15 @@ enum L10n {
         static let pinTooltip = L10nText(zh: "将译文固定为桌面悬浮贴图", en: "Pin translated text to desktop")
         static let pinnedToast = L10nText(zh: "已贴到桌面", en: "Pinned to desktop")
         static let fallbackPrefix = L10nText(zh: "已自动降级：", en: "Auto-fallback: ")
+        static let speakSource = L10nText(zh: "朗读原文", en: "Speak Source")
+        static let speakResult = L10nText(zh: "朗读译文", en: "Speak Result")
+        static let speakStop = L10nText(zh: "停止朗读", en: "Stop Speaking")
+        static let starAdd = L10nText(zh: "收藏到生词本", en: "Star to Vocabulary")
+        static let starRemove = L10nText(zh: "取消收藏", en: "Remove Star")
+        static let starredToast = L10nText(zh: "已收藏到生词本", en: "Saved to vocabulary")
+        static let unstarredToast = L10nText(zh: "已取消收藏", en: "Removed from vocabulary")
+        static let dictLabel = L10nText(zh: "词典释义", en: "Dictionary")
+        static let dictCopied = L10nText(zh: "已复制释义", en: "Definition copied")
     }
 
     enum Editor {
@@ -1212,6 +1230,11 @@ enum PinClipIcons {
     static let redo = "arrow.uturn.forward"
     static let reset = "arrow.counterclockwise"
     static let replace = "arrow.turn.down.left"
+    static let star = "star"
+    static let starFilled = "star.fill"
+    static let speak = "speaker.wave.2"
+    static let speakStop = "stop.circle.fill"
+    static let export = "square.and.arrow.up"
 }
 
 enum PinIconMotionKind: String, Equatable {

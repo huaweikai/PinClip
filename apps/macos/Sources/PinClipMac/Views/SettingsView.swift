@@ -868,48 +868,82 @@ struct SettingsView: View {
         vm.historyQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var historyFilterOptions: [PinSegmentedOption<String>] {
+        [
+            PinSegmentedOption(value: "all", title: locale.str(L10n.Settings.historyFilterAll)),
+            PinSegmentedOption(
+                value: "starred",
+                title: locale.str(L10n.Settings.historyFilterStarred),
+                icon: PinClipIcons.starFilled
+            )
+        ]
+    }
+
     private var historySection: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .center) {
+            HStack(alignment: .center, spacing: 8) {
                 SectionCaption(locale.str(L10n.Settings.historySubtitle))
                 Spacer()
+                Menu {
+                    Button(locale.str(L10n.Settings.historyExportMd)) {
+                        vm.exportTranslateHistory(format: "markdown")
+                    }
+                    Button(locale.str(L10n.Settings.historyExportCsv)) {
+                        vm.exportTranslateHistory(format: "csv")
+                    }
+                } label: {
+                    Label(locale.str(L10n.Settings.historyExportMd), systemImage: PinClipIcons.export)
+                }
+                .menuStyle(.borderedButton)
+                .controlSize(.small)
+                .disabled(!vm.hasAnyTranslateHistory)
+
                 Button(role: .destructive) {
                     confirmClearHistory = true
                 } label: {
-                    Label(locale.str(L10n.Settings.historyClear), systemImage: PinClipIcons.trash)
+                    Label(locale.str(L10n.Settings.historyClearUnstarred), systemImage: PinClipIcons.trash)
                 }
                 .controlSize(.small)
                 .disabled(!vm.hasAnyTranslateHistory)
             }
 
-            HStack(spacing: 8) {
-                Image(systemName: PinClipIcons.search)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
-                TextField(locale.str(L10n.Settings.historySearchPlaceholder), text: $vm.historyQuery)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                if !vm.historyQuery.isEmpty {
-                    Button {
-                        vm.historyQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
+            HStack(spacing: 10) {
+                PinSegmentedControl(
+                    options: historyFilterOptions,
+                    selection: $vm.historyFilter,
+                    compact: true
+                )
+                .fixedSize()
+
+                HStack(spacing: 8) {
+                    Image(systemName: PinClipIcons.search)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
+                    TextField(locale.str(L10n.Settings.historySearchPlaceholder), text: $vm.historyQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                    if !vm.historyQuery.isEmpty {
+                        Button {
+                            vm.historyQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(
+                    Color(nsColor: .textBackgroundColor),
+                    in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                        .stroke(Color.primary.opacity(0.10), lineWidth: 0.75)
+                )
             }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .background(
-                Color(nsColor: .textBackgroundColor),
-                in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
-                    .stroke(Color.primary.opacity(0.10), lineWidth: 0.75)
-            )
 
             if vm.translateHistory.isEmpty {
                 SettingsCard {
@@ -937,6 +971,7 @@ struct SettingsView: View {
                             TranslateHistoryRow(
                                 item: item,
                                 locale: locale,
+                                onToggleStar: { vm.toggleHistoryStar(item) },
                                 onCopyTranslated: { vm.copyHistoryText(item.translated_text, translated: true) },
                                 onCopyOriginal: { vm.copyHistoryText(item.source_text, translated: false) },
                                 onOpenTranslate: { vm.openHistoryInTranslate(item) },
@@ -956,12 +991,12 @@ struct SettingsView: View {
             isPresented: $confirmClearHistory,
             titleVisibility: .visible
         ) {
-            Button(locale.str(L10n.Settings.historyClear), role: .destructive) {
+            Button(locale.str(L10n.Settings.historyClearUnstarred), role: .destructive) {
                 vm.clearTranslateHistory()
             }
             Button(locale.str(L10n.Common.cancel), role: .cancel) {}
         } message: {
-            Text(locale.str(L10n.Settings.historyConfirmMessage))
+            Text(locale.str(L10n.Settings.historyConfirmKeepStarred))
         }
         .sheet(item: $previewHistoryItem) { item in
             HistoryPreviewSheet(
@@ -1913,6 +1948,7 @@ private struct SidebarToast: View {
 private struct TranslateHistoryRow: View {
     let item: TranslateHistoryItem
     @ObservedObject var locale: ThemeLocaleService
+    let onToggleStar: () -> Void
     let onCopyTranslated: () -> Void
     let onCopyOriginal: () -> Void
     let onOpenTranslate: () -> Void
@@ -1925,6 +1961,21 @@ private struct TranslateHistoryRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
+            Button(action: onToggleStar) {
+                Image(systemName: item.starred ? PinClipIcons.starFilled : PinClipIcons.star)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(
+                        item.starred
+                            ? DesignTokens.Theme.Status.warning.color
+                            : DesignTokens.Theme.Text.tertiary.color
+                    )
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(locale.str(L10n.Settings.historyStarTooltip))
+            .padding(.top, 1)
+
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.source_text)
                     .font(.system(size: 13, weight: .medium))

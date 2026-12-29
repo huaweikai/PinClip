@@ -710,14 +710,42 @@ impl ClipboardStore {
         .map_err(|e| format!("Failed to reset clipboard id sequence: {e}"))?;
 
         if has_local_history > 0 && has_restored_history > 0 {
+            let mut has_local_starred = false;
+            if let Ok(mut stmt) = tx.prepare("PRAGMA table_info(translate_history)") {
+                if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(1)) {
+                    has_local_starred = rows.flatten().any(|c| c == "starred");
+                }
+            }
+            let mut has_restored_starred = false;
+            if let Ok(mut stmt) = tx.prepare("PRAGMA restored.table_info(translate_history)") {
+                if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(1)) {
+                    has_restored_starred = rows.flatten().any(|c| c == "starred");
+                }
+            }
             tx.execute("DELETE FROM translate_history", [])
                 .map_err(|e| e.to_string())?;
-            tx.execute(
-                "INSERT INTO translate_history (id, source_text, translated_text, source_lang, target_lang, provider_id, created_at) \
-                 SELECT id, source_text, translated_text, source_lang, target_lang, provider_id, created_at FROM restored.translate_history",
-                [],
-            )
-            .map_err(|e| format!("Failed to restore translation history: {e}"))?;
+            if has_local_starred {
+                let starred_expr = if has_restored_starred {
+                    "COALESCE(starred, 0)"
+                } else {
+                    "0"
+                };
+                tx.execute(
+                    &format!(
+                        "INSERT INTO translate_history (id, source_text, translated_text, source_lang, target_lang, provider_id, created_at, starred) \
+                         SELECT id, source_text, translated_text, source_lang, target_lang, provider_id, created_at, {starred_expr} FROM restored.translate_history"
+                    ),
+                    [],
+                )
+                .map_err(|e| format!("Failed to restore translation history: {e}"))?;
+            } else {
+                tx.execute(
+                    "INSERT INTO translate_history (id, source_text, translated_text, source_lang, target_lang, provider_id, created_at) \
+                     SELECT id, source_text, translated_text, source_lang, target_lang, provider_id, created_at FROM restored.translate_history",
+                    [],
+                )
+                .map_err(|e| format!("Failed to restore translation history: {e}"))?;
+            }
             tx.execute(
                 "INSERT OR REPLACE INTO sqlite_sequence (name, seq) SELECT 'translate_history', COALESCE(MAX(id), 0) FROM translate_history",
                 [],

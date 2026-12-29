@@ -867,12 +867,25 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
                 query: Option<String>,
                 #[serde(default)]
                 limit: Option<u32>,
+                #[serde(default)]
+                starred_only: bool,
             }
             let req: Req = parse_payload(payload).unwrap_or_default();
             let items = core
                 .translate
-                .history_list(req.query.as_deref(), req.limit)?;
+                .history_list(req.query.as_deref(), req.limit, req.starred_only)?;
             serde_json::to_value(items).map_err(|e| e.to_string())
+        }
+
+        "translate_history_toggle_star" => {
+            #[derive(Deserialize)]
+            struct Req {
+                id: i64,
+            }
+            let req: Req = parse_payload(payload)?;
+            let starred = core.translate.history_toggle_star(req.id)?;
+            handle.emit_event("translate:history-changed");
+            Ok(json!(starred))
         }
 
         "translate_history_delete" => {
@@ -887,9 +900,29 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
         }
 
         "translate_history_clear" => {
-            core.translate.history_clear()?;
+            #[derive(Deserialize, Default)]
+            struct Req {
+                #[serde(default)]
+                keep_starred: bool,
+            }
+            let req: Req = parse_payload(payload).unwrap_or_default();
+            core.translate.history_clear(req.keep_starred)?;
             handle.emit_event("translate:history-changed");
             Ok(Value::Null)
+        }
+
+        "translate_history_export" => {
+            #[derive(Deserialize, Default)]
+            struct Req {
+                #[serde(default)]
+                format: Option<String>,
+                #[serde(default)]
+                starred_only: bool,
+            }
+            let req: Req = parse_payload(payload).unwrap_or_default();
+            let fmt = req.format.as_deref().unwrap_or("markdown");
+            let content = core.translate.history_export(fmt, req.starred_only)?;
+            Ok(json!(content))
         }
 
         "translate_text" => {

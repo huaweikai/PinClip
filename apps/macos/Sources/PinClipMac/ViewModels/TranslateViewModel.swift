@@ -12,12 +12,17 @@ final class TranslateViewModel: ObservableObject {
     @Published private(set) var resolvedTargetLang: String?
     @Published private(set) var lastProviderId: String?
     @Published private(set) var fallbackFromProviderId: String?
+    @Published private(set) var dictionary: DictionaryEntry?
+    @Published private(set) var currentHistoryId: Int64?
+    @Published private(set) var isCurrentStarred: Bool = false
     @Published private(set) var noticeL10n: L10nText?
     @Published private(set) var errorMessage: String?
     @Published private(set) var errorCounter: Int = 0
     @Published private(set) var resultRevision: Int = 0
     @Published private(set) var identifierVariants: [IdentifierVariant] = []
     @Published private(set) var hudL10n: L10nText?
+
+    let speech = SpeechService()
 
     @Published private(set) var imagePath: String?
     @Published private(set) var loadedImage: NSImage?
@@ -40,6 +45,7 @@ final class TranslateViewModel: ObservableObject {
     }
 
     deinit {
+        speech.stop()
         hudClearWorkItem?.cancel()
         autoCloseWorkItem?.cancel()
         cleanupOwnedTempImage()
@@ -65,6 +71,7 @@ final class TranslateViewModel: ObservableObject {
     }
 
     func openForText(_ text: String) {
+        speech.stop()
         cancelAutoClose()
         cleanupOwnedTempImage()
         imagePath = nil
@@ -74,6 +81,9 @@ final class TranslateViewModel: ObservableObject {
         sourceText = text
         translatedText = ""
         identifierVariants = []
+        dictionary = nil
+        currentHistoryId = nil
+        isCurrentStarred = false
         detectedSourceLang = nil
         resolvedTargetLang = nil
         lastProviderId = nil
@@ -85,6 +95,7 @@ final class TranslateViewModel: ObservableObject {
     }
 
     func openForImage(at path: String, isOwnedTempFile: Bool) {
+        speech.stop()
         cancelAutoClose()
         cleanupOwnedTempImage()
         if isOwnedTempFile {
@@ -93,6 +104,9 @@ final class TranslateViewModel: ObservableObject {
         sourceText = ""
         translatedText = ""
         identifierVariants = []
+        dictionary = nil
+        currentHistoryId = nil
+        isCurrentStarred = false
         imagePath = path
         imageResult = nil
         errorMessage = nil
@@ -124,6 +138,9 @@ final class TranslateViewModel: ObservableObject {
         let gen = requestGeneration
         isLoading = true
         identifierVariants = []
+        dictionary = nil
+        currentHistoryId = nil
+        isCurrentStarred = false
         errorMessage = nil
         fallbackFromProviderId = nil
         noticeL10n = nil
@@ -140,6 +157,9 @@ final class TranslateViewModel: ObservableObject {
                     self.isLoading = false
                     self.translatedText = res.translated_text
                     self.identifierVariants = variants
+                    self.dictionary = (res.dictionary?.isEmpty == false) ? res.dictionary : nil
+                    self.currentHistoryId = res.history_id
+                    self.isCurrentStarred = res.history_starred ?? false
                     self.resultRevision &+= 1
                     self.lastProviderId = res.provider_id
                     self.fallbackFromProviderId = res.fallback_from
@@ -261,6 +281,7 @@ final class TranslateViewModel: ObservableObject {
             ? ""
             : translatedText
         guard !text.isEmpty else { return }
+        speech.stop()
         cancelAutoClose()
         PinMotion.haptic(.levelChange)
         let clientRef = client
@@ -272,6 +293,39 @@ final class TranslateViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    func toggleStarCurrent() {
+        guard let id = currentHistoryId else { return }
+        do {
+            let nowStarred = try client.toggleTranslateHistoryStar(id: id)
+            isCurrentStarred = nowStarred
+            PinMotion.haptic(.alignment)
+            let entry = nowStarred ? L10n.Translate.starredToast : L10n.Translate.unstarredToast
+            noticeL10n = entry
+            showHud(entry)
+        } catch {
+            errorMessage = error.localizedDescription
+            errorCounter &+= 1
+        }
+    }
+
+    func copyDictionaryTerm(_ term: String) {
+        let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(trimmed, forType: .string)
+        PinMotion.haptic(.generic)
+        noticeL10n = L10n.Translate.dictCopied
+        showHud(L10n.Translate.dictCopied)
+    }
+
+    func toggleSpeakSource() {
+        speech.toggleSpeak(sourceText, languageCode: detectedSourceLang, target: .source)
+    }
+
+    func toggleSpeakResult() {
+        speech.toggleSpeak(translatedText, languageCode: resolvedTargetLang ?? targetLang, target: .result)
     }
 
     /// Pins the current translated result (text mode or joined image blocks) as a floating desktop Text Pin.

@@ -392,6 +392,33 @@ public sealed class TranslateRequest
     public string? ProviderId { get; set; }
 }
 
+public sealed class DictionaryPosGroup
+{
+    [JsonPropertyName("pos")]
+    public string Pos { get; set; } = string.Empty;
+
+    [JsonPropertyName("terms")]
+    public List<string> Terms { get; set; } = [];
+}
+
+public sealed class DictionaryEntry
+{
+    [JsonPropertyName("phonetic")]
+    public string? Phonetic { get; set; }
+
+    [JsonPropertyName("target_phonetic")]
+    public string? TargetPhonetic { get; set; }
+
+    [JsonPropertyName("groups")]
+    public List<DictionaryPosGroup> Groups { get; set; } = [];
+
+    [JsonIgnore]
+    public bool IsEmpty =>
+        string.IsNullOrWhiteSpace(Phonetic)
+        && string.IsNullOrWhiteSpace(TargetPhonetic)
+        && Groups.Count == 0;
+}
+
 public sealed class TranslateResponse
 {
     [JsonPropertyName("provider_id")]
@@ -408,6 +435,15 @@ public sealed class TranslateResponse
 
     [JsonPropertyName("fallback_from")]
     public string? FallbackFrom { get; set; }
+
+    [JsonPropertyName("dictionary")]
+    public DictionaryEntry? Dictionary { get; set; }
+
+    [JsonPropertyName("history_id")]
+    public long? HistoryId { get; set; }
+
+    [JsonPropertyName("history_starred")]
+    public bool HistoryStarred { get; set; }
 }
 
 public sealed class TranslateHistoryItem
@@ -432,6 +468,9 @@ public sealed class TranslateHistoryItem
 
     [JsonPropertyName("created_at")]
     public long CreatedAt { get; set; }
+
+    [JsonPropertyName("starred")]
+    public bool Starred { get; set; }
 }
 
 public sealed class OcrTableResult

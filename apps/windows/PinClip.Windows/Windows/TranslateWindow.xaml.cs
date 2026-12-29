@@ -52,11 +52,14 @@ public partial class TranslateWindow : Window
     private string? _fallbackFromProviderId;
     private string? _detectedSourceLang;
     private string? _resolvedTargetLang;
+    private long? _currentHistoryId;
+    private bool _isCurrentStarred;
     private Func<string>? _statusNoticeProvider;
     private bool _isBusy;
     private string _activeImageView = "overlay";
     private bool _suppressSegmentEvents;
     private readonly WindowAnimator _animator;
+    private readonly SpeechService _speech = new();
     private DispatcherTimer? _autoCloseAfterCopyTimer;
 
     public event Action<string, bool>? PinTextRequested;
@@ -88,6 +91,7 @@ public partial class TranslateWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _speech.Dispose();
         CancelAutoCloseAfterCopy();
         _core.PluginsChanged -= RefreshProviders;
         ImageScanBeam.Stop();
@@ -118,6 +122,9 @@ public partial class TranslateWindow : Window
         ResultHeading.Text = L10n.TranslateResultLabel;
         NamingLabel.Text = L10n.TranslateNamingLabel;
         ClearSourceBtn.Content = L10n.TranslateClear;
+        SpeakSourceBtn.ToolTip = L10n.TranslateSpeakSource;
+        SpeakResultBtn.ToolTip = L10n.TranslateSpeakResult;
+        UpdateStarButtonUi();
         PinResultLabel.Text = L10n.TranslatePinResult;
         PinResultBtn.ToolTip = L10n.TranslatePinTooltip;
         ReplaceResultLabel.Text = L10n.TranslateReplaceOriginal;
@@ -188,13 +195,18 @@ public partial class TranslateWindow : Window
 
     private void ResetTranslationMeta()
     {
+        _speech.Stop();
         _lastProviderId = null;
         _fallbackFromProviderId = null;
         _detectedSourceLang = null;
         _resolvedTargetLang = null;
+        _currentHistoryId = null;
+        _isCurrentStarred = false;
         _statusNoticeProvider = null;
         _isBusy = false;
+        ClearDictionaryUi();
         ClearNamingChips();
+        UpdateStarButtonUi();
         UpdateDetectionAndStatusUi();
     }
 
@@ -371,6 +383,10 @@ public partial class TranslateWindow : Window
         ClearError();
         _statusNoticeProvider = null;
         _isBusy = true;
+        _currentHistoryId = null;
+        _isCurrentStarred = false;
+        UpdateStarButtonUi();
+        ClearDictionaryUi();
         ClearNamingChips();
         ResultTextBox.Visibility = Visibility.Collapsed;
         ResultSkeletonPanel.Visibility = Visibility.Visible;
@@ -396,6 +412,10 @@ public partial class TranslateWindow : Window
             _fallbackFromProviderId = resp.FallbackFrom;
             _detectedSourceLang = resp.DetectedSourceLang;
             _resolvedTargetLang = resp.ResolvedTargetLang;
+            _currentHistoryId = resp.HistoryId;
+            _isCurrentStarred = resp.HistoryStarred;
+            UpdateStarButtonUi();
+            RenderDictionaryUi(resp.Dictionary);
             UpdateDetectionAndStatusUi();
 
             try
@@ -722,6 +742,129 @@ public partial class TranslateWindow : Window
         SourceTextBox.Focus();
     }
 
+    private void SpeakSourceBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var text = SourceTextBox.Text.Trim();
+        if (string.IsNullOrEmpty(text)) return;
+        _speech.ToggleSpeak(text, _detectedSourceLang, SpeechService.Target.Source);
+    }
+
+    private void SpeakResultBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var text = ResultTextBox.Text.Trim();
+        if (string.IsNullOrEmpty(text)) return;
+        _speech.ToggleSpeak(text, _resolvedTargetLang ?? SelectedTargetLang, SpeechService.Target.Result);
+    }
+
+    private void StarResultBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentHistoryId is not { } id) return;
+        try
+        {
+            _isCurrentStarred = _core.ToggleTranslateHistoryStar(id);
+            UpdateStarButtonUi();
+            string msg = _isCurrentStarred ? L10n.TranslateStarredToast : L10n.TranslateUnstarredToast;
+            HudLayer.Show(msg, _isCurrentStarred ? "\uE735" : "\uE734");
+            _statusNoticeProvider = () => msg;
+            UpdateDetectionAndStatusUi();
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+        }
+    }
+
+    private void UpdateStarButtonUi()
+    {
+        if (StarResultBtn is null) return;
+        StarResultBtn.Visibility = _currentHistoryId.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        StarResultIcon.Text = _isCurrentStarred ? PinClipIcons.StarFilled : PinClipIcons.Star;
+        StarResultIcon.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            _isCurrentStarred ? "PinWarningBrush" : "PinTextSecondaryBrush");
+        StarResultBtn.ToolTip = _isCurrentStarred ? L10n.TranslateStarRemove : L10n.TranslateStarAdd;
+    }
+
+    private void ClearDictionaryUi()
+    {
+        if (PhoneticBadge is not null)
+        {
+            PhoneticBadge.Visibility = Visibility.Collapsed;
+            PhoneticText.Text = string.Empty;
+        }
+        if (DictGroupsPanel is not null)
+        {
+            DictGroupsPanel.Children.Clear();
+            DictBarBorder.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void RenderDictionaryUi(DictionaryEntry? dict)
+    {
+        ClearDictionaryUi();
+        if (dict is null || dict.IsEmpty) return;
+
+        if (!string.IsNullOrWhiteSpace(dict.Phonetic))
+        {
+            PhoneticText.Text = $"/{dict.Phonetic}/";
+            PhoneticBadge.Visibility = Visibility.Visible;
+        }
+
+        if (dict.Groups.Count == 0) return;
+
+        var chipStyle = TryFindResource("SecondaryButtonStyle") as Style;
+        foreach (var group in dict.Groups)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+            var posBadge = new Border
+            {
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Top,
+                Child = new TextBlock
+                {
+                    Text = group.Pos,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                }
+            };
+            posBadge.SetResourceReference(Border.BackgroundProperty, "PinAccentSoftBrush");
+            ((TextBlock)posBadge.Child).SetResourceReference(TextBlock.ForegroundProperty, "PinAccentBrush");
+            DockPanel.SetDock(posBadge, Dock.Left);
+            row.Children.Add(posBadge);
+
+            var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
+            foreach (var term in group.Terms)
+            {
+                var captured = term;
+                var btn = new System.Windows.Controls.Button
+                {
+                    Content = captured,
+                    FontSize = 11.5,
+                    Padding = new Thickness(7, 2, 7, 2),
+                    Margin = new Thickness(0, 0, 5, 4),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                };
+                if (chipStyle is not null) btn.Style = chipStyle;
+                btn.Click += (_, _) =>
+                {
+                    try
+                    {
+                        System.Windows.Clipboard.SetText(captured);
+                        HudLayer.Show(L10n.TranslateDictCopied, "\uE73E");
+                    }
+                    catch { /* ignore transient clipboard lock */ }
+                };
+                wrap.Children.Add(btn);
+            }
+            row.Children.Add(wrap);
+            DictGroupsPanel.Children.Add(row);
+        }
+
+        DictBarBorder.Visibility = Visibility.Visible;
+    }
+
     private void PinResultBtn_Click(object sender, RoutedEventArgs e)
     {
         string text = _isImageMode
@@ -746,6 +889,7 @@ public partial class TranslateWindow : Window
         if (_isImageMode) return;
         string text = ResultTextBox.Text;
         if (string.IsNullOrWhiteSpace(text)) return;
+        _speech.Stop();
         CancelAutoCloseAfterCopy();
         Close();
         _ = Task.Run(() =>

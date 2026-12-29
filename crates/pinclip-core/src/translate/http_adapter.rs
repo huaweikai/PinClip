@@ -613,6 +613,7 @@ async fn execute_translate_request(
         return Ok(TranslateOutput {
             translated_text: raw_body.trim().to_string(),
             detected_source_lang: None,
+            dictionary: None,
         });
     }
 
@@ -722,6 +723,7 @@ async fn execute_translate_request(
     Ok(TranslateOutput {
         translated_text,
         detected_source_lang,
+        dictionary: None,
     })
 }
 
@@ -1065,6 +1067,7 @@ pub async fn translate_batch(
         return Ok(BatchTranslateOutput {
             translations: Vec::new(),
             detected_source_lang: None,
+            dictionary: None,
         });
     }
 
@@ -1073,6 +1076,7 @@ pub async fn translate_batch(
         return Ok(BatchTranslateOutput {
             translations: vec![one.translated_text],
             detected_source_lang: one.detected_source_lang,
+            dictionary: one.dictionary,
         });
     }
 
@@ -1118,6 +1122,7 @@ pub async fn translate_batch(
     Ok(BatchTranslateOutput {
         translations: results,
         detected_source_lang: detected_lang,
+        dictionary: None,
     })
 }
 

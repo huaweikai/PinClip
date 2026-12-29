@@ -139,6 +139,22 @@ pub struct TranslateRequest {
     pub allow_fallback: Option<bool>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DictionaryPosGroup {
+    pub pos: String,
+    pub terms: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DictionaryEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phonetic: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_phonetic: Option<String>,
+    #[serde(default)]
+    pub groups: Vec<DictionaryPosGroup>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TranslateResponse {
     pub provider_id: String,
@@ -147,6 +163,12 @@ pub struct TranslateResponse {
     pub resolved_target_lang: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dictionary: Option<DictionaryEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_id: Option<i64>,
+    #[serde(default)]
+    pub history_starred: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -212,11 +234,13 @@ pub enum PendingTranslatePayload {
 pub struct TranslateOutput {
     pub translated_text: String,
     pub detected_source_lang: Option<String>,
+    pub dictionary: Option<DictionaryEntry>,
 }
 
 pub struct BatchTranslateOutput {
     pub translations: Vec<String>,
     pub detected_source_lang: Option<String>,
+    pub dictionary: Option<DictionaryEntry>,
 }
 
 struct RegistryData {
@@ -658,22 +682,29 @@ impl TranslateManager {
         let detected_source_lang = batch
             .detected_source_lang
             .or_else(|| detect_local_lang(text).map(str::to_string));
+        let dictionary = batch.dictionary;
         let translated_text = batch.translations.into_iter().next().unwrap_or_default();
         // Persist text translations for the Settings → Translation History list.
         // Best-effort: a history write failure must never fail the translation itself.
-        let _ = self.history.record_now(
+        let (history_id, history_starred) = match self.history.record_now(
             text,
             &translated_text,
             detected_source_lang.as_deref(),
             &resolved_target,
             &actual_provider,
-        );
+        ) {
+            Ok((id, starred)) => (Some(id), starred),
+            Err(_) => (None, false),
+        };
         Ok(TranslateResponse {
             provider_id: actual_provider,
             translated_text,
             detected_source_lang,
             resolved_target_lang: resolved_target,
             fallback_from,
+            dictionary,
+            history_id,
+            history_starred,
         })
     }
 
@@ -681,16 +712,25 @@ impl TranslateManager {
         &self,
         query: Option<&str>,
         limit: Option<u32>,
+        starred_only: bool,
     ) -> Result<Vec<TranslateHistoryItem>, String> {
-        self.history.list(query, limit)
+        self.history.list(query, limit, starred_only)
+    }
+
+    pub fn history_toggle_star(&self, id: i64) -> Result<bool, String> {
+        self.history.toggle_star(id)
     }
 
     pub fn history_delete(&self, id: i64) -> Result<(), String> {
         self.history.delete(id)
     }
 
-    pub fn history_clear(&self) -> Result<(), String> {
-        self.history.clear()
+    pub fn history_clear(&self, keep_starred: bool) -> Result<(), String> {
+        self.history.clear(keep_starred)
+    }
+
+    pub fn history_export(&self, format: &str, starred_only: bool) -> Result<String, String> {
+        self.history.export(format, starred_only)
     }
 
     pub async fn translate_image(

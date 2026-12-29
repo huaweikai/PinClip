@@ -660,6 +660,24 @@ public static class L10n
     public static string CaptureHintSilentOcr => I18n.T("截图提字 (OCR)：单击窗口或拖拽框选 · 松手即识别并复制 · Esc 取消", "Screenshot OCR: Click window or drag to select · Auto-copies text · Esc to cancel");
     public static string CaptureOcrCopiedPrefix => I18n.T("已识别并复制 ", "OCR copied ");
     public static string CaptureOcrCopiedSuffix => I18n.T(" 段文字", " text blocks");
+    public static string TranslateSpeakSource => I18n.T("朗读原文", "Speak Source");
+    public static string TranslateSpeakResult => I18n.T("朗读译文", "Speak Result");
+    public static string TranslateSpeakStop => I18n.T("停止朗读", "Stop Speaking");
+    public static string TranslateStarAdd => I18n.T("收藏到生词本", "Star to Vocabulary");
+    public static string TranslateStarRemove => I18n.T("取消收藏", "Remove Star");
+    public static string TranslateStarredToast => I18n.T("已收藏到生词本", "Saved to vocabulary");
+    public static string TranslateUnstarredToast => I18n.T("已取消收藏", "Removed from vocabulary");
+    public static string TranslateDictLabel => I18n.T("词典释义", "Dictionary");
+    public static string TranslateDictCopied => I18n.T("已复制释义", "Definition copied");
+    public static string SettingsHistoryFilterAll => I18n.T("全部", "All");
+    public static string SettingsHistoryFilterStarred => I18n.T("已收藏", "Starred");
+    public static string SettingsHistoryStarTooltip => I18n.T("收藏（免受 200 条上限清理）", "Star (exempt from 200-item trim)");
+    public static string SettingsHistoryExportMd => I18n.T("导出 Markdown", "Export Markdown");
+    public static string SettingsHistoryExportCsv => I18n.T("导出 CSV", "Export CSV");
+    public static string SettingsHistoryExported => I18n.T("已导出翻译记录", "Translation history exported");
+    public static string SettingsHistoryExportEmpty => I18n.T("暂无可导出的翻译记录", "No translation records to export");
+    public static string SettingsHistoryClearUnstarred => I18n.T("清空未收藏", "Clear Unstarred");
+    public static string SettingsHistoryConfirmKeepStarred => I18n.T("仅清空未收藏的历史记录，已收藏的生词本条目会保留。", "Only unstarred items will be cleared; starred vocabulary entries are preserved.");
 }
 
 public static class DesignTokens
@@ -1053,6 +1071,11 @@ public static class PinClipIcons
     public const string Redo = "\uE7A6";
     public const string Reset = "\uE777";
     public const string Replace = "\uE77F";
+    public const string Star = "\uE734";
+    public const string StarFilled = "\uE735";
+    public const string Speak = "\uE767";
+    public const string SpeakStop = "\uE71A";
+    public const string Export = "\uEDE1";
 }
 
 public enum PinIconMotionKind

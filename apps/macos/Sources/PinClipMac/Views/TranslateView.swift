@@ -4,8 +4,15 @@ import SwiftUI
 struct TranslateView: View {
     @ObservedObject var vm: TranslateViewModel
     @ObservedObject var locale: ThemeLocaleService
+    @ObservedObject private var speech: SpeechService
     @StateObject private var textCopyMorph = PinCheckMorphState()
     @StateObject private var imageCopyMorph = PinCheckMorphState()
+
+    init(vm: TranslateViewModel, locale: ThemeLocaleService) {
+        self.vm = vm
+        self.locale = locale
+        self._speech = ObservedObject(wrappedValue: vm.speech)
+    }
 
     @State private var errorShake: CGFloat = 0
 
@@ -209,26 +216,106 @@ struct TranslateView: View {
 
     private var textModeView: some View {
         VStack(spacing: DesignTokens.Space.s3) {
-            TextEditor(text: $vm.sourceText)
-                .font(.system(size: 14))
-                .scrollContentBackground(.hidden)
-                .padding(DesignTokens.Space.s2)
-                .background(
-                    DesignTokens.Theme.Card.rest.color,
-                    in: RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
-                        .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 0.75)
-                )
-                .frame(minHeight: 120)
+            ZStack(alignment: .topTrailing) {
+                TextEditor(text: $vm.sourceText)
+                    .font(.system(size: 14))
+                    .scrollContentBackground(.hidden)
+                    .padding(DesignTokens.Space.s2)
+                    .padding(.trailing, 26)
+                    .background(
+                        DesignTokens.Theme.Card.rest.color,
+                        in: RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
+                            .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 0.75)
+                    )
+                    .frame(minHeight: 112)
+
+                if !vm.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let isSpeakingSrc = speech.activeTarget == .source
+                    Button {
+                        vm.toggleSpeakSource()
+                    } label: {
+                        Image(systemName: isSpeakingSrc ? PinClipIcons.speakStop : PinClipIcons.speak)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(
+                                isSpeakingSrc
+                                    ? DesignTokens.Theme.Accent.fg.color
+                                    : DesignTokens.Theme.Text.secondary.color
+                            )
+                            .frame(width: 24, height: 24)
+                            .background(
+                                (isSpeakingSrc ? DesignTokens.Theme.Accent.soft.color : DesignTokens.Theme.Control.track.color),
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(locale.str(isSpeakingSrc ? L10n.Translate.speakStop : L10n.Translate.speakSource))
+                    .padding(8)
+                }
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text(locale.str(L10n.Translate.resultLabel))
                         .font(DesignTokens.TypeScale.caption.swiftUIFont)
                         .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                    if let phonetic = vm.dictionary?.phonetic, !phonetic.isEmpty {
+                        Text("/\(phonetic)/")
+                            .font(DesignTokens.TypeScale.mono.swiftUIFont)
+                            .foregroundColor(DesignTokens.Theme.Accent.fg.color)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                DesignTokens.Theme.Accent.soft.color,
+                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            )
+                    }
                     Spacer()
+
+                    let isSpeakingRes = speech.activeTarget == .result
+                    Button {
+                        vm.toggleSpeakResult()
+                    } label: {
+                        Image(systemName: isSpeakingRes ? PinClipIcons.speakStop : PinClipIcons.speak)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(
+                                isSpeakingRes
+                                    ? DesignTokens.Theme.Accent.fg.color
+                                    : DesignTokens.Theme.Text.secondary.color
+                            )
+                            .frame(width: 24, height: 22)
+                            .background(
+                                (isSpeakingRes ? DesignTokens.Theme.Accent.soft.color : DesignTokens.Theme.Control.track.color),
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(vm.translatedText.isEmpty)
+                    .help(locale.str(isSpeakingRes ? L10n.Translate.speakStop : L10n.Translate.speakResult))
+
+                    if vm.currentHistoryId != nil {
+                        Button {
+                            vm.toggleStarCurrent()
+                        } label: {
+                            Image(systemName: vm.isCurrentStarred ? PinClipIcons.starFilled : PinClipIcons.star)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundColor(
+                                    vm.isCurrentStarred
+                                        ? DesignTokens.Theme.Status.warning.color
+                                        : DesignTokens.Theme.Text.secondary.color
+                                )
+                                .frame(width: 24, height: 22)
+                                .background(
+                                    (vm.isCurrentStarred ? DesignTokens.Theme.Status.warningSoft.color : DesignTokens.Theme.Control.track.color),
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(locale.str(vm.isCurrentStarred ? L10n.Translate.starRemove : L10n.Translate.starAdd))
+                    }
+
                     Button {
                         vm.pinTranslatedResult()
                     } label: {
@@ -311,13 +398,61 @@ struct TranslateView: View {
                     Spacer(minLength: 0)
                 } else {
                     ScrollView {
-                        Text(vm.translatedText)
-                            .font(.system(size: 14.5))
-                            .foregroundColor(DesignTokens.Theme.Text.primary.color)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .id(vm.resultRevision)
-                            .pinStaggerReveal(index: 0, maxAnimated: 1, yOffset: 4)
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(vm.translatedText)
+                                .font(.system(size: 14.5))
+                                .foregroundColor(DesignTokens.Theme.Text.primary.color)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(vm.resultRevision)
+                                .pinStaggerReveal(index: 0, maxAnimated: 1, yOffset: 4)
+
+                            if let dict = vm.dictionary, !dict.groups.isEmpty {
+                                Divider()
+                                    .overlay(DesignTokens.Theme.Border.divider.color)
+
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(locale.str(L10n.Translate.dictLabel))
+                                        .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                                        .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+
+                                    ForEach(dict.groups) { group in
+                                        HStack(alignment: .top, spacing: 8) {
+                                            Text(group.pos)
+                                                .font(.system(size: 10.5, weight: .semibold))
+                                                .foregroundColor(DesignTokens.Theme.Accent.fg.color)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(
+                                                    DesignTokens.Theme.Accent.soft.color,
+                                                    in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                                )
+
+                                            ScrollView(.horizontal, showsIndicators: false) {
+                                                HStack(spacing: 5) {
+                                                    ForEach(group.terms, id: \.self) { term in
+                                                        Button {
+                                                            vm.copyDictionaryTerm(term)
+                                                        } label: {
+                                                            Text(term)
+                                                                .font(.system(size: 12.5))
+                                                                .foregroundColor(DesignTokens.Theme.Text.primary.color)
+                                                                .padding(.horizontal, 7)
+                                                                .padding(.vertical, 2)
+                                                                .background(
+                                                                    DesignTokens.Theme.Control.track.color,
+                                                                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                                )
+                                                        }
+                                                        .buttonStyle(.plain)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if !vm.identifierVariants.isEmpty {

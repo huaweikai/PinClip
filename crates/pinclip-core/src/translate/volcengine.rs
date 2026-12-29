@@ -71,6 +71,7 @@ pub async fn translate_batch(
         return Ok(BatchTranslateOutput {
             translations: Vec::new(),
             detected_source_lang: None,
+            dictionary: None,
         });
     }
 
@@ -157,6 +158,7 @@ pub async fn translate_batch(
     Ok(BatchTranslateOutput {
         translations,
         detected_source_lang: detected,
+        dictionary: None,
     })
 }
 

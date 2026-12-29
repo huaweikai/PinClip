@@ -672,5 +672,24 @@
   "clipboard_annotate_tooltip_win": "打开标注编辑器 / 一键隐私打码 (Ctrl+E)",
   "capture_hint_silent_ocr": "截图提字 (OCR)：单击窗口或拖拽框选 · 松手即识别并复制 · Esc 取消",
   "capture_ocr_copied_prefix": "已识别并复制 ",
-  "capture_ocr_copied_suffix": " 段文字"
+  "capture_ocr_copied_suffix": " 段文字",
+
+  "translate_speak_source": "朗读原文",
+  "translate_speak_result": "朗读译文",
+  "translate_speak_stop": "停止朗读",
+  "translate_star_add": "收藏到生词本",
+  "translate_star_remove": "取消收藏",
+  "translate_starred_toast": "已收藏到生词本",
+  "translate_unstarred_toast": "已取消收藏",
+  "translate_dict_label": "词典释义",
+  "translate_dict_copied": "已复制释义",
+  "settings_history_filter_all": "全部",
+  "settings_history_filter_starred": "已收藏",
+  "settings_history_star_tooltip": "收藏（免受 200 条上限清理）",
+  "settings_history_export_md": "导出 Markdown",
+  "settings_history_export_csv": "导出 CSV",
+  "settings_history_exported": "已导出翻译记录",
+  "settings_history_export_empty": "暂无可导出的翻译记录",
+  "settings_history_clear_unstarred": "清空未收藏",
+  "settings_history_confirm_keep_starred": "仅清空未收藏的历史记录，已收藏的生词本条目会保留。"
 }

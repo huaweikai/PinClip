@@ -307,12 +307,32 @@ struct TranslatorPluginView: Codable, Identifiable, Equatable {
     let custom_spec_json: String?
 }
 
+struct DictionaryPosGroup: Codable, Equatable, Identifiable {
+    let pos: String
+    let terms: [String]
+
+    var id: String { pos }
+}
+
+struct DictionaryEntry: Codable, Equatable {
+    let phonetic: String?
+    let target_phonetic: String?
+    let groups: [DictionaryPosGroup]
+
+    var isEmpty: Bool {
+        (phonetic?.isEmpty ?? true) && (target_phonetic?.isEmpty ?? true) && groups.isEmpty
+    }
+}
+
 struct TranslateResponse: Codable {
     let provider_id: String
     let translated_text: String
     let detected_source_lang: String?
     let resolved_target_lang: String
     let fallback_from: String?
+    let dictionary: DictionaryEntry?
+    let history_id: Int64?
+    let history_starred: Bool?
 }
 
 struct PluginDebugLogEntry: Codable, Identifiable, Equatable {
@@ -344,6 +364,39 @@ struct TranslateHistoryItem: Codable, Identifiable, Equatable {
     let target_lang: String
     let provider_id: String
     let created_at: Int64
+    let starred: Bool
+
+    init(
+        id: Int64,
+        source_text: String,
+        translated_text: String,
+        source_lang: String?,
+        target_lang: String,
+        provider_id: String,
+        created_at: Int64,
+        starred: Bool = false
+    ) {
+        self.id = id
+        self.source_text = source_text
+        self.translated_text = translated_text
+        self.source_lang = source_lang
+        self.target_lang = target_lang
+        self.provider_id = provider_id
+        self.created_at = created_at
+        self.starred = starred
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int64.self, forKey: .id)
+        source_text = try c.decode(String.self, forKey: .source_text)
+        translated_text = try c.decode(String.self, forKey: .translated_text)
+        source_lang = try c.decodeIfPresent(String.self, forKey: .source_lang)
+        target_lang = try c.decode(String.self, forKey: .target_lang)
+        provider_id = try c.decode(String.self, forKey: .provider_id)
+        created_at = try c.decode(Int64.self, forKey: .created_at)
+        starred = try c.decodeIfPresent(Bool.self, forKey: .starred) ?? false
+    }
 }
 
 struct OcrBlock: Codable, Identifiable, Equatable {
@@ -931,8 +984,12 @@ final class PinClipClient: ObservableObject {
         try invoke("translate_clear_debug_logs")
     }
 
-    func listTranslateHistory(limit: Int? = nil, query: String? = nil) throws -> [TranslateHistoryItem] {
-        var payload: [String: Any] = [:]
+    func listTranslateHistory(
+        limit: Int? = nil,
+        query: String? = nil,
+        starredOnly: Bool = false
+    ) throws -> [TranslateHistoryItem] {
+        var payload: [String: Any] = ["starred_only": starredOnly]
         if let limit { payload["limit"] = limit }
         if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             payload["query"] = query
@@ -940,11 +997,25 @@ final class PinClipClient: ObservableObject {
         return try invoke("translate_history_list", payload: payload)
     }
 
+    @discardableResult
+    func toggleTranslateHistoryStar(id: Int64) throws -> Bool {
+        try invoke("translate_history_toggle_star", payload: ["id": id])
+    }
+
     func deleteTranslateHistoryItem(id: Int64) throws {
         try invokeVoid("translate_history_delete", payload: ["id": id])
     }
 
-    func clearTranslateHistory() throws { try invokeVoid("translate_history_clear") }
+    func clearTranslateHistory(keepStarred: Bool = false) throws {
+        try invokeVoid("translate_history_clear", payload: ["keep_starred": keepStarred])
+    }
+
+    func exportTranslateHistory(format: String, starredOnly: Bool = false) throws -> String {
+        try invoke("translate_history_export", payload: [
+            "format": format,
+            "starred_only": starredOnly
+        ])
+    }
 
     func testProvider(id: String) throws -> TranslateResponse {
         try invoke("translate_test_provider", payload: ["provider_id": id])

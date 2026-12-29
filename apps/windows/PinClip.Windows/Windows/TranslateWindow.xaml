@@ -136,14 +136,23 @@
                                    FontWeight="SemiBold"
                                    VerticalAlignment="Center"
                                    Foreground="{DynamicResource PinTextSecondaryBrush}" />
-                        <Button x:Name="ClearSourceBtn"
-                                DockPanel.Dock="Right"
-                                HorizontalAlignment="Right"
-                                Style="{StaticResource SecondaryButtonStyle}"
-                                Content="清空"
-                                FontSize="11"
-                                Padding="8,2"
-                                Click="ClearSourceBtn_Click" />
+                        <StackPanel DockPanel.Dock="Right"
+                                    HorizontalAlignment="Right"
+                                    Orientation="Horizontal">
+                            <Button x:Name="SpeakSourceBtn"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="7,2"
+                                    Margin="0,0,6,0"
+                                    Click="SpeakSourceBtn_Click">
+                                <TextBlock x:Name="SpeakSourceIcon" Text="&#xE767;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                            </Button>
+                            <Button x:Name="ClearSourceBtn"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Content="清空"
+                                    FontSize="11"
+                                    Padding="8,2"
+                                    Click="ClearSourceBtn_Click" />
+                        </StackPanel>
                     </DockPanel>
                     <TextBox x:Name="SourceTextBox"
                              Style="{StaticResource SeamlessTextBoxStyle}"
@@ -163,15 +172,44 @@
                     Padding="14,10">
                 <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-                        <TextBlock x:Name="ResultHeading"
-                                   Text="译文"
-                                   FontSize="11.5"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource PinAccentBrush}" />
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock x:Name="ResultHeading"
+                                       Text="译文"
+                                       FontSize="11.5"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource PinAccentBrush}" />
+                            <Border x:Name="PhoneticBadge"
+                                    Visibility="Collapsed"
+                                    CornerRadius="5"
+                                    Background="{DynamicResource PinAccentSoftBrush}"
+                                    Padding="6,1.5"
+                                    Margin="8,0,0,0"
+                                    VerticalAlignment="Center">
+                                <TextBlock x:Name="PhoneticText"
+                                           FontFamily="{StaticResource PinMonoFont}"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource PinAccentBrush}" />
+                            </Border>
+                        </StackPanel>
                         <StackPanel DockPanel.Dock="Right"
                                     HorizontalAlignment="Right"
                                     Orientation="Horizontal">
+                            <Button x:Name="SpeakResultBtn"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="7,3"
+                                    Margin="0,0,6,0"
+                                    Click="SpeakResultBtn_Click">
+                                <TextBlock x:Name="SpeakResultIcon" Text="&#xE767;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                            </Button>
+                            <Button x:Name="StarResultBtn"
+                                    Visibility="Collapsed"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="7,3"
+                                    Margin="0,0,6,0"
+                                    Click="StarResultBtn_Click">
+                                <TextBlock x:Name="StarResultIcon" Text="&#xE734;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
+                            </Button>
                             <Button x:Name="PinResultBtn"
                                     Style="{StaticResource SecondaryButtonStyle}"
                                     FontSize="11"
@@ -206,6 +244,19 @@
                             </Button>
                         </StackPanel>
                     </DockPanel>
+                    <Border x:Name="DictBarBorder"
+                            DockPanel.Dock="Bottom"
+                            Visibility="Collapsed"
+                            BorderBrush="{DynamicResource PinDividerBrush}"
+                            BorderThickness="0,1,0,0"
+                            Padding="0,8,0,0"
+                            Margin="0,8,0,0"
+                            MaxHeight="116">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="DictGroupsPanel" />
+                        </ScrollViewer>
+                    </Border>
                     <Border x:Name="NamingBarBorder"
                             DockPanel.Dock="Bottom"
                             Visibility="Collapsed"

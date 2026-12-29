@@ -672,5 +672,24 @@
   "clipboard_annotate_tooltip_win": "Open annotation editor / privacy redact (Ctrl+E)",
   "capture_hint_silent_ocr": "Screenshot OCR: Click window or drag to select · Auto-copies text · Esc to cancel",
   "capture_ocr_copied_prefix": "OCR copied ",
-  "capture_ocr_copied_suffix": " text blocks"
+  "capture_ocr_copied_suffix": " text blocks",
+
+  "translate_speak_source": "Speak Source",
+  "translate_speak_result": "Speak Result",
+  "translate_speak_stop": "Stop Speaking",
+  "translate_star_add": "Star to Vocabulary",
+  "translate_star_remove": "Remove Star",
+  "translate_starred_toast": "Saved to vocabulary",
+  "translate_unstarred_toast": "Removed from vocabulary",
+  "translate_dict_label": "Dictionary",
+  "translate_dict_copied": "Definition copied",
+  "settings_history_filter_all": "All",
+  "settings_history_filter_starred": "Starred",
+  "settings_history_star_tooltip": "Star (exempt from 200-item trim)",
+  "settings_history_export_md": "Export Markdown",
+  "settings_history_export_csv": "Export CSV",
+  "settings_history_exported": "Translation history exported",
+  "settings_history_export_empty": "No translation records to export",
+  "settings_history_clear_unstarred": "Clear Unstarred",
+  "settings_history_confirm_keep_starred": "Only unstarred items will be cleared; starred vocabulary entries are preserved."
 }

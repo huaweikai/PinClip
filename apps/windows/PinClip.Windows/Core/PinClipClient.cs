@@ -246,14 +246,18 @@ public sealed class PinClipClient : IDisposable
     public PluginDebugLogState GetPluginDebugLogState() => Invoke<PluginDebugLogState>("translate_debug_log_state");
     public PluginDebugLogState SetPluginDebugLogging(bool enabled) => Invoke<PluginDebugLogState>("translate_set_debug_logging", new { enabled });
     public PluginDebugLogState ClearPluginDebugLogs() => Invoke<PluginDebugLogState>("translate_clear_debug_logs");
-    public List<TranslateHistoryItem> ListTranslateHistory(uint? limit = null, string? query = null) =>
+    public List<TranslateHistoryItem> ListTranslateHistory(uint? limit = null, string? query = null, bool starredOnly = false) =>
         Invoke<List<TranslateHistoryItem>>("translate_history_list", new
         {
             limit,
-            query = string.IsNullOrWhiteSpace(query) ? null : query
+            query = string.IsNullOrWhiteSpace(query) ? null : query,
+            starred_only = starredOnly
         });
+    public bool ToggleTranslateHistoryStar(long id) => Invoke<bool>("translate_history_toggle_star", new { id });
     public void DeleteTranslateHistoryItem(long id) => InvokeVoid("translate_history_delete", new { id });
-    public void ClearTranslateHistory() => InvokeVoid("translate_history_clear");
+    public void ClearTranslateHistory(bool keepStarred = false) => InvokeVoid("translate_history_clear", new { keep_starred = keepStarred });
+    public string ExportTranslateHistory(string format, bool starredOnly = false) =>
+        Invoke<string>("translate_history_export", new { format, starred_only = starredOnly });
 
     public Task<TranslateResponse> TranslateTextAsync(TranslateRequest req) => InvokeAsync<TranslateResponse>("translate_text", req);
     public Task<TranslateResponse> TestProviderAsync(string providerId) => InvokeAsync<TranslateResponse>("translate_test_provider", new { provider_id = providerId });

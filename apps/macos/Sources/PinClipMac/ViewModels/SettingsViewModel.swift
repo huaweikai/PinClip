@@ -88,6 +88,12 @@ final class SettingsViewModel: ObservableObject {
     @Published var customPluginJson: String = PluginTemplates.presets.first?.specJson ?? ""
     @Published private(set) var translateHistory: [TranslateHistoryItem] = []
     @Published private(set) var hasAnyTranslateHistory: Bool = false
+    @Published var historyFilter: String = "all" {
+        didSet {
+            guard selectedSection == .history, historyFilter != oldValue else { return }
+            loadTranslateHistory()
+        }
+    }
     @Published var historyQuery: String = "" {
         didSet {
             guard selectedSection == .history else { return }
@@ -743,10 +749,15 @@ final class SettingsViewModel: ObservableObject {
     func loadTranslateHistory() {
         historyReloadWorkItem?.cancel()
         let query = historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let starredOnly = historyFilter == "starred"
         lastHistoryQuery = query
         do {
-            translateHistory = try client.listTranslateHistory(limit: 200, query: query.isEmpty ? nil : query)
-            if query.isEmpty {
+            translateHistory = try client.listTranslateHistory(
+                limit: starredOnly ? 1000 : 200,
+                query: query.isEmpty ? nil : query,
+                starredOnly: starredOnly
+            )
+            if query.isEmpty && !starredOnly {
                 hasAnyTranslateHistory = !translateHistory.isEmpty
             } else {
                 hasAnyTranslateHistory = !((try? client.listTranslateHistory(limit: 1)) ?? []).isEmpty
@@ -787,6 +798,42 @@ final class SettingsViewModel: ObservableObject {
         actions.openTranslateWithText(item.source_text)
     }
 
+    func toggleHistoryStar(_ item: TranslateHistoryItem) {
+        do {
+            let nowStarred = try client.toggleTranslateHistoryStar(id: item.id)
+            loadTranslateHistory()
+            showSuccess(locale.str(nowStarred ? L10n.Translate.starredToast : L10n.Translate.unstarredToast))
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func exportTranslateHistory(format: String) {
+        let starredOnly = historyFilter == "starred"
+        do {
+            let items = try client.listTranslateHistory(limit: 1, starredOnly: starredOnly)
+            if items.isEmpty {
+                showError(locale.str(L10n.Settings.historyExportEmpty))
+                return
+            }
+            let content = try client.exportTranslateHistory(format: format, starredOnly: starredOnly)
+            let isCsv = format.lowercased() == "csv"
+            let ext = isCsv ? "csv" : "md"
+            let panel = NSSavePanel()
+            panel.canCreateDirectories = true
+            panel.nameFieldStringValue = starredOnly ? "PinClip_Vocabulary.\(ext)" : "PinClip_Translate_History.\(ext)"
+            if let ut = UTType(filenameExtension: ext) {
+                panel.allowedContentTypes = [ut]
+            }
+            if panel.runModal() == .OK, let url = panel.url {
+                try content.write(to: url, atomically: true, encoding: .utf8)
+                showSuccess("\(locale.str(L10n.Settings.historyExported)): \(url.lastPathComponent)")
+            }
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
     func deleteTranslateHistoryItem(_ item: TranslateHistoryItem) {
         do {
             try client.deleteTranslateHistoryItem(id: item.id)
@@ -799,10 +846,9 @@ final class SettingsViewModel: ObservableObject {
 
     func clearTranslateHistory() {
         do {
-            try client.clearTranslateHistory()
-            translateHistory = []
-            hasAnyTranslateHistory = false
+            try client.clearTranslateHistory(keepStarred: true)
             if !historyQuery.isEmpty { historyQuery = "" }
+            loadTranslateHistory()
             showSuccess(locale.str(L10n.Settings.historyCleared))
         } catch {
             showError(error.localizedDescription)

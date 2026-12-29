@@ -41,6 +41,8 @@ public partial class SettingsWindow : Window
     private const int HistoryListLimit = 200;
     private readonly System.Windows.Threading.DispatcherTimer _historySearchDebounce;
     private bool _suppressHistorySearchEvents;
+    private bool _suppressHistoryFilterEvents;
+    private string _historyFilter = "all";
     private string _historyAppliedQuery = string.Empty;
     private TranslateHistoryItem? _previewHistoryItem;
 
@@ -75,6 +77,13 @@ public partial class SettingsWindow : Window
                 ShowStatus(L10n.SettingsStatusMotionUpdated);
             }
             catch (Exception ex) { ShowError(ex.Message); }
+        };
+
+        HistoryFilterSegment.SelectionChanged += key =>
+        {
+            if (_suppressHistoryFilterEvents) return;
+            _historyFilter = key;
+            RefreshHistory();
         };
 
         RefreshNavBadges();
@@ -324,7 +333,16 @@ public partial class SettingsWindow : Window
         HistoryHeading.Text = L10n.SettingsTabHistory;
         HistorySub.Text = L10n.SettingsHistorySubtitle;
         HistorySearchPlaceholder.Text = L10n.SettingsHistorySearchPlaceholder;
-        ClearHistoryBtn.Content = L10n.SettingsHistoryClear;
+        ExportHistoryMdBtn.Content = L10n.SettingsHistoryExportMd;
+        ExportHistoryCsvBtn.Content = L10n.SettingsHistoryExportCsv;
+        ClearHistoryBtn.Content = L10n.SettingsHistoryClearUnstarred;
+        _suppressHistoryFilterEvents = true;
+        HistoryFilterSegment.SetItems([
+            new PinSegmentItem("all", L10n.SettingsHistoryFilterAll),
+            new PinSegmentItem("starred", L10n.SettingsHistoryFilterStarred),
+        ]);
+        HistoryFilterSegment.SelectedKey = _historyFilter;
+        _suppressHistoryFilterEvents = false;
         HistoryPreviewTitle.Text = L10n.SettingsHistoryPreviewTitle;
         HistoryPreviewCopyOrigBtn.Content = L10n.SettingsHistoryCopyOrig;
         HistoryPreviewCopyTransBtn.Content = L10n.SettingsHistoryCopyTrans;
@@ -1505,13 +1523,14 @@ public partial class SettingsWindow : Window
         {
             _historySearchDebounce?.Stop();
             string query = HistorySearchBox.Text.Trim();
+            bool starredOnly = _historyFilter == "starred";
             _historyAppliedQuery = query;
-            var items = _core.ListTranslateHistory(HistoryListLimit, query);
+            var items = _core.ListTranslateHistory(starredOnly ? 1000u : (uint)HistoryListLimit, query, starredOnly);
             bool hasAny = items.Count > 0
-                || (query.Length > 0 && _core.ListTranslateHistory(1).Count > 0);
+                || ((query.Length > 0 || starredOnly) && _core.ListTranslateHistory(1).Count > 0);
             RenderHistory(items, hasAny);
             if (_previewHistoryItem is { } preview
-                && !_core.ListTranslateHistory(HistoryListLimit).Any(i => i.Id == preview.Id))
+                && !_core.ListTranslateHistory(1000).Any(i => i.Id == preview.Id))
             {
                 CloseHistoryPreview();
             }
@@ -1561,6 +1580,38 @@ public partial class SettingsWindow : Window
         _historySearchDebounce?.Stop();
     }
 
+    private void ExportHistoryMdBtn_Click(object sender, RoutedEventArgs e) => ExportHistory("markdown");
+    private void ExportHistoryCsvBtn_Click(object sender, RoutedEventArgs e) => ExportHistory("csv");
+
+    private void ExportHistory(string format)
+    {
+        bool starredOnly = _historyFilter == "starred";
+        try
+        {
+            if (_core.ListTranslateHistory(1, null, starredOnly).Count == 0)
+            {
+                ShowError(L10n.SettingsHistoryExportEmpty);
+                return;
+            }
+            string content = _core.ExportTranslateHistory(format, starredOnly);
+            bool isCsv = string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase);
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Filter = isCsv ? "CSV (*.csv)|*.csv" : "Markdown (*.md)|*.md",
+                DefaultExt = isCsv ? ".csv" : ".md",
+                FileName = starredOnly
+                    ? $"PinClip_Vocabulary.{(isCsv ? "csv" : "md")}"
+                    : $"PinClip_Translate_History.{(isCsv ? "csv" : "md")}"
+            };
+            if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FileName))
+            {
+                File.WriteAllText(dlg.FileName, content, System.Text.Encoding.UTF8);
+                ShowStatus($"{L10n.SettingsHistoryExported}: {Path.GetFileName(dlg.FileName)}");
+            }
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
     private void ClearHistoryBtn_Click(object sender, RoutedEventArgs e)
     {
         var items = _core.ListTranslateHistory(HistoryListLimit);
@@ -1568,7 +1619,7 @@ public partial class SettingsWindow : Window
 
         var result = System.Windows.MessageBox.Show(
             this,
-            L10n.SettingsHistoryConfirmMessage,
+            L10n.SettingsHistoryConfirmKeepStarred,
             L10n.SettingsHistoryConfirmTitle,
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
@@ -1576,7 +1627,7 @@ public partial class SettingsWindow : Window
 
         try
         {
-            _core.ClearTranslateHistory();
+            _core.ClearTranslateHistory(keepStarred: true);
             CloseHistoryPreview();
             ResetHistorySearch();
             RefreshHistory();
@@ -1593,6 +1644,8 @@ public partial class SettingsWindow : Window
             ? L10n.SettingsHistoryEmpty
             : L10n.SettingsHistoryNoResult;
         ClearHistoryBtn.IsEnabled = hasAnyHistory;
+        ExportHistoryMdBtn.IsEnabled = hasAnyHistory;
+        ExportHistoryCsvBtn.IsEnabled = hasAnyHistory;
         foreach (var item in items)
         {
             HistoryListPanel.Children.Add(BuildHistoryCard(item));
@@ -1607,8 +1660,40 @@ public partial class SettingsWindow : Window
         };
 
         var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var starBtn = new System.Windows.Controls.Button
+        {
+            Style = (Style)FindResource("GhostIconButtonStyle"),
+            Width = 26,
+            Height = 26,
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Top,
+            ToolTip = L10n.SettingsHistoryStarTooltip,
+            Content = new TextBlock
+            {
+                Text = item.Starred ? PinClipIcons.StarFilled : PinClipIcons.Star,
+                FontFamily = (System.Windows.Media.FontFamily)FindResource("PinIconFont"),
+                FontSize = 13,
+            }
+        };
+        ((TextBlock)starBtn.Content).SetResourceReference(
+            TextBlock.ForegroundProperty,
+            item.Starred ? "PinWarningBrush" : "PinTextTertiaryBrush");
+        starBtn.Click += (_, _) =>
+        {
+            try
+            {
+                bool nowStarred = _core.ToggleTranslateHistoryStar(item.Id);
+                RefreshHistory();
+                ShowStatus(nowStarred ? L10n.TranslateStarredToast : L10n.TranslateUnstarredToast);
+            }
+            catch (Exception ex) { ShowError(ex.Message); }
+        };
+        Grid.SetColumn(starBtn, 0);
+        grid.Children.Add(starBtn);
 
         var textStack = new StackPanel();
         textStack.Children.Add(new TextBlock
@@ -1643,6 +1728,7 @@ public partial class SettingsWindow : Window
         textStack.Cursor = Cursors.Hand;
         textStack.Background = System.Windows.Media.Brushes.Transparent;
         textStack.MouseLeftButtonUp += (_, _) => OpenHistoryPreview(item);
+        Grid.SetColumn(textStack, 1);
         grid.Children.Add(textStack);
 
         var actions = new StackPanel
@@ -1673,7 +1759,7 @@ public partial class SettingsWindow : Window
             }
             catch (Exception ex) { ShowError(ex.Message); }
         }, isDanger: true));
-        Grid.SetColumn(actions, 1);
+        Grid.SetColumn(actions, 2);
         grid.Children.Add(actions);
 
         card.Child = grid;
