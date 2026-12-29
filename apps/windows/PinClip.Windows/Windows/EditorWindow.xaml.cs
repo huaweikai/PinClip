@@ -50,6 +50,8 @@ public partial class EditorWindow : Window
     private Polyline? _activePolyline;
     private Canvas? _activeMosaicGroup;
     private List<OcrBlock>? _cachedOcr;
+    private bool _privacyBusy;
+    private bool _solidPrivacyMasks;
     private readonly WindowAnimator _animator;
     private readonly DispatcherTimer _copyCloseTimer;
     private bool _suppressSegmentEvents;
@@ -184,6 +186,7 @@ public partial class EditorWindow : Window
         UndoBtn.ToolTip = L10n.EditorUndoWin;
         RedoBtn.ToolTip = L10n.EditorRedoWin;
         ResetBtn.Content = L10n.CommonReset;
+        PrivacyBtn.ToolTip = L10n.CaptureActionPrivacy;
         OcrToggleBtn.ToolTip = L10n.EditorToolOcr;
         TranslateBtnLabel.Text = L10n.MenuScreenshotTranslate;
         PinBtnLabel.Text = L10n.EditorBtnPinWin;
@@ -734,6 +737,209 @@ public partial class EditorWindow : Window
         UpdateSelectionAdorner();
     }
 
+    private async void PrivacyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        await PerformPrivacyRedactAsync();
+    }
+
+    private void PrivacyBtn_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (_privacyBusy) return;
+        var menu = new ContextMenu();
+
+        var allItem = new MenuItem { Header = L10n.CapturePrivacyMenuAll };
+        allItem.Click += (_, _) => _ = PerformPrivacyRedactAsync(includeText: true, includeAvatars: true, replaceExisting: true);
+        menu.Items.Add(allItem);
+
+        var textOnly = new MenuItem { Header = L10n.CapturePrivacyMenuTextOnly };
+        textOnly.Click += (_, _) => _ = PerformPrivacyRedactAsync(includeText: true, includeAvatars: false, replaceExisting: true);
+        menu.Items.Add(textOnly);
+
+        var avatarsOnly = new MenuItem { Header = L10n.CapturePrivacyMenuAvatarsOnly };
+        avatarsOnly.Click += (_, _) => _ = PerformPrivacyRedactAsync(includeText: false, includeAvatars: true, replaceExisting: true);
+        menu.Items.Add(avatarsOnly);
+
+        menu.Items.Add(new Separator());
+
+        var solidItem = new MenuItem
+        {
+            Header = L10n.CapturePrivacyMenuSolid,
+            IsCheckable = true,
+            IsChecked = _solidPrivacyMasks,
+        };
+        solidItem.Click += (_, _) =>
+        {
+            _solidPrivacyMasks = solidItem.IsChecked;
+            RestylePrivacyMasks();
+        };
+        menu.Items.Add(solidItem);
+
+        menu.PlacementTarget = PrivacyBtn;
+        menu.IsOpen = true;
+    }
+
+    private bool HasPrivacyMasks =>
+        AnnotationCanvas.Children.OfType<FrameworkElement>().Any(el => el.Tag as string == "privacy");
+
+    private void ClearPrivacyMasks()
+    {
+        var active = AnnotationCanvas.Children
+            .OfType<FrameworkElement>()
+            .Where(el => el.Tag as string == "privacy")
+            .Cast<UIElement>()
+            .ToList();
+        foreach (var el in active)
+        {
+            if (ReferenceEquals(el, _selectedAnnotation))
+            {
+                _selectedAnnotation = null;
+            }
+            _annotationHistory.Forget(el);
+        }
+        UpdateSelectionAdorner();
+    }
+
+    private void RestylePrivacyMasks()
+    {
+        var existing = AnnotationCanvas.Children
+            .OfType<Canvas>()
+            .Where(c => c.Tag as string == "privacy")
+            .ToList();
+        foreach (var canvas in existing)
+        {
+            if (AnnotationTransform.GetBounds(canvas) is not { } bounds) continue;
+            var rebuilt = BuildPrivacyMaskCanvas(bounds, _solidPrivacyMasks);
+            if (rebuilt is null) continue;
+            var children = rebuilt.Children.Cast<UIElement>().ToList();
+            rebuilt.Children.Clear();
+            canvas.Children.Clear();
+            foreach (var child in children) canvas.Children.Add(child);
+        }
+        UpdateSelectionAdorner();
+    }
+
+    private Canvas? BuildPrivacyMaskCanvas(Rect rect, bool solid)
+    {
+        if (_sourceBitmap is null || AnnotationCanvas.Width <= 0 || AnnotationCanvas.Height <= 0) return null;
+        var group = new Canvas { Tag = "privacy" };
+        if (solid)
+        {
+            var cover = new Rectangle
+            {
+                Width = rect.Width,
+                Height = rect.Height,
+                RadiusX = 3,
+                RadiusY = 3,
+                Fill = new SolidColorBrush(MediaColor.FromRgb(0x18, 0x1A, 0x20)),
+            };
+            Canvas.SetLeft(cover, rect.X);
+            Canvas.SetTop(cover, rect.Y);
+            group.Children.Add(cover);
+            return group;
+        }
+
+        double block = Math.Clamp(Math.Min(rect.Width, rect.Height) / 3.0, 6.0, 14.0);
+        int cols = Math.Max(1, (int)Math.Ceiling(rect.Width / block));
+        int rows = Math.Max(1, (int)Math.Ceiling(rect.Height / block));
+        double cellW = rect.Width / cols;
+        double cellH = rect.Height / rows;
+
+        for (int r = 0; r < rows; r++)
+        {
+            for (int c = 0; c < cols; c++)
+            {
+                double x = rect.X + c * cellW;
+                double y = rect.Y + r * cellH;
+                int px = (int)Math.Clamp((x + cellW / 2) / AnnotationCanvas.Width * _sourceBitmap.PixelWidth, 0, _sourceBitmap.PixelWidth - 1);
+                int py = (int)Math.Clamp((y + cellH / 2) / AnnotationCanvas.Height * _sourceBitmap.PixelHeight, 0, _sourceBitmap.PixelHeight - 1);
+                _sourceBitmap.CopyPixels(new Int32Rect(px, py, 1, 1), _mosaicPixel, 4, 0);
+                var cell = new Rectangle
+                {
+                    Width = cellW + 0.5,
+                    Height = cellH + 0.5,
+                    Fill = new SolidColorBrush(MediaColor.FromRgb(_mosaicPixel[2], _mosaicPixel[1], _mosaicPixel[0])),
+                };
+                Canvas.SetLeft(cell, x);
+                Canvas.SetTop(cell, y);
+                group.Children.Add(cell);
+            }
+        }
+        return group;
+    }
+
+    private async Task PerformPrivacyRedactAsync(bool includeText = true, bool? includeAvatars = null, bool replaceExisting = false)
+    {
+        if (_privacyBusy) return;
+        CommitPendingCanvasEdit();
+        if (OcrToggleBtn.IsChecked == true)
+        {
+            OcrToggleBtn.IsChecked = false;
+        }
+        if (!replaceExisting && HasPrivacyMasks)
+        {
+            ClearPrivacyMasks();
+            StatusText.Text = L10n.CapturePrivacyHidden;
+            HudLayer.Show(L10n.CapturePrivacyHidden, "\uE8A1");
+            return;
+        }
+
+        _privacyBusy = true;
+        StatusText.Text = L10n.CapturePrivacyScanning;
+        OcrScanBeam.Start();
+        try
+        {
+            var regions = await _core.DetectPrivacyRegionsAsync(_sourcePngPath, includeText, includeAvatars);
+            if (!IsLoaded || _sourceBitmap is null) return;
+            if (replaceExisting) ClearPrivacyMasks();
+
+            var canvasBounds = new Rect(0, 0, AnnotationCanvas.Width, AnnotationCanvas.Height);
+            int added = 0;
+            foreach (var region in regions)
+            {
+                var raw = new Rect(
+                    region.X * canvasBounds.Width,
+                    region.Y * canvasBounds.Height,
+                    Math.Max(4, region.Width * canvasBounds.Width),
+                    Math.Max(4, region.Height * canvasBounds.Height));
+                var rect = Rect.Intersect(raw, canvasBounds);
+                if (rect.IsEmpty || rect.Width < 4 || rect.Height < 4) continue;
+                bool covered = AnnotationCanvas.Children.OfType<Canvas>()
+                    .Any(c => c.Tag as string == "privacy" && AnnotationTransform.GetBounds(c) is { } b && b.Contains(rect));
+                if (covered) continue;
+
+                var mask = BuildPrivacyMaskCanvas(rect, _solidPrivacyMasks);
+                if (mask is null) continue;
+                AnnotationCanvas.Children.Add(mask);
+                _annotationHistory.RecordAddition(mask);
+                added++;
+            }
+
+            if (added > 0)
+            {
+                string done = $"{L10n.CapturePrivacyDonePrefix}{added}{L10n.CapturePrivacyDoneSuffix}";
+                StatusText.Text = done;
+                HudLayer.Show(done, "\uE73E");
+            }
+            else
+            {
+                StatusText.Text = L10n.CapturePrivacyNone;
+                HudLayer.Show(L10n.CapturePrivacyNone, "\uE783");
+            }
+        }
+        catch
+        {
+            if (!IsLoaded || _sourceBitmap is null) return;
+            StatusText.Text = L10n.CapturePrivacyFailed;
+            HudLayer.Show(L10n.CapturePrivacyFailed, "\uE783");
+        }
+        finally
+        {
+            _privacyBusy = false;
+            if (IsLoaded) OcrScanBeam.Stop();
+        }
+    }
+
     private async void OcrToggleBtn_Changed(object sender, RoutedEventArgs e)
     {
         CommitPendingCanvasEdit();
@@ -950,6 +1156,11 @@ public partial class EditorWindow : Window
         {
             e.Handled = true;
             PinBtn_Click(sender, e);
+        }
+        else if (e.Key == Key.M && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            _ = PerformPrivacyRedactAsync();
         }
         else if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.None)
         {

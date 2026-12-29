@@ -11,6 +11,7 @@ final class TranslateViewModel: ObservableObject {
     @Published private(set) var detectedSourceLang: String?
     @Published private(set) var resolvedTargetLang: String?
     @Published private(set) var lastProviderId: String?
+    @Published private(set) var fallbackFromProviderId: String?
     @Published private(set) var noticeL10n: L10nText?
     @Published private(set) var errorMessage: String?
     @Published private(set) var errorCounter: Int = 0
@@ -30,6 +31,8 @@ final class TranslateViewModel: ObservableObject {
     private var autoCloseWorkItem: DispatchWorkItem?
     /// Assigned by the panel controller; used to dismiss the popup after copying.
     var onRequestClose: (() -> Void)?
+    /// Assigned by the panel controller; pins translated text to a desktop Text Pin.
+    var onPinText: ((String, Bool) -> Void)?
 
     init(client: PinClipClient) {
         self.client = client
@@ -74,6 +77,7 @@ final class TranslateViewModel: ObservableObject {
         detectedSourceLang = nil
         resolvedTargetLang = nil
         lastProviderId = nil
+        fallbackFromProviderId = nil
         noticeL10n = nil
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             translateCurrentText()
@@ -95,6 +99,7 @@ final class TranslateViewModel: ObservableObject {
         detectedSourceLang = nil
         resolvedTargetLang = nil
         lastProviderId = nil
+        fallbackFromProviderId = nil
         noticeL10n = nil
         loadedImage = NSImage(contentsOfFile: path)
         translateImage(at: path)
@@ -120,6 +125,7 @@ final class TranslateViewModel: ObservableObject {
         isLoading = true
         identifierVariants = []
         errorMessage = nil
+        fallbackFromProviderId = nil
         noticeL10n = nil
         let provider = selectedProviderId
         let target = targetLang
@@ -136,6 +142,7 @@ final class TranslateViewModel: ObservableObject {
                     self.identifierVariants = variants
                     self.resultRevision &+= 1
                     self.lastProviderId = res.provider_id
+                    self.fallbackFromProviderId = res.fallback_from
                     self.detectedSourceLang = res.detected_source_lang
                     self.resolvedTargetLang = res.resolved_target_lang
                 }
@@ -156,6 +163,7 @@ final class TranslateViewModel: ObservableObject {
         isLoading = true
         identifierVariants = []
         errorMessage = nil
+        fallbackFromProviderId = nil
         noticeL10n = nil
         let provider = selectedProviderId
         let target = targetLang
@@ -170,6 +178,7 @@ final class TranslateViewModel: ObservableObject {
                     self.imageResult = res
                     self.resultRevision &+= 1
                     self.lastProviderId = res.provider_id
+                    self.fallbackFromProviderId = res.fallback_from
                     self.detectedSourceLang = res.detected_source_lang
                     self.resolvedTargetLang = res.resolved_target_lang
                 }
@@ -197,6 +206,7 @@ final class TranslateViewModel: ObservableObject {
         isLoading = true
         identifierVariants = []
         errorMessage = nil
+        fallbackFromProviderId = nil
         noticeL10n = nil
         let provider = selectedProviderId
         let target = targetLang
@@ -215,10 +225,12 @@ final class TranslateViewModel: ObservableObject {
                         provider_id: res.provider_id,
                         detected_source_lang: res.detected_source_lang,
                         resolved_target_lang: res.resolved_target_lang,
+                        fallback_from: res.fallback_from,
                         blocks: res.blocks
                     )
                     self.resultRevision &+= 1
                     self.lastProviderId = res.provider_id
+                    self.fallbackFromProviderId = res.fallback_from
                     self.detectedSourceLang = res.detected_source_lang
                     self.resolvedTargetLang = res.resolved_target_lang
                 }
@@ -240,6 +252,47 @@ final class TranslateViewModel: ObservableObject {
         noticeL10n = L10n.Translate.copiedSingle
         showHud(L10n.Translate.copiedSingle)
         scheduleAutoClose()
+    }
+
+    /// Dismisses the translate window and pastes the translated text directly back over
+    /// the previously focused application's selection.
+    func replaceOriginalWithTranslated() {
+        let text = translatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? ""
+            : translatedText
+        guard !text.isEmpty else { return }
+        cancelAutoClose()
+        PinMotion.haptic(.levelChange)
+        let clientRef = client
+        onRequestClose?()
+        DispatchQueue.global(qos: .userInitiated).async {
+            if let res = try? clientRef.copyClipboardText(text, autoPaste: true), res.needs_permission {
+                DispatchQueue.main.async {
+                    _ = try? clientRef.getPermissions(promptAccessibility: true)
+                }
+            }
+        }
+    }
+
+    /// Pins the current translated result (text mode or joined image blocks) as a floating desktop Text Pin.
+    func pinTranslatedResult() {
+        let text: String
+        if let blocks = imageResult?.blocks, !blocks.isEmpty {
+            text = blocks.map(\.translated).joined(separator: "\n")
+        } else {
+            text = translatedText
+        }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        cancelAutoClose()
+        PinMotion.haptic(.alignment)
+        let isCode = text.contains("\n") && (text.contains("{") || text.contains("func ") || text.contains("const ") || text.contains("def "))
+        onPinText?(text, isCode)
+        noticeL10n = L10n.Translate.pinnedToast
+        showHud(L10n.Translate.pinnedToast)
+    }
+
+    func providerDisplayName(_ id: String) -> String {
+        plugins.first(where: { $0.id == id })?.name ?? id
     }
 
     func copyIdentifier(_ variant: IdentifierVariant) {

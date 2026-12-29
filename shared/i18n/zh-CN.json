@@ -657,5 +657,20 @@
   "stack_added_toast": "已加入粘贴队列",
   "stack_panel_btn": "粘贴队列",
   "stack_hotkey_mac": "⌥⇧V",
-  "stack_hotkey_win": "Alt+Shift+V"
+  "stack_hotkey_win": "Alt+Shift+V",
+
+  "menu_screenshot_ocr": "截图提取文字 (OCR)",
+  "translate_replace_original": "替换原文",
+  "translate_replace_tooltip_mac": "直接粘贴替换原应用中的选中文本 (⌘⇧↩)",
+  "translate_replace_tooltip_win": "直接粘贴替换原应用中的选中文本 (Ctrl+Shift+Enter)",
+  "translate_pin_result": "贴到桌面",
+  "translate_pin_tooltip": "将译文固定为桌面悬浮贴图",
+  "translate_pinned_toast": "已贴到桌面",
+  "translate_fallback_prefix": "已自动降级：",
+  "clipboard_annotate_image": "标注 / 隐私打码",
+  "clipboard_annotate_tooltip_mac": "打开标注编辑器 / 一键隐私打码 (⌘E)",
+  "clipboard_annotate_tooltip_win": "打开标注编辑器 / 一键隐私打码 (Ctrl+E)",
+  "capture_hint_silent_ocr": "截图提字 (OCR)：单击窗口或拖拽框选 · 松手即识别并复制 · Esc 取消",
+  "capture_ocr_copied_prefix": "已识别并复制 ",
+  "capture_ocr_copied_suffix": " 段文字"
 }

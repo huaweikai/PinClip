@@ -154,6 +154,7 @@ final class ClipboardViewModel: ObservableObject {
     private let showFilePasteFailure: (FilePasteFailure) -> Void
     private let onTranslateText: (String) -> Void
     private let onTranslateImage: (String) -> Void
+    private let onAnnotateImage: (String) -> Void
     private let onPinText: (String, Bool) -> Void
     private let onPinImage: (String) -> Void
     private var debounceWorkItem: DispatchWorkItem?
@@ -174,6 +175,7 @@ final class ClipboardViewModel: ObservableObject {
         showFilePasteFailure: @escaping (FilePasteFailure) -> Void,
         onTranslateText: @escaping (String) -> Void,
         onTranslateImage: @escaping (String) -> Void,
+        onAnnotateImage: @escaping (String) -> Void,
         onPinText: @escaping (String, Bool) -> Void,
         onPinImage: @escaping (String) -> Void
     ) {
@@ -182,6 +184,7 @@ final class ClipboardViewModel: ObservableObject {
         self.showFilePasteFailure = showFilePasteFailure
         self.onTranslateText = onTranslateText
         self.onTranslateImage = onTranslateImage
+        self.onAnnotateImage = onAnnotateImage
         self.onPinText = onPinText
         self.onPinImage = onPinImage
     }
@@ -597,6 +600,13 @@ final class ClipboardViewModel: ObservableObject {
         } else {
             commitDelete()
         }
+    }
+
+    func annotateImage(item: ClipItem) {
+        guard item.isImage, let path = item.image_path, !path.isEmpty else { return }
+        closePreview()
+        onDismiss(false)
+        onAnnotateImage(path)
     }
 
     func translate(item: ClipItem) {

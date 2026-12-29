@@ -68,6 +68,7 @@ enum L10n {
         static let about = L10nText(zh: "关于 PinClip", en: "About PinClip")
         static let quit = L10nText(zh: "退出 PinClip", en: "Quit PinClip")
         static let unlockPinPassthrough = L10nText(zh: "解除贴图鼠标穿透", en: "Unlock Pin Click-through")
+        static let screenshotOcr = L10nText(zh: "截图提取文字 (OCR)", en: "Screenshot OCR (Copy Text)")
     }
 
     enum Settings {
@@ -357,6 +358,9 @@ enum L10n {
         static let noResult = L10nText(zh: "没有匹配的记录", en: "No matching items")
         static let noResultHint = L10nText(zh: "没有匹配的记录，换个关键词试试", en: "No matching items — try another keyword")
         static let pinText = L10nText(zh: "贴到屏幕", en: "Pin to Screen")
+        static let annotateImage = L10nText(zh: "标注 / 隐私打码", en: "Annotate / Redact")
+        static let annotateTooltipMac = L10nText(zh: "打开标注编辑器 / 一键隐私打码 (⌘E)", en: "Open annotation editor / privacy redact (⌘E)")
+        static let annotateTooltipWin = L10nText(zh: "打开标注编辑器 / 一键隐私打码 (Ctrl+E)", en: "Open annotation editor / privacy redact (Ctrl+E)")
     }
 
     enum Translate {
@@ -394,6 +398,13 @@ enum L10n {
         static let langRu = L10nText(zh: "俄语", en: "Russian")
         static let namingLabel = L10nText(zh: "变量命名", en: "Naming")
         static let namingCopied = L10nText(zh: "已复制命名", en: "Identifier copied")
+        static let replaceOriginal = L10nText(zh: "替换原文", en: "Replace")
+        static let replaceTooltipMac = L10nText(zh: "直接粘贴替换原应用中的选中文本 (⌘⇧↩)", en: "Paste translation back over selected text (⌘⇧↩)")
+        static let replaceTooltipWin = L10nText(zh: "直接粘贴替换原应用中的选中文本 (Ctrl+Shift+Enter)", en: "Paste translation back over selected text (Ctrl+Shift+Enter)")
+        static let pinResult = L10nText(zh: "贴到桌面", en: "Pin")
+        static let pinTooltip = L10nText(zh: "将译文固定为桌面悬浮贴图", en: "Pin translated text to desktop")
+        static let pinnedToast = L10nText(zh: "已贴到桌面", en: "Pinned to desktop")
+        static let fallbackPrefix = L10nText(zh: "已自动降级：", en: "Auto-fallback: ")
     }
 
     enum Editor {
@@ -530,6 +541,9 @@ enum L10n {
         static let beautifyPresetTransparent = L10nText(zh: "透明圆角阴影", en: "Transparent Shadow")
         static let actionRecord = L10nText(zh: "区域录屏 (R)", en: "Record Region (R)")
         static let actionScroll = L10nText(zh: "长截图 (L)", en: "Scrolling Capture (L)")
+        static let hintSilentOcr = L10nText(zh: "截图提字 (OCR)：单击窗口或拖拽框选 · 松手即识别并复制 · Esc 取消", en: "Screenshot OCR: Click window or drag to select · Auto-copies text · Esc to cancel")
+        static let ocrCopiedPrefix = L10nText(zh: "已识别并复制 ", en: "OCR copied ")
+        static let ocrCopiedSuffix = L10nText(zh: " 段文字", en: " text blocks")
     }
 
     enum About {
@@ -1197,6 +1211,7 @@ enum PinClipIcons {
     static let undo = "arrow.uturn.backward"
     static let redo = "arrow.uturn.forward"
     static let reset = "arrow.counterclockwise"
+    static let replace = "arrow.turn.down.left"
 }
 
 enum PinIconMotionKind: String, Equatable {

@@ -87,11 +87,13 @@ public sealed class ClipCardItem : INotifyPropertyChanged
     public Visibility QuickIndexVisibility => HasQuickIndex ? Visibility.Visible : Visibility.Collapsed;
     public Visibility OpenUrlVisibility => IsUrl ? Visibility.Visible : Visibility.Collapsed;
     public Visibility PinToScreenVisibility => (IsImage && !string.IsNullOrEmpty(BestImagePath)) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility AnnotateImageVisibility => PinToScreenVisibility;
     public Visibility MetricVisibility => string.IsNullOrEmpty(MetricText) ? Visibility.Collapsed : Visibility.Visible;
 
     public string TooltipOpenUrl => L10n.ClipboardTooltipOpenUrl;
     public string TooltipPreview => L10n.ClipboardTooltipPreviewWin;
     public string TooltipPinScreen => L10n.ClipboardTooltipPinScreen;
+    public string TooltipAnnotateImage => L10n.ClipboardAnnotateImage;
     public string TooltipTranslate => L10n.ClipboardTooltipTranslateWin;
     public string TooltipPin => L10n.ClipboardTooltipPinWin;
     public string TooltipDelete => L10n.ClipboardTooltipDeleteWin;

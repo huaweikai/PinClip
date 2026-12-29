@@ -657,5 +657,20 @@
   "stack_added_toast": "Added to Paste Stack",
   "stack_panel_btn": "Paste Stack",
   "stack_hotkey_mac": "⌥⇧V",
-  "stack_hotkey_win": "Alt+Shift+V"
+  "stack_hotkey_win": "Alt+Shift+V",
+
+  "menu_screenshot_ocr": "Screenshot OCR (Copy Text)",
+  "translate_replace_original": "Replace",
+  "translate_replace_tooltip_mac": "Paste translation back over selected text (⌘⇧↩)",
+  "translate_replace_tooltip_win": "Paste translation back over selected text (Ctrl+Shift+Enter)",
+  "translate_pin_result": "Pin",
+  "translate_pin_tooltip": "Pin translated text to desktop",
+  "translate_pinned_toast": "Pinned to desktop",
+  "translate_fallback_prefix": "Auto-fallback: ",
+  "clipboard_annotate_image": "Annotate / Redact",
+  "clipboard_annotate_tooltip_mac": "Open annotation editor / privacy redact (⌘E)",
+  "clipboard_annotate_tooltip_win": "Open annotation editor / privacy redact (Ctrl+E)",
+  "capture_hint_silent_ocr": "Screenshot OCR: Click window or drag to select · Auto-copies text · Esc to cancel",
+  "capture_ocr_copied_prefix": "OCR copied ",
+  "capture_ocr_copied_suffix": " text blocks"
 }

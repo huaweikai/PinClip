@@ -68,6 +68,7 @@ public partial class ClipboardWindow : Window
 
     public event Action<string>? TranslateTextRequested;
     public event Action<string, uint, uint, bool>? TranslateImageRequested;
+    public event Action<string, uint, uint>? AnnotateImageRequested;
     public event Action<string, double, double, bool>? PinImageRequested;
     public event Action<string, bool>? PinTextRequested;
 
@@ -185,6 +186,7 @@ public partial class ClipboardWindow : Window
         PreviewDiffBtn.Content = L10n.DevDiffAction;
         PreviewDiffBtn.ToolTip = L10n.DevDiffTooltip;
         PreviewQrPinBtn.ToolTip = L10n.DevQrPinTooltip;
+        PreviewAnnotateImageBtn.Content = L10n.ClipboardAnnotateImage;
         PreviewPinScreenBtn.Content = L10n.ClipboardTooltipPinScreen;
         PreviewTranslateBtn.Content = L10n.TranslateAction;
         PreviewPasteBtn.Content = L10n.ClipboardPasteEnter;
@@ -662,6 +664,16 @@ public partial class ClipboardWindow : Window
         PinImageRequested?.Invoke(path, card.Item.ImageWidth ?? 0, card.Item.ImageHeight ?? 0, false);
     }
 
+    private void AnnotateImageCard(ClipCardItem? card)
+    {
+        if (card is null || !card.IsImage) return;
+        var path = card.BestImagePath;
+        if (string.IsNullOrWhiteSpace(path)) return;
+        ClosePreview();
+        HidePanel();
+        AnnotateImageRequested?.Invoke(path, card.Item.ImageWidth ?? 0, card.Item.ImageHeight ?? 0);
+    }
+
     private void TranslateCard(ClipCardItem? card)
     {
         if (card is null) return;
@@ -724,6 +736,8 @@ public partial class ClipboardWindow : Window
         PreviewQrPinBtn.ToolTip = L10n.DevQrPinTooltip;
         PreviewQrPinBtn.IsEnabled = !card.Item.ContentTruncated;
         PreviewQrPinBtn.Visibility = card.IsImage ? Visibility.Collapsed : Visibility.Visible;
+        PreviewAnnotateImageBtn.Content = L10n.ClipboardAnnotateImage;
+        PreviewAnnotateImageBtn.Visibility = card.AnnotateImageVisibility;
         PreviewPinScreenBtn.Content = L10n.ClipboardPinText;
         PreviewPinScreenBtn.Visibility = card.IsImage ? card.PinToScreenVisibility : Visibility.Visible;
         PreviewCopyBtn.Content = L10n.CommonCopy;
@@ -1088,6 +1102,12 @@ public partial class ClipboardWindow : Window
     {
         e.Handled = true;
         PinCardToScreen(CardFromSender(sender));
+    }
+
+    private void CardAnnotateImage_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        AnnotateImageCard(CardFromSender(sender));
     }
 
     private void CardTranslate_Click(object sender, RoutedEventArgs e)
@@ -1682,6 +1702,8 @@ public partial class ClipboardWindow : Window
         DiffContentBox.ScrollToHome();
     }
 
+
+    private void PreviewAnnotateImageBtn_Click(object sender, RoutedEventArgs e) => AnnotateImageCard(_previewCard);
 
     private void PreviewPinScreenBtn_Click(object sender, RoutedEventArgs e)
     {

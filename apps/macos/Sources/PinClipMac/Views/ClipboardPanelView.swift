@@ -302,6 +302,9 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         previewOverlay.onTranslate = { [weak self] item in
             self?.vm?.translate(item: item)
         }
+        previewOverlay.onAnnotateImage = { [weak self] item in
+            self?.vm?.annotateImage(item: item)
+        }
         previewOverlay.onPaste = { [weak self] item in
             self?.vm?.paste(item: item)
         }
@@ -480,6 +483,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             onOpenURL: { [weak self] url in self?.vm?.openURL(url) },
             onPin: { [weak self] item in self?.vm?.togglePin(item: item) },
             onTranslate: { [weak self] item in self?.vm?.translate(item: item) },
+            onAnnotateImage: { [weak self] item in self?.vm?.annotateImage(item: item) },
             onDelete: { [weak self] item in self?.vm?.delete(item: item) },
             onEdit: { [weak self] row in self?.beginEdit(row: row) },
             onRequestFullText: { [weak self] item in self?.vm?.fullTextForDrag(item: item) }
@@ -1273,6 +1277,7 @@ private final class FooterHintView: NSView {
 private final class QuickPreviewOverlayView: NSView {
     var onClose: (() -> Void)?
     var onTranslate: ((ClipItem) -> Void)?
+    var onAnnotateImage: ((ClipItem) -> Void)?
     var onPaste: ((ClipItem) -> Void)?
     var onPasteText: ((String) -> Void)?
     var onCopyText: ((String) -> Void)?
@@ -1309,6 +1314,8 @@ private final class QuickPreviewOverlayView: NSView {
     private var transformButtons: [(id: String?, button: NSButton)] = []
 
     private let metaLabel = NSTextField(labelWithString: "")
+    private let footerButtonsStack = NSStackView()
+    private let annotateImageButton = NSButton()
     private let pinTextButton = NSButton()
     private let copyTextButton = NSButton()
     private let translateButton = NSButton()
@@ -1474,6 +1481,12 @@ private final class QuickPreviewOverlayView: NSView {
         metaLabel.textColor = DesignTokens.Theme.Text.secondary.dynamic
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        annotateImageButton.bezelStyle = .rounded
+        annotateImageButton.controlSize = .small
+        annotateImageButton.target = self
+        annotateImageButton.action = #selector(handleAnnotateImageTap)
+        annotateImageButton.translatesAutoresizingMaskIntoConstraints = false
+
         pinTextButton.bezelStyle = .rounded
         pinTextButton.controlSize = .small
         pinTextButton.target = self
@@ -1499,11 +1512,17 @@ private final class QuickPreviewOverlayView: NSView {
         pasteButton.action = #selector(handlePasteTap)
         pasteButton.translatesAutoresizingMaskIntoConstraints = false
 
+        footerButtonsStack.orientation = .horizontal
+        footerButtonsStack.alignment = .centerY
+        footerButtonsStack.spacing = 6
+        footerButtonsStack.detachesHiddenViews = true
+        footerButtonsStack.translatesAutoresizingMaskIntoConstraints = false
+        for btn in [annotateImageButton, pinTextButton, translateButton, copyTextButton, pasteButton] {
+            footerButtonsStack.addArrangedSubview(btn)
+        }
+
         footer.addSubview(metaLabel)
-        footer.addSubview(pinTextButton)
-        footer.addSubview(copyTextButton)
-        footer.addSubview(translateButton)
-        footer.addSubview(pasteButton)
+        footer.addSubview(footerButtonsStack)
         cardBackdrop.addSubview(footer)
 
         NSLayoutConstraint.activate([
@@ -1577,14 +1596,8 @@ private final class QuickPreviewOverlayView: NSView {
 
             metaLabel.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 14),
             metaLabel.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
-            pasteButton.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -14),
-            pasteButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
-            copyTextButton.trailingAnchor.constraint(equalTo: pasteButton.leadingAnchor, constant: -6),
-            copyTextButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
-            translateButton.trailingAnchor.constraint(equalTo: copyTextButton.leadingAnchor, constant: -6),
-            translateButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
-            pinTextButton.trailingAnchor.constraint(equalTo: translateButton.leadingAnchor, constant: -6),
-            pinTextButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
+            footerButtonsStack.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -14),
+            footerButtonsStack.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
         ])
     }
 
@@ -1607,18 +1620,21 @@ private final class QuickPreviewOverlayView: NSView {
         diffButton.toolTip = locale.str(L10n.Dev.diffTooltipMac)
         qrPinButton.toolTip = locale.str(L10n.Dev.qrPinTooltip)
         timeLabel.stringValue = locale.isChinese ? row.relativeTimeZh : row.relativeTimeEn
+        annotateImageButton.title = locale.str(L10n.Clipboard.annotateImage)
         pinTextButton.title = locale.str(L10n.Clipboard.pinText)
         copyTextButton.title = locale.str(L10n.Common.copy)
         translateButton.title = locale.str(L10n.Translate.action)
         pasteButton.title = locale.str(L10n.Clipboard.pasteEnter)
 
         if row.item.isImage {
+            let hasImagePath = !(row.item.image_path?.isEmpty ?? true)
             textColumnStack.isHidden = true
             diffButton.isHidden = true
             qrPinButton.isHidden = true
+            annotateImageButton.isHidden = !hasImagePath
             pinTextButton.isHidden = true
             copyTextButton.isHidden = true
-            translateButton.isHidden = true
+            translateButton.isHidden = !hasImagePath
             currentDevInspect = nil
             if let img = fullImage {
                 spinner.stopAnimation(nil)
@@ -1635,16 +1651,18 @@ private final class QuickPreviewOverlayView: NSView {
                 metaLabel.stringValue = ""
             }
         } else {
+            let isFile = row.item.isFile
             spinner.stopAnimation(nil)
             imageView.image = nil
             imageView.isHidden = true
             textColumnStack.isHidden = false
-            diffButton.isHidden = false
-            qrPinButton.isHidden = false
-            qrPinButton.isEnabled = fullText != nil
-            pinTextButton.isHidden = false
-            copyTextButton.isHidden = false
-            translateButton.isHidden = false
+            annotateImageButton.isHidden = true
+            diffButton.isHidden = isFile
+            qrPinButton.isHidden = isFile
+            qrPinButton.isEnabled = !isFile && fullText != nil
+            pinTextButton.isHidden = isFile
+            copyTextButton.isHidden = isFile
+            translateButton.isHidden = isFile
 
             originalFullText = fullText ?? row.item.content
             let localeChanged = lastIsChinese != locale.isChinese
@@ -1937,6 +1955,12 @@ private final class QuickPreviewOverlayView: NSView {
     @objc private func handleTranslateTap() {
         if let item = currentRow?.item {
             onTranslate?(item)
+        }
+    }
+
+    @objc private func handleAnnotateImageTap() {
+        if let item = currentRow?.item {
+            onAnnotateImage?(item)
         }
     }
 

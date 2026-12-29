@@ -396,6 +396,14 @@
                                     <controls:PinVectorIcon IconName="pin_screen" IconSize="13" />
                                 </Button>
 
+                                <Button Visibility="{Binding AnnotateImageVisibility}"
+                                        Style="{StaticResource GhostIconButtonStyle}"
+                                        Width="24" Height="24" Margin="1,0"
+                                        ToolTip="{Binding TooltipAnnotateImage}"
+                                        Click="CardAnnotateImage_Click">
+                                    <controls:PinVectorIcon IconName="redact" IconSize="13" />
+                                </Button>
+
                                 <Button Style="{StaticResource GhostIconButtonStyle}"
                                         Width="24" Height="24" Margin="1,0"
                                         ToolTip="{Binding TooltipTranslate}"
@@ -630,6 +638,14 @@
                                         Margin="0,0,6,0"
                                         VerticalAlignment="Center"
                                         Click="PreviewOpenUrlBtn_Click" />
+                                <Button x:Name="PreviewAnnotateImageBtn"
+                                        Visibility="Collapsed"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="10,4"
+                                        FontSize="11.5"
+                                        Margin="0,0,6,0"
+                                        VerticalAlignment="Center"
+                                        Click="PreviewAnnotateImageBtn_Click" />
                                 <Button x:Name="PreviewPinScreenBtn"
                                         Visibility="Collapsed"
                                         Style="{StaticResource SecondaryButtonStyle}"

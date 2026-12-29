@@ -646,6 +646,20 @@ public static class L10n
     public static string StackPanelBtn => I18n.T("粘贴队列", "Paste Stack");
     public static string StackHotkeyMac => I18n.T("⌥⇧V", "⌥⇧V");
     public static string StackHotkeyWin => I18n.T("Alt+Shift+V", "Alt+Shift+V");
+    public static string MenuScreenshotOcr => I18n.T("截图提取文字 (OCR)", "Screenshot OCR (Copy Text)");
+    public static string TranslateReplaceOriginal => I18n.T("替换原文", "Replace");
+    public static string TranslateReplaceTooltipMac => I18n.T("直接粘贴替换原应用中的选中文本 (⌘⇧↩)", "Paste translation back over selected text (⌘⇧↩)");
+    public static string TranslateReplaceTooltipWin => I18n.T("直接粘贴替换原应用中的选中文本 (Ctrl+Shift+Enter)", "Paste translation back over selected text (Ctrl+Shift+Enter)");
+    public static string TranslatePinResult => I18n.T("贴到桌面", "Pin");
+    public static string TranslatePinTooltip => I18n.T("将译文固定为桌面悬浮贴图", "Pin translated text to desktop");
+    public static string TranslatePinnedToast => I18n.T("已贴到桌面", "Pinned to desktop");
+    public static string TranslateFallbackPrefix => I18n.T("已自动降级：", "Auto-fallback: ");
+    public static string ClipboardAnnotateImage => I18n.T("标注 / 隐私打码", "Annotate / Redact");
+    public static string ClipboardAnnotateTooltipMac => I18n.T("打开标注编辑器 / 一键隐私打码 (⌘E)", "Open annotation editor / privacy redact (⌘E)");
+    public static string ClipboardAnnotateTooltipWin => I18n.T("打开标注编辑器 / 一键隐私打码 (Ctrl+E)", "Open annotation editor / privacy redact (Ctrl+E)");
+    public static string CaptureHintSilentOcr => I18n.T("截图提字 (OCR)：单击窗口或拖拽框选 · 松手即识别并复制 · Esc 取消", "Screenshot OCR: Click window or drag to select · Auto-copies text · Esc to cancel");
+    public static string CaptureOcrCopiedPrefix => I18n.T("已识别并复制 ", "OCR copied ");
+    public static string CaptureOcrCopiedSuffix => I18n.T(" 段文字", " text blocks");
 }
 
 public static class DesignTokens
@@ -1038,6 +1052,7 @@ public static class PinClipIcons
     public const string Undo = "\uE7A7";
     public const string Redo = "\uE7A6";
     public const string Reset = "\uE777";
+    public const string Replace = "\uE77F";
 }
 
 public enum PinIconMotionKind

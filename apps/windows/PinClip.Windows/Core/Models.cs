@@ -405,6 +405,9 @@ public sealed class TranslateResponse
 
     [JsonPropertyName("resolved_target_lang")]
     public string ResolvedTargetLang { get; set; } = string.Empty;
+
+    [JsonPropertyName("fallback_from")]
+    public string? FallbackFrom { get; set; }
 }
 
 public sealed class TranslateHistoryItem
@@ -602,6 +605,9 @@ public sealed class ImageTranslateFileResult
     [JsonPropertyName("resolved_target_lang")]
     public string ResolvedTargetLang { get; set; } = string.Empty;
 
+    [JsonPropertyName("fallback_from")]
+    public string? FallbackFrom { get; set; }
+
     [JsonPropertyName("blocks")]
     public List<TranslatedBlock> Blocks { get; set; } = [];
 }
@@ -619,6 +625,9 @@ public sealed class RetranslateBlocksResult
 
     [JsonPropertyName("resolved_target_lang")]
     public string ResolvedTargetLang { get; set; } = string.Empty;
+
+    [JsonPropertyName("fallback_from")]
+    public string? FallbackFrom { get; set; }
 }
 
 public sealed class CapturedMonitorInfo

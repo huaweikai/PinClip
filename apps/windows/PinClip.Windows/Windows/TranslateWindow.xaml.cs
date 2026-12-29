@@ -49,6 +49,7 @@ public partial class TranslateWindow : Window
     private List<TranslatedBlock> _currentBlocks = [];
 
     private string? _lastProviderId;
+    private string? _fallbackFromProviderId;
     private string? _detectedSourceLang;
     private string? _resolvedTargetLang;
     private Func<string>? _statusNoticeProvider;
@@ -57,6 +58,8 @@ public partial class TranslateWindow : Window
     private bool _suppressSegmentEvents;
     private readonly WindowAnimator _animator;
     private DispatcherTimer? _autoCloseAfterCopyTimer;
+
+    public event Action<string, bool>? PinTextRequested;
 
     public TranslateWindow(PinClipClient core)
     {
@@ -115,6 +118,10 @@ public partial class TranslateWindow : Window
         ResultHeading.Text = L10n.TranslateResultLabel;
         NamingLabel.Text = L10n.TranslateNamingLabel;
         ClearSourceBtn.Content = L10n.TranslateClear;
+        PinResultLabel.Text = L10n.TranslatePinResult;
+        PinResultBtn.ToolTip = L10n.TranslatePinTooltip;
+        ReplaceResultLabel.Text = L10n.TranslateReplaceOriginal;
+        ReplaceResultBtn.ToolTip = L10n.TranslateReplaceTooltipWin;
         CopyResultLabel.Text = L10n.TranslateCopyAll;
         RetranslateBtnLabel.Text = L10n.TranslateAction;
         _suppressSegmentEvents = true;
@@ -125,6 +132,8 @@ public partial class TranslateWindow : Window
         ]);
         ImageViewSegment.SelectedKey = _activeImageView;
         _suppressSegmentEvents = false;
+        PinImageResultBtn.Content = L10n.TranslatePinResult;
+        PinImageResultBtn.ToolTip = L10n.TranslatePinTooltip;
         CopyOrigImageTextBtn.Content = L10n.TranslateCopyOrig;
         CopyAllImageTextBtn.Content = L10n.TranslateCopyAll;
         ImageLoadingText.Text = L10n.TranslateLoadingOcr;
@@ -180,6 +189,7 @@ public partial class TranslateWindow : Window
     private void ResetTranslationMeta()
     {
         _lastProviderId = null;
+        _fallbackFromProviderId = null;
         _detectedSourceLang = null;
         _resolvedTargetLang = null;
         _statusNoticeProvider = null;
@@ -312,9 +322,25 @@ public partial class TranslateWindow : Window
             ? SelectedTargetLang
             : LocalizedLangName(_resolvedTargetLang);
 
+        string providerDisplay = string.IsNullOrWhiteSpace(_fallbackFromProviderId)
+            ? ProviderDisplayName(_lastProviderId)
+            : $"{L10n.TranslateFallbackPrefix}{ProviderDisplayName(_fallbackFromProviderId)} → {ProviderDisplayName(_lastProviderId)}";
+
         StatusLabel.Text = _isImageMode
-            ? $"{_lastProviderId}  ·  {_currentBlocks.Count} {L10n.TranslateBlocksUnit}  ·  {srcName} → {tgtName}"
-            : $"{_lastProviderId}  ·  {srcName} → {tgtName}";
+            ? $"{providerDisplay}  ·  {_currentBlocks.Count} {L10n.TranslateBlocksUnit}  ·  {srcName} → {tgtName}"
+            : $"{providerDisplay}  ·  {srcName} → {tgtName}";
+    }
+
+    private string ProviderDisplayName(string id)
+    {
+        foreach (var item in ProviderCombo.Items)
+        {
+            if (item is ProviderOption opt && opt.Id == id)
+            {
+                return opt.Label.Replace(" ★", string.Empty);
+            }
+        }
+        return id;
     }
 
     private static string LocalizedLangName(string code)
@@ -367,6 +393,7 @@ public partial class TranslateWindow : Window
             ResultTextBox.Text = resp.TranslatedText;
             PinMotion.SlideIn(ResultTextBox, 0, 4, PinMotion.Normal, PinMotion.Gentle());
             _lastProviderId = resp.ProviderId;
+            _fallbackFromProviderId = resp.FallbackFrom;
             _detectedSourceLang = resp.DetectedSourceLang;
             _resolvedTargetLang = resp.ResolvedTargetLang;
             UpdateDetectionAndStatusUi();
@@ -415,6 +442,7 @@ public partial class TranslateWindow : Window
             _currentImageWidth = result.ImageWidth;
             _currentImageHeight = result.ImageHeight;
             _lastProviderId = result.ProviderId;
+            _fallbackFromProviderId = result.FallbackFrom;
             _detectedSourceLang = result.DetectedSourceLang;
             _resolvedTargetLang = result.ResolvedTargetLang;
             ImageScanBeam.Stop();
@@ -462,6 +490,7 @@ public partial class TranslateWindow : Window
             _isBusy = false;
             _currentBlocks = res.Blocks;
             _lastProviderId = res.ProviderId;
+            _fallbackFromProviderId = res.FallbackFrom;
             _detectedSourceLang = res.DetectedSourceLang;
             _resolvedTargetLang = res.ResolvedTargetLang;
             ImageScanBeam.Stop();
@@ -673,7 +702,12 @@ public partial class TranslateWindow : Window
 
     private void SourceTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
+        if (e.Key == Key.Enter && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            e.Handled = true;
+            ReplaceOriginalWithTranslated();
+        }
+        else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
         {
             e.Handled = true;
             _ = RunTextTranslationAsync();
@@ -686,6 +720,39 @@ public partial class TranslateWindow : Window
         ResultTextBox.Text = string.Empty;
         ResetTranslationMeta();
         SourceTextBox.Focus();
+    }
+
+    private void PinResultBtn_Click(object sender, RoutedEventArgs e)
+    {
+        string text = _isImageMode
+            ? string.Join(Environment.NewLine, _currentBlocks.Select(b => b.Translated))
+            : ResultTextBox.Text;
+        if (string.IsNullOrWhiteSpace(text)) return;
+        CancelAutoCloseAfterCopy();
+        bool isCode = text.Contains('\n') && (text.Contains('{') || text.Contains("func ") || text.Contains("const ") || text.Contains("def "));
+        PinTextRequested?.Invoke(text, isCode);
+        HudLayer.Show(L10n.TranslatePinnedToast, "\uE718");
+        _statusNoticeProvider = () => L10n.TranslatePinnedToast;
+        UpdateDetectionAndStatusUi();
+    }
+
+    private void ReplaceResultBtn_Click(object sender, RoutedEventArgs e)
+    {
+        ReplaceOriginalWithTranslated();
+    }
+
+    private void ReplaceOriginalWithTranslated()
+    {
+        if (_isImageMode) return;
+        string text = ResultTextBox.Text;
+        if (string.IsNullOrWhiteSpace(text)) return;
+        CancelAutoCloseAfterCopy();
+        Close();
+        _ = Task.Run(() =>
+        {
+            try { _core.CopyClipboardText(text, autoPaste: true); }
+            catch { /* ignore transient clipboard lock */ }
+        });
     }
 
     private void CopyResultBtn_Click(object sender, RoutedEventArgs e)
@@ -763,6 +830,12 @@ public partial class TranslateWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Enter && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && !_isImageMode)
+        {
+            e.Handled = true;
+            ReplaceOriginalWithTranslated();
+            return;
+        }
         if (e.Key == Key.Escape)
         {
             e.Handled = true;

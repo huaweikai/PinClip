@@ -312,6 +312,7 @@ struct TranslateResponse: Codable {
     let translated_text: String
     let detected_source_lang: String?
     let resolved_target_lang: String
+    let fallback_from: String?
 }
 
 struct PluginDebugLogEntry: Codable, Identifiable, Equatable {
@@ -422,6 +423,7 @@ struct ImageTranslateFileResult: Codable {
     let provider_id: String
     let detected_source_lang: String?
     let resolved_target_lang: String
+    let fallback_from: String?
     let blocks: [TranslatedBlock]
 }
 
@@ -430,6 +432,7 @@ struct RetranslateBlocksResult: Codable {
     let provider_id: String
     let detected_source_lang: String?
     let resolved_target_lang: String
+    let fallback_from: String?
 }
 
 struct DiffSpan: Codable, Equatable {
@@ -1009,6 +1012,17 @@ final class PinClipClient: ObservableObject {
         var payload = extra
         if let dir = bundledPacksDir { payload["bundled_packs_dir"] = dir }
         return payload
+    }
+
+    func detectPrivacyRegions(
+        _ pngPath: String,
+        includeText: Bool? = nil,
+        includeAvatars: Bool? = nil
+    ) throws -> [PrivacyRegion] {
+        var extra: [String: Any] = ["png_path": pngPath]
+        if let includeText { extra["include_text"] = includeText }
+        if let includeAvatars { extra["include_avatars"] = includeAvatars }
+        return try invoke("detect_privacy_regions", payload: Self.packsPayload(extra))
     }
 
     func beginPrivacySelection() throws -> UInt64 {

@@ -11,9 +11,16 @@ struct ScreenshotCapturePayload {
     let beautifyPreset: BeautifyPreset
 }
 
+enum ScreenshotCaptureMode {
+    case annotate
+    case translate
+    case silentOcr
+}
+
 enum ScreenshotOverlayAction {
     case pin(ScreenshotCapturePayload)
     case ocr(ScreenshotCapturePayload)
+    case ocrCopy(ScreenshotCapturePayload)
     case ocrTable(ScreenshotCapturePayload, PinTableExportFormat)
     case qr(ScreenshotCapturePayload)
     case translate(ScreenshotCapturePayload)
@@ -94,7 +101,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     private let snapshot: FrozenScreenSnapshot
     private let isChinese: Bool
-    private let autoTranslateMode: Bool
+    private let captureMode: ScreenshotCaptureMode
     private let lastRegion: CGRect?
     private let client: PinClipClient
     private let onAction: (ScreenshotOverlayAction) -> Void
@@ -262,7 +269,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         frame: NSRect,
         snapshot: FrozenScreenSnapshot,
         isChinese: Bool,
-        autoTranslateMode: Bool,
+        captureMode: ScreenshotCaptureMode,
         lastRegion: CGRect? = nil,
         initialSelection: CGRect? = nil,
         client: PinClipClient,
@@ -270,7 +277,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     ) {
         self.snapshot = snapshot
         self.isChinese = isChinese
-        self.autoTranslateMode = autoTranslateMode
+        self.captureMode = captureMode
         self.lastRegion = lastRegion
         self.client = client
         self.onAction = onAction
@@ -1593,6 +1600,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         case kVK_ANSI_P where mods.isEmpty:
             if case .selected = phase { emitSelectedAction { .pin($0) } }
 
+        case kVK_ANSI_O where mods == .shift:
+            if case .selected = phase { emitSelectedAction { .ocrCopy($0) } }
+
         case kVK_ANSI_O where mods.isEmpty:
             if case .selected = phase { emitSelectedAction { .ocr($0) } }
 
@@ -1645,6 +1655,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             hintBannerView.configure(text: L10n.Capture.rulerHint.resolve(isChinese: isChinese))
             return
         }
+        if captureMode == .silentOcr {
+            hintBannerView.configure(text: L10n.Capture.hintSilentOcr.resolve(isChinese: isChinese))
+            return
+        }
         var parts = [L10n.Capture.hintSelect.resolve(isChinese: isChinese)]
         if lastRegion != nil {
             parts.append(L10n.Capture.hintRepeatSuffix.resolve(isChinese: isChinese))
@@ -1674,10 +1688,17 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     }
 
     private func finalizeSelection(_ rect: CGRect) {
-        if autoTranslateMode {
+        if captureMode == .translate {
             let payload = ScreenshotCapturePayload(rect: rect, annotations: [], mosaicImage: nil, beautify: false, beautifyPreset: beautifyPreset)
             confirmWithFlash(rect: rect) { [weak self] in
                 self?.onAction(.translate(payload))
+            }
+            return
+        }
+        if captureMode == .silentOcr {
+            let payload = ScreenshotCapturePayload(rect: rect, annotations: [], mosaicImage: nil, beautify: false, beautifyPreset: beautifyPreset)
+            confirmWithFlash(rect: rect) { [weak self] in
+                self?.onAction(.ocrCopy(payload))
             }
             return
         }

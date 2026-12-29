@@ -440,6 +440,7 @@ final class PinViewModel: ObservableObject {
                         provider_id: res.provider_id,
                         detected_source_lang: res.detected_source_lang,
                         resolved_target_lang: res.resolved_target_lang,
+                        fallback_from: res.fallback_from,
                         blocks: res.blocks
                     )
                     self.cachedTranslation = (options, result)

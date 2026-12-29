@@ -64,6 +64,7 @@ public partial class ScreenshotOverlayWindow : Window
     private readonly int _capHeight;
     private readonly List<WindowSnapCandidate> _snapWindows;
     private readonly bool _autoTranslateMode;
+    private readonly bool _autoOcrCopyMode;
     private readonly Rect? _lastRegion;
     private readonly bool _selectLastRegion;
 
@@ -143,6 +144,7 @@ public partial class ScreenshotOverlayWindow : Window
     public event Action<string>? SaveCompleted;
     public event Action<string, double, double, bool, Rect?>? PinRequested;
     public event Action<string, double, double, bool, Rect?>? OcrRequested;
+    public event Action<string>? OcrCopyRequested;
     public event Action<string, bool>? TableOcrRequested;
     public event Action<string>? QrScanRequested;
     public event Action<string, uint, uint, bool>? TranslateRequested;
@@ -175,6 +177,7 @@ public partial class ScreenshotOverlayWindow : Window
         _capHeight = capture.Height;
         _snapWindows = snapWindows;
         _autoTranslateMode = string.Equals(mode, "translate", StringComparison.OrdinalIgnoreCase);
+        _autoOcrCopyMode = string.Equals(mode, "ocr_copy", StringComparison.OrdinalIgnoreCase);
         _lastRegion = lastRegion;
         _selectLastRegion = selectLastRegion;
 
@@ -314,6 +317,11 @@ public partial class ScreenshotOverlayWindow : Window
         if (_autoTranslateMode)
         {
             HintText.Text = L10n.CaptureHintTranslateWin;
+            return;
+        }
+        if (_autoOcrCopyMode)
+        {
+            HintText.Text = L10n.CaptureHintSilentOcr;
             return;
         }
         var parts = new List<string> { L10n.CaptureHintSelect };
@@ -1325,6 +1333,11 @@ public partial class ScreenshotOverlayWindow : Window
             PerformTranslate();
             return;
         }
+        if (_autoOcrCopyMode)
+        {
+            PerformOcrCopy();
+            return;
+        }
         _phase = OverlayPhase.Selected;
         RenderOverlayState();
         // Subtle breathing confirmation on the aurora selection border.
@@ -2235,6 +2248,21 @@ public partial class ScreenshotOverlayWindow : Window
         });
     }
 
+    private void PerformOcrCopy()
+    {
+        if (!CanExportSelection) return;
+        NotifySelectionCommitted();
+        var exported = ExportSelectionPng(allowBeautify: false);
+        PlayConfirmFlashThen(() =>
+        {
+            Close();
+            if (exported is { } res)
+            {
+                OcrCopyRequested?.Invoke(res.Path);
+            }
+        });
+    }
+
     private void PerformOcrTable(bool markdown)
     {
         if (!CanExportSelection) return;
@@ -2976,6 +3004,11 @@ public partial class ScreenshotOverlayWindow : Window
         {
             e.Handled = true;
             CycleBeautifyPreset();
+        }
+        else if (mods == ModifierKeys.Shift && e.Key == Key.O)
+        {
+            e.Handled = true;
+            PerformOcrCopy();
         }
         else if (mods == ModifierKeys.Control)
         {

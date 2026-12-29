@@ -41,7 +41,7 @@ struct EditorView: View {
             bottomActionBar
         }
         .background(DesignTokens.Theme.Surface.solid.color)
-        .frame(minWidth: 860, idealWidth: 960, minHeight: 500, idealHeight: 640)
+        .frame(minWidth: 920, idealWidth: 1020, minHeight: 500, idealHeight: 640)
         .onChange(of: vm.copySuccessCounter) { _ in
             copyMorph.trigger()
             vm.showHud(locale.str(L10n.Pin.toastCopied))
@@ -75,8 +75,8 @@ struct EditorView: View {
                 AnnotationCanvasView(vm: vm, textPlaceholder: locale.str(L10n.Capture.textPlaceholder))
                     .padding(EdgeInsets(top: stageTopPad, leading: stageSidePad, bottom: stageBottomPad, trailing: stageSidePad))
 
-                if vm.isOcrLoading {
-                    PinScanBeamView(isActive: vm.isOcrLoading)
+                if vm.isOcrLoading || vm.isPrivacyScanning {
+                    PinScanBeamView(isActive: vm.isOcrLoading || vm.isPrivacyScanning)
                         .frame(width: shiftedRect.width, height: shiftedRect.height)
                         .position(x: shiftedRect.midX, y: shiftedRect.midY)
                         .allowsHitTesting(false)
@@ -194,6 +194,59 @@ struct EditorView: View {
             }
 
             Divider().frame(height: 18)
+
+            // One-Click Privacy Redaction button (M; right-click for scope & solid style)
+            Button {
+                vm.performPrivacyRedaction(locale: locale)
+            } label: {
+                HStack(spacing: 4) {
+                    if vm.isPrivacyScanning {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        PinVectorIconView(
+                            spec: PinVectorIcons.redact,
+                            size: 13.5,
+                            color: vm.hasPrivacyMasks ? DesignTokens.Theme.Text.onAccent.color : DesignTokens.Theme.Text.primary.color
+                        )
+                    }
+                }
+                .foregroundColor(vm.hasPrivacyMasks ? DesignTokens.Theme.Text.onAccent.color : DesignTokens.Theme.Text.primary.color)
+                .frame(width: 28, height: 26)
+                .background {
+                    if vm.hasPrivacyMasks {
+                        RoundedRectangle(cornerRadius: DesignTokens.Radius.control - 1, style: .continuous)
+                            .fill(DesignTokens.Aurora.swiftUIGradient)
+                    } else {
+                        RoundedRectangle(cornerRadius: DesignTokens.Radius.control - 1, style: .continuous)
+                            .fill(Color.clear)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("m", modifiers: [])
+            .help(locale.str(L10n.Capture.actionPrivacy))
+            .contextMenu {
+                Button(locale.str(L10n.Capture.privacyMenuAll)) {
+                    vm.performPrivacyRedaction(locale: locale, includeText: true, includeAvatars: true, replaceExisting: true)
+                }
+                Button(locale.str(L10n.Capture.privacyMenuTextOnly)) {
+                    vm.performPrivacyRedaction(locale: locale, includeText: true, includeAvatars: false, replaceExisting: true)
+                }
+                Button(locale.str(L10n.Capture.privacyMenuAvatarsOnly)) {
+                    vm.performPrivacyRedaction(locale: locale, includeText: false, includeAvatars: true, replaceExisting: true)
+                }
+                Divider()
+                Button {
+                    vm.toggleSolidPrivacyMasks()
+                } label: {
+                    if vm.solidPrivacyMasks {
+                        Label(locale.str(L10n.Capture.privacyMenuSolid), systemImage: "checkmark")
+                    } else {
+                        Text(locale.str(L10n.Capture.privacyMenuSolid))
+                    }
+                }
+            }
 
             // OCR toggle button
             Button {

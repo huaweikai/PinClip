@@ -102,6 +102,14 @@
                         <controls:PinVectorIcon IconName="redo" IconSize="13.5" />
                     </Button>
                     <Button x:Name="ResetBtn" Style="{StaticResource SecondaryButtonStyle}" Content="重置" Padding="9,4" Margin="0,0,5,0" FontSize="11.5" Click="ResetBtn_Click" />
+                    <Button x:Name="PrivacyBtn"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Padding="8,4"
+                            Margin="0,0,5,0"
+                            Click="PrivacyBtn_Click"
+                            MouseRightButtonUp="PrivacyBtn_RightClick">
+                        <controls:PinVectorIcon IconName="redact" IconSize="13" />
+                    </Button>
                     <ToggleButton x:Name="OcrToggleBtn" Style="{StaticResource FluentToggleButtonStyle}" Padding="9,4" Checked="OcrToggleBtn_Changed" Unchecked="OcrToggleBtn_Changed">
                         <StackPanel Orientation="Horizontal">
                             <controls:PinVectorIcon IconName="ocr" IconSize="12.5" Margin="0,0,4,0" />

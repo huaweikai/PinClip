@@ -276,6 +276,17 @@ public sealed class PinClipClient : IDisposable
     public Task<List<string>> DetectQrInImageFileAsync(string pngPath)
         => InvokeAsync<List<string>>("detect_qr_in_image_file", new { png_path = pngPath });
     public static string BundledPacksDir => Path.Combine(AppContext.BaseDirectory, "packs");
+    public Task<List<PrivacyRegion>> DetectPrivacyRegionsAsync(
+        string pngPath,
+        bool? includeText = null,
+        bool? includeAvatars = null)
+        => InvokeAsync<List<PrivacyRegion>>("detect_privacy_regions", new
+        {
+            png_path = pngPath,
+            bundled_packs_dir = BundledPacksDir,
+            include_text = includeText,
+            include_avatars = includeAvatars,
+        });
     public ulong BeginPrivacySelection() => Invoke<ulong>("privacy_begin_selection");
 
     public void EndPrivacySelection(ulong selectionId)

@@ -421,6 +421,7 @@ final class AppCoordinator: NSObject {
         menu.addItem(withTitle: themeLocale.str(L10n.Menu.delayCapture3s), action: #selector(menuDelayCapture3s), keyEquivalent: "")
         menu.addItem(withTitle: themeLocale.str(L10n.Menu.delayCapture5s), action: #selector(menuDelayCapture5s), keyEquivalent: "")
         menu.addItem(withTitle: themeLocale.str(L10n.Menu.screenshotTranslate), action: #selector(menuScreenshotTranslate), keyEquivalent: "")
+        menu.addItem(withTitle: themeLocale.str(L10n.Menu.screenshotOcr), action: #selector(menuScreenshotOcr), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: themeLocale.str(L10n.Menu.settings), action: #selector(menuSettings), keyEquivalent: ",")
         menu.addItem(withTitle: themeLocale.str(L10n.Menu.about), action: #selector(menuAbout), keyEquivalent: "")
@@ -434,12 +435,16 @@ final class AppCoordinator: NSObject {
     @objc private func menuUnlockPinPassthrough() { unlockAllClickThroughPins() }
     @objc private func menuToggleAllPins() { toggleAllPinsVisibility() }
     @objc private func menuPinClipboard() { pinCurrentClipboard() }
-    @objc private func menuTranslate() { openTranslate(text: "") }
-    @objc private func menuScreenshotTranslate() { triggerNativeMacScreenshot(forTranslate: true) }
-    @objc private func menuScreenshotPin() { triggerNativeMacScreenshot(forTranslate: false) }
-    @objc private func menuRepeatLastCapture() { triggerNativeMacScreenshot(forTranslate: false, useLastRegion: true) }
-    @objc private func menuDelayCapture3s() { startDelayCapture(seconds: 3, forTranslate: false) }
-    @objc private func menuDelayCapture5s() { startDelayCapture(seconds: 5, forTranslate: false) }
+    @objc private func menuTranslate() {
+        client.captureFrontmostApp()
+        openTranslate(text: "")
+    }
+    @objc private func menuScreenshotTranslate() { triggerNativeMacScreenshot(mode: .translate) }
+    @objc private func menuScreenshotOcr() { triggerNativeMacScreenshot(mode: .silentOcr) }
+    @objc private func menuScreenshotPin() { triggerNativeMacScreenshot(mode: .annotate) }
+    @objc private func menuRepeatLastCapture() { triggerNativeMacScreenshot(mode: .annotate, useLastRegion: true) }
+    @objc private func menuDelayCapture3s() { startDelayCapture(seconds: 3, mode: .annotate) }
+    @objc private func menuDelayCapture5s() { startDelayCapture(seconds: 5, mode: .annotate) }
     @objc private func menuSettings() { openSettings() }
     @objc private func menuAbout() { openSettings(section: .about) }
     @objc private func menuQuit() { NSApp.terminate(nil) }
@@ -453,7 +458,7 @@ final class AppCoordinator: NSObject {
         case .translate:
             triggerSelectionTranslate()
         case .screenshotAnnotate:
-            triggerNativeMacScreenshot(forTranslate: false)
+            triggerNativeMacScreenshot(mode: .annotate)
         case .pinClipboard:
             pinCurrentClipboard()
         case .cancelDelayCapture:
@@ -639,6 +644,9 @@ final class AppCoordinator: NSObject {
                 onTranslateImage: { [weak self] path in
                     self?.openClipboardImageTranslation(imagePath: path)
                 },
+                onAnnotateImage: { [weak self] path in
+                    self?.openEditorForClipboardImage(imagePath: path)
+                },
                 onPinText: { [weak self] text, isCode in
                     self?.openTextPin(text: text, isCode: isCode)
                 },
@@ -696,6 +704,7 @@ final class AppCoordinator: NSObject {
     }
 
     private func triggerSelectionTranslate() {
+        client.captureFrontmostApp()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let selected = self?.client.captureSelectedText() ?? ""
             DispatchQueue.main.async {
@@ -705,6 +714,7 @@ final class AppCoordinator: NSObject {
     }
 
     private func openTranslate(text: String) {
+        client.captureFrontmostApp()
         let controller = ensureTranslateController()
         controller.show(text: text)
     }
@@ -721,6 +731,9 @@ final class AppCoordinator: NSObject {
         let created = TranslatePanelController(
             client: client,
             locale: themeLocale,
+            onPinText: { [weak self] text, isCode in
+                self?.openTextPin(text: text, isCode: isCode)
+            },
             onClose: { [weak self] in
                 self?.translateController = nil
                 self?.scheduleMemoryTrim()
@@ -730,7 +743,7 @@ final class AppCoordinator: NSObject {
         return created
     }
 
-    private func startDelayCapture(seconds: Int, forTranslate: Bool) {
+    private func startDelayCapture(seconds: Int, mode: ScreenshotCaptureMode) {
         cancelDelayCapture()
         pendingScreenshot = nil
         if let active = screenshotController {
@@ -751,7 +764,7 @@ final class AppCoordinator: NSObject {
             canCancelWithEscape: hotKeyManager.registerDelayCancel(),
             onFire: { [weak self] in
                 self?.clearDelayCapture()
-                self?.triggerNativeMacScreenshot(forTranslate: forTranslate)
+                self?.triggerNativeMacScreenshot(mode: mode)
             },
             onCancel: { [weak self] in
                 self?.clearDelayCapture()
@@ -797,7 +810,7 @@ final class AppCoordinator: NSObject {
         return (!clipped.isNull && clipped.width >= 8 && clipped.height >= 8) ? clipped : nil
     }
 
-    private func triggerNativeMacScreenshot(forTranslate: Bool, useLastRegion: Bool = false) {
+    private func triggerNativeMacScreenshot(mode: ScreenshotCaptureMode, useLastRegion: Bool = false) {
         guard pendingScreenshot == nil else { return }
 
         if delayCaptureController != nil {
@@ -850,12 +863,12 @@ final class AppCoordinator: NSObject {
             let controller = ScreenshotOverlayController(
                 snapshot: snapshot,
                 isChinese: self.themeLocale.isChinese,
-                autoTranslateMode: forTranslate,
+                captureMode: mode,
                 lastRegion: matchedLast,
                 initialSelection: useLastRegion ? matchedLast : nil,
                 client: self.client,
                 onAction: { [weak self] action in
-                    self?.handleScreenshotAction(action, snapshot: snapshot, forTranslate: forTranslate)
+                    self?.handleScreenshotAction(action, snapshot: snapshot, mode: mode)
                 },
                 onClose: { [weak self] in
                     self?.screenshotController = nil
@@ -867,7 +880,7 @@ final class AppCoordinator: NSObject {
         }
     }
 
-    private func handleScreenshotAction(_ action: ScreenshotOverlayAction, snapshot: FrozenScreenSnapshot, forTranslate: Bool) {
+    private func handleScreenshotAction(_ action: ScreenshotOverlayAction, snapshot: FrozenScreenSnapshot, mode: ScreenshotCaptureMode) {
         let viewSize = snapshot.screen.frame.size
         let screenFrame = snapshot.screen.frame
 
@@ -882,7 +895,7 @@ final class AppCoordinator: NSObject {
             return
 
         case .delayCapture(let seconds):
-            startDelayCapture(seconds: seconds, forTranslate: forTranslate)
+            startDelayCapture(seconds: seconds, mode: mode)
             return
 
         case .copyColor(let hex):
@@ -1006,6 +1019,60 @@ final class AppCoordinator: NSObject {
                 anchorScreenRect: appKitRect,
                 initialMode: .ocr
             )
+
+        case .ocrCopy(let payload):
+            recordLastCaptureRegion(snapshot: snapshot, rect: payload.rect)
+            guard let clientRef = client else { return }
+            guard let path = ScreenFreezeCapture.exportCroppedPNG(
+                from: snapshot,
+                localRect: payload.rect,
+                viewSize: viewSize,
+                annotations: payload.annotations,
+                mosaicImage: payload.mosaicImage,
+                beautify: false
+            ) else { return }
+            let targetScreenFrame = screenFrame
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                defer { try? FileManager.default.removeItem(atPath: path) }
+                do {
+                    let blocks = try clientRef.ocrImageFile(path, detailed: false)
+                    let joined = blocks.map(\.text).joined(separator: "\n")
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        if blocks.isEmpty || joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            self.showTransientHud(
+                                text: self.themeLocale.str(L10n.Pin.ocrEmpty),
+                                symbol: "exclamationmark.circle.fill",
+                                tint: DesignTokens.Theme.Status.warning.dynamic,
+                                screenFrame: targetScreenFrame
+                            )
+                        } else {
+                            let pb = NSPasteboard.general
+                            pb.clearContents()
+                            pb.setString(joined, forType: .string)
+                            PinMotion.haptic(.levelChange)
+                            self.showTransientHud(
+                                text: "\(self.themeLocale.str(L10n.Capture.ocrCopiedPrefix))\(blocks.count)\(self.themeLocale.str(L10n.Capture.ocrCopiedSuffix))",
+                                symbol: "checkmark.circle.fill",
+                                tint: DesignTokens.Theme.Status.success.dynamic,
+                                screenFrame: targetScreenFrame
+                            )
+                        }
+                        self.scheduleMemoryTrim(delay: 0.4)
+                    }
+                } catch {
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.showTransientHud(
+                            text: self.themeLocale.str(L10n.Pin.toastOcrFailed),
+                            symbol: "xmark.circle.fill",
+                            tint: DesignTokens.Theme.Status.danger.dynamic,
+                            screenFrame: targetScreenFrame
+                        )
+                        self.scheduleMemoryTrim(delay: 0.4)
+                    }
+                }
+            }
 
         case .ocrTable(let payload, let format):
             recordLastCaptureRegion(snapshot: snapshot, rect: payload.rect)
@@ -1370,6 +1437,10 @@ final class AppCoordinator: NSObject {
         return true
     }
 
+    private func openEditorForClipboardImage(imagePath: String) {
+        openEditorFromPin(pinId: UUID(), imagePath: imagePath)
+    }
+
     private func openEditorFromPin(pinId: UUID, imagePath: String) {
         if let editor = editorsByPin[pinId] {
             editor.show()
@@ -1474,8 +1545,8 @@ final class AppCoordinator: NSObject {
             openClipboard: { [weak self] in self?.toggleClipboardPanel() },
             openTranslate: { [weak self] in self?.openTranslate(text: "") },
             openTranslateWithText: { [weak self] text in self?.openTranslate(text: text) },
-            startScreenshotTranslate: { [weak self] in self?.triggerNativeMacScreenshot(forTranslate: true) },
-            startScreenshotPin: { [weak self] in self?.triggerNativeMacScreenshot(forTranslate: false) },
+            startScreenshotTranslate: { [weak self] in self?.triggerNativeMacScreenshot(mode: .translate) },
+            startScreenshotPin: { [weak self] in self?.triggerNativeMacScreenshot(mode: .annotate) },
             suspendHotKeys: { [weak self] in self?.hotKeyManager.suspend() },
             resumeHotKeys: { [weak self] in self?.hotKeyManager.resume() }
         )
@@ -1521,6 +1592,7 @@ private final class ClipboardPanelController {
         showFilePasteFailure: @escaping (FilePasteFailure) -> Void,
         onTranslateText: @escaping (String) -> Void,
         onTranslateImage: @escaping (String) -> Void,
+        onAnnotateImage: @escaping (String) -> Void,
         onPinText: @escaping (String, Bool) -> Void,
         onPinImage: @escaping (String) -> Void,
         onTeardown: @escaping () -> Void
@@ -1538,6 +1610,7 @@ private final class ClipboardPanelController {
             showFilePasteFailure: showFilePasteFailure,
             onTranslateText: onTranslateText,
             onTranslateImage: onTranslateImage,
+            onAnnotateImage: onAnnotateImage,
             onPinText: onPinText,
             onPinImage: onPinImage
         )
@@ -1757,7 +1830,12 @@ private final class TranslatePanelController: NSObject, NSWindowDelegate {
     private let onClose: () -> Void
     private var didClose = false
 
-    init(client: PinClipClient, locale: ThemeLocaleService, onClose: @escaping () -> Void) {
+    init(
+        client: PinClipClient,
+        locale: ThemeLocaleService,
+        onPinText: @escaping (String, Bool) -> Void,
+        onClose: @escaping () -> Void
+    ) {
         self.viewModel = TranslateViewModel(client: client)
         self.panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 480))
         self.animator = WindowAnimator(window: self.panel)
@@ -1769,6 +1847,7 @@ private final class TranslatePanelController: NSObject, NSWindowDelegate {
         viewModel.onRequestClose = { [weak self] in
             self?.panel.close()
         }
+        viewModel.onPinText = onPinText
         panel.onEscape = { [weak self] in
             self?.panel.close()
         }
@@ -2266,7 +2345,7 @@ private final class ScreenshotOverlayController: NSObject, NSWindowDelegate {
     init(
         snapshot: FrozenScreenSnapshot,
         isChinese: Bool,
-        autoTranslateMode: Bool,
+        captureMode: ScreenshotCaptureMode,
         lastRegion: CGRect? = nil,
         initialSelection: CGRect? = nil,
         client: PinClipClient,
@@ -2278,7 +2357,7 @@ private final class ScreenshotOverlayController: NSObject, NSWindowDelegate {
             frame: NSRect(origin: .zero, size: frame.size),
             snapshot: snapshot,
             isChinese: isChinese,
-            autoTranslateMode: autoTranslateMode,
+            captureMode: captureMode,
             lastRegion: lastRegion,
             initialSelection: initialSelection,
             client: client,
@@ -2335,14 +2414,14 @@ private final class EditorWindowController: NSObject, NSWindowDelegate {
     ) {
         self.onClose = onClose
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
+            contentRect: NSRect(x: 0, y: 0, width: 1020, height: 640),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         win.title = locale.str(L10n.Editor.windowTitle)
         win.isReleasedWhenClosed = false
-        win.minSize = NSSize(width: 860, height: 500)
+        win.minSize = NSSize(width: 920, height: 500)
 
         let callbacks = EditorCallbacks(
             onPin: onPin,
@@ -2372,7 +2451,7 @@ private final class EditorWindowController: NSObject, NSWindowDelegate {
         let screenScale = max(targetScreen?.backingScaleFactor ?? 2.0, 1.0)
         let imgLogicalW = CGFloat(vm.imageWidth) / screenScale
         let imgLogicalH = CGFloat(vm.imageHeight) / screenScale
-        let desiredW = min(visible.width * 0.9, max(960, imgLogicalW + 120))
+        let desiredW = min(visible.width * 0.9, max(1020, imgLogicalW + 120))
         let desiredH = min(visible.height * 0.88, max(640, imgLogicalH + 180))
         win.setContentSize(NSSize(width: round(desiredW), height: round(desiredH)))
         win.center()

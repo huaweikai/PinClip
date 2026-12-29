@@ -52,6 +52,9 @@ final class EditorViewModel: ObservableObject {
     @Published private(set) var isOcrActive: Bool = false
     @Published private(set) var isOcrLoading: Bool = false
     @Published private(set) var ocrBlocks: [OcrBlock] = []
+    @Published private(set) var isPrivacyScanning: Bool = false
+    @Published private(set) var hasPrivacyMasks: Bool = false
+    @Published private(set) var solidPrivacyMasks: Bool = false
     @Published private(set) var statusText: String = ""
     @Published private(set) var hudText: String?
     @Published private(set) var hudIsError: Bool = false
@@ -293,6 +296,10 @@ final class EditorViewModel: ObservableObject {
     private func syncUndoRedoFlags() {
         canUndo = committedItems.canUndo
         canRedo = committedItems.canRedo
+        hasPrivacyMasks = committedItems.items.contains {
+            if case .redaction = $0 { return true }
+            return false
+        }
         canvasRevision &+= 1
     }
 
@@ -311,6 +318,118 @@ final class EditorViewModel: ObservableObject {
             AnnotationRenderer.drawAll([item], in: ctx, canvasBounds: imgBounds, mosaicImage: nil, mosaicBounds: imgBounds)
         } else {
             AnnotationRenderer.draw(item, in: ctx, mosaicImage: mosaic, mosaicBounds: imgBounds)
+        }
+    }
+
+    // MARK: - One-Click Privacy Redaction
+
+    func toggleSolidPrivacyMasks() {
+        solidPrivacyMasks.toggle()
+        let solid = solidPrivacyMasks
+        committedItems.restyleItems { item in
+            if case .redaction(let rect, _) = item {
+                return .redaction(rect, solid: solid)
+            }
+            return item
+        }
+        rebuildOffscreenComposite()
+    }
+
+    func clearPrivacyMasks() {
+        commitPendingCanvasEdit?()
+        committedItems.forgetAll {
+            if case .redaction = $0 { return true }
+            return false
+        }
+        rebuildOffscreenComposite()
+    }
+
+    func performPrivacyRedaction(
+        locale: ThemeLocaleService,
+        includeText: Bool = true,
+        includeAvatars: Bool? = nil,
+        replaceExisting: Bool = false
+    ) {
+        commitPendingCanvasEdit?()
+        guard !isPrivacyScanning else { return }
+        if isOcrActive {
+            isOcrActive = false
+        }
+        // Clicking the button again when masks exist toggles them off (unless an explicit scope menu item was chosen).
+        if !replaceExisting && hasPrivacyMasks {
+            clearPrivacyMasks()
+            let msg = locale.str(L10n.Capture.privacyHidden)
+            statusText = msg
+            showHud(msg)
+            return
+        }
+
+        isPrivacyScanning = true
+        statusText = locale.str(L10n.Capture.privacyScanning)
+        let clientRef = client
+        let pngPath = sourcePngPath
+        let imgW = CGFloat(imageWidth)
+        let imgH = CGFloat(imageHeight)
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let regions = try clientRef.detectPrivacyRegions(
+                    pngPath,
+                    includeText: includeText,
+                    includeAvatars: includeAvatars
+                )
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isPrivacyScanning = false
+                    if replaceExisting {
+                        self.committedItems.forgetAll {
+                            if case .redaction = $0 { return true }
+                            return false
+                        }
+                    }
+                    let imgBounds = CGRect(x: 0, y: 0, width: imgW, height: imgH)
+                    var added = 0
+                    for region in regions {
+                        let raw = CGRect(
+                            x: region.x * imgW,
+                            y: region.y * imgH,
+                            width: max(4, region.width * imgW),
+                            height: max(4, region.height * imgH)
+                        )
+                        let rect = raw.intersection(imgBounds)
+                        guard !rect.isNull && rect.width >= 4 && rect.height >= 4 else { continue }
+                        let alreadyCovered = self.committedItems.items.contains { item in
+                            if case .redaction(let existing, _) = item {
+                                return existing.contains(rect)
+                            }
+                            return false
+                        }
+                        if !alreadyCovered {
+                            self.committedItems.append(.redaction(rect, solid: self.solidPrivacyMasks))
+                            added += 1
+                        }
+                    }
+                    self.rebuildOffscreenComposite()
+                    if added > 0 {
+                        PinMotion.haptic(.levelChange)
+                        let msg = "\(locale.str(L10n.Capture.privacyDonePrefix))\(added)\(locale.str(L10n.Capture.privacyDoneSuffix))"
+                        self.statusText = msg
+                        self.showHud(msg)
+                    } else {
+                        let msg = locale.str(L10n.Capture.privacyNone)
+                        self.statusText = msg
+                        self.showHud(msg)
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isPrivacyScanning = false
+                    let msg = locale.str(L10n.Capture.privacyFailed)
+                    self.statusText = msg
+                    self.showHud(msg, isError: true)
+                }
+            }
         }
     }
 

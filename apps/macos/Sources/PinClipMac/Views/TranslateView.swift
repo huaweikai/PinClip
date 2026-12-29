@@ -191,10 +191,18 @@ struct TranslateView: View {
             ?? locale.str(L10n.Translate.sourceAuto)
         let tgt = vm.resolvedTargetLang.map { TranslateViewModel.localizedLangName($0, locale: locale) }
             ?? vm.targetLang
-        if let blocks = vm.imageResult?.blocks {
-            return "\(provider) · \(blocks.count) \(locale.str(L10n.Translate.blocksUnit)) · \(src) → \(tgt)"
+        let providerLabel: String
+        if let from = vm.fallbackFromProviderId {
+            let fromName = vm.providerDisplayName(from)
+            let toName = vm.providerDisplayName(provider)
+            providerLabel = "\(locale.str(L10n.Translate.fallbackPrefix))\(fromName) → \(toName)"
+        } else {
+            providerLabel = vm.providerDisplayName(provider)
         }
-        return "\(provider) · \(src) → \(tgt)"
+        if let blocks = vm.imageResult?.blocks {
+            return "\(providerLabel) · \(blocks.count) \(locale.str(L10n.Translate.blocksUnit)) · \(src) → \(tgt)"
+        }
+        return "\(providerLabel) · \(src) → \(tgt)"
     }
 
     // MARK: - Text Mode
@@ -216,11 +224,56 @@ struct TranslateView: View {
                 .frame(minHeight: 120)
 
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
+                HStack(spacing: 6) {
                     Text(locale.str(L10n.Translate.resultLabel))
                         .font(DesignTokens.TypeScale.caption.swiftUIFont)
                         .foregroundColor(DesignTokens.Theme.Text.secondary.color)
                     Spacer()
+                    Button {
+                        vm.pinTranslatedResult()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: PinClipIcons.pin)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                            Text(locale.str(L10n.Translate.pinResult))
+                                .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                                .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            DesignTokens.Theme.Control.track.color,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(vm.translatedText.isEmpty)
+                    .help(locale.str(L10n.Translate.pinTooltip))
+
+                    Button {
+                        vm.replaceOriginalWithTranslated()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: PinClipIcons.replace)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(DesignTokens.Theme.Accent.fg.color)
+                            Text(locale.str(L10n.Translate.replaceOriginal))
+                                .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                                .foregroundColor(DesignTokens.Theme.Accent.fg.color)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            DesignTokens.Theme.Accent.soft.color,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(vm.translatedText.isEmpty)
+                    .keyboardShortcut(.return, modifiers: [.command, .shift])
+                    .help(locale.str(L10n.Translate.replaceTooltipMac))
+
                     Button {
                         guard !vm.translatedText.isEmpty else { return }
                         vm.copyTranslatedText()
@@ -340,6 +393,31 @@ struct TranslateView: View {
                 Spacer()
 
                 if vm.imageResult != nil {
+                    Button {
+                        vm.pinTranslatedResult()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: PinClipIcons.pin)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(DesignTokens.Theme.Text.primary.color)
+                            Text(locale.str(L10n.Translate.pinResult))
+                                .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                                .foregroundColor(DesignTokens.Theme.Text.primary.color)
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(height: 26)
+                        .background(
+                            DesignTokens.Theme.Card.rest.color,
+                            in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                                .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 0.75)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(locale.str(L10n.Translate.pinTooltip))
+
                     Button {
                         vm.copyAllImageText(translated: true)
                         imageCopyMorph.trigger()

@@ -169,18 +169,42 @@
                                    FontWeight="SemiBold"
                                    VerticalAlignment="Center"
                                    Foreground="{DynamicResource PinAccentBrush}" />
-                        <Button x:Name="CopyResultBtn"
-                                DockPanel.Dock="Right"
-                                HorizontalAlignment="Right"
-                                Style="{StaticResource SecondaryButtonStyle}"
-                                FontSize="11"
-                                Padding="9,3"
-                                Click="CopyResultBtn_Click">
-                            <StackPanel Orientation="Horizontal">
-                                <controls:PinVectorIcon x:Name="CopyResultIcon" IconName="copy" IconSize="12" Margin="0,0,5,0" />
-                                <TextBlock x:Name="CopyResultLabel" Text="复制译文" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
+                        <StackPanel DockPanel.Dock="Right"
+                                    HorizontalAlignment="Right"
+                                    Orientation="Horizontal">
+                            <Button x:Name="PinResultBtn"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    FontSize="11"
+                                    Padding="8,3"
+                                    Margin="0,0,6,0"
+                                    Click="PinResultBtn_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE718;" FontFamily="{StaticResource PinIconFont}" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                    <TextBlock x:Name="PinResultLabel" Text="贴到桌面" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ReplaceResultBtn"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    FontSize="11"
+                                    Padding="8,3"
+                                    Margin="0,0,6,0"
+                                    Click="ReplaceResultBtn_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE77F;" FontFamily="{StaticResource PinIconFont}" FontSize="11" Foreground="{DynamicResource PinAccentBrush}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                    <TextBlock x:Name="ReplaceResultLabel" Text="替换原文" Foreground="{DynamicResource PinAccentBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="CopyResultBtn"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    FontSize="11"
+                                    Padding="9,3"
+                                    Click="CopyResultBtn_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <controls:PinVectorIcon x:Name="CopyResultIcon" IconName="copy" IconSize="12" Margin="0,0,5,0" />
+                                    <TextBlock x:Name="CopyResultLabel" Text="复制译文" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
                     </DockPanel>
                     <Border x:Name="NamingBarBorder"
                             DockPanel.Dock="Bottom"
@@ -237,6 +261,13 @@
             <DockPanel Grid.Row="0" Margin="0,0,0,10">
                 <controls:PinSegmented x:Name="ImageViewSegment" VerticalAlignment="Center" />
                 <StackPanel DockPanel.Dock="Right" HorizontalAlignment="Right" Orientation="Horizontal">
+                    <Button x:Name="PinImageResultBtn"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Content="贴到桌面"
+                            FontSize="11.5"
+                            Padding="10,4"
+                            Margin="0,0,6,0"
+                            Click="PinResultBtn_Click" />
                     <Button x:Name="CopyOrigImageTextBtn"
                             Style="{StaticResource SecondaryButtonStyle}"
                             Content="复制原文"

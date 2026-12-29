@@ -7,6 +7,7 @@ struct ClipboardTableActions {
     let onOpenURL: (URL) -> Void
     let onPin: (ClipItem) -> Void
     let onTranslate: (ClipItem) -> Void
+    let onAnnotateImage: (ClipItem) -> Void
     let onDelete: (ClipItem) -> Void
     let onEdit: (ClipRowPresentation) -> Void
     let onRequestFullText: (ClipItem) -> String?
@@ -523,6 +524,13 @@ private final class ClipboardCardCellView: NSTableCellView {
         hoverTint: DesignTokens.Theme.Accent.fg.dynamic,
         hoverBackground: DesignTokens.Theme.Accent.soft
     )
+    private let annotateBtn = PinAppKitIconButton(
+        spec: PinVectorIcons.redact,
+        iconSize: 13.5,
+        restingTint: DesignTokens.Theme.Text.secondary.dynamic,
+        hoverTint: DesignTokens.Theme.Accent.fg.dynamic,
+        hoverBackground: DesignTokens.Theme.Accent.soft
+    )
     private let editBtn = PinAppKitIconButton(
         spec: PinVectorIcons.edit,
         iconSize: 13,
@@ -617,6 +625,9 @@ private final class ClipboardCardCellView: NSTableCellView {
         translateBtn.onTap = { [weak self] in
             if let item = self?.currentRow?.item { self?.actions?.onTranslate(item) }
         }
+        annotateBtn.onTap = { [weak self] in
+            if let item = self?.currentRow?.item { self?.actions?.onAnnotateImage(item) }
+        }
         editBtn.onTap = { [weak self] in
             if let row = self?.currentRow { self?.actions?.onEdit(row) }
         }
@@ -627,7 +638,7 @@ private final class ClipboardCardCellView: NSTableCellView {
             if let item = self?.currentRow?.item { self?.actions?.onDelete(item) }
         }
 
-        for btn in [previewBtn, openUrlBtn, translateBtn, editBtn, pinBtn, deleteBtn] {
+        for btn in [previewBtn, openUrlBtn, annotateBtn, translateBtn, editBtn, pinBtn, deleteBtn] {
             cardView.addSubview(btn)
         }
 
@@ -693,7 +704,7 @@ private final class ClipboardCardCellView: NSTableCellView {
         cardView.layer?.transform = CATransform3DIdentity
         cardView.layer?.opacity = 1.0
         pinBadge.layer?.removeAllAnimations()
-        for btn in [previewBtn, openUrlBtn, translateBtn, editBtn, pinBtn, deleteBtn] {
+        for btn in [previewBtn, openUrlBtn, annotateBtn, translateBtn, editBtn, pinBtn, deleteBtn] {
             btn.resetAnimations()
         }
     }
@@ -871,6 +882,7 @@ private final class ClipboardCardCellView: NSTableCellView {
         // Action tooltips & icon states
         previewBtn.toolTip = L10n.Clipboard.tooltipPreview.resolve(isChinese: isChinese)
         openUrlBtn.toolTip = L10n.Clipboard.tooltipOpenUrl.resolve(isChinese: isChinese)
+        annotateBtn.toolTip = L10n.Clipboard.annotateImage.resolve(isChinese: isChinese)
         translateBtn.toolTip = L10n.Translate.action.resolve(isChinese: isChinese)
         editBtn.toolTip = L10n.Clipboard.tooltipEdit.resolve(isChinese: isChinese)
         pinBtn.toolTip = L10n.Clipboard.tooltipPin.resolve(isChinese: isChinese)
@@ -1042,7 +1054,9 @@ private final class ClipboardCardCellView: NSTableCellView {
         let showActions = isHoveredState || isSelectedState
         let isImage = currentRow?.item.isImage == true
         let isFile = currentRow?.item.isFile == true
-        let canTranslate = !isFile && (!isImage || !(currentRow?.item.image_path?.isEmpty ?? true))
+        let hasImagePath = !(currentRow?.item.image_path?.isEmpty ?? true)
+        let canTranslate = !isFile && (!isImage || hasImagePath)
+        let canAnnotate = isImage && hasImagePath
         let isUrl: Bool = {
             if case .url = currentRow?.visualKind { return true }
             return false
@@ -1050,6 +1064,7 @@ private final class ClipboardCardCellView: NSTableCellView {
 
         previewBtn.isHidden = !showActions
         openUrlBtn.isHidden = !(showActions && isUrl)
+        annotateBtn.isHidden = !(showActions && canAnnotate)
         translateBtn.isHidden = !(showActions && canTranslate)
         editBtn.isHidden = !showActions
         pinBtn.isHidden = !showActions
@@ -1083,7 +1098,7 @@ private final class ClipboardCardCellView: NSTableCellView {
         // Right-side action buttons or quick keycap
         var rightEdge = cardFrame.width - innerX
         if !deleteBtn.isHidden {
-            let btns = [deleteBtn, pinBtn, editBtn, translateBtn, openUrlBtn, previewBtn].filter { !$0.isHidden }
+            let btns = [deleteBtn, pinBtn, editBtn, translateBtn, annotateBtn, openUrlBtn, previewBtn].filter { !$0.isHidden }
             for btn in btns {
                 rightEdge -= 23
                 btn.frame = NSRect(x: rightEdge, y: topY - 2, width: 22, height: 21)

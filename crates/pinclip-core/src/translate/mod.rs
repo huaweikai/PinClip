@@ -132,6 +132,11 @@ pub struct TranslateRequest {
     pub source_lang: Option<String>,
     pub target_lang: Option<String>,
     pub provider_id: Option<String>,
+    /// Whether runtime errors on a configured primary engine may automatically
+    /// fall back to the next enabled & configured engine in priority order.
+    /// Defaults to `true`; `test_provider` explicitly sets `false`.
+    #[serde(default)]
+    pub allow_fallback: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,6 +145,8 @@ pub struct TranslateResponse {
     pub translated_text: String,
     pub detected_source_lang: Option<String>,
     pub resolved_target_lang: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -162,7 +169,19 @@ pub struct ImageTranslateResult {
     pub provider_id: String,
     pub detected_source_lang: Option<String>,
     pub resolved_target_lang: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_from: Option<String>,
     pub blocks: Vec<TranslatedBlock>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetranslateBlocksOutput {
+    pub blocks: Vec<TranslatedBlock>,
+    pub provider_id: String,
+    pub detected_source_lang: Option<String>,
+    pub resolved_target_lang: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -618,19 +637,21 @@ impl TranslateManager {
             return Err("请输入待翻译内容".to_string());
         }
 
-        let provider_id = self.resolve_provider_id(req.provider_id)?;
+        let primary_provider = self.resolve_provider_id(req.provider_id)?;
         let raw_target = req
             .target_lang
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| self.get_default_target_lang());
         let texts = vec![text.to_string()];
-        let (batch, resolved_target) = self
-            .dispatch_with_auto_flip(
-                &provider_id,
+        let allow_fallback = req.allow_fallback.unwrap_or(true);
+        let (batch, resolved_target, actual_provider, fallback_from) = self
+            .dispatch_with_fallback(
+                &primary_provider,
                 &texts,
                 req.source_lang.as_deref(),
                 &raw_target,
                 text,
+                allow_fallback,
             )
             .await?;
 
@@ -645,13 +666,14 @@ impl TranslateManager {
             &translated_text,
             detected_source_lang.as_deref(),
             &resolved_target,
-            &provider_id,
+            &actual_provider,
         );
         Ok(TranslateResponse {
-            provider_id,
+            provider_id: actual_provider,
             translated_text,
             detected_source_lang,
             resolved_target_lang: resolved_target,
+            fallback_from,
         })
     }
 
@@ -722,6 +744,7 @@ impl TranslateManager {
                 provider_id: resolved_provider,
                 detected_source_lang: None,
                 resolved_target_lang: raw_target,
+                fallback_from: None,
                 blocks: Vec::new(),
             });
         }
@@ -732,8 +755,15 @@ impl TranslateManager {
             .collect::<Vec<_>>()
             .join(" ");
         let texts: Vec<String> = ocr_blocks.iter().map(|b| b.text.clone()).collect();
-        let (batch, resolved_target) = self
-            .dispatch_with_auto_flip(&resolved_provider, &texts, None, &raw_target, &joined_sample)
+        let (batch, resolved_target, actual_provider, fallback_from) = self
+            .dispatch_with_fallback(
+                &resolved_provider,
+                &texts,
+                None,
+                &raw_target,
+                &joined_sample,
+                true,
+            )
             .await?;
 
         let detected_source_lang = batch
@@ -759,9 +789,10 @@ impl TranslateManager {
             image_data_url,
             image_width: img_width,
             image_height: img_height,
-            provider_id: resolved_provider,
+            provider_id: actual_provider,
             detected_source_lang,
             resolved_target_lang: resolved_target,
+            fallback_from,
             blocks,
         })
     }
@@ -771,14 +802,20 @@ impl TranslateManager {
         blocks: Vec<TranslatedBlock>,
         provider_id: Option<String>,
         target_lang: Option<String>,
-    ) -> Result<(Vec<TranslatedBlock>, String, Option<String>, String), String> {
+    ) -> Result<RetranslateBlocksOutput, String> {
         let resolved_provider = self.resolve_provider_id(provider_id)?;
         let raw_target = target_lang
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| self.get_default_target_lang());
 
         if blocks.is_empty() {
-            return Ok((blocks, resolved_provider, None, raw_target));
+            return Ok(RetranslateBlocksOutput {
+                blocks,
+                provider_id: resolved_provider,
+                detected_source_lang: None,
+                resolved_target_lang: raw_target,
+                fallback_from: None,
+            });
         }
 
         let joined_sample: String = blocks
@@ -788,8 +825,15 @@ impl TranslateManager {
             .join(" ");
         let texts: Vec<String> = blocks.iter().map(|b| b.original.clone()).collect();
 
-        let (batch, resolved_target) = self
-            .dispatch_with_auto_flip(&resolved_provider, &texts, None, &raw_target, &joined_sample)
+        let (batch, resolved_target, actual_provider, fallback_from) = self
+            .dispatch_with_fallback(
+                &resolved_provider,
+                &texts,
+                None,
+                &raw_target,
+                &joined_sample,
+                true,
+            )
             .await?;
 
         let detected_source_lang = batch
@@ -805,12 +849,13 @@ impl TranslateManager {
             })
             .collect();
 
-        Ok((
-            updated,
-            resolved_provider,
+        Ok(RetranslateBlocksOutput {
+            blocks: updated,
+            provider_id: actual_provider,
             detected_source_lang,
-            resolved_target,
-        ))
+            resolved_target_lang: resolved_target,
+            fallback_from,
+        })
     }
 
     pub async fn test_provider(&self, provider_id: &str) -> Result<TranslateResponse, String> {
@@ -819,8 +864,85 @@ impl TranslateManager {
             source_lang: Some("en".to_string()),
             target_lang: Some("zh-CN".to_string()),
             provider_id: Some(provider_id.to_string()),
+            allow_fallback: Some(false),
         })
         .await
+    }
+
+    /// Returns ordered enabled & configured fallback plugin IDs when the primary plugin
+    /// is itself configured (so missing credentials on a primary engine still surface clearly).
+    fn fallback_candidates(&self, primary_id: &str) -> Vec<String> {
+        let plugins = self.list_plugins();
+        let primary_configured = plugins
+            .iter()
+            .find(|p| p.id == primary_id)
+            .map(|p| p.configured)
+            .unwrap_or(false);
+        if !primary_configured {
+            return Vec::new();
+        }
+        plugins
+            .into_iter()
+            .filter(|p| p.id != primary_id && p.enabled && p.configured)
+            .map(|p| p.id)
+            .collect()
+    }
+
+    async fn dispatch_with_fallback(
+        &self,
+        primary_id: &str,
+        texts: &[String],
+        source_lang: Option<&str>,
+        raw_target: &str,
+        sample_text: &str,
+        allow_fallback: bool,
+    ) -> Result<(BatchTranslateOutput, String, String, Option<String>), String> {
+        match self
+            .dispatch_with_auto_flip(primary_id, texts, source_lang, raw_target, sample_text)
+            .await
+        {
+            Ok((batch, resolved_target)) => {
+                Ok((batch, resolved_target, primary_id.to_string(), None))
+            }
+            Err(primary_err) => {
+                if !allow_fallback {
+                    return Err(primary_err);
+                }
+                let candidates = self.fallback_candidates(primary_id);
+                if candidates.is_empty() {
+                    return Err(primary_err);
+                }
+                let mut tried = Vec::with_capacity(candidates.len());
+                for candidate_id in candidates {
+                    match self
+                        .dispatch_with_auto_flip(
+                            &candidate_id,
+                            texts,
+                            source_lang,
+                            raw_target,
+                            sample_text,
+                        )
+                        .await
+                    {
+                        Ok((batch, resolved_target)) => {
+                            return Ok((
+                                batch,
+                                resolved_target,
+                                candidate_id,
+                                Some(primary_id.to_string()),
+                            ));
+                        }
+                        Err(_) => {
+                            tried.push(candidate_id);
+                        }
+                    }
+                }
+                Err(format!(
+                    "{primary_err}（已尝试备用引擎 {} 均失败）",
+                    tried.join("、")
+                ))
+            }
+        }
     }
 
     async fn dispatch_with_auto_flip(
@@ -1406,6 +1528,70 @@ mod tests {
 
         let after_delete = mgr.delete_custom_plugin("demo-deeplx").unwrap();
         assert!(!after_delete.iter().any(|p| p.id == "demo-deeplx"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn fallback_candidates_respect_configuration_and_priority() {
+        let dir = std::env::temp_dir().join(format!(
+            "pinclip_fallback_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mgr = TranslateManager::new(&dir).unwrap();
+
+        let broken_spec = r#"{
+            "schema_version": 1,
+            "id": "broken-primary",
+            "name": "Broken Primary",
+            "description": "Primary that fails at runtime",
+            "config_schema": [
+                { "key": "endpoint", "label": "Endpoint", "field_type": "text", "required": true, "default_value": "http://127.0.0.1:1/fail" }
+            ],
+            "request": {
+                "method": "POST",
+                "url": "{{config.endpoint}}",
+                "body": "{\"text\": {{json:text}}}"
+            },
+            "response": { "text_path": "data" }
+        }"#;
+        let backup_spec = r#"{
+            "schema_version": 1,
+            "id": "working-backup",
+            "name": "Working Backup",
+            "description": "Fallback target",
+            "config_schema": [
+                { "key": "endpoint", "label": "Endpoint", "field_type": "text", "required": true, "default_value": "http://127.0.0.1:2/ok" }
+            ],
+            "request": {
+                "method": "POST",
+                "url": "{{config.endpoint}}",
+                "body": "{\"text\": {{json:text}}}"
+            },
+            "response": { "text_path": "data" }
+        }"#;
+
+        mgr.install_custom_plugin(broken_spec).unwrap();
+        mgr.install_custom_plugin(backup_spec).unwrap();
+        mgr.set_plugin_enabled("google-free", false).unwrap();
+        mgr.set_plugin_default("broken-primary").unwrap();
+
+        // Configured primary should fall back to enabled & configured backup
+        assert_eq!(
+            mgr.fallback_candidates("broken-primary"),
+            vec!["working-backup".to_string()]
+        );
+
+        // Unconfigured primary (volcengine without API keys) must NOT silently fall back
+        mgr.set_plugin_default("volcengine").unwrap();
+        assert!(mgr.fallback_candidates("volcengine").is_empty());
+
+        // Disabled backup should be skipped
+        mgr.set_plugin_enabled("working-backup", false).unwrap();
+        assert!(mgr.fallback_candidates("broken-primary").is_empty());
 
         let _ = fs::remove_dir_all(dir);
     }

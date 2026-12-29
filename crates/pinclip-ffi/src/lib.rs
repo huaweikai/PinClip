@@ -428,6 +428,8 @@ struct ImageTranslateFileResult {
     provider_id: String,
     detected_source_lang: Option<String>,
     resolved_target_lang: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fallback_from: Option<String>,
     blocks: Vec<TranslatedBlock>,
 }
 
@@ -935,13 +937,8 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             if core.translate.is_plugin_debug_logging() {
                 handle.emit_event("translate:debug-log-changed");
             }
-            let (blocks, provider_id, detected_source_lang, resolved_target_lang) = res?;
-            Ok(json!({
-                "blocks": blocks,
-                "provider_id": provider_id,
-                "detected_source_lang": detected_source_lang,
-                "resolved_target_lang": resolved_target_lang,
-            }))
+            let out = res?;
+            serde_json::to_value(out).map_err(|e| e.to_string())
         }
 
         "backup_get_config" => {
@@ -1262,6 +1259,7 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
                 provider_id: result.provider_id,
                 detected_source_lang: result.detected_source_lang,
                 resolved_target_lang: result.resolved_target_lang,
+                fallback_from: result.fallback_from,
                 blocks: result.blocks,
             };
             serde_json::to_value(out).map_err(|e| e.to_string())

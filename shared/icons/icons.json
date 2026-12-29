@@ -64,5 +64,6 @@
   "click_through": { "macos": "cursorarrow.rays", "windows": "\uE8B0" },
   "undo": { "macos": "arrow.uturn.backward", "windows": "\uE7A7" },
   "redo": { "macos": "arrow.uturn.forward", "windows": "\uE7A6" },
-  "reset": { "macos": "arrow.counterclockwise", "windows": "\uE777" }
+  "reset": { "macos": "arrow.counterclockwise", "windows": "\uE777" },
+  "replace": { "macos": "arrow.turn.down.left", "windows": "\uE77F" }
 }

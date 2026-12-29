@@ -100,7 +100,8 @@ public partial class App : System.Windows.Application
             repeatLastCapture: () => StartScreenshotFlow("annotate", useLastRegion: true),
             startDelayCapture3s: () => StartDelayCapture(3, "annotate"),
             startDelayCapture5s: () => StartDelayCapture(5, "annotate"),
-            togglePasteStack: TogglePasteStack);
+            togglePasteStack: TogglePasteStack,
+            startScreenshotOcr: () => StartScreenshotFlow("ocr_copy"));
 
         var shortcuts = Core.GetShortcuts();
         var hotkeyErrors = Hotkeys.ApplyConfig(shortcuts);
@@ -451,6 +452,11 @@ public partial class App : System.Windows.Application
             _clipboardWindow = new ClipboardWindow(Core);
             _clipboardWindow.TranslateTextRequested += OpenTranslateWithText;
             _clipboardWindow.TranslateImageRequested += OpenTranslateWithImageFile;
+            _clipboardWindow.AnnotateImageRequested += (p, w, h) =>
+            {
+                try { OpenEditorFromPin(Guid.NewGuid(), p, w, h); }
+                catch { Tray.ShowBalloon("PinClip", L10n.PinToastEditFailed); }
+            };
             _clipboardWindow.PinImageRequested += (p, w, h, owns) => OpenPinWindow(p, w, h, owns);
             _clipboardWindow.PinTextRequested += OpenTextPinWindow;
         }
@@ -460,12 +466,14 @@ public partial class App : System.Windows.Application
 
     public void OpenTranslateEmpty()
     {
+        Core.CaptureFrontmostApp();
         EnsureTranslateWindow();
         _translateWindow!.ShowEmpty();
     }
 
     public void OpenTranslateWithText(string text)
     {
+        Core.CaptureFrontmostApp();
         EnsureTranslateWindow();
         _translateWindow!.ShowWithText(text);
     }
@@ -478,6 +486,7 @@ public partial class App : System.Windows.Application
 
     private void TriggerSelectionTranslate(bool captureSelection)
     {
+        Core.CaptureFrontmostApp();
         if (!captureSelection)
         {
             EnsureTranslateWindow();
@@ -517,6 +526,7 @@ public partial class App : System.Windows.Application
         if (_translateWindow is null)
         {
             _translateWindow = new TranslateWindow(Core);
+            _translateWindow.PinTextRequested += OpenTextPinWindow;
             _translateWindow.Closed += (_, _) =>
             {
                 _translateWindow = null;
@@ -660,6 +670,7 @@ public partial class App : System.Windows.Application
                     overlay.DelayCaptureRequested += secs => StartDelayCapture(secs, mode);
                     overlay.PinRequested += (p, w, h, owns, rect) => OpenPinWindow(p, w, h, owns, rect);
                     overlay.OcrRequested += (p, w, h, owns, rect) => OpenPinWindow(p, w, h, owns, rect, initialOcr: true);
+                    overlay.OcrCopyRequested += RunQuickOcrCopy;
                     overlay.TableOcrRequested += RunQuickTableOcr;
                     overlay.QrScanRequested += RunQuickQrScan;
                     overlay.TranslateRequested += OpenTranslateWithImageFile;
@@ -703,6 +714,44 @@ public partial class App : System.Windows.Application
                     _pendingScreenshot = null;
                     Tray.ShowBalloon("PinClip", ex.Message);
                 });
+            }
+        });
+    }
+
+    private void RunQuickOcrCopy(string pngPath)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var blocks = await Core.OcrImageFileAsync(pngPath, detailed: false);
+                var joined = string.Join(Environment.NewLine, blocks.Select(b => b.Text));
+                Dispatcher.Invoke(() =>
+                {
+                    if (blocks.Count == 0 || string.IsNullOrWhiteSpace(joined))
+                    {
+                        Tray.ShowBalloon("PinClip", L10n.PinOcrEmpty);
+                        return;
+                    }
+                    try
+                    {
+                        System.Windows.Clipboard.SetText(joined);
+                        Tray.ShowBalloon("PinClip", $"{L10n.CaptureOcrCopiedPrefix}{blocks.Count}{L10n.CaptureOcrCopiedSuffix}");
+                    }
+                    catch
+                    {
+                        Tray.ShowBalloon("PinClip", L10n.PinToastCopyFailed);
+                    }
+                });
+            }
+            catch
+            {
+                Dispatcher.Invoke(() => Tray.ShowBalloon("PinClip", L10n.PinToastOcrFailed));
+            }
+            finally
+            {
+                Win32Interop.TryDeleteFile(pngPath);
+                ScheduleMemoryTrim(delayMs: 350, compactLoh: false);
             }
         });
     }

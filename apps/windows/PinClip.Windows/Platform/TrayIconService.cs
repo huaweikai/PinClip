@@ -47,6 +47,7 @@ public sealed class TrayIconService : IDisposable
     private readonly Action _openTranslate;
     private readonly Action _startScreenshotTranslate;
     private readonly Action _startScreenshotAnnotate;
+    private readonly Action? _startScreenshotOcr;
     private readonly Action _openSettings;
     private readonly Action _exitApp;
     private readonly Action? _unlockClickThrough;
@@ -75,12 +76,14 @@ public sealed class TrayIconService : IDisposable
         Action? repeatLastCapture = null,
         Action? startDelayCapture3s = null,
         Action? startDelayCapture5s = null,
-        Action? togglePasteStack = null)
+        Action? togglePasteStack = null,
+        Action? startScreenshotOcr = null)
     {
         _openClipboard = openClipboard;
         _openTranslate = openTranslate;
         _startScreenshotTranslate = startScreenshotTranslate;
         _startScreenshotAnnotate = startScreenshotAnnotate;
+        _startScreenshotOcr = startScreenshotOcr;
         _openSettings = openSettings;
         _exitApp = exitApp;
         _unlockClickThrough = unlockClickThrough;
@@ -166,6 +169,10 @@ public sealed class TrayIconService : IDisposable
             menu.Items.Add(CreateItem(L10n.MenuDelayCapture5s, _startDelayCapture5s));
         }
         menu.Items.Add(CreateItem(L10n.MenuScreenshotTranslate, _startScreenshotTranslate));
+        if (_startScreenshotOcr is not null)
+        {
+            menu.Items.Add(CreateItem(L10n.MenuScreenshotOcr, _startScreenshotOcr));
+        }
         menu.Items.Add(new Separator());
         menu.Items.Add(CreateItem(L10n.MenuSettings, _openSettings));
         menu.Items.Add(CreateItem(L10n.MenuQuit, _exitApp));
