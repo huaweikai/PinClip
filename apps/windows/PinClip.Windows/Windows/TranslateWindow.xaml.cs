@@ -42,6 +42,8 @@ public partial class TranslateWindow : Window
     private bool _isImageMode;
     private bool _suppressSelectionEvents;
     private long _activeJobId;
+    private ulong? _activeStreamJobId;
+    private bool _isStreaming;
     private string? _currentImagePath;
     private bool _ownsCurrentImageFile;
     private uint _currentImageWidth;
@@ -77,6 +79,7 @@ public partial class TranslateWindow : Window
         _core = core;
         _animator = new WindowAnimator(this);
         _core.PluginsChanged += RefreshProviders;
+        _core.TranslateStreamUpdated += OnTranslateStreamUpdated;
 
         ImageViewSegment.SelectionChanged += key =>
         {
@@ -108,9 +111,11 @@ public partial class TranslateWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        CancelActiveStream();
         _speech.Dispose();
         CancelAutoCloseAfterCopy();
         _core.PluginsChanged -= RefreshProviders;
+        _core.TranslateStreamUpdated -= OnTranslateStreamUpdated;
         ImageScanBeam.Stop();
         HudLayer.Teardown();
         ReleaseOwnedTempImage();
@@ -273,8 +278,16 @@ public partial class TranslateWindow : Window
         }
     }
 
+    private void CancelActiveStream()
+    {
+        _activeStreamJobId = null;
+        _isStreaming = false;
+        try { _core.CancelTranslateStream(); } catch { /* ignore */ }
+    }
+
     private void ResetTranslationMeta()
     {
+        CancelActiveStream();
         _speech.Stop();
         _lastProviderId = null;
         _fallbackFromProviderId = null;
@@ -401,6 +414,12 @@ public partial class TranslateWindow : Window
 
         if (_isBusy)
         {
+            if (_isStreaming)
+            {
+                StatusLabel.Text = string.IsNullOrEmpty(ResultTextBox.Text)
+                    ? L10n.TranslateLoadingText
+                    : L10n.TranslateStreaming;
+            }
             return;
         }
 
@@ -469,6 +488,7 @@ public partial class TranslateWindow : Window
         CancelAutoCloseAfterCopy();
 
         long jobId = ++_activeJobId;
+        CancelActiveStream();
         ClearError();
         _statusNoticeProvider = null;
         _isBusy = true;
@@ -512,13 +532,14 @@ public partial class TranslateWindow : Window
             return;
         }
 
+        ResultTextBox.Text = string.Empty;
         ResultTextBox.Visibility = Visibility.Collapsed;
         ResultSkeletonPanel.Visibility = Visibility.Visible;
         StatusLabel.Text = L10n.TranslateLoadingText;
 
         try
         {
-            var resp = await _core.TranslateTextAsync(new TranslateRequest
+            ulong streamId = _core.StartTranslateStream(new TranslateRequest
             {
                 Text = text,
                 SourceLang = "auto",
@@ -526,45 +547,107 @@ public partial class TranslateWindow : Window
                 ProviderId = SelectedProviderId,
                 Scene = _activeScene,
             });
-
-            if (jobId != _activeJobId) return;
-            _isBusy = false;
-            ResultSkeletonPanel.Visibility = Visibility.Collapsed;
-            ResultTextBox.Visibility = Visibility.Visible;
-            ResultTextBox.Text = resp.TranslatedText;
-            PinMotion.SlideIn(ResultTextBox, 0, 4, PinMotion.Normal, PinMotion.Gentle());
-            _lastProviderId = resp.ProviderId;
-            _fallbackFromProviderId = resp.FallbackFrom;
-            _detectedSourceLang = resp.DetectedSourceLang;
-            _resolvedTargetLang = resp.ResolvedTargetLang;
-            _currentHistoryId = resp.HistoryId;
-            _isCurrentStarred = resp.HistoryStarred;
-            UpdateStarButtonUi();
-            RenderDictionaryUi(resp.Dictionary);
-            UpdateDetectionAndStatusUi();
-
-            try
-            {
-                var variants = await _core.DevIdentifierCasesAsync(resp.TranslatedText);
-                if (jobId == _activeJobId)
-                {
-                    RenderNamingChips(variants);
-                }
-            }
-            catch
-            {
-                // Naming suggestions are best-effort.
-            }
+            _activeStreamJobId = streamId;
+            _isStreaming = true;
         }
         catch (Exception ex)
         {
-            if (jobId != _activeJobId) return;
             _isBusy = false;
+            _isStreaming = false;
             ResultSkeletonPanel.Visibility = Visibility.Collapsed;
             ResultTextBox.Visibility = Visibility.Visible;
             StatusLabel.Text = string.Empty;
             ShowError(ex.Message);
         }
+    }
+
+    private void OnTranslateStreamUpdated()
+    {
+        if (_activeStreamJobId is not { } streamId) return;
+        TranslateStreamSnapshot? snap;
+        try
+        {
+            snap = _core.GetTranslateStreamState(streamId);
+        }
+        catch
+        {
+            return;
+        }
+        if (snap is null || snap.JobId != streamId) return;
+
+        if (snap.Status == "streaming")
+        {
+            if (!string.IsNullOrEmpty(snap.Text))
+            {
+                ResultSkeletonPanel.Visibility = Visibility.Collapsed;
+                ResultTextBox.Visibility = Visibility.Visible;
+                ResultTextBox.Text = snap.Text;
+            }
+            if (!string.IsNullOrWhiteSpace(snap.ProviderId)) _lastProviderId = snap.ProviderId;
+            if (!string.IsNullOrWhiteSpace(snap.DetectedSourceLang)) _detectedSourceLang = snap.DetectedSourceLang;
+            if (!string.IsNullOrWhiteSpace(snap.ResolvedTargetLang)) _resolvedTargetLang = snap.ResolvedTargetLang;
+            UpdateDetectionAndStatusUi();
+            return;
+        }
+
+        if (snap.Status == "done")
+        {
+            long capturedJobId = _activeJobId;
+            _activeStreamJobId = null;
+            _isBusy = false;
+            _isStreaming = false;
+            bool wasHidden = ResultTextBox.Visibility != Visibility.Visible;
+            ResultSkeletonPanel.Visibility = Visibility.Collapsed;
+            ResultTextBox.Visibility = Visibility.Visible;
+            ResultTextBox.Text = snap.Text;
+            if (wasHidden)
+            {
+                PinMotion.SlideIn(ResultTextBox, 0, 4, PinMotion.Normal, PinMotion.Gentle());
+            }
+            _lastProviderId = snap.ProviderId;
+            _fallbackFromProviderId = snap.FallbackFrom;
+            _detectedSourceLang = snap.DetectedSourceLang;
+            _resolvedTargetLang = snap.ResolvedTargetLang;
+            _currentHistoryId = snap.HistoryId;
+            _isCurrentStarred = snap.HistoryStarred;
+            UpdateStarButtonUi();
+            RenderDictionaryUi(snap.Dictionary);
+            UpdateDetectionAndStatusUi();
+
+            var finalText = snap.Text;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var variants = await _core.DevIdentifierCasesAsync(finalText);
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (capturedJobId == _activeJobId)
+                        {
+                            RenderNamingChips(variants);
+                        }
+                    });
+                }
+                catch { /* Naming suggestions are best-effort. */ }
+            });
+            return;
+        }
+
+        if (snap.Status == "error")
+        {
+            _activeStreamJobId = null;
+            _isBusy = false;
+            _isStreaming = false;
+            ResultSkeletonPanel.Visibility = Visibility.Collapsed;
+            ResultTextBox.Visibility = Visibility.Visible;
+            StatusLabel.Text = string.Empty;
+            ShowError(snap.Error ?? "Translation failed");
+            return;
+        }
+
+        _activeStreamJobId = null;
+        _isBusy = false;
+        _isStreaming = false;
     }
 
     private async Task RunImageTranslationAsync(string pngPath)
@@ -1172,6 +1255,7 @@ public partial class TranslateWindow : Window
         if (_isImageMode) return;
         string text = ResultTextBox.Text;
         if (string.IsNullOrWhiteSpace(text)) return;
+        CancelActiveStream();
         _speech.Stop();
         CancelAutoCloseAfterCopy();
         Close();

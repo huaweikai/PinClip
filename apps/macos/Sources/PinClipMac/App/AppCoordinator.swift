@@ -205,6 +205,8 @@ final class AppCoordinator: NSObject {
             settingsController?.viewModel.handleHistoryChanged()
         case .pluginDebugLogChanged:
             settingsController?.viewModel.refreshPluginDebugLogs()
+        case .translateStreamUpdated:
+            translateController?.viewModel.handleStreamUpdated()
         case .shortcutsChanged:
             if let shortcuts = try? client.getShortcuts() {
                 _ = hotKeyManager.apply(config: shortcuts)
@@ -1883,6 +1885,8 @@ private final class TranslatePanelController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard !didClose else { return }
         didClose = true
+        viewModel.cancelActiveStream()
+        viewModel.speech.stop()
         animator.cancelPendingHide()
         panel.delegate = nil
         panel.contentView = nil

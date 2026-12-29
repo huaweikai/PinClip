@@ -175,7 +175,7 @@ struct TranslateView: View {
 
             Spacer()
 
-            if vm.isLoading {
+            if vm.isLoading || vm.isStreaming {
                 ProgressView().controlSize(.small)
             }
 
@@ -245,6 +245,9 @@ struct TranslateView: View {
     private var footerStatusText: String {
         if let notice = vm.noticeL10n {
             return locale.str(notice)
+        }
+        if vm.isStreaming {
+            return locale.str(vm.translatedText.isEmpty ? L10n.Translate.loadingText : L10n.Translate.streaming)
         }
         let src = vm.detectedSourceLang.map { TranslateViewModel.localizedLangName($0, locale: locale) }
             ?? locale.str(L10n.Translate.sourceAuto)
@@ -605,7 +608,7 @@ struct TranslateView: View {
                     .disabled(vm.translatedText.isEmpty)
                 }
 
-                if vm.isLoading {
+                if vm.isLoading && vm.translatedText.isEmpty {
                     PinSkeletonView(lineCount: 3)
                         .padding(.top, 6)
                     Spacer(minLength: 0)

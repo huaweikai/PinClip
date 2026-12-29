@@ -461,6 +461,48 @@ public sealed class MultiTranslateResponse
     public string ResolvedTargetLang { get; set; } = string.Empty;
 }
 
+public sealed class TranslateStreamStartResult
+{
+    [JsonPropertyName("job_id")]
+    public ulong JobId { get; set; }
+}
+
+public sealed class TranslateStreamSnapshot
+{
+    [JsonPropertyName("job_id")]
+    public ulong JobId { get; set; }
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
+
+    [JsonPropertyName("text")]
+    public string Text { get; set; } = string.Empty;
+
+    [JsonPropertyName("provider_id")]
+    public string? ProviderId { get; set; }
+
+    [JsonPropertyName("detected_source_lang")]
+    public string? DetectedSourceLang { get; set; }
+
+    [JsonPropertyName("resolved_target_lang")]
+    public string? ResolvedTargetLang { get; set; }
+
+    [JsonPropertyName("fallback_from")]
+    public string? FallbackFrom { get; set; }
+
+    [JsonPropertyName("dictionary")]
+    public DictionaryEntry? Dictionary { get; set; }
+
+    [JsonPropertyName("history_id")]
+    public long? HistoryId { get; set; }
+
+    [JsonPropertyName("history_starred")]
+    public bool HistoryStarred { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+}
+
 public sealed class DictionaryPosGroup
 {
     [JsonPropertyName("pos")]

@@ -36,6 +36,120 @@ pub fn uses_glossary_token(spec: &CustomHttpPluginSpec) -> bool {
         .unwrap_or(false)
 }
 
+/// Returns true when the custom HTTP plugin can stream token-by-token via SSE or NDJSON.
+/// Explicit `response.stream: false` opts out; `Some(true)` opts in; `None` auto-enables
+/// for standard LLM chat templates (OpenAI / DeepSeek / Ollama / Anthropic).
+pub fn supports_streaming(spec: &CustomHttpPluginSpec) -> bool {
+    match spec.response.stream {
+        Some(false) => false,
+        Some(true) => true,
+        None => is_llm_spec(spec),
+    }
+}
+
+fn effective_stream_delta_path(spec: &CustomHttpPluginSpec) -> &str {
+    if let Some(p) = spec
+        .response
+        .stream_delta_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return p;
+    }
+    match spec.response.text_path.trim() {
+        "choices.0.message.content" => "choices.0.delta.content",
+        "message.content" => "message.content",
+        "content.0.text" => "delta.text",
+        other => other,
+    }
+}
+
+fn inject_stream_true_into_body(rendered_body: String) -> String {
+    let Ok(mut root) = serde_json::from_str::<Value>(&rendered_body) else {
+        return rendered_body;
+    };
+    if let Some(obj) = root.as_object_mut() {
+        obj.insert("stream".to_string(), Value::Bool(true));
+        return serde_json::to_string(&root).unwrap_or(rendered_body);
+    }
+    rendered_body
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum StreamLineOutcome {
+    Delta(String),
+    Done,
+    Error(String),
+    Ignore,
+}
+
+fn parse_stream_line(
+    line: &str,
+    delta_path: &str,
+    fallback_text_path: &str,
+    resp_spec: &CustomHttpResponseSpec,
+) -> StreamLineOutcome {
+    let trimmed = line.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with(':')
+        || trimmed.starts_with("event:")
+        || trimmed.starts_with("id:")
+        || trimmed.starts_with("retry:")
+    {
+        return StreamLineOutcome::Ignore;
+    }
+    let payload = if let Some(rest) = trimmed.strip_prefix("data:") {
+        rest.trim()
+    } else if trimmed.starts_with('{') {
+        trimmed
+    } else {
+        return StreamLineOutcome::Ignore;
+    };
+    if payload.is_empty() {
+        return StreamLineOutcome::Ignore;
+    }
+    if payload == "[DONE]" {
+        return StreamLineOutcome::Done;
+    }
+    let Ok(json) = serde_json::from_str::<Value>(payload) else {
+        return StreamLineOutcome::Ignore;
+    };
+    if let Some((code, msg)) = extract_api_error(&json, resp_spec) {
+        let detail = msg.map(|m| format!("[{code}] {m}")).unwrap_or(code);
+        return StreamLineOutcome::Error(detail);
+    }
+    if let Some(err_val) = json.get("error") {
+        if let Some(msg) = err_val
+            .get("message")
+            .and_then(Value::as_str)
+            .or_else(|| err_val.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return StreamLineOutcome::Error(msg.to_string());
+        }
+    }
+    if let Some(piece) = extract_json_path(&json, delta_path).and_then(value_to_string) {
+        if !piece.is_empty() {
+            return StreamLineOutcome::Delta(piece);
+        }
+    }
+    if delta_path != fallback_text_path {
+        if let Some(piece) = extract_json_path(&json, fallback_text_path).and_then(value_to_string)
+        {
+            if !piece.is_empty() {
+                return StreamLineOutcome::Delta(piece);
+            }
+        }
+    }
+    // Ollama NDJSON signals completion via `"done": true`
+    if json.get("done").and_then(Value::as_bool) == Some(true) {
+        return StreamLineOutcome::Done;
+    }
+    StreamLineOutcome::Ignore
+}
+
 const MAX_DEBUG_LOG_ENTRIES: usize = 50;
 const MAX_DEBUG_BODY_CHARS: usize = 4096;
 
@@ -291,6 +405,12 @@ pub struct CustomHttpResponseSpec {
     /// Optional JSON path to an API-level error message.
     #[serde(default)]
     pub error_msg_path: Option<String>,
+    /// Enables SSE / NDJSON streaming (`None` auto-enables for LLM chat specs; `Some(false)` forces non-streaming).
+    #[serde(default)]
+    pub stream: Option<bool>,
+    /// JSON path to each streamed text delta inside an SSE/NDJSON chunk (e.g. `choices.0.delta.content`).
+    #[serde(default)]
+    pub stream_delta_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -776,6 +896,367 @@ async fn execute_translate_request(
     Ok(TranslateOutput {
         translated_text,
         detected_source_lang,
+        dictionary: None,
+    })
+}
+
+/// Streams a single translation via SSE (`data: {...}`) or NDJSON (e.g. Ollama),
+/// invoking `on_delta` for each incremental token. Gracefully falls back to parsing
+/// a standard JSON response if the server returns `application/json`.
+#[allow(clippy::too_many_arguments)]
+pub async fn translate_one_stream<F>(
+    client: &Client,
+    spec: &CustomHttpPluginSpec,
+    config: &HashMap<String, String>,
+    text: &str,
+    source_lang: Option<&str>,
+    target_lang: &str,
+    extras: &TranslateExtras,
+    mut on_delta: F,
+) -> Result<TranslateOutput, String>
+where
+    F: FnMut(&str),
+{
+    for field in &spec.config_schema {
+        if field.required {
+            let val = effective_config_val(config, field);
+            if val.trim().is_empty() {
+                return Err(format!(
+                    "插件「{}」缺少必填配置项「{}」，请在设置页配置",
+                    spec.name, field.label
+                ));
+            }
+        }
+    }
+
+    let mut effective_cfg = HashMap::new();
+    for (k, v) in config {
+        effective_cfg.insert(k.clone(), v.clone());
+    }
+    for field in &spec.config_schema {
+        effective_cfg.insert(field.key.clone(), effective_config_val(config, field));
+    }
+
+    let raw_source = source_lang.unwrap_or("auto");
+    let mapped_source = spec
+        .lang_map
+        .get(raw_source)
+        .map(String::as_str)
+        .unwrap_or(raw_source);
+    let mapped_target = spec
+        .lang_map
+        .get(target_lang)
+        .map(String::as_str)
+        .unwrap_or(target_lang);
+
+    let auth_token = if let Some(auth) = &spec.auth {
+        Some(resolve_auth_token(client, spec, auth, &effective_cfg, false).await?)
+    } else {
+        None
+    };
+
+    let scene_str = extras
+        .scene
+        .instruction(mapped_target)
+        .unwrap_or_default();
+    let glossary_str = format_glossary_prompt(&extras.glossary);
+
+    let url = render_template_full(
+        &spec.request.url,
+        text,
+        mapped_source,
+        mapped_target,
+        &effective_cfg,
+        auth_token.as_deref(),
+        &scene_str,
+        &glossary_str,
+    );
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err(format!("插件请求地址必须以 http:// 或 https:// 开头: {url}"));
+    }
+
+    let method_str = spec.request.method.trim().to_uppercase();
+    let method = Method::from_bytes(method_str.as_bytes())
+        .map_err(|e| format!("无效 HTTP 方法: {e}"))?;
+
+    let mut rendered_headers: Vec<(String, String)> = Vec::new();
+    let mut req_builder = client.request(method, &url);
+    for (k, v) in &spec.request.headers {
+        let rendered = render_template_full(
+            v,
+            text,
+            mapped_source,
+            mapped_target,
+            &effective_cfg,
+            auth_token.as_deref(),
+            &scene_str,
+            &glossary_str,
+        );
+        if !rendered.trim().is_empty() {
+            req_builder = req_builder.header(k, &rendered);
+            rendered_headers.push((k.clone(), rendered));
+        }
+    }
+
+    let rendered_body = spec.request.body.as_deref().map(|body_tpl| {
+        let base = render_template_full(
+            body_tpl,
+            text,
+            mapped_source,
+            mapped_target,
+            &effective_cfg,
+            auth_token.as_deref(),
+            &scene_str,
+            &glossary_str,
+        );
+        let with_extras = inject_llm_extras_if_needed(body_tpl, base, &scene_str, &glossary_str);
+        inject_stream_true_into_body(with_extras)
+    });
+    if let Some(body) = &rendered_body {
+        req_builder = req_builder.body(body.clone());
+    }
+
+    let secrets = if is_debug_logging_enabled() {
+        collect_secret_values(&spec.config_schema, &effective_cfg, auth_token.as_deref())
+    } else {
+        Vec::new()
+    };
+    let started = Instant::now();
+
+    let mut resp = match req_builder.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            let msg = format!("插件「{}」网络请求失败: {e}", spec.name);
+            record_debug_log(
+                &spec.id,
+                &spec.name,
+                "translate",
+                &method_str,
+                &url,
+                &rendered_headers,
+                rendered_body.as_deref(),
+                None,
+                started.elapsed().as_millis() as u64,
+                None,
+                Some(&msg),
+                &secrets,
+            );
+            return Err(msg);
+        }
+    };
+
+    let status = resp.status();
+    if !status.is_success() {
+        let raw_body = resp.text().await.unwrap_or_default();
+        let snippet: String = raw_body.chars().take(240).collect();
+        let msg = format!("插件「{}」返回 HTTP {status}: {snippet}", spec.name);
+        record_debug_log(
+            &spec.id,
+            &spec.name,
+            "translate",
+            &method_str,
+            &url,
+            &rendered_headers,
+            rendered_body.as_deref(),
+            Some(status.as_u16()),
+            started.elapsed().as_millis() as u64,
+            Some(&raw_body),
+            Some(&msg),
+            &secrets,
+        );
+        return Err(msg);
+    }
+
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let is_plain_json = content_type.contains("application/json")
+        && !content_type.contains("ndjson")
+        && !content_type.contains("event-stream");
+
+    if is_plain_json {
+        // Server ignored `stream: true` and replied with a single JSON object.
+        let raw_body = resp
+            .text()
+            .await
+            .map_err(|e| format!("读取插件「{}」响应失败: {e}", spec.name))?;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let json: Value = serde_json::from_str(&raw_body)
+            .map_err(|e| format!("插件「{}」响应不是有效 JSON: {e}", spec.name))?;
+        if let Some((code, msg)) = extract_api_error(&json, &spec.response) {
+            let formatted = if let Some(m) = msg {
+                format!("插件「{}」接口报错 [{code}]: {m}", spec.name)
+            } else {
+                format!("插件「{}」接口报错 [{code}]", spec.name)
+            };
+            record_debug_log(
+                &spec.id,
+                &spec.name,
+                "translate",
+                &method_str,
+                &url,
+                &rendered_headers,
+                rendered_body.as_deref(),
+                Some(status.as_u16()),
+                elapsed_ms,
+                Some(&raw_body),
+                Some(&formatted),
+                &secrets,
+            );
+            return Err(formatted);
+        }
+        let path = spec.response.text_path.trim();
+        let join_sep = spec.response.text_join.as_deref().unwrap_or("\n");
+        let translated = extract_json_text(&json, path, join_sep)
+            .map(|s| s.trim().to_string())
+            .ok_or_else(|| format!("插件「{}」未能按路径 \"{path}\" 提取译文", spec.name))?;
+        if !translated.is_empty() {
+            on_delta(&translated);
+        }
+        record_debug_log(
+            &spec.id,
+            &spec.name,
+            "translate",
+            &method_str,
+            &url,
+            &rendered_headers,
+            rendered_body.as_deref(),
+            Some(status.as_u16()),
+            elapsed_ms,
+            Some(&raw_body),
+            None,
+            &secrets,
+        );
+        return Ok(TranslateOutput {
+            translated_text: translated,
+            detected_source_lang: None,
+            dictionary: None,
+        });
+    }
+
+    let delta_path = effective_stream_delta_path(spec);
+    let fallback_path = spec.response.text_path.trim();
+    let mut byte_buf: Vec<u8> = Vec::with_capacity(4096);
+    let mut accumulated = String::new();
+    let mut stream_done = false;
+
+    while !stream_done {
+        let next_chunk = resp
+            .chunk()
+            .await
+            .map_err(|e| format!("读取插件「{}」流式响应失败: {e}", spec.name))?;
+        let Some(chunk) = next_chunk else {
+            break;
+        };
+        byte_buf.extend_from_slice(&chunk);
+
+        while let Some(pos) = byte_buf.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = byte_buf.drain(..=pos).collect();
+            let line = String::from_utf8_lossy(&line_bytes);
+            match parse_stream_line(&line, delta_path, fallback_path, &spec.response) {
+                StreamLineOutcome::Delta(piece) => {
+                    accumulated.push_str(&piece);
+                    on_delta(&piece);
+                }
+                StreamLineOutcome::Done => {
+                    stream_done = true;
+                    break;
+                }
+                StreamLineOutcome::Error(err_detail) => {
+                    let msg = format!("插件「{}」流式报错: {err_detail}", spec.name);
+                    record_debug_log(
+                        &spec.id,
+                        &spec.name,
+                        "translate",
+                        &method_str,
+                        &url,
+                        &rendered_headers,
+                        rendered_body.as_deref(),
+                        Some(status.as_u16()),
+                        started.elapsed().as_millis() as u64,
+                        Some(&line),
+                        Some(&msg),
+                        &secrets,
+                    );
+                    return Err(msg);
+                }
+                StreamLineOutcome::Ignore => {}
+            }
+        }
+    }
+
+    if !stream_done && !byte_buf.is_empty() {
+        let tail = String::from_utf8_lossy(&byte_buf);
+        match parse_stream_line(&tail, delta_path, fallback_path, &spec.response) {
+            StreamLineOutcome::Delta(piece) => {
+                accumulated.push_str(&piece);
+                on_delta(&piece);
+            }
+            StreamLineOutcome::Error(err_detail) => {
+                let msg = format!("插件「{}」流式报错: {err_detail}", spec.name);
+                record_debug_log(
+                    &spec.id,
+                    &spec.name,
+                    "translate",
+                    &method_str,
+                    &url,
+                    &rendered_headers,
+                    rendered_body.as_deref(),
+                    Some(status.as_u16()),
+                    started.elapsed().as_millis() as u64,
+                    Some(&tail),
+                    Some(&msg),
+                    &secrets,
+                );
+                return Err(msg);
+            }
+            StreamLineOutcome::Done | StreamLineOutcome::Ignore => {}
+        }
+    }
+
+    let final_text = accumulated.trim().to_string();
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    if final_text.is_empty() {
+        let msg = format!("插件「{}」流式响应未返回有效译文", spec.name);
+        record_debug_log(
+            &spec.id,
+            &spec.name,
+            "translate",
+            &method_str,
+            &url,
+            &rendered_headers,
+            rendered_body.as_deref(),
+            Some(status.as_u16()),
+            elapsed_ms,
+            None,
+            Some(&msg),
+            &secrets,
+        );
+        return Err(msg);
+    }
+
+    record_debug_log(
+        &spec.id,
+        &spec.name,
+        "translate",
+        &method_str,
+        &url,
+        &rendered_headers,
+        rendered_body.as_deref(),
+        Some(status.as_u16()),
+        elapsed_ms,
+        Some(&final_text),
+        None,
+        &secrets,
+    );
+
+    Ok(TranslateOutput {
+        translated_text: final_text,
+        detected_source_lang: None,
         dictionary: None,
     })
 }
@@ -1606,6 +2087,8 @@ mod tests {
             detected_lang_path: Some("result.from".to_string()),
             error_code_path: Some("error_code".to_string()),
             error_msg_path: Some("error_msg".to_string()),
+            stream: None,
+            stream_delta_path: None,
         };
 
         let err_json = json!({
@@ -1753,6 +2236,8 @@ mod tests {
                 detected_lang_path: Some("result.from".to_string()),
                 error_code_path: Some("error_code".to_string()),
                 error_msg_path: Some("error_msg".to_string()),
+                stream: None,
+                stream_delta_path: None,
             },
         };
 
@@ -1798,5 +2283,85 @@ mod tests {
         );
         assert_eq!(redacted, "https://api.example.com?key=sk-s...9876&s=***");
         assert!(!redacted.contains("super-secret"));
+    }
+
+    #[test]
+    fn parses_openai_anthropic_and_ollama_stream_lines() {
+        let dummy_spec = CustomHttpResponseSpec {
+            text_path: "choices.0.message.content".to_string(),
+            text_join: None,
+            detected_lang_path: None,
+            error_code_path: None,
+            error_msg_path: None,
+            stream: Some(true),
+            stream_delta_path: Some("choices.0.delta.content".to_string()),
+        };
+        assert_eq!(
+            parse_stream_line(
+                r#"data: {"choices":[{"delta":{"content":"你好"}}]}"#,
+                "choices.0.delta.content",
+                "choices.0.message.content",
+                &dummy_spec
+            ),
+            StreamLineOutcome::Delta("你好".to_string())
+        );
+        assert_eq!(
+            parse_stream_line(
+                "data: [DONE]",
+                "choices.0.delta.content",
+                "choices.0.message.content",
+                &dummy_spec
+            ),
+            StreamLineOutcome::Done
+        );
+        assert_eq!(
+            parse_stream_line(
+                r#"data: {"error":{"message":"Rate limit exceeded"}}"#,
+                "choices.0.delta.content",
+                "choices.0.message.content",
+                &dummy_spec
+            ),
+            StreamLineOutcome::Error("Rate limit exceeded".to_string())
+        );
+        assert_eq!(
+            parse_stream_line(
+                r#"data: {"type":"content_block_delta","delta":{"text":"world"}}"#,
+                "delta.text",
+                "content.0.text",
+                &dummy_spec
+            ),
+            StreamLineOutcome::Delta("world".to_string())
+        );
+        assert_eq!(
+            parse_stream_line(
+                r#"{"message":{"content":"世界"},"done":false}"#,
+                "message.content",
+                "message.content",
+                &dummy_spec
+            ),
+            StreamLineOutcome::Delta("世界".to_string())
+        );
+        assert_eq!(
+            parse_stream_line(
+                r#"{"done":true}"#,
+                "message.content",
+                "message.content",
+                &dummy_spec
+            ),
+            StreamLineOutcome::Done
+        );
+        assert_eq!(
+            parse_stream_line(
+                "event: message",
+                "choices.0.delta.content",
+                "choices.0.message.content",
+                &dummy_spec
+            ),
+            StreamLineOutcome::Ignore
+        );
+
+        let injected = inject_stream_true_into_body(r#"{"model":"gpt-4o-mini","stream":false}"#.to_string());
+        let parsed: Value = serde_json::from_str(&injected).unwrap();
+        assert_eq!(parsed["stream"], Value::Bool(true));
     }
 }

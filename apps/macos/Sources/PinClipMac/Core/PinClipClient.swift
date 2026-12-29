@@ -335,6 +335,24 @@ struct MultiTranslateResponse: Codable, Equatable {
     let resolved_target_lang: String
 }
 
+struct TranslateStreamStartResult: Codable {
+    let job_id: UInt64
+}
+
+struct TranslateStreamSnapshot: Codable {
+    let job_id: UInt64
+    let status: String
+    let text: String
+    let provider_id: String?
+    let detected_source_lang: String?
+    let resolved_target_lang: String?
+    let fallback_from: String?
+    let dictionary: DictionaryEntry?
+    let history_id: Int64?
+    let history_starred: Bool?
+    let error: String?
+}
+
 struct DictionaryPosGroup: Codable, Equatable, Identifiable {
     let pos: String
     let terms: [String]
@@ -623,6 +641,7 @@ enum PinClipCoreEvent: String {
     case pluginsChanged = "translate:plugins-changed"
     case historyChanged = "translate:history-changed"
     case pluginDebugLogChanged = "translate:debug-log-changed"
+    case translateStreamUpdated = "translate:stream-updated"
     case shortcutsChanged = "shortcuts:changed"
     case languageChanged = "app:language-changed"
     case themeChanged = "app:theme-changed"
@@ -713,6 +732,8 @@ final class PinClipClient: ObservableObject {
             historyVersion &+= 1
         case .pluginDebugLogChanged:
             break
+        case .translateStreamUpdated:
+            break
         case .shortcutsChanged:
             shortcutsVersion &+= 1
         case .languageChanged:
@@ -764,6 +785,15 @@ final class PinClipClient: ObservableObject {
             throw PinClipCoreError.message("Missing data in response for \(action)")
         }
         return value
+    }
+
+    func invokeOptional<T: Decodable>(_ action: String, payload: [String: Any] = [:]) throws -> T? {
+        let data = try rawInvoke(action, payload: payload)
+        let decoded = try JSONDecoder().decode(FfiEnvelope<T>.self, from: data)
+        if !decoded.ok {
+            throw PinClipCoreError.message(decoded.error ?? "Unknown error in \(action)")
+        }
+        return decoded.data
     }
 
     func invokeVoid(_ action: String, payload: [String: Any] = [:]) throws {
@@ -1091,6 +1121,33 @@ final class PinClipClient: ObservableObject {
             payload["provider_ids"] = providerIds
         }
         return try invoke("translate_text_multi", payload: payload)
+    }
+
+    func startTranslateStream(
+        _ text: String,
+        providerId: String?,
+        targetLang: String,
+        scene: String = "standard"
+    ) throws -> UInt64 {
+        var payload: [String: Any] = [
+            "text": text,
+            "source_lang": "auto",
+            "target_lang": targetLang,
+            "scene": scene
+        ]
+        if let providerId { payload["provider_id"] = providerId }
+        let res: TranslateStreamStartResult = try invoke("translate_stream_start", payload: payload)
+        return res.job_id
+    }
+
+    func getTranslateStreamState(jobId: UInt64?) throws -> TranslateStreamSnapshot? {
+        var payload: [String: Any] = [:]
+        if let jobId { payload["job_id"] = jobId }
+        return try invokeOptional("translate_stream_state", payload: payload)
+    }
+
+    func cancelTranslateStream() {
+        try? invokeVoid("translate_stream_cancel")
     }
 
     func translateImageFile(_ pngPath: String, providerId: String?, targetLang: String) throws -> ImageTranslateFileResult {

@@ -11,6 +11,7 @@ final class TranslateViewModel: ObservableObject {
     @Published private(set) var multiResults: [MultiTranslateItem] = []
     @Published private(set) var plugins: [TranslatorPluginView] = []
     @Published private(set) var isLoading: Bool = false
+    @Published private(set) var isStreaming: Bool = false
     @Published private(set) var detectedSourceLang: String?
     @Published private(set) var resolvedTargetLang: String?
     @Published private(set) var lastProviderId: String?
@@ -35,6 +36,7 @@ final class TranslateViewModel: ObservableObject {
     private let client: PinClipClient
     private var ownedTempImagePath: String?
     private var requestGeneration: UInt64 = 0
+    private var activeStreamJobId: UInt64?
     private var hudClearWorkItem: DispatchWorkItem?
     private var autoCloseWorkItem: DispatchWorkItem?
     /// Assigned by the panel controller; used to dismiss the popup after copying.
@@ -48,10 +50,17 @@ final class TranslateViewModel: ObservableObject {
     }
 
     deinit {
+        cancelActiveStream()
         speech.stop()
         hudClearWorkItem?.cancel()
         autoCloseWorkItem?.cancel()
         cleanupOwnedTempImage()
+    }
+
+    func cancelActiveStream() {
+        activeStreamJobId = nil
+        isStreaming = false
+        client.cancelTranslateStream()
     }
 
     private func showHud(_ entry: L10nText) {
@@ -91,6 +100,7 @@ final class TranslateViewModel: ObservableObject {
     }
 
     func openForText(_ text: String) {
+        cancelActiveStream()
         speech.stop()
         cancelAutoClose()
         cleanupOwnedTempImage()
@@ -116,6 +126,7 @@ final class TranslateViewModel: ObservableObject {
     }
 
     func openForImage(at path: String, isOwnedTempFile: Bool) {
+        cancelActiveStream()
         speech.stop()
         cancelAutoClose()
         cleanupOwnedTempImage()
@@ -159,6 +170,7 @@ final class TranslateViewModel: ObservableObject {
 
         requestGeneration &+= 1
         let gen = requestGeneration
+        cancelActiveStream()
         isLoading = true
         identifierVariants = []
         dictionary = nil
@@ -201,36 +213,79 @@ final class TranslateViewModel: ObservableObject {
         }
 
         multiResults = []
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            do {
-                let res = try clientRef.translateText(text, providerId: provider, targetLang: target, scene: activeScene)
-                let variants = clientRef.devIdentifierCases(res.translated_text)
+        translatedText = ""
+        do {
+            let jobId = try client.startTranslateStream(
+                text,
+                providerId: provider,
+                targetLang: target,
+                scene: activeScene
+            )
+            activeStreamJobId = jobId
+            isStreaming = true
+        } catch {
+            isLoading = false
+            isStreaming = false
+            errorMessage = error.localizedDescription
+            errorCounter &+= 1
+        }
+    }
+
+    func handleStreamUpdated() {
+        guard let jobId = activeStreamJobId else { return }
+        guard let snap = try? client.getTranslateStreamState(jobId: jobId) else { return }
+        guard snap.job_id == jobId else { return }
+
+        switch snap.status {
+        case "streaming":
+            translatedText = snap.text
+            if !snap.text.isEmpty {
+                isLoading = false
+            }
+            if let p = snap.provider_id { lastProviderId = p }
+            if let det = snap.detected_source_lang { detectedSourceLang = det }
+            if let tgt = snap.resolved_target_lang { resolvedTargetLang = tgt }
+
+        case "done":
+            let gen = requestGeneration
+            activeStreamJobId = nil
+            isLoading = false
+            isStreaming = false
+            translatedText = snap.text
+            dictionary = (snap.dictionary?.isEmpty == false) ? snap.dictionary : nil
+            currentHistoryId = snap.history_id
+            isCurrentStarred = snap.history_starred ?? false
+            lastProviderId = snap.provider_id
+            fallbackFromProviderId = snap.fallback_from
+            detectedSourceLang = snap.detected_source_lang
+            resolvedTargetLang = snap.resolved_target_lang
+            resultRevision &+= 1
+            let finalText = snap.text
+            let clientRef = client
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let variants = clientRef.devIdentifierCases(finalText)
                 DispatchQueue.main.async {
                     guard let self, self.requestGeneration == gen else { return }
-                    self.isLoading = false
-                    self.translatedText = res.translated_text
                     self.identifierVariants = variants
-                    self.dictionary = (res.dictionary?.isEmpty == false) ? res.dictionary : nil
-                    self.currentHistoryId = res.history_id
-                    self.isCurrentStarred = res.history_starred ?? false
-                    self.resultRevision &+= 1
-                    self.lastProviderId = res.provider_id
-                    self.fallbackFromProviderId = res.fallback_from
-                    self.detectedSourceLang = res.detected_source_lang
-                    self.resolvedTargetLang = res.resolved_target_lang
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    guard let self, self.requestGeneration == gen else { return }
-                    self.isLoading = false
-                    self.errorMessage = error.localizedDescription
-                    self.errorCounter &+= 1
                 }
             }
+
+        case "error":
+            activeStreamJobId = nil
+            isLoading = false
+            isStreaming = false
+            errorMessage = snap.error ?? "Translation failed"
+            errorCounter &+= 1
+
+        default:
+            activeStreamJobId = nil
+            isLoading = false
+            isStreaming = false
         }
     }
 
     func translateImage(at path: String) {
+        cancelActiveStream()
         requestGeneration &+= 1
         let gen = requestGeneration
         isLoading = true
@@ -274,6 +329,7 @@ final class TranslateViewModel: ObservableObject {
             return
         }
 
+        cancelActiveStream()
         requestGeneration &+= 1
         let gen = requestGeneration
         isLoading = true
@@ -339,6 +395,7 @@ final class TranslateViewModel: ObservableObject {
 
     func replaceOriginalWith(_ text: String) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        cancelActiveStream()
         speech.stop()
         cancelAutoClose()
         PinMotion.haptic(.levelChange)

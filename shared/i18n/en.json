@@ -708,5 +708,6 @@
   "settings_glossary_add": "Add Term",
   "settings_glossary_empty": "No glossary terms yet",
   "settings_glossary_keep_original": "Keep original",
-  "settings_glossary_saved": "Glossary saved"
+  "settings_glossary_saved": "Glossary saved",
+  "translate_streaming": "Streaming..."
 }

@@ -26,7 +26,11 @@
         },
         "body": "{\"model\":{{json:config.model}},\"temperature\":0.1,\"messages\":[{\"role\":\"system\",\"content\":{{json:config.system_prompt}}},{\"role\":\"user\",\"content\":{{json:text}}}]}"
       },
-      "response": { "text_path": "choices.0.message.content" }
+      "response": {
+        "text_path": "choices.0.message.content",
+        "stream": true,
+        "stream_delta_path": "choices.0.delta.content"
+      }
     }
   },
   {
@@ -51,7 +55,11 @@
         "headers": { "Content-Type": "application/json" },
         "body": "{\"model\":{{json:config.model}},\"stream\":false,\"messages\":[{\"role\":\"system\",\"content\":\"Translate directly into {{target}}. Output translation only.\"},{\"role\":\"user\",\"content\":{{json:text}}}]}"
       },
-      "response": { "text_path": "message.content" }
+      "response": {
+        "text_path": "message.content",
+        "stream": true,
+        "stream_delta_path": "message.content"
+      }
     }
   },
   {

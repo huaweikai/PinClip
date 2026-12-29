@@ -151,6 +151,7 @@ pub unsafe extern "C" fn pinclip_destroy(handle: *mut PinClipHandle) {
     let boxed = unsafe { Box::from_raw(handle) };
     recorder::cancel_active();
     boxed.core.scroll.cancel(None);
+    boxed.core.translate.cancel_stream();
     boxed.core.stop_clipboard_watcher();
     if let Ok(mut guard) = boxed.callback.lock() {
         *guard = None;
@@ -961,6 +962,37 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             let resp = res?;
             handle.emit_event("translate:history-changed");
             serde_json::to_value(resp).map_err(|e| e.to_string())
+        }
+
+        "translate_stream_start" => {
+            let req: TranslateRequest = parse_payload(payload)?;
+            let cb_update = handle.callback.clone();
+            let cb_history = handle.callback.clone();
+            let cb_debug = handle.callback.clone();
+            let job_id = core.translate.start_stream(
+                core.runtime()?,
+                req,
+                Arc::new(move || emit_to_slot(&cb_update, "translate:stream-updated")),
+                Arc::new(move || emit_to_slot(&cb_history, "translate:history-changed")),
+                Arc::new(move || emit_to_slot(&cb_debug, "translate:debug-log-changed")),
+            )?;
+            Ok(json!({ "job_id": job_id }))
+        }
+
+        "translate_stream_state" => {
+            #[derive(Deserialize, Default)]
+            struct Req {
+                #[serde(default)]
+                job_id: Option<u64>,
+            }
+            let req: Req = parse_payload(payload).unwrap_or_default();
+            let state = core.translate.stream_state(req.job_id);
+            serde_json::to_value(state).map_err(|e| e.to_string())
+        }
+
+        "translate_stream_cancel" => {
+            core.translate.cancel_stream();
+            Ok(Value::Null)
         }
 
         "translate_test_provider" => {

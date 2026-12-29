@@ -708,5 +708,6 @@
   "settings_glossary_add": "添加术语",
   "settings_glossary_empty": "暂无术语条目",
   "settings_glossary_keep_original": "保留原文",
-  "settings_glossary_saved": "术语表已保存"
+  "settings_glossary_saved": "术语表已保存",
+  "translate_streaming": "正在流式输出..."
 }

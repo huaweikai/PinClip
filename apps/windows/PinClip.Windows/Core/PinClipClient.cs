@@ -23,6 +23,7 @@ public sealed class PinClipClient : IDisposable
     public event Action? PluginsChanged;
     public event Action? HistoryChanged;
     public event Action? PluginDebugLogChanged;
+    public event Action? TranslateStreamUpdated;
     public event Action? LanguageChanged;
     public event Action? ThemeChanged;
     public event Action? MotionChanged;
@@ -109,6 +110,9 @@ public sealed class PinClipClient : IDisposable
                     break;
                 case "translate:debug-log-changed":
                     PluginDebugLogChanged?.Invoke();
+                    break;
+                case "translate:stream-updated":
+                    TranslateStreamUpdated?.Invoke();
                     break;
                 case "app:language-changed":
                     LanguageChanged?.Invoke();
@@ -263,8 +267,37 @@ public sealed class PinClipClient : IDisposable
     public List<GlossaryEntry> SaveGlossary(List<GlossaryEntry> entries) =>
         Invoke<List<GlossaryEntry>>("translate_glossary_save", new { entries });
 
+    public T? InvokeOptional<T>(string action, object? payload = null)
+    {
+        var jsonPayload = payload is null ? "{}" : JsonSerializer.Serialize(payload, JsonOptions);
+        string raw;
+        _handleLock.EnterReadLock();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed || _handle == IntPtr.Zero, this);
+            var ptr = PinClipNative.pinclip_invoke(_handle, action, jsonPayload);
+            raw = PinClipNative.ReadAndFreeUtf8(ptr);
+        }
+        finally
+        {
+            _handleLock.ExitReadLock();
+        }
+
+        var env = JsonSerializer.Deserialize<FfiEnvelope<T>>(raw, JsonOptions)
+            ?? throw new InvalidOperationException($"Invalid FFI response for action '{action}'.");
+        if (!env.Ok)
+        {
+            throw new InvalidOperationException(env.Error ?? $"Action '{action}' failed.");
+        }
+        return env.Data;
+    }
+
     public Task<TranslateResponse> TranslateTextAsync(TranslateRequest req) => InvokeAsync<TranslateResponse>("translate_text", req);
     public Task<MultiTranslateResponse> TranslateTextMultiAsync(MultiTranslateRequest req) => InvokeAsync<MultiTranslateResponse>("translate_text_multi", req);
+    public ulong StartTranslateStream(TranslateRequest req) => Invoke<TranslateStreamStartResult>("translate_stream_start", req).JobId;
+    public TranslateStreamSnapshot? GetTranslateStreamState(ulong? jobId = null) =>
+        InvokeOptional<TranslateStreamSnapshot>("translate_stream_state", jobId.HasValue ? new { job_id = jobId.Value } : null);
+    public void CancelTranslateStream() => InvokeVoid("translate_stream_cancel");
     public Task<TranslateResponse> TestProviderAsync(string providerId) => InvokeAsync<TranslateResponse>("translate_test_provider", new { provider_id = providerId });
     public Task<RetranslateBlocksResult> RetranslateBlocksAsync(List<TranslatedBlock> blocks, string? providerId, string? targetLang)
         => InvokeAsync<RetranslateBlocksResult>("translate_retranslate_blocks", new { blocks, provider_id = providerId, target_lang = targetLang });
