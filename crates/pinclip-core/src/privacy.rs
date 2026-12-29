@@ -136,7 +136,7 @@ pub fn detect_privacy_regions_with_options(
     let decoded = image::load_from_memory(png_bytes).map_err(|err| err.to_string())?.into_rgba8();
     let (width, height) = decoded.dimensions();
     let mut pixels = decoded.into_raw();
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     let image = PrivacyImage::from_bgra(&pixels, width, height)?;

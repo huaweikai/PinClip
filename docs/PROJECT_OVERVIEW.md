@@ -38,9 +38,10 @@ PinClip/
 │   │   ├── shortcuts.rs                  # 全局快捷键配置校验与持久化
 │   │   ├── imaging.rs                    # 截屏权限、裁切与图片辅助
 │   │   ├── clipboard/                    # mod.rs（协调）、store.rs（SQLite 存储）、listener.rs（监听）、paste.rs（取词 / 自动粘贴）
-│   │   └── translate/                    # mod.rs（TranslateManager）、history.rs（翻译历史）、ocr.rs、google.rs、volcengine.rs、http_adapter.rs
+│   │   └── translate/                    # TranslateManager、流式任务、术语表、翻译历史、OCR 和 HTTP 插件适配
 │   └── pinclip-ffi/
-│       ├── src/lib.rs                    # pinclip_create / pinclip_invoke / pinclip_destroy 等 C ABI 与 action 分发
+│       ├── src/lib.rs                    # pinclip_create / pinclip_invoke / pinclip_destroy 等 C ABI
+│       ├── src/actions/                  # JSON action 路由与分领域处理
 │       └── include/pinclip.h             # C 头文件
 ├── apps/macos/
 │   ├── Package.swift                     # SwiftPM 配置（macOS 13.0+，链接 Vendor/libpinclip_ffi.a）

@@ -185,6 +185,11 @@ mod tests {
             "/Users/alice/my doc's/a b.png".to_string(),
         ];
         let escaped = format_escaped_file_paths(&paths);
+        #[cfg(target_os = "windows")]
+        assert_eq!(
+            escaped,
+            r#"/Users/alice/report.pdf "/Users/alice/my doc's/a b.png""#
+        );
         #[cfg(not(target_os = "windows"))]
         assert_eq!(
             escaped,

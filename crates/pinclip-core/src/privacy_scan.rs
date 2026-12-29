@@ -68,7 +68,7 @@ impl<'a> PrivacyImage<'a> {
 
     pub(crate) fn to_rgba(self) -> RgbaImage {
         let mut rgba = self.bytes.to_vec();
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
             pixel[3] = 255;
         }
