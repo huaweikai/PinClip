@@ -83,6 +83,8 @@ final class SettingsViewModel: ObservableObject {
     @Published var expandedPluginId: String?
     @Published var pluginConfigDrafts: [String: [String: String]] = [:]
     @Published private(set) var testingPluginId: String?
+    @Published private(set) var pluginDebugLogEnabled: Bool = false
+    @Published private(set) var pluginDebugLogs: [PluginDebugLogEntry] = []
     @Published var customPluginJson: String = PluginTemplates.presets.first?.specJson ?? ""
     @Published private(set) var translateHistory: [TranslateHistoryItem] = []
     @Published private(set) var hasAnyTranslateHistory: Bool = false
@@ -167,6 +169,7 @@ final class SettingsViewModel: ObservableObject {
             shortcuts = sc
         }
         syncPlugins((try? client.listPlugins()) ?? [])
+        refreshPluginDebugLogs()
         permissions = (try? client.getPermissions()) ?? permissions
         refreshPacks()
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
@@ -668,6 +671,71 @@ final class SettingsViewModel: ObservableObject {
         if let dir = try? client.getPluginsDir() {
             NSWorkspace.shared.open(URL(fileURLWithPath: dir, isDirectory: true))
         }
+    }
+
+    func refreshPluginDebugLogs() {
+        if let state = try? client.getPluginDebugLogState() {
+            pluginDebugLogEnabled = state.enabled
+            pluginDebugLogs = state.logs
+        }
+    }
+
+    func togglePluginDebugLogging() {
+        do {
+            let state = try client.setPluginDebugLogging(enabled: !pluginDebugLogEnabled)
+            pluginDebugLogEnabled = state.enabled
+            pluginDebugLogs = state.logs
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func clearPluginDebugLogs() {
+        do {
+            let state = try client.clearPluginDebugLogs()
+            pluginDebugLogEnabled = state.enabled
+            pluginDebugLogs = state.logs
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    var formattedPluginDebugLogText: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss.SSS"
+        return pluginDebugLogs.map { entry in
+            let ts = formatter.string(from: Date(timeIntervalSince1970: TimeInterval(entry.timestamp_ms) / 1000.0))
+            let statusStr = entry.status.map(String.init) ?? "ERR"
+            var lines: [String] = [
+                "[\(ts)] [\(entry.stage)] \(entry.plugin_id) \(entry.method) \(entry.url)",
+                "  Status: \(statusStr) (\(entry.duration_ms)ms)"
+            ]
+            if !entry.headers.isEmpty {
+                let hdr = entry.headers
+                    .sorted { $0.key < $1.key }
+                    .map { "\($0.key): \($0.value)" }
+                    .joined(separator: " | ")
+                lines.append("  Headers: \(hdr)")
+            }
+            if let body = entry.request_body, !body.isEmpty {
+                lines.append("  Request: \(body)")
+            }
+            if let resp = entry.response_body, !resp.isEmpty {
+                lines.append("  Response: \(resp)")
+            }
+            if let err = entry.error, !err.isEmpty {
+                lines.append("  Error: \(err)")
+            }
+            return lines.joined(separator: "\n")
+        }.joined(separator: "\n\n")
+    }
+
+    func copyPluginDebugLogs() {
+        let text = formattedPluginDebugLogText
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        showSuccess(locale.str(L10n.Settings.pluginDebugLogCopied))
     }
 
     // MARK: - Translation History

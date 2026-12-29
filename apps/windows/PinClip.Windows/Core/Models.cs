@@ -248,6 +248,57 @@ public sealed class PasteStackPasteResult
     public PasteStackSnapshot Snapshot { get; set; } = new();
 }
 
+public sealed class PluginDebugLogEntry
+{
+    [JsonPropertyName("id")]
+    public ulong Id { get; set; }
+
+    [JsonPropertyName("timestamp_ms")]
+    public long TimestampMs { get; set; }
+
+    [JsonPropertyName("plugin_id")]
+    public string PluginId { get; set; } = string.Empty;
+
+    [JsonPropertyName("plugin_name")]
+    public string PluginName { get; set; } = string.Empty;
+
+    [JsonPropertyName("stage")]
+    public string Stage { get; set; } = string.Empty;
+
+    [JsonPropertyName("method")]
+    public string Method { get; set; } = string.Empty;
+
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("headers")]
+    public Dictionary<string, string> Headers { get; set; } = [];
+
+    [JsonPropertyName("request_body")]
+    public string? RequestBody { get; set; }
+
+    [JsonPropertyName("status")]
+    public ushort? Status { get; set; }
+
+    [JsonPropertyName("duration_ms")]
+    public ulong DurationMs { get; set; }
+
+    [JsonPropertyName("response_body")]
+    public string? ResponseBody { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+}
+
+public sealed class PluginDebugLogState
+{
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; }
+
+    [JsonPropertyName("logs")]
+    public List<PluginDebugLogEntry> Logs { get; set; } = [];
+}
+
 public sealed class PluginSelectOption
 {
     [JsonPropertyName("label")]

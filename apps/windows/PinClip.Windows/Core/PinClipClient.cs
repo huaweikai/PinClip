@@ -22,6 +22,7 @@ public sealed class PinClipClient : IDisposable
     public event Action? PasteStackChanged;
     public event Action? PluginsChanged;
     public event Action? HistoryChanged;
+    public event Action? PluginDebugLogChanged;
     public event Action? LanguageChanged;
     public event Action? ThemeChanged;
     public event Action? MotionChanged;
@@ -105,6 +106,9 @@ public sealed class PinClipClient : IDisposable
                     break;
                 case "translate:history-changed":
                     HistoryChanged?.Invoke();
+                    break;
+                case "translate:debug-log-changed":
+                    PluginDebugLogChanged?.Invoke();
                     break;
                 case "app:language-changed":
                     LanguageChanged?.Invoke();
@@ -239,6 +243,9 @@ public sealed class PinClipClient : IDisposable
     public List<TranslatorPluginView> DeleteCustomPlugin(string id) => Invoke<List<TranslatorPluginView>>("translate_delete_custom_plugin", new { id });
     public List<TranslatorPluginView> ReloadPlugins() => Invoke<List<TranslatorPluginView>>("translate_reload_plugins");
     public string GetPluginsDir() => Invoke<string>("translate_get_plugins_dir");
+    public PluginDebugLogState GetPluginDebugLogState() => Invoke<PluginDebugLogState>("translate_debug_log_state");
+    public PluginDebugLogState SetPluginDebugLogging(bool enabled) => Invoke<PluginDebugLogState>("translate_set_debug_logging", new { enabled });
+    public PluginDebugLogState ClearPluginDebugLogs() => Invoke<PluginDebugLogState>("translate_clear_debug_logs");
     public List<TranslateHistoryItem> ListTranslateHistory(uint? limit = null, string? query = null) =>
         Invoke<List<TranslateHistoryItem>>("translate_history_list", new
         {

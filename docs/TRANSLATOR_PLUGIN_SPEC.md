@@ -73,14 +73,19 @@ User-configured values (such as API keys) are stored separately in `plugin_state
 | :--- | :---: | :--- |
 | `id` | Yes | Lowercase identifier (`a-z`, `0-9`, `-`, `_`). Cannot collide with built-in IDs (`google-free`, `volcengine`). |
 | `name` | Yes | Display name shown in Settings and the Translate window. |
+| `max_concurrency` | No | Max concurrent requests during batch/image translation (`1..=10`, default `5`). |
 | `config_schema` | No | Array of `{ key, label, field_type ("text" \| "secret" \| "select" \| "textarea" \| "boolean"), required, default_value, placeholder, description, options: [{ label, value }] }`. PinClip dynamically renders the plugin configuration modal from this schema. |
-| `lang_map` | No | Maps PinClip's canonical codes (`auto`, `zh-CN`, `en`, `ja`, `ko`) to the target API's language codes. |
+| `lang_map` | No | Maps PinClip's canonical codes (`auto`, `zh-CN`, `zh-TW`, `en`, `ja`, `ko`, `fr`, `de`, etc.) to the target API's language codes. |
+| `auth` | No | Optional OAuth 2.0 / token-exchange block `{ method, url, headers, body, token_path, expires_in_path, error_path, retry_error_codes }`. PinClip fetches and caches the token in memory (exposing `{{auth.token}}` / `{{url:auth.token}}` / `{{json:auth.token}}`) and refreshes + retries once on HTTP 401 or a matching `retry_error_codes` value. |
 | `request.method` | No | `POST` (default), `GET`, or `PUT`. |
 | `request.url` | Yes | Must start with `http://` or `https://`. Supports template placeholders. |
 | `request.headers` | No | Key-value headers supporting template placeholders. Empty rendered values are omitted. |
 | `request.body` | No | String body template supporting template placeholders. |
-| `response.text_path` | No | Dot/index path into the JSON response (e.g., `choices.0.message.content`, `data`, `translations.0.text`). Leave empty to use raw response text. |
+| `response.text_path` | No | Dot/index path into the JSON response (e.g., `choices.0.message.content`, `data`, `result.trans_result.*.dst`). Supports `*` array wildcards to join multi-segment results. Leave empty to use raw response text. |
+| `response.text_join` | No | Separator used when `response.text_path` contains `*` (defaults to `"\n"`). |
 | `response.detected_lang_path` | No | Optional dot/index path for detected source language. |
+| `response.error_code_path` | No | Optional JSON path to an API-level error code (non-empty and non-`"0"` fails even on HTTP 200). |
+| `response.error_msg_path` | No | Optional JSON path to an API-level error message. |
 
 ## Template Placeholders
 
@@ -88,3 +93,4 @@ User-configured values (such as API keys) are stored separately in `plugin_state
 - `{{source}}` / `{{json:source}}` — Source language (after `lang_map`)
 - `{{target}}` / `{{json:target}}` — Target language (after `lang_map`)
 - `{{config.<key>}}` / `{{json:config.<key>}}` / `{{url:config.<key>}}` — Value from user's plugin configuration (falls back to `default_value`)
+- `{{auth.token}}` / `{{json:auth.token}}` / `{{url:auth.token}}` — Cached token fetched via the optional `auth` block

@@ -836,6 +836,28 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
 
         "translate_get_plugins_dir" => Ok(json!(core.translate.plugins_dir_string())),
 
+        "translate_debug_log_state" => {
+            serde_json::to_value(core.translate.plugin_debug_log_state())
+                .map_err(|e| e.to_string())
+        }
+
+        "translate_set_debug_logging" => {
+            #[derive(Deserialize)]
+            struct Req {
+                enabled: bool,
+            }
+            let req: Req = parse_payload(payload)?;
+            let state = core.translate.set_plugin_debug_logging(req.enabled);
+            handle.emit_event("translate:debug-log-changed");
+            serde_json::to_value(state).map_err(|e| e.to_string())
+        }
+
+        "translate_clear_debug_logs" => {
+            let state = core.translate.clear_plugin_debug_logs();
+            handle.emit_event("translate:debug-log-changed");
+            serde_json::to_value(state).map_err(|e| e.to_string())
+        }
+
         "translate_history_list" => {
             #[derive(Deserialize, Default)]
             struct Req {
@@ -870,7 +892,11 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
 
         "translate_text" => {
             let req: TranslateRequest = parse_payload(payload)?;
-            let resp = core.runtime()?.block_on(core.translate.translate(req))?;
+            let res = core.runtime()?.block_on(core.translate.translate(req));
+            if core.translate.is_plugin_debug_logging() {
+                handle.emit_event("translate:debug-log-changed");
+            }
+            let resp = res?;
             handle.emit_event("translate:history-changed");
             serde_json::to_value(resp).map_err(|e| e.to_string())
         }
@@ -881,9 +907,13 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
                 provider_id: String,
             }
             let req: Req = parse_payload(payload)?;
-            let resp = core
+            let res = core
                 .runtime()?
-                .block_on(core.translate.test_provider(&req.provider_id))?;
+                .block_on(core.translate.test_provider(&req.provider_id));
+            if core.translate.is_plugin_debug_logging() {
+                handle.emit_event("translate:debug-log-changed");
+            }
+            let resp = res?;
             serde_json::to_value(resp).map_err(|e| e.to_string())
         }
 
@@ -895,13 +925,17 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
                 target_lang: Option<String>,
             }
             let req: Req = parse_payload(payload)?;
-            let (blocks, provider_id, detected_source_lang, resolved_target_lang) = core
+            let res = core
                 .runtime()?
                 .block_on(core.translate.retranslate_blocks(
                     req.blocks,
                     req.provider_id,
                     req.target_lang,
-                ))?;
+                ));
+            if core.translate.is_plugin_debug_logging() {
+                handle.emit_event("translate:debug-log-changed");
+            }
+            let (blocks, provider_id, detected_source_lang, resolved_target_lang) = res?;
             Ok(json!({
                 "blocks": blocks,
                 "provider_id": provider_id,
@@ -1207,7 +1241,7 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(PathBuf::from);
-            let result = core.runtime()?.block_on(
+            let res = core.runtime()?.block_on(
                 core.translate.translate_image_with_packs(
                     rgba,
                     png_bytes,
@@ -1216,7 +1250,11 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
                     req.target_lang,
                     bundled,
                 ),
-            )?;
+            );
+            if core.translate.is_plugin_debug_logging() {
+                handle.emit_event("translate:debug-log-changed");
+            }
+            let result = res?;
             let out = ImageTranslateFileResult {
                 png_path: req.png_path,
                 image_width: result.image_width,

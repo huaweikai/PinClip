@@ -43,6 +43,7 @@
   "edit": { "macos": "square.and.pencil", "windows": "\uE70F" },
   "open_external": { "macos": "arrow.up.right.square", "windows": "\uE8A7" },
   "code": { "macos": "chevron.left.forwardslash.chevron.right", "windows": "\uE943" },
+  "terminal": { "macos": "terminal", "windows": "\uE756" },
   "link": { "macos": "link", "windows": "\uE71B" },
 
   "tool_rect": { "macos": "rectangle", "windows": "\uE739" },

@@ -16,7 +16,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
 pub use history::{TranslateHistoryItem, TranslateHistoryStore};
-pub use http_adapter::CustomHttpPluginSpec;
+pub use http_adapter::{CustomHttpPluginSpec, PluginDebugLogEntry, PluginDebugLogState};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -265,6 +265,22 @@ impl TranslateManager {
 
     pub fn plugins_dir_string(&self) -> String {
         self.plugins_dir.to_string_lossy().to_string()
+    }
+
+    pub fn is_plugin_debug_logging(&self) -> bool {
+        http_adapter::is_debug_logging_enabled()
+    }
+
+    pub fn set_plugin_debug_logging(&self, enabled: bool) -> PluginDebugLogState {
+        http_adapter::set_debug_logging_enabled(enabled)
+    }
+
+    pub fn plugin_debug_log_state(&self) -> PluginDebugLogState {
+        http_adapter::debug_log_state()
+    }
+
+    pub fn clear_plugin_debug_logs(&self) -> PluginDebugLogState {
+        http_adapter::clear_debug_logs()
     }
 
     pub fn next_image_job(&self) -> u64 {
@@ -1164,7 +1180,11 @@ pub fn normalize_lang_code(code: &str) -> String {
         "zh" | "zh-cn" | "zh-hans" | "zh_cn" | "chs" => "zh-CN".to_string(),
         "zh-tw" | "zh-hk" | "zh-hant" | "zh_tw" | "cht" => "zh-TW".to_string(),
         "jp" | "ja" | "ja-jp" => "ja".to_string(),
-        "kr" | "ko" | "ko-kr" => "ko".to_string(),
+        "kr" | "kor" | "ko" | "ko-kr" => "ko".to_string(),
+        "fra" | "fr" | "fr-fr" => "fr".to_string(),
+        "spa" | "es" | "es-es" => "es".to_string(),
+        "vie" | "vi" => "vi".to_string(),
+        "ara" | "ar" => "ar".to_string(),
         _ if lower.starts_with("en-") || lower == "en" => "en".to_string(),
         _ => code.trim().to_string(),
     }

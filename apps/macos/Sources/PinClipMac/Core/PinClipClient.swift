@@ -314,6 +314,27 @@ struct TranslateResponse: Codable {
     let resolved_target_lang: String
 }
 
+struct PluginDebugLogEntry: Codable, Identifiable, Equatable {
+    let id: UInt64
+    let timestamp_ms: Int64
+    let plugin_id: String
+    let plugin_name: String
+    let stage: String
+    let method: String
+    let url: String
+    let headers: [String: String]
+    let request_body: String?
+    let status: UInt16?
+    let duration_ms: UInt64
+    let response_body: String?
+    let error: String?
+}
+
+struct PluginDebugLogState: Codable, Equatable {
+    let enabled: Bool
+    let logs: [PluginDebugLogEntry]
+}
+
 struct TranslateHistoryItem: Codable, Identifiable, Equatable {
     let id: Int64
     let source_text: String
@@ -517,6 +538,7 @@ enum PinClipCoreEvent: String {
     case pasteStackChanged = "clipboard:stack-changed"
     case pluginsChanged = "translate:plugins-changed"
     case historyChanged = "translate:history-changed"
+    case pluginDebugLogChanged = "translate:debug-log-changed"
     case shortcutsChanged = "shortcuts:changed"
     case languageChanged = "app:language-changed"
     case themeChanged = "app:theme-changed"
@@ -605,6 +627,8 @@ final class PinClipClient: ObservableObject {
             pluginsVersion &+= 1
         case .historyChanged:
             historyVersion &+= 1
+        case .pluginDebugLogChanged:
+            break
         case .shortcutsChanged:
             shortcutsVersion &+= 1
         case .languageChanged:
@@ -891,6 +915,18 @@ final class PinClipClient: ObservableObject {
 
     func reloadPlugins() throws -> [TranslatorPluginView] { try invoke("translate_reload_plugins") }
     func getPluginsDir() throws -> String { try invoke("translate_get_plugins_dir") }
+
+    func getPluginDebugLogState() throws -> PluginDebugLogState {
+        try invoke("translate_debug_log_state")
+    }
+
+    func setPluginDebugLogging(enabled: Bool) throws -> PluginDebugLogState {
+        try invoke("translate_set_debug_logging", payload: ["enabled": enabled])
+    }
+
+    func clearPluginDebugLogs() throws -> PluginDebugLogState {
+        try invoke("translate_clear_debug_logs")
+    }
 
     func listTranslateHistory(limit: Int? = nil, query: String? = nil) throws -> [TranslateHistoryItem] {
         var payload: [String: Any] = [:]

@@ -203,6 +203,8 @@ final class AppCoordinator: NSObject {
             }
         case .historyChanged:
             settingsController?.viewModel.handleHistoryChanged()
+        case .pluginDebugLogChanged:
+            settingsController?.viewModel.refreshPluginDebugLogs()
         case .shortcutsChanged:
             if let shortcuts = try? client.getShortcuts() {
                 _ = hotKeyManager.apply(config: shortcuts)

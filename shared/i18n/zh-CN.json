@@ -216,6 +216,13 @@
   "settings_plugin_deleted": "已删除插件",
   "settings_plugin_config_saved": "配置已保存",
   "settings_plugin_installed": "自定义插件已安装",
+  "settings_plugin_debug_log_toggle": "请求日志",
+  "settings_plugin_debug_log_section": "插件请求调试日志",
+  "settings_plugin_debug_log_desc": "开启后记录自定义插件的鉴权与翻译请求/响应（密钥已自动脱敏），同时输出到控制台",
+  "settings_plugin_debug_log_empty": "已开启请求日志。点击任意自定义插件的「测试」或触发翻译后，将在此实时显示请求与响应。",
+  "settings_plugin_debug_log_copy": "复制日志",
+  "settings_plugin_debug_log_copied": "已复制请求日志",
+  "settings_plugin_debug_log_clear": "清空",
 
   "settings_packs_caption": "扩展能力包",
   "settings_packs_hint": "完整版已内置常用能力包；Lite 版可在 GitHub Release 下载能力包 zip 后导入",

@@ -224,6 +224,13 @@ public static class L10n
     public static string SettingsPluginDeleted => I18n.T("已删除插件", "Plugin deleted");
     public static string SettingsPluginConfigSaved => I18n.T("配置已保存", "Config saved");
     public static string SettingsPluginInstalled => I18n.T("自定义插件已安装", "Custom plugin installed");
+    public static string SettingsPluginDebugLogToggle => I18n.T("请求日志", "Request Log");
+    public static string SettingsPluginDebugLogSection => I18n.T("插件请求调试日志", "PLUGIN REQUEST DEBUG LOG");
+    public static string SettingsPluginDebugLogDesc => I18n.T("开启后记录自定义插件的鉴权与翻译请求/响应（密钥已自动脱敏），同时输出到控制台", "Records custom plugin auth & translate requests/responses with secrets redacted, and prints to stderr");
+    public static string SettingsPluginDebugLogEmpty => I18n.T("已开启请求日志。点击任意自定义插件的「测试」或触发翻译后，将在此实时显示请求与响应。", "Request logging is active. Click Test on any custom plugin or run a translation to inspect requests and responses here.");
+    public static string SettingsPluginDebugLogCopy => I18n.T("复制日志", "Copy Log");
+    public static string SettingsPluginDebugLogCopied => I18n.T("已复制请求日志", "Request log copied");
+    public static string SettingsPluginDebugLogClear => I18n.T("清空", "Clear");
     public static string SettingsPacksCaption => I18n.T("扩展能力包", "CAPABILITY PACKS");
     public static string SettingsPacksHint => I18n.T("完整版已内置常用能力包；Lite 版可在 GitHub Release 下载能力包 zip 后导入", "Included in the full build; Lite users can import pack zips from GitHub Releases");
     public static string SettingsPacksImport => I18n.T("导入能力包…", "Import Pack…");
@@ -1010,6 +1017,7 @@ public static class PinClipIcons
     public const string Edit = "\uE70F";
     public const string OpenExternal = "\uE8A7";
     public const string Code = "\uE943";
+    public const string Terminal = "\uE756";
     public const string Link = "\uE71B";
     public const string ToolRect = "\uE739";
     public const string ToolArrow = "\uE72A";

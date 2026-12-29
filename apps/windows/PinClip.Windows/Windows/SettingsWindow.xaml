@@ -512,6 +512,12 @@
                     <DockPanel Margin="0,0,0,16">
                         <TextBlock x:Name="PluginsHeading" Text="翻译插件管理" FontFamily="{StaticResource PinDisplayFont}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource PinTextPrimaryBrush}" />
                         <StackPanel DockPanel.Dock="Right" HorizontalAlignment="Right" Orientation="Horizontal">
+                            <Button x:Name="PluginDebugLogToggleBtn" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="PluginDebugLogToggleBtn_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE756;" FontFamily="{StaticResource PinIconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBlock x:Name="PluginDebugLogToggleLabel" Text="请求日志" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                             <Button x:Name="ReloadPluginsBtn" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="ReloadPluginsBtn_Click">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE72C;" FontFamily="{StaticResource PinIconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
@@ -528,6 +534,29 @@
                     </DockPanel>
 
                     <StackPanel x:Name="PluginsListPanel" />
+
+                    <!-- Plugin Request Debug Log Card -->
+                    <Border x:Name="PluginDebugLogCard" Style="{StaticResource SettingsCardStyle}" Margin="0,12,0,0" Visibility="Collapsed">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock x:Name="PluginDebugLogTitle" Text="插件请求调试日志" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                <StackPanel DockPanel.Dock="Right" HorizontalAlignment="Right" Orientation="Horizontal">
+                                    <Button x:Name="PluginDebugLogCopyBtn" Style="{StaticResource SecondaryButtonStyle}" Padding="9,4" Margin="0,0,6,0" FontSize="11.5" Content="复制日志" Click="PluginDebugLogCopyBtn_Click" />
+                                    <Button x:Name="PluginDebugLogClearBtn" Style="{StaticResource SecondaryButtonStyle}" Padding="9,4" FontSize="11.5" Content="清空" Click="PluginDebugLogClearBtn_Click" />
+                                </StackPanel>
+                            </DockPanel>
+                            <TextBlock x:Name="PluginDebugLogDesc" Text="" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                            <TextBox x:Name="PluginDebugLogBox"
+                                     Style="{StaticResource ModernTextBoxStyle}"
+                                     IsReadOnly="True"
+                                     Height="168"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto"
+                                     FontFamily="{StaticResource PinMonoFont}"
+                                     FontSize="11.5" />
+                        </StackPanel>
+                    </Border>
 
                     <!-- Install Custom Plugin Card -->
                     <Border Style="{StaticResource SettingsCardStyle}" Margin="0,12,0,0">

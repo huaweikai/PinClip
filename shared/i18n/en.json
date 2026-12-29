@@ -216,6 +216,13 @@
   "settings_plugin_deleted": "Plugin deleted",
   "settings_plugin_config_saved": "Config saved",
   "settings_plugin_installed": "Custom plugin installed",
+  "settings_plugin_debug_log_toggle": "Request Log",
+  "settings_plugin_debug_log_section": "PLUGIN REQUEST DEBUG LOG",
+  "settings_plugin_debug_log_desc": "Records custom plugin auth & translate requests/responses with secrets redacted, and prints to stderr",
+  "settings_plugin_debug_log_empty": "Request logging is active. Click Test on any custom plugin or run a translation to inspect requests and responses here.",
+  "settings_plugin_debug_log_copy": "Copy Log",
+  "settings_plugin_debug_log_copied": "Request log copied",
+  "settings_plugin_debug_log_clear": "Clear",
 
   "settings_packs_caption": "CAPABILITY PACKS",
   "settings_packs_hint": "Included in the full build; Lite users can import pack zips from GitHub Releases",

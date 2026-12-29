@@ -1342,6 +1342,23 @@ struct SettingsView: View {
                 SectionCaption(locale.t("已安装翻译引擎", "INSTALLED ENGINES"))
                 Spacer()
                 HStack(spacing: 8) {
+                    if vm.pluginDebugLogEnabled {
+                        Button {
+                            vm.togglePluginDebugLogging()
+                        } label: {
+                            Label(locale.str(L10n.Settings.pluginDebugLogToggle), systemImage: PinClipIcons.terminal)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    } else {
+                        Button {
+                            vm.togglePluginDebugLogging()
+                        } label: {
+                            Label(locale.str(L10n.Settings.pluginDebugLogToggle), systemImage: PinClipIcons.terminal)
+                        }
+                        .controlSize(.small)
+                    }
+
                     Button {
                         vm.reloadPlugins()
                     } label: {
@@ -1361,6 +1378,70 @@ struct SettingsView: View {
             VStack(spacing: 10) {
                 ForEach(vm.plugins) { plugin in
                     pluginCard(plugin)
+                }
+            }
+
+            if vm.pluginDebugLogEnabled || !vm.pluginDebugLogs.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        SectionCaption(locale.str(L10n.Settings.pluginDebugLogSection))
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Button {
+                                vm.copyPluginDebugLogs()
+                            } label: {
+                                Label(locale.str(L10n.Settings.pluginDebugLogCopy), systemImage: PinClipIcons.copy)
+                            }
+                            .controlSize(.small)
+                            .disabled(vm.pluginDebugLogs.isEmpty)
+
+                            Button {
+                                vm.clearPluginDebugLogs()
+                            } label: {
+                                Label(locale.str(L10n.Settings.pluginDebugLogClear), systemImage: PinClipIcons.trash)
+                            }
+                            .controlSize(.small)
+                            .disabled(vm.pluginDebugLogs.isEmpty)
+                        }
+                    }
+
+                    SettingsCard {
+                        VStack(alignment: .leading, spacing: DesignTokens.Space.s2) {
+                            Text(locale.str(L10n.Settings.pluginDebugLogDesc))
+                                .font(.caption)
+                                .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+
+                            if vm.pluginDebugLogs.isEmpty {
+                                Text(locale.str(L10n.Settings.pluginDebugLogEmpty))
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(DesignTokens.Space.s2)
+                                    .background(
+                                        DesignTokens.Theme.Control.track.color,
+                                        in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                                    )
+                            } else {
+                                ScrollView {
+                                    Text(vm.formattedPluginDebugLogText)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(DesignTokens.Space.s2)
+                                }
+                                .frame(minHeight: 120, maxHeight: 240)
+                                .background(
+                                    Color(nsColor: .textBackgroundColor),
+                                    in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                                        .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 1)
+                                )
+                            }
+                        }
+                        .padding(14)
+                    }
                 }
             }
 

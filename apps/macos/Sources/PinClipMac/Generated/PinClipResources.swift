@@ -243,6 +243,13 @@ enum L10n {
         static let pluginDeleted = L10nText(zh: "已删除插件", en: "Plugin deleted")
         static let pluginConfigSaved = L10nText(zh: "配置已保存", en: "Config saved")
         static let pluginInstalled = L10nText(zh: "自定义插件已安装", en: "Custom plugin installed")
+        static let pluginDebugLogToggle = L10nText(zh: "请求日志", en: "Request Log")
+        static let pluginDebugLogSection = L10nText(zh: "插件请求调试日志", en: "PLUGIN REQUEST DEBUG LOG")
+        static let pluginDebugLogDesc = L10nText(zh: "开启后记录自定义插件的鉴权与翻译请求/响应（密钥已自动脱敏），同时输出到控制台", en: "Records custom plugin auth & translate requests/responses with secrets redacted, and prints to stderr")
+        static let pluginDebugLogEmpty = L10nText(zh: "已开启请求日志。点击任意自定义插件的「测试」或触发翻译后，将在此实时显示请求与响应。", en: "Request logging is active. Click Test on any custom plugin or run a translation to inspect requests and responses here.")
+        static let pluginDebugLogCopy = L10nText(zh: "复制日志", en: "Copy Log")
+        static let pluginDebugLogCopied = L10nText(zh: "已复制请求日志", en: "Request log copied")
+        static let pluginDebugLogClear = L10nText(zh: "清空", en: "Clear")
         static let packsCaption = L10nText(zh: "扩展能力包", en: "CAPABILITY PACKS")
         static let packsHint = L10nText(zh: "完整版已内置常用能力包；Lite 版可在 GitHub Release 下载能力包 zip 后导入", en: "Included in the full build; Lite users can import pack zips from GitHub Releases")
         static let packsImport = L10nText(zh: "导入能力包…", en: "Import Pack…")
@@ -1169,6 +1176,7 @@ enum PinClipIcons {
     static let edit = "square.and.pencil"
     static let openExternal = "arrow.up.right.square"
     static let code = "chevron.left.forwardslash.chevron.right"
+    static let terminal = "terminal"
     static let link = "link"
     static let toolRect = "rectangle"
     static let toolArrow = "arrow.up.right"

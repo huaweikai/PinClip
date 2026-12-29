@@ -1,13 +1,242 @@
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
+use std::time::{Duration, Instant};
 
+use chrono::Utc;
 use reqwest::{Client, Method};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::Semaphore;
+use sha2::{Digest, Sha256};
+use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 use tokio::task::JoinSet;
 
-use super::{BatchTranslateOutput, PluginFieldSpec, TranslateOutput};
+use super::{BatchTranslateOutput, PluginFieldSpec, PluginFieldType, TranslateOutput};
+
+const MAX_DEBUG_LOG_ENTRIES: usize = 50;
+const MAX_DEBUG_BODY_CHARS: usize = 4096;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginDebugLogEntry {
+    pub id: u64,
+    pub timestamp_ms: i64,
+    pub plugin_id: String,
+    pub plugin_name: String,
+    /// `"auth"` or `"translate"`
+    pub stage: String,
+    pub method: String,
+    pub url: String,
+    pub headers: HashMap<String, String>,
+    pub request_body: Option<String>,
+    pub status: Option<u16>,
+    pub duration_ms: u64,
+    pub response_body: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginDebugLogState {
+    pub enabled: bool,
+    pub logs: Vec<PluginDebugLogEntry>,
+}
+
+static DEBUG_LOGGING_ENABLED: AtomicBool = AtomicBool::new(false);
+static DEBUG_LOG_NEXT_ID: AtomicU64 = AtomicU64::new(1);
+static DEBUG_LOG_ENTRIES: OnceLock<StdMutex<VecDeque<PluginDebugLogEntry>>> = OnceLock::new();
+
+fn debug_log_store() -> &'static StdMutex<VecDeque<PluginDebugLogEntry>> {
+    DEBUG_LOG_ENTRIES.get_or_init(|| StdMutex::new(VecDeque::with_capacity(MAX_DEBUG_LOG_ENTRIES)))
+}
+
+pub fn is_debug_logging_enabled() -> bool {
+    DEBUG_LOGGING_ENABLED.load(Ordering::Relaxed)
+}
+
+pub fn set_debug_logging_enabled(enabled: bool) -> PluginDebugLogState {
+    DEBUG_LOGGING_ENABLED.store(enabled, Ordering::SeqCst);
+    debug_log_state()
+}
+
+pub fn debug_log_state() -> PluginDebugLogState {
+    let logs = debug_log_store()
+        .lock()
+        .map(|q| q.iter().cloned().collect())
+        .unwrap_or_default();
+    PluginDebugLogState {
+        enabled: is_debug_logging_enabled(),
+        logs,
+    }
+}
+
+pub fn clear_debug_logs() -> PluginDebugLogState {
+    if let Ok(mut q) = debug_log_store().lock() {
+        q.clear();
+    }
+    debug_log_state()
+}
+
+fn collect_secret_values(
+    schema: &[PluginFieldSpec],
+    effective_cfg: &HashMap<String, String>,
+    auth_token: Option<&str>,
+) -> Vec<String> {
+    let mut secrets: Vec<String> = Vec::new();
+    for field in schema {
+        if field.field_type == PluginFieldType::Secret {
+            if let Some(val) = effective_cfg.get(&field.key) {
+                let trimmed = val.trim();
+                if trimmed.len() >= 4 {
+                    secrets.push(trimmed.to_string());
+                    let encoded = url_encode_component(trimmed);
+                    if encoded != trimmed {
+                        secrets.push(encoded);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(tok) = auth_token {
+        let trimmed = tok.trim();
+        if trimmed.len() >= 4 {
+            secrets.push(trimmed.to_string());
+            let encoded = url_encode_component(trimmed);
+            if encoded != trimmed {
+                secrets.push(encoded);
+            }
+        }
+    }
+    secrets.sort_by_key(|a| std::cmp::Reverse(a.len()));
+    secrets.dedup();
+    secrets
+}
+
+fn mask_secret(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() > 12 {
+        let head: String = chars[..4].iter().collect();
+        let tail: String = chars[chars.len() - 4..].iter().collect();
+        format!("{head}...{tail}")
+    } else {
+        "***".to_string()
+    }
+}
+
+fn redact_text(input: &str, secrets: &[String]) -> String {
+    let mut out = input.to_string();
+    for secret in secrets {
+        if !secret.is_empty() && out.contains(secret.as_str()) {
+            out = out.replace(secret.as_str(), &mask_secret(secret));
+        }
+    }
+    out
+}
+
+fn truncate_debug_text(input: &str) -> String {
+    let count = input.chars().count();
+    if count <= MAX_DEBUG_BODY_CHARS {
+        input.to_string()
+    } else {
+        let prefix: String = input.chars().take(MAX_DEBUG_BODY_CHARS).collect();
+        format!("{prefix}... [truncated, {count} chars]")
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_debug_log(
+    plugin_id: &str,
+    plugin_name: &str,
+    stage: &str,
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    request_body: Option<&str>,
+    status: Option<u16>,
+    duration_ms: u64,
+    response_body: Option<&str>,
+    error: Option<&str>,
+    secrets: &[String],
+) {
+    if !is_debug_logging_enabled() {
+        return;
+    }
+    let safe_url = redact_text(url, secrets);
+    let safe_headers: HashMap<String, String> = headers
+        .iter()
+        .map(|(k, v)| (k.clone(), redact_text(v, secrets)))
+        .collect();
+    let safe_req_body = request_body.map(|b| truncate_debug_text(&redact_text(b, secrets)));
+    let safe_resp_body = response_body.map(|b| truncate_debug_text(&redact_text(b, secrets)));
+    let safe_err = error.map(|e| redact_text(e, secrets));
+
+    let entry = PluginDebugLogEntry {
+        id: DEBUG_LOG_NEXT_ID.fetch_add(1, Ordering::Relaxed),
+        timestamp_ms: Utc::now().timestamp_millis(),
+        plugin_id: plugin_id.to_string(),
+        plugin_name: plugin_name.to_string(),
+        stage: stage.to_string(),
+        method: method.to_string(),
+        url: safe_url.clone(),
+        headers: safe_headers.clone(),
+        request_body: safe_req_body.clone(),
+        status,
+        duration_ms,
+        response_body: safe_resp_body.clone(),
+        error: safe_err.clone(),
+    };
+
+    eprintln!(
+        "[PinClip Plugin Debug] [{stage}] {plugin_id} {method} {safe_url} -> status={:?} ({duration_ms}ms)",
+        status
+    );
+    if !safe_headers.is_empty() {
+        let mut sorted: Vec<(&String, &String)> = safe_headers.iter().collect();
+        sorted.sort_by(|a, b| a.0.cmp(b.0));
+        let header_line = sorted
+            .into_iter()
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        eprintln!("  headers: {header_line}");
+    }
+    if let Some(body) = &safe_req_body {
+        eprintln!("  request: {body}");
+    }
+    if let Some(resp) = &safe_resp_body {
+        eprintln!("  response: {resp}");
+    }
+    if let Some(err) = &safe_err {
+        eprintln!("  error: {err}");
+    }
+
+    if let Ok(mut q) = debug_log_store().lock() {
+        while q.len() >= MAX_DEBUG_LOG_ENTRIES {
+            q.pop_front();
+        }
+        q.push_back(entry);
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomHttpAuthSpec {
+    #[serde(default = "default_post")]
+    pub method: String,
+    pub url: String,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    /// Dot/index path to the token string in the auth response JSON (e.g. `access_token`).
+    pub token_path: String,
+    /// Optional dot/index path to token TTL in seconds (e.g. `expires_in`).
+    #[serde(default)]
+    pub expires_in_path: Option<String>,
+    /// Optional dot/index path to an error message in the auth response JSON (e.g. `error_description`).
+    #[serde(default)]
+    pub error_path: Option<String>,
+    /// API error codes (matched against `response.error_code_path`) that invalidate the cached token and trigger one retry.
+    #[serde(default)]
+    pub retry_error_codes: Vec<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomHttpRequestSpec {
@@ -28,8 +257,17 @@ fn default_post() -> String {
 pub struct CustomHttpResponseSpec {
     #[serde(default)]
     pub text_path: String,
+    /// Separator used when `text_path` contains a `*` wildcard over a JSON array (defaults to `\n`).
+    #[serde(default)]
+    pub text_join: Option<String>,
     #[serde(default)]
     pub detected_lang_path: Option<String>,
+    /// Optional JSON path to an API-level error code (non-empty and non-`"0"` indicates failure even on HTTP 200).
+    #[serde(default)]
+    pub error_code_path: Option<String>,
+    /// Optional JSON path to an API-level error message.
+    #[serde(default)]
+    pub error_msg_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,11 +283,26 @@ pub struct CustomHttpPluginSpec {
     #[serde(default)]
     pub description: String,
     #[serde(default)]
+    pub max_concurrency: Option<usize>,
+    #[serde(default)]
     pub config_schema: Vec<PluginFieldSpec>,
     #[serde(default)]
     pub lang_map: HashMap<String, String>,
+    #[serde(default)]
+    pub auth: Option<CustomHttpAuthSpec>,
     pub request: CustomHttpRequestSpec,
     pub response: CustomHttpResponseSpec,
+}
+
+struct CachedAuthToken {
+    token: String,
+    expires_at: Instant,
+}
+
+static AUTH_TOKEN_CACHE: OnceLock<AsyncMutex<HashMap<String, CachedAuthToken>>> = OnceLock::new();
+
+fn auth_token_cache() -> &'static AsyncMutex<HashMap<String, CachedAuthToken>> {
+    AUTH_TOKEN_CACHE.get_or_init(|| AsyncMutex::new(HashMap::new()))
 }
 
 fn default_schema_version() -> u32 {
@@ -87,8 +340,27 @@ impl CustomHttpPluginSpec {
                 "不支持的 HTTP 方法: {method}（仅支持 GET / POST / PUT）"
             ));
         }
+        if let Some(auth) = &self.auth {
+            if auth.url.trim().is_empty() {
+                return Err("插件鉴权地址 (auth.url) 不能为空".to_string());
+            }
+            let auth_method = auth.method.trim().to_uppercase();
+            if !matches!(auth_method.as_str(), "GET" | "POST" | "PUT") {
+                return Err(format!(
+                    "不支持的鉴权 HTTP 方法: {auth_method}（仅支持 GET / POST / PUT）"
+                ));
+            }
+            if auth.token_path.trim().is_empty() {
+                return Err("插件鉴权字段路径 (auth.token_path) 不能为空".to_string());
+            }
+        }
         Ok(())
     }
+}
+
+enum ExecuteError {
+    RetryableAuth(String),
+    Fatal(String),
 }
 
 pub async fn translate_one(
@@ -112,11 +384,11 @@ pub async fn translate_one(
     }
 
     let mut effective_cfg = HashMap::new();
-    for field in &spec.config_schema {
-        effective_cfg.insert(field.key.clone(), effective_config_val(config, field));
-    }
     for (k, v) in config {
         effective_cfg.insert(k.clone(), v.clone());
+    }
+    for field in &spec.config_schema {
+        effective_cfg.insert(field.key.clone(), effective_config_val(config, field));
     }
 
     let raw_source = source_lang.unwrap_or("auto");
@@ -131,69 +403,309 @@ pub async fn translate_one(
         .map(String::as_str)
         .unwrap_or(target_lang);
 
-    let url = render_template(
+    let mut auth_token = if let Some(auth) = &spec.auth {
+        Some(
+            resolve_auth_token(
+                client,
+                spec,
+                auth,
+                &effective_cfg,
+                false,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+
+    match execute_translate_request(
+        client,
+        spec,
+        &effective_cfg,
+        auth_token.as_deref(),
+        text,
+        mapped_source,
+        mapped_target,
+    )
+    .await
+    {
+        Ok(out) => Ok(out),
+        Err(ExecuteError::RetryableAuth(_)) if spec.auth.is_some() => {
+            let auth = spec.auth.as_ref().unwrap();
+            auth_token = Some(
+                resolve_auth_token(
+                    client,
+                    spec,
+                    auth,
+                    &effective_cfg,
+                    true,
+                )
+                .await?,
+            );
+            execute_translate_request(
+                client,
+                spec,
+                &effective_cfg,
+                auth_token.as_deref(),
+                text,
+                mapped_source,
+                mapped_target,
+            )
+            .await
+            .map_err(|e| match e {
+                ExecuteError::RetryableAuth(msg) | ExecuteError::Fatal(msg) => msg,
+            })
+        }
+        Err(ExecuteError::RetryableAuth(msg)) | Err(ExecuteError::Fatal(msg)) => Err(msg),
+    }
+}
+
+async fn execute_translate_request(
+    client: &Client,
+    spec: &CustomHttpPluginSpec,
+    effective_cfg: &HashMap<String, String>,
+    auth_token: Option<&str>,
+    text: &str,
+    mapped_source: &str,
+    mapped_target: &str,
+) -> Result<TranslateOutput, ExecuteError> {
+    let url = render_template_with_auth(
         &spec.request.url,
         text,
         mapped_source,
         mapped_target,
-        &effective_cfg,
+        effective_cfg,
+        auth_token,
     );
     if !url.starts_with("http://") && !url.starts_with("https://") {
-        return Err(format!(
+        return Err(ExecuteError::Fatal(format!(
             "插件请求地址必须以 http:// 或 https:// 开头: {url}"
-        ));
+        )));
     }
 
-    let method = Method::from_bytes(spec.request.method.trim().to_uppercase().as_bytes())
-        .map_err(|e| format!("无效 HTTP 方法: {e}"))?;
+    let method_str = spec.request.method.trim().to_uppercase();
+    let method = Method::from_bytes(method_str.as_bytes())
+        .map_err(|e| ExecuteError::Fatal(format!("无效 HTTP 方法: {e}")))?;
 
+    let mut rendered_headers: Vec<(String, String)> = Vec::new();
     let mut req_builder = client.request(method, &url);
     for (k, v) in &spec.request.headers {
-        let rendered = render_template(v, text, mapped_source, mapped_target, &effective_cfg);
+        let rendered = render_template_with_auth(
+            v,
+            text,
+            mapped_source,
+            mapped_target,
+            effective_cfg,
+            auth_token,
+        );
         if !rendered.trim().is_empty() {
-            req_builder = req_builder.header(k, rendered);
+            req_builder = req_builder.header(k, &rendered);
+            rendered_headers.push((k.clone(), rendered));
         }
     }
 
-    if let Some(body_tpl) = &spec.request.body {
-        let body = render_template(body_tpl, text, mapped_source, mapped_target, &effective_cfg);
-        req_builder = req_builder.body(body);
+    let rendered_body = spec.request.body.as_deref().map(|body_tpl| {
+        render_template_with_auth(
+            body_tpl,
+            text,
+            mapped_source,
+            mapped_target,
+            effective_cfg,
+            auth_token,
+        )
+    });
+    if let Some(body) = &rendered_body {
+        req_builder = req_builder.body(body.clone());
     }
 
-    let resp = req_builder
-        .send()
-        .await
-        .map_err(|e| format!("插件「{}」网络请求失败: {e}", spec.name))?;
+    let secrets = if is_debug_logging_enabled() {
+        collect_secret_values(&spec.config_schema, effective_cfg, auth_token)
+    } else {
+        Vec::new()
+    };
+    let started = Instant::now();
+
+    let resp = match req_builder.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            let msg = format!("插件「{}」网络请求失败: {e}", spec.name);
+            record_debug_log(
+                &spec.id,
+                &spec.name,
+                "translate",
+                &method_str,
+                &url,
+                &rendered_headers,
+                rendered_body.as_deref(),
+                None,
+                started.elapsed().as_millis() as u64,
+                None,
+                Some(&msg),
+                &secrets,
+            );
+            return Err(ExecuteError::Fatal(msg));
+        }
+    };
 
     let status = resp.status();
-    let raw_body = resp
-        .text()
-        .await
-        .map_err(|e| format!("读取插件「{}」响应失败: {e}", spec.name))?;
+    let raw_body = match resp.text().await {
+        Ok(b) => b,
+        Err(e) => {
+            let msg = format!("读取插件「{}」响应失败: {e}", spec.name);
+            record_debug_log(
+                &spec.id,
+                &spec.name,
+                "translate",
+                &method_str,
+                &url,
+                &rendered_headers,
+                rendered_body.as_deref(),
+                Some(status.as_u16()),
+                started.elapsed().as_millis() as u64,
+                None,
+                Some(&msg),
+                &secrets,
+            );
+            return Err(ExecuteError::Fatal(msg));
+        }
+    };
+    let elapsed_ms = started.elapsed().as_millis() as u64;
 
     if !status.is_success() {
         let snippet: String = raw_body.chars().take(240).collect();
-        return Err(format!(
-            "插件「{}」返回 HTTP {status}: {snippet}",
-            spec.name
-        ));
+        let msg = format!("插件「{}」返回 HTTP {status}: {snippet}", spec.name);
+        record_debug_log(
+            &spec.id,
+            &spec.name,
+            "translate",
+            &method_str,
+            &url,
+            &rendered_headers,
+            rendered_body.as_deref(),
+            Some(status.as_u16()),
+            elapsed_ms,
+            Some(&raw_body),
+            Some(&msg),
+            &secrets,
+        );
+        if status.as_u16() == 401 && spec.auth.is_some() {
+            return Err(ExecuteError::RetryableAuth(msg));
+        }
+        return Err(ExecuteError::Fatal(msg));
     }
 
     let path = spec.response.text_path.trim();
     if path.is_empty() {
+        record_debug_log(
+            &spec.id,
+            &spec.name,
+            "translate",
+            &method_str,
+            &url,
+            &rendered_headers,
+            rendered_body.as_deref(),
+            Some(status.as_u16()),
+            elapsed_ms,
+            Some(&raw_body),
+            None,
+            &secrets,
+        );
         return Ok(TranslateOutput {
             translated_text: raw_body.trim().to_string(),
             detected_source_lang: None,
         });
     }
 
-    let json: Value = serde_json::from_str(&raw_body)
-        .map_err(|e| format!("插件「{}」响应不是有效 JSON: {e}", spec.name))?;
+    let json: Value = match serde_json::from_str(&raw_body) {
+        Ok(v) => v,
+        Err(e) => {
+            let msg = format!("插件「{}」响应不是有效 JSON: {e}", spec.name);
+            record_debug_log(
+                &spec.id,
+                &spec.name,
+                "translate",
+                &method_str,
+                &url,
+                &rendered_headers,
+                rendered_body.as_deref(),
+                Some(status.as_u16()),
+                elapsed_ms,
+                Some(&raw_body),
+                Some(&msg),
+                &secrets,
+            );
+            return Err(ExecuteError::Fatal(msg));
+        }
+    };
 
-    let translated_text = extract_json_path(&json, path)
-        .and_then(value_to_string)
-        .map(|s| s.trim().to_string())
-        .ok_or_else(|| format!("插件「{}」未能按路径 \"{path}\" 提取译文", spec.name))?;
+    if let Some((code, msg)) = extract_api_error(&json, &spec.response) {
+        let formatted = if let Some(m) = msg {
+            format!("插件「{}」接口报错 [{code}]: {m}", spec.name)
+        } else {
+            format!("插件「{}」接口报错 [{code}]", spec.name)
+        };
+        record_debug_log(
+            &spec.id,
+            &spec.name,
+            "translate",
+            &method_str,
+            &url,
+            &rendered_headers,
+            rendered_body.as_deref(),
+            Some(status.as_u16()),
+            elapsed_ms,
+            Some(&raw_body),
+            Some(&formatted),
+            &secrets,
+        );
+        let should_retry = spec
+            .auth
+            .as_ref()
+            .map(|a| a.retry_error_codes.iter().any(|c| c.trim() == code))
+            .unwrap_or(false);
+        if should_retry {
+            return Err(ExecuteError::RetryableAuth(formatted));
+        }
+        return Err(ExecuteError::Fatal(formatted));
+    }
+
+    let join_sep = spec.response.text_join.as_deref().unwrap_or("\n");
+    let translated_text = match extract_json_text(&json, path, join_sep).map(|s| s.trim().to_string()) {
+        Some(t) => t,
+        None => {
+            let msg = format!("插件「{}」未能按路径 \"{path}\" 提取译文", spec.name);
+            record_debug_log(
+                &spec.id,
+                &spec.name,
+                "translate",
+                &method_str,
+                &url,
+                &rendered_headers,
+                rendered_body.as_deref(),
+                Some(status.as_u16()),
+                elapsed_ms,
+                Some(&raw_body),
+                Some(&msg),
+                &secrets,
+            );
+            return Err(ExecuteError::Fatal(msg));
+        }
+    };
+
+    record_debug_log(
+        &spec.id,
+        &spec.name,
+        "translate",
+        &method_str,
+        &url,
+        &rendered_headers,
+        rendered_body.as_deref(),
+        Some(status.as_u16()),
+        elapsed_ms,
+        Some(&raw_body),
+        None,
+        &secrets,
+    );
 
     let detected_source_lang = spec
         .response
@@ -202,12 +714,343 @@ pub async fn translate_one(
         .map(str::trim)
         .filter(|p| !p.is_empty())
         .and_then(|p| extract_json_path(&json, p))
-        .and_then(value_to_string);
+        .and_then(value_to_string)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+        .map(|s| super::normalize_lang_code(&s));
 
     Ok(TranslateOutput {
         translated_text,
         detected_source_lang,
     })
+}
+
+async fn resolve_auth_token(
+    client: &Client,
+    spec: &CustomHttpPluginSpec,
+    auth: &CustomHttpAuthSpec,
+    effective_cfg: &HashMap<String, String>,
+    force_refresh: bool,
+) -> Result<String, String> {
+    let plugin_id = &spec.id;
+    let plugin_name = &spec.name;
+    let url = render_template_with_auth(&auth.url, "", "auto", "auto", effective_cfg, None);
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err(format!(
+            "插件「{plugin_name}」鉴权地址必须以 http:// 或 https:// 开头: {url}"
+        ));
+    }
+
+    let method_str = auth.method.trim().to_uppercase();
+    let method = Method::from_bytes(method_str.as_bytes())
+        .map_err(|e| format!("无效鉴权 HTTP 方法: {e}"))?;
+
+    let mut rendered_headers: Vec<(String, String)> = auth
+        .headers
+        .iter()
+        .filter_map(|(k, v)| {
+            let rendered = render_template_with_auth(v, "", "auto", "auto", effective_cfg, None);
+            if rendered.trim().is_empty() {
+                None
+            } else {
+                Some((k.clone(), rendered))
+            }
+        })
+        .collect();
+    rendered_headers.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let rendered_body = auth
+        .body
+        .as_deref()
+        .map(|tpl| render_template_with_auth(tpl, "", "auto", "auto", effective_cfg, None));
+
+    let cache_key = build_auth_cache_key(
+        plugin_id,
+        &method_str,
+        &url,
+        &rendered_headers,
+        rendered_body.as_deref(),
+    );
+
+    let mut cache = auth_token_cache().lock().await;
+    let now = Instant::now();
+    if force_refresh {
+        cache.remove(&cache_key);
+    } else if let Some(entry) = cache.get(&cache_key) {
+        if entry.expires_at > now {
+            return Ok(entry.token.clone());
+        }
+        cache.remove(&cache_key);
+    }
+
+    let mut req_builder = client.request(method, &url);
+    for (k, v) in &rendered_headers {
+        req_builder = req_builder.header(k, v);
+    }
+    if let Some(body) = &rendered_body {
+        req_builder = req_builder.body(body.clone());
+    }
+
+    let mut secrets = if is_debug_logging_enabled() {
+        collect_secret_values(&spec.config_schema, effective_cfg, None)
+    } else {
+        Vec::new()
+    };
+    let started = Instant::now();
+
+    let resp = match req_builder.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            let msg = format!("插件「{plugin_name}」获取鉴权 Token 失败: {e}");
+            record_debug_log(
+                plugin_id,
+                plugin_name,
+                "auth",
+                &method_str,
+                &url,
+                &rendered_headers,
+                rendered_body.as_deref(),
+                None,
+                started.elapsed().as_millis() as u64,
+                None,
+                Some(&msg),
+                &secrets,
+            );
+            return Err(msg);
+        }
+    };
+
+    let status = resp.status();
+    let raw_body = match resp.text().await {
+        Ok(b) => b,
+        Err(e) => {
+            let msg = format!("读取插件「{plugin_name}」鉴权响应失败: {e}");
+            record_debug_log(
+                plugin_id,
+                plugin_name,
+                "auth",
+                &method_str,
+                &url,
+                &rendered_headers,
+                rendered_body.as_deref(),
+                Some(status.as_u16()),
+                started.elapsed().as_millis() as u64,
+                None,
+                Some(&msg),
+                &secrets,
+            );
+            return Err(msg);
+        }
+    };
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    let parsed: Option<Value> = serde_json::from_str(&raw_body).ok();
+    if !status.is_success() {
+        let msg = if let Some(err_detail) = parsed
+            .as_ref()
+            .and_then(|json| extract_auth_error(json, auth))
+        {
+            format!("插件「{plugin_name}」获取鉴权 Token 失败 (HTTP {status}): {err_detail}")
+        } else {
+            let snippet: String = raw_body.chars().take(240).collect();
+            format!("插件「{plugin_name}」获取鉴权 Token 失败 (HTTP {status}): {snippet}")
+        };
+        record_debug_log(
+            plugin_id,
+            plugin_name,
+            "auth",
+            &method_str,
+            &url,
+            &rendered_headers,
+            rendered_body.as_deref(),
+            Some(status.as_u16()),
+            elapsed_ms,
+            Some(&raw_body),
+            Some(&msg),
+            &secrets,
+        );
+        return Err(msg);
+    }
+
+    let json = match parsed {
+        Some(v) => v,
+        None => {
+            let msg = format!("插件「{plugin_name}」鉴权响应不是有效 JSON");
+            record_debug_log(
+                plugin_id,
+                plugin_name,
+                "auth",
+                &method_str,
+                &url,
+                &rendered_headers,
+                rendered_body.as_deref(),
+                Some(status.as_u16()),
+                elapsed_ms,
+                Some(&raw_body),
+                Some(&msg),
+                &secrets,
+            );
+            return Err(msg);
+        }
+    };
+
+    let token_path = auth.token_path.trim();
+    let token = match extract_json_path(&json, token_path)
+        .and_then(value_to_string)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        Some(t) => t,
+        None => {
+            let msg = if let Some(err_detail) = extract_auth_error(&json, auth) {
+                format!("插件「{plugin_name}」获取鉴权 Token 失败: {err_detail}")
+            } else {
+                format!("插件「{plugin_name}」未能按路径 \"{token_path}\" 提取鉴权 Token")
+            };
+            record_debug_log(
+                plugin_id,
+                plugin_name,
+                "auth",
+                &method_str,
+                &url,
+                &rendered_headers,
+                rendered_body.as_deref(),
+                Some(status.as_u16()),
+                elapsed_ms,
+                Some(&raw_body),
+                Some(&msg),
+                &secrets,
+            );
+            return Err(msg);
+        }
+    };
+
+    if is_debug_logging_enabled() && token.len() >= 4 {
+        secrets.push(token.clone());
+        secrets.sort_by_key(|a| std::cmp::Reverse(a.len()));
+        secrets.dedup();
+    }
+    record_debug_log(
+        plugin_id,
+        plugin_name,
+        "auth",
+        &method_str,
+        &url,
+        &rendered_headers,
+        rendered_body.as_deref(),
+        Some(status.as_u16()),
+        elapsed_ms,
+        Some(&raw_body),
+        None,
+        &secrets,
+    );
+
+    let ttl_secs = auth
+        .expires_in_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .and_then(|p| extract_json_path(&json, p))
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+        })
+        .unwrap_or(300);
+
+    let effective_ttl = if ttl_secs > 120 {
+        (ttl_secs - 60).min(2_592_000)
+    } else {
+        (ttl_secs / 2).max(15)
+    };
+
+    cache.insert(
+        cache_key,
+        CachedAuthToken {
+            token: token.clone(),
+            expires_at: Instant::now() + Duration::from_secs(effective_ttl),
+        },
+    );
+
+    Ok(token)
+}
+
+fn build_auth_cache_key(
+    plugin_id: &str,
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<&str>,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(plugin_id.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(method.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(url.as_bytes());
+    hasher.update(b"\0");
+    for (k, v) in headers {
+        hasher.update(k.as_bytes());
+        hasher.update(b":");
+        hasher.update(v.as_bytes());
+        hasher.update(b"\0");
+    }
+    if let Some(b) = body {
+        hasher.update(b.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn extract_auth_error(json: &Value, auth: &CustomHttpAuthSpec) -> Option<String> {
+    if let Some(path) = auth.error_path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        if let Some(msg) = extract_json_path(json, path).and_then(value_to_string) {
+            let trimmed = msg.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    for fallback in ["error_description", "error_msg", "message", "error"] {
+        if let Some(msg) = extract_json_path(json, fallback).and_then(value_to_string) {
+            let trimmed = msg.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn extract_api_error(json: &Value, resp_spec: &CustomHttpResponseSpec) -> Option<(String, Option<String>)> {
+    let code_path = resp_spec
+        .error_code_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())?;
+    let raw_code = extract_json_path(json, code_path).and_then(value_to_string)?;
+    let code = raw_code.trim();
+    if code.is_empty()
+        || code == "0"
+        || code.eq_ignore_ascii_case("ok")
+        || code.eq_ignore_ascii_case("success")
+    {
+        return None;
+    }
+    let msg = resp_spec
+        .error_msg_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .and_then(|p| extract_json_path(json, p))
+        .and_then(value_to_string)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    Some((code.to_string(), msg))
 }
 
 pub async fn translate_batch(
@@ -233,7 +1076,8 @@ pub async fn translate_batch(
         });
     }
 
-    let sem = Arc::new(Semaphore::new(5));
+    let concurrency = spec.max_concurrency.unwrap_or(5).clamp(1, 10);
+    let sem = Arc::new(Semaphore::new(concurrency));
     let mut join_set = JoinSet::new();
     let spec_arc = Arc::new(spec.clone());
     let cfg_arc = Arc::new(config.clone());
@@ -278,12 +1122,17 @@ pub async fn translate_batch(
 }
 
 fn effective_config_val(config: &HashMap<String, String>, field: &PluginFieldSpec) -> String {
-    config
+    let raw = config
         .get(&field.key)
         .filter(|v| !v.is_empty())
         .cloned()
         .or_else(|| field.default_value.clone())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if field.field_type == PluginFieldType::Secret {
+        raw.trim().to_string()
+    } else {
+        raw
+    }
 }
 
 fn json_quote(s: &str) -> String {
@@ -314,6 +1163,17 @@ pub fn render_template(
     target: &str,
     config: &HashMap<String, String>,
 ) -> String {
+    render_template_with_auth(template, text, source, target, config, None)
+}
+
+fn render_template_with_auth(
+    template: &str,
+    text: &str,
+    source: &str,
+    target: &str,
+    config: &HashMap<String, String>,
+    auth_token: Option<&str>,
+) -> String {
     let mut out = String::with_capacity(template.len() + text.len());
     let mut rest = template;
 
@@ -325,7 +1185,7 @@ pub fn render_template(
             return out;
         };
         let token = &after_open[..end];
-        if let Some(replacement) = resolve_token(token, text, source, target, config) {
+        if let Some(replacement) = resolve_token(token, text, source, target, config, auth_token) {
             out.push_str(&replacement);
         } else {
             out.push_str("{{");
@@ -345,6 +1205,7 @@ fn resolve_token(
     source: &str,
     target: &str,
     config: &HashMap<String, String>,
+    auth_token: Option<&str>,
 ) -> Option<String> {
     match token {
         "json:text" => Some(json_quote(text)),
@@ -354,6 +1215,9 @@ fn resolve_token(
         "source" => Some(source.to_string()),
         "json:target" => Some(json_quote(target)),
         "target" => Some(target.to_string()),
+        "auth.token" => auth_token.map(ToString::to_string),
+        "url:auth.token" => auth_token.map(url_encode_component),
+        "json:auth.token" => auth_token.map(json_quote),
         _ => {
             if let Some(key) = token.strip_prefix("json:config.") {
                 let raw = config.get(key)?;
@@ -394,6 +1258,51 @@ pub fn extract_json_path<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
         }
     }
     Some(current)
+}
+
+/// Extracts text from a JSON path supporting `*` array wildcards (e.g. `result.trans_result.*.dst`),
+/// joining multiple matched segments with `join_sep`.
+pub fn extract_json_text(root: &Value, path: &str, join_sep: &str) -> Option<String> {
+    let segments: Vec<&str> = path
+        .split('.')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if segments.is_empty() {
+        return None;
+    }
+    if !segments.contains(&"*") {
+        return extract_json_path(root, path).and_then(value_to_string);
+    }
+    let mut matches = Vec::new();
+    collect_wildcard_strings(root, &segments, &mut matches);
+    if matches.is_empty() {
+        None
+    } else {
+        Some(matches.join(join_sep))
+    }
+}
+
+fn collect_wildcard_strings(current: &Value, segments: &[&str], out: &mut Vec<String>) {
+    let Some((&seg, rest)) = segments.split_first() else {
+        if let Some(s) = value_to_string(current) {
+            out.push(s);
+        }
+        return;
+    };
+    if seg == "*" {
+        if let Some(arr) = current.as_array() {
+            for item in arr {
+                collect_wildcard_strings(item, rest, out);
+            }
+        }
+    } else if let Ok(index) = seg.parse::<usize>() {
+        if let Some(next) = current.get(index) {
+            collect_wildcard_strings(next, rest, out);
+        }
+    } else if let Some(next) = current.get(seg) {
+        collect_wildcard_strings(next, rest, out);
+    }
 }
 
 fn value_to_string(val: &Value) -> Option<String> {
@@ -457,5 +1366,224 @@ mod tests {
             .and_then(value_to_string)
             .unwrap();
         assert_eq!(extracted, "你好，世界！");
+    }
+
+    #[test]
+    fn extracts_multiline_array_with_wildcard() {
+        let resp = json!({
+            "log_id": 1413395986911332328u64,
+            "result": {
+                "from": "en",
+                "to": "zh",
+                "trans_result": [
+                    { "src": "Hello", "dst": "你好" },
+                    { "src": "World", "dst": "世界" }
+                ]
+            }
+        });
+        let extracted = extract_json_text(&resp, "result.trans_result.*.dst", "\n").unwrap();
+        assert_eq!(extracted, "你好\n世界");
+    }
+
+    #[test]
+    fn extracts_api_error_and_ignores_zero_code() {
+        let resp_spec = CustomHttpResponseSpec {
+            text_path: "result.trans_result.*.dst".to_string(),
+            text_join: Some("\n".to_string()),
+            detected_lang_path: Some("result.from".to_string()),
+            error_code_path: Some("error_code".to_string()),
+            error_msg_path: Some("error_msg".to_string()),
+        };
+
+        let err_json = json!({
+            "log_id": 123,
+            "error_code": 110,
+            "error_msg": "Access token invalid or no longer valid"
+        });
+        let (code, msg) = extract_api_error(&err_json, &resp_spec).unwrap();
+        assert_eq!(code, "110");
+        assert_eq!(msg.as_deref(), Some("Access token invalid or no longer valid"));
+
+        let ok_json = json!({
+            "error_code": 0,
+            "result": { "trans_result": [{ "src": "hi", "dst": "你好" }] }
+        });
+        assert!(extract_api_error(&ok_json, &resp_spec).is_none());
+    }
+
+    #[test]
+    fn renders_auth_token_placeholders() {
+        let cfg = HashMap::new();
+        let url = render_template_with_auth(
+            "https://example.com/translate?access_token={{url:auth.token}}",
+            "hello",
+            "en",
+            "zh",
+            &cfg,
+            Some("24.abc+def/123"),
+        );
+        assert_eq!(
+            url,
+            "https://example.com/translate?access_token=24.abc%2Bdef%2F123"
+        );
+    }
+
+    #[test]
+    fn oauth_token_fetches_caches_and_retries_on_expired_code() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let token_hits = Arc::new(AtomicUsize::new(0));
+        let trans_hits = Arc::new(AtomicUsize::new(0));
+        let token_hits_srv = token_hits.clone();
+        let trans_hits_srv = trans_hits.clone();
+
+        let server = std::thread::spawn(move || {
+            for _ in 0..5 {
+                let Ok((mut sock, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+
+                let body = if first_line.contains("/oauth/2.0/token") {
+                    let count = token_hits_srv.fetch_add(1, Ordering::SeqCst) + 1;
+                    format!(r#"{{"access_token":"tok-{count}","expires_in":2592000}}"#)
+                } else {
+                    let count = trans_hits_srv.fetch_add(1, Ordering::SeqCst) + 1;
+                    if count == 1 {
+                        r#"{"log_id":1,"error_code":111,"error_msg":"Access token expired"}"#
+                            .to_string()
+                    } else {
+                        r#"{"log_id":2,"result":{"from":"kor","to":"zh","trans_result":[{"src":"a","dst":"第一行"},{"src":"b","dst":"第二行"}]}}"#
+                            .to_string()
+                    }
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = sock.write_all(resp.as_bytes());
+            }
+        });
+
+        let spec = CustomHttpPluginSpec {
+            schema_version: 1,
+            id: "oauth-test-mock".to_string(),
+            name: "OAuth 测试".to_string(),
+            version: "1.0.0".to_string(),
+            author: "PinClip".to_string(),
+            description: String::new(),
+            max_concurrency: Some(2),
+            config_schema: vec![
+                PluginFieldSpec {
+                    key: "api_key".to_string(),
+                    label: "API Key".to_string(),
+                    field_type: PluginFieldType::Secret,
+                    required: true,
+                    default_value: None,
+                    placeholder: None,
+                    description: None,
+                    options: Vec::new(),
+                },
+                PluginFieldSpec {
+                    key: "secret_key".to_string(),
+                    label: "Secret Key".to_string(),
+                    field_type: PluginFieldType::Secret,
+                    required: true,
+                    default_value: None,
+                    placeholder: None,
+                    description: None,
+                    options: Vec::new(),
+                },
+            ],
+            lang_map: HashMap::from([
+                ("auto".to_string(), "auto".to_string()),
+                ("zh-CN".to_string(), "zh".to_string()),
+                ("ko".to_string(), "kor".to_string()),
+            ]),
+            auth: Some(CustomHttpAuthSpec {
+                method: "POST".to_string(),
+                url: format!(
+                    "http://{addr}/oauth/2.0/token?grant_type=client_credentials&client_id={{{{url:config.api_key}}}}&client_secret={{{{url:config.secret_key}}}}"
+                ),
+                headers: HashMap::new(),
+                body: None,
+                token_path: "access_token".to_string(),
+                expires_in_path: Some("expires_in".to_string()),
+                error_path: Some("error_description".to_string()),
+                retry_error_codes: vec!["110".to_string(), "111".to_string()],
+            }),
+            request: CustomHttpRequestSpec {
+                method: "POST".to_string(),
+                url: format!(
+                    "http://{addr}/rpc/2.0/mt/texttrans/v1?access_token={{{{url:auth.token}}}}"
+                ),
+                headers: HashMap::from([(
+                    "Content-Type".to_string(),
+                    "application/json".to_string(),
+                )]),
+                body: Some(
+                    r#"{"from":{{json:source}},"to":{{json:target}},"q":{{json:text}}}"#
+                        .to_string(),
+                ),
+            },
+            response: CustomHttpResponseSpec {
+                text_path: "result.trans_result.*.dst".to_string(),
+                text_join: Some("\n".to_string()),
+                detected_lang_path: Some("result.from".to_string()),
+                error_code_path: Some("error_code".to_string()),
+                error_msg_path: Some("error_msg".to_string()),
+            },
+        };
+
+        let cfg = HashMap::from([
+            ("api_key".to_string(), "  my-ak  ".to_string()),
+            ("secret_key".to_string(), " my-sk ".to_string()),
+        ]);
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let client = Client::builder().no_proxy().build().unwrap();
+
+            // Call 1: fetches tok-1 -> gets error_code 111 -> refreshes tok-2 -> succeeds
+            let out1 = translate_one(&client, &spec, &cfg, "a\nb", Some("auto"), "zh-CN")
+                .await
+                .unwrap();
+            assert_eq!(out1.translated_text, "第一行\n第二行");
+            assert_eq!(out1.detected_source_lang.as_deref(), Some("ko"));
+            assert_eq!(token_hits.load(Ordering::SeqCst), 2);
+            assert_eq!(trans_hits.load(Ordering::SeqCst), 2);
+
+            // Call 2: reuses cached tok-2 without another OAuth round-trip
+            let out2 = translate_one(&client, &spec, &cfg, "a\nb", Some("auto"), "zh-CN")
+                .await
+                .unwrap();
+            assert_eq!(out2.translated_text, "第一行\n第二行");
+            assert_eq!(token_hits.load(Ordering::SeqCst), 2);
+            assert_eq!(trans_hits.load(Ordering::SeqCst), 3);
+        });
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn redacts_secrets_in_debug_logs() {
+        let secrets = vec![
+            "sk-super-secret-value-9876".to_string(),
+            "short".to_string(),
+        ];
+        let redacted = redact_text(
+            "https://api.example.com?key=sk-super-secret-value-9876&s=short",
+            &secrets,
+        );
+        assert_eq!(redacted, "https://api.example.com?key=sk-s...9876&s=***");
+        assert!(!redacted.contains("super-secret"));
     }
 }

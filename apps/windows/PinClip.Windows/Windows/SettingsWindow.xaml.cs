@@ -52,6 +52,7 @@ public partial class SettingsWindow : Window
         _hotkeys = hotkeys;
         _animator = new WindowAnimator(this);
         _core.HistoryChanged += OnTranslationHistoryChanged;
+        _core.PluginDebugLogChanged += OnPluginDebugLogChanged;
 
         _historySearchDebounce = new System.Windows.Threading.DispatcherTimer
         {
@@ -98,6 +99,7 @@ public partial class SettingsWindow : Window
     {
         ThemeService.ThemeChanged -= RefreshNavBadges;
         _core.HistoryChanged -= OnTranslationHistoryChanged;
+        _core.PluginDebugLogChanged -= OnPluginDebugLogChanged;
         _historySearchDebounce?.Stop();
         StopRecorderPulse();
         StopAboutAuroraFlow();
@@ -264,6 +266,11 @@ public partial class SettingsWindow : Window
         ResetShortcutsBtn.Content = L10n.SettingsScReset;
 
         PluginsHeading.Text = L10n.SettingsTabPlugins;
+        PluginDebugLogToggleLabel.Text = L10n.SettingsPluginDebugLogToggle;
+        PluginDebugLogTitle.Text = L10n.SettingsPluginDebugLogSection;
+        PluginDebugLogDesc.Text = L10n.SettingsPluginDebugLogDesc;
+        PluginDebugLogCopyBtn.Content = L10n.SettingsPluginDebugLogCopy;
+        PluginDebugLogClearBtn.Content = L10n.SettingsPluginDebugLogClear;
         ReloadPluginsLabel.Text = L10n.CommonReload;
         OpenPluginsDirLabel.Text = L10n.CommonFolder;
         CustomPluginTitle.Text = L10n.SettingsSectionInstallPlugin;
@@ -326,6 +333,7 @@ public partial class SettingsWindow : Window
 
         PopulateCombos(_core.GetAppSettings());
         RenderPlugins(_core.ListTranslatorPlugins());
+        RefreshPluginDebugLogs();
         RefreshHistory();
         if (_previewHistoryItem is { } previewItem)
         {
@@ -352,6 +360,7 @@ public partial class SettingsWindow : Window
 
         ApplyShortcutsToUi(_core.GetShortcuts());
         RenderPlugins(_core.ListTranslatorPlugins());
+        RefreshPluginDebugLogs();
         RefreshPacks();
         _suppressEvents = false;
     }
@@ -1785,6 +1794,87 @@ public partial class SettingsWindow : Window
             RenderPlugins(_core.ReloadPlugins());
             ShowStatus(L10n.SettingsPluginReloaded);
         }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private bool _pluginDebugLogEnabled;
+    private string _formattedPluginDebugLogs = string.Empty;
+
+    private void OnPluginDebugLogChanged() => RefreshPluginDebugLogs();
+
+    private void RefreshPluginDebugLogs()
+    {
+        try
+        {
+            ApplyPluginDebugLogState(_core.GetPluginDebugLogState());
+        }
+        catch { }
+    }
+
+    private void ApplyPluginDebugLogState(PluginDebugLogState state)
+    {
+        _pluginDebugLogEnabled = state.Enabled;
+        PluginDebugLogToggleBtn.Style = (Style)FindResource(
+            state.Enabled ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+        PluginDebugLogCard.Visibility = (state.Enabled || state.Logs.Count > 0)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        if (state.Logs.Count == 0)
+        {
+            _formattedPluginDebugLogs = string.Empty;
+            PluginDebugLogBox.Text = L10n.SettingsPluginDebugLogEmpty;
+            PluginDebugLogCopyBtn.IsEnabled = false;
+            PluginDebugLogClearBtn.IsEnabled = false;
+            return;
+        }
+
+        var blocks = new List<string>(state.Logs.Count);
+        foreach (var entry in state.Logs)
+        {
+            var ts = DateTimeOffset.FromUnixTimeMilliseconds(entry.TimestampMs).LocalDateTime.ToString("HH:mm:ss.fff");
+            var statusStr = entry.Status.HasValue ? entry.Status.Value.ToString() : "ERR";
+            var lines = new List<string>
+            {
+                $"[{ts}] [{entry.Stage}] {entry.PluginId} {entry.Method} {entry.Url}",
+                $"  Status: {statusStr} ({entry.DurationMs}ms)"
+            };
+            if (entry.Headers.Count > 0)
+            {
+                var hdr = string.Join(" | ", entry.Headers.OrderBy(k => k.Key).Select(kv => $"{kv.Key}: {kv.Value}"));
+                lines.Add($"  Headers: {hdr}");
+            }
+            if (!string.IsNullOrEmpty(entry.RequestBody))
+                lines.Add($"  Request: {entry.RequestBody}");
+            if (!string.IsNullOrEmpty(entry.ResponseBody))
+                lines.Add($"  Response: {entry.ResponseBody}");
+            if (!string.IsNullOrEmpty(entry.Error))
+                lines.Add($"  Error: {entry.Error}");
+            blocks.Add(string.Join("\n", lines));
+        }
+        _formattedPluginDebugLogs = string.Join("\n\n", blocks);
+        PluginDebugLogBox.Text = _formattedPluginDebugLogs;
+        PluginDebugLogBox.ScrollToEnd();
+        PluginDebugLogCopyBtn.IsEnabled = true;
+        PluginDebugLogClearBtn.IsEnabled = true;
+    }
+
+    private void PluginDebugLogToggleBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try { ApplyPluginDebugLogState(_core.SetPluginDebugLogging(!_pluginDebugLogEnabled)); }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private void PluginDebugLogCopyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_formattedPluginDebugLogs)) return;
+        System.Windows.Clipboard.SetText(_formattedPluginDebugLogs);
+        ShowStatus(L10n.SettingsPluginDebugLogCopied);
+    }
+
+    private void PluginDebugLogClearBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try { ApplyPluginDebugLogState(_core.ClearPluginDebugLogs()); }
         catch (Exception ex) { ShowError(ex.Message); }
     }
 
