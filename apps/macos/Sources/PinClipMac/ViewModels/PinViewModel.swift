@@ -514,13 +514,13 @@ final class PinViewModel: ObservableObject {
             do {
                 let table = try clientRef.ocrTableFromImageFile(path)
                 DispatchQueue.main.async {
-                    guard let self else { return }
+                    guard let self, self.imagePath == path else { return }
                     self.showOcrScanBeam = false
                     self.finishCopyTable(table, format: format, label: label)
                 }
             } catch {
                 DispatchQueue.main.async {
-                    guard let self else { return }
+                    guard let self, self.imagePath == path else { return }
                     self.showOcrScanBeam = false
                     self.showToast(self.locale.str(L10n.Pin.toastOcrFailed), icon: "exclamationmark.triangle.fill", isError: true)
                 }

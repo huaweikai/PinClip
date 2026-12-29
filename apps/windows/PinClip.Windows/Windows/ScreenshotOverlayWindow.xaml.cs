@@ -84,7 +84,7 @@ public partial class ScreenshotOverlayWindow : Window
     private readonly List<WindowSnapCandidate> _snapWindows;
     private readonly bool _autoTranslateMode;
     private readonly Rect? _lastRegion;
-    private readonly Rect? _initialSelection;
+    private readonly bool _selectLastRegion;
 
     // Single frozen BitmapSource (0 bytes on .NET LOH); nulled immediately on Closed
     private BitmapSource? _sourceBitmap;
@@ -136,8 +136,7 @@ public partial class ScreenshotOverlayWindow : Window
     };
     private MediaColor _activeColor = DesignTokens.AnnotationPalette[0];
     private double _strokeSize = 4.5;
-    private Stack<UIElement> _undoStack = new();
-    private Stack<UIElement> _redoStack = new();
+    private readonly AnnotationHistory _annotationHistory;
     private UIElement? _selectedAnnotation;
     private AnnotationTransform.Snapshot? _annotationDragSnapshot;
     private ResizeHandle _annotationHandle = ResizeHandle.None;
@@ -169,7 +168,7 @@ public partial class ScreenshotOverlayWindow : Window
     public event Action<string>? ColorCopied;
     public event Action<string>? MeasurementCopied;
     public event Action<int>? DelayCaptureRequested;
-    public event Action<Rect>? SelectionCommitted;
+    public event Action<Rect>? SelectionCommitted; // Monitor-relative proportions.
     public event Action<int, int, uint, uint, Rect, int, int, int, int>? RecordRequested;
     public event Action<int, int, uint, uint, Rect, int, int, int, int>? ScrollRequested;
 
@@ -179,9 +178,10 @@ public partial class ScreenshotOverlayWindow : Window
         List<WindowSnapCandidate> snapWindows,
         string mode,
         Rect? lastRegion = null,
-        Rect? initialSelection = null)
+        bool selectLastRegion = false)
     {
         InitializeComponent();
+        _annotationHistory = new AnnotationHistory(AnnotationCanvas.Children);
         _privacyToastTimer.Tick += (_, _) =>
         {
             _privacyToastTimer.Stop();
@@ -195,7 +195,7 @@ public partial class ScreenshotOverlayWindow : Window
         _snapWindows = snapWindows;
         _autoTranslateMode = string.Equals(mode, "translate", StringComparison.OrdinalIgnoreCase);
         _lastRegion = lastRegion;
-        _initialSelection = initialSelection;
+        _selectLastRegion = selectLastRegion;
 
         _loupeBitmap = new WriteableBitmap(LoupeCols, LoupeRows, 96, 96, PixelFormats.Bgra32, null);
         MagnifierImage.Source = _loupeBitmap;
@@ -220,6 +220,8 @@ public partial class ScreenshotOverlayWindow : Window
                 _capWidth,
                 _capHeight);
 
+            // The saved selection uses DIPs on the target monitor, which can have a different DPI.
+            UpdateLayout();
             SeedInitialHoverState();
             // Frozen screen appears immediately; dark scrim fades in cleanly.
             PinMotion.FadeTo(ScrimPath, 1.0, PinMotion.Fast, PinMotion.Gentle(), from: 0.0);
@@ -244,8 +246,7 @@ public partial class ScreenshotOverlayWindow : Window
             _activeMosaicGroup = null;
             ClearPrivacyCache();
             ScrimPath.Data = null;
-            _undoStack.Clear();
-            _redoStack.Clear();
+            _annotationHistory.Clear();
             _snapWindows.Clear();
         };
     }
@@ -302,17 +303,24 @@ public partial class ScreenshotOverlayWindow : Window
         _cursorPt = new Point(Math.Clamp(localX, 0, dipW), Math.Clamp(localY, 0, dipH));
 
         _hoveredSnap = FindSnapCandidateAt(_cursorPt);
-        if (_initialSelection is { } initRect && initRect.Width >= 8 && initRect.Height >= 8)
+        if (!_selectLastRegion || !RestoreLastSelection())
         {
-            var clamped = Rect.Intersect(initRect, new Rect(0, 0, dipW, dipH));
-            if (!clamped.IsEmpty && clamped.Width >= 8 && clamped.Height >= 8)
-            {
-                _selectionRect = clamped;
-                FinishSelectionTransition();
-                return;
-            }
+            RenderOverlayState();
         }
-        RenderOverlayState();
+    }
+
+    private bool RestoreLastSelection()
+    {
+        if (_lastRegion is not { } last) return false;
+        double width = Math.Max(1, ActualWidth);
+        double height = Math.Max(1, ActualHeight);
+        var rect = new Rect(last.X * width, last.Y * height, last.Width * width, last.Height * height);
+        rect.Intersect(new Rect(0, 0, width, height));
+        if (rect.IsEmpty || rect.Width < 8 || rect.Height < 8) return false;
+
+        _selectionRect = rect;
+        FinishSelectionTransition();
+        return true;
     }
 
     private void RefreshHintBannerText()
@@ -458,8 +466,8 @@ public partial class ScreenshotOverlayWindow : Window
         BeautifyBtn.Background = _beautifyEnabled ? ActiveToolBgBrush : idleBrush;
         PrivacyBtn.Background = HasActivePrivacyMasks && !_hidesPrivacyMasksInPreview ? ActiveToolBgBrush : idleBrush;
 
-        UndoBtn.IsEnabled = _undoStack.Count > 0;
-        RedoBtn.IsEnabled = _redoStack.Count > 0;
+        UndoBtn.IsEnabled = _annotationHistory.CanUndo;
+        RedoBtn.IsEnabled = _annotationHistory.CanRedo;
     }
 
     // MARK: - Window Snap Coordinate Conversion
@@ -1126,20 +1134,10 @@ public partial class ScreenshotOverlayWindow : Window
         if (_selectedAnnotation is null) return;
         var element = _selectedAnnotation;
         ClearAnnotationSelection();
-        AnnotationCanvas.Children.Remove(element);
-        _undoStack = WithoutAnnotation(_undoStack, element);
-        _redoStack = WithoutAnnotation(_redoStack, element);
+        _annotationHistory.Forget(element);
         RebuildSpotlightVeil();
         UpdateToolButtonHighlight();
         UpdateAnnotationAdorner();
-    }
-
-    private static Stack<UIElement> WithoutAnnotation(Stack<UIElement> source, UIElement element)
-    {
-        var remaining = source.Reverse().Where(e => !ReferenceEquals(e, element)).ToList();
-        var rebuilt = new Stack<UIElement>();
-        foreach (var item in remaining) rebuilt.Push(item);
-        return rebuilt;
     }
 
     private void UpdateCursorForPoint(Point pt)
@@ -1720,8 +1718,7 @@ public partial class ScreenshotOverlayWindow : Window
         var finished = _activeElement;
         if (finished is not null)
         {
-            _undoStack.Push(finished);
-            _redoStack.Clear();
+            _annotationHistory.RecordAddition(finished);
             _selectedAnnotation = finished;
             _annotationDragSnapshot = null;
             _annotationHandle = ResizeHandle.None;
@@ -1769,8 +1766,7 @@ public partial class ScreenshotOverlayWindow : Window
         Canvas.SetLeft(badge, pt.X - diameter / 2.0);
         Canvas.SetTop(badge, pt.Y - diameter / 2.0);
         AnnotationCanvas.Children.Add(badge);
-        _undoStack.Push(badge);
-        _redoStack.Clear();
+        _annotationHistory.RecordAddition(badge);
         _selectedAnnotation = badge;
         _annotationDragSnapshot = null;
         _annotationHandle = ResizeHandle.None;
@@ -1993,18 +1989,14 @@ public partial class ScreenshotOverlayWindow : Window
         var text = tb.Text.Trim();
         if (editing is not null)
         {
+            editing.Visibility = Visibility.Visible;
+            _annotationHistory.EditText(editing, text, tb.Foreground);
             if (string.IsNullOrEmpty(text))
             {
-                AnnotationCanvas.Children.Remove(editing);
-                _undoStack = WithoutAnnotation(_undoStack, editing);
-                _redoStack = WithoutAnnotation(_redoStack, editing);
                 ClearAnnotationSelection();
             }
             else
             {
-                editing.Text = text;
-                editing.Foreground = tb.Foreground;
-                editing.Visibility = Visibility.Visible;
                 _selectedAnnotation = editing;
                 _annotationDragSnapshot = null;
                 _annotationHandle = ResizeHandle.None;
@@ -2026,8 +2018,7 @@ public partial class ScreenshotOverlayWindow : Window
         Canvas.SetLeft(label, x);
         Canvas.SetTop(label, y);
         AnnotationCanvas.Children.Add(label);
-        _undoStack.Push(label);
-        _redoStack.Clear();
+        _annotationHistory.RecordAddition(label);
         _selectedAnnotation = label;
         _annotationDragSnapshot = null;
         _annotationHandle = ResizeHandle.None;
@@ -2082,8 +2073,7 @@ public partial class ScreenshotOverlayWindow : Window
         ClearPrivacyCache();
         _hidesPrivacyMasksInPreview = false;
         AnnotationCanvas.Children.Clear();
-        _undoStack.Clear();
-        _redoStack.Clear();
+        _annotationHistory.Clear();
         _spotlightVeilPath.Visibility = Visibility.Collapsed;
         UpdateToolButtonHighlight();
     }
@@ -2370,7 +2360,11 @@ public partial class ScreenshotOverlayWindow : Window
     {
         if (!_selectionRect.IsEmpty && _selectionRect.Width >= 8 && _selectionRect.Height >= 8)
         {
-            SelectionCommitted?.Invoke(_selectionRect);
+            double width = Math.Max(1, ActualWidth);
+            double height = Math.Max(1, ActualHeight);
+            SelectionCommitted?.Invoke(new Rect(
+                _selectionRect.X / width, _selectionRect.Y / height,
+                _selectionRect.Width / width, _selectionRect.Height / height));
         }
     }
 
@@ -2643,8 +2637,7 @@ public partial class ScreenshotOverlayWindow : Window
             .ToList();
         foreach (var el in active)
         {
-            AnnotationCanvas.Children.Remove(el);
-            _undoStack = WithoutAnnotation(_undoStack, el);
+            _annotationHistory.Forget(el);
         }
     }
 
@@ -2710,7 +2703,7 @@ public partial class ScreenshotOverlayWindow : Window
     private void ChangePrivacyMaskStyle(bool solid)
     {
         var current = AnnotationCanvas.Children.OfType<Canvas>()
-            .Concat(_redoStack.OfType<Canvas>())
+            .Concat(_annotationHistory.RedoElements.OfType<Canvas>())
             .Where(canvas => canvas.Tag is "privacy")
             .Distinct();
         var replacements = new List<(Canvas Original, Canvas Replacement)>();
@@ -2892,10 +2885,9 @@ public partial class ScreenshotOverlayWindow : Window
         foreach (var group in masks)
         {
             AnnotationCanvas.Children.Add(group);
-            _undoStack.Push(group);
+            _annotationHistory.RecordAddition(group);
         }
         if (_hidesPrivacyMasksInPreview) SetPrivacyPreviewHidden(false);
-        _redoStack.Clear();
         ClearAnnotationSelection();
         UpdateToolButtonHighlight();
         UpdateAnnotationAdorner();
@@ -2978,30 +2970,26 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void UndoBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_undoStack.Count == 0)
+        CommitInlineTextIfActive();
+        if (_annotationHistory.Undo() is not { } element)
         {
             PinMotion.Shake(UndoBtn, 4.0);
             return;
         }
-        var el = _undoStack.Pop();
-        AnnotationCanvas.Children.Remove(el);
-        _redoStack.Push(el);
-        if (ReferenceEquals(el, _selectedAnnotation)) ClearAnnotationSelection();
+        if (ReferenceEquals(element, _selectedAnnotation)) ClearAnnotationSelection();
         RebuildSpotlightVeil();
         UpdateToolButtonHighlight();
     }
 
     private void RedoBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_redoStack.Count == 0)
+        CommitInlineTextIfActive();
+        if (_annotationHistory.Redo() is not { } element)
         {
             PinMotion.Shake(RedoBtn, 4.0);
             return;
         }
-        var el = _redoStack.Pop();
-        if (el is Canvas { Tag: "privacy" }) el.Opacity = _hidesPrivacyMasksInPreview ? 0 : 1;
-        AnnotationCanvas.Children.Add(el);
-        _undoStack.Push(el);
+        if (element is Canvas { Tag: "privacy" }) element.Opacity = _hidesPrivacyMasksInPreview ? 0 : 1;
         RebuildSpotlightVeil();
         UpdateToolButtonHighlight();
     }
@@ -3115,15 +3103,9 @@ public partial class ScreenshotOverlayWindow : Window
                 ToggleRulerMode(!_isRulerMode);
                 return;
             }
-            if (e.Key == Key.Space && !_isRulerMode && _lastRegion is { } last)
+            if (e.Key == Key.Space && !_isRulerMode && RestoreLastSelection())
             {
                 e.Handled = true;
-                var clamped = Rect.Intersect(last, new Rect(0, 0, Math.Max(1, ActualWidth), Math.Max(1, ActualHeight)));
-                if (!clamped.IsEmpty && clamped.Width >= 8 && clamped.Height >= 8)
-                {
-                    _selectionRect = clamped;
-                    FinishSelectionTransition();
-                }
                 return;
             }
             if ((e.Key == Key.D3 || e.Key == Key.D5) && !_isRulerMode)

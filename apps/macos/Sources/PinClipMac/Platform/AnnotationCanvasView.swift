@@ -29,7 +29,7 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
 
     private weak var inlineTextField: NSTextField?
     private var inlineTextImgOrigin: CGPoint?
-    private var editingTextTarget: (index: Int, origin: CGPoint, color: NSColor, fontSize: CGFloat)?
+    private var editingTextTarget: (index: Int, color: NSColor)?
     private var isCancellingInlineText: Bool = false
 
     override var isFlipped: Bool { true }
@@ -40,6 +40,7 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
         self.textPlaceholder = textPlaceholder
         super.init(frame: .zero)
         wantsLayer = true
+        vm.commitPendingTextEdit = { [weak self] in self?.commitInlineTextIfNeeded() }
     }
 
     @available(*, unavailable)
@@ -269,7 +270,7 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
             color: hit.color,
             displayFontSize: displayFont
         )
-        editingTextTarget = (hit.index, hit.origin, hit.color, hit.fontSize)
+        editingTextTarget = (hit.index, hit.color)
         vm.setEditingHiddenIndex(hit.index)
     }
 
@@ -308,8 +309,7 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
         window?.makeFirstResponder(self)
 
         if let target {
-            vm.setEditingHiddenIndex(nil)
-            vm.updateTextAnnotation(at: target.index, newText: text, origin: target.origin, color: target.color, fontSize: target.fontSize)
+            vm.updateTextAnnotation(at: target.index, newText: text, color: target.color)
         } else if !text.isEmpty {
             vm.commit(.text(origin, text, vm.activeColor, pixelFontSize))
         }

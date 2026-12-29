@@ -21,13 +21,13 @@ final class AppCoordinator: NSObject {
     private var clipboardController: ClipboardPanelController?
     private var translateController: TranslatePanelController?
     private var settingsController: SettingsWindowController?
-    private var editorController: EditorWindowController?
+    private var editorsByPin: [UUID: EditorWindowController] = [:]
     private var screenshotController: ScreenshotOverlayController?
     private var delayCaptureController: DelayCaptureCountdownController?
-    private var lastCaptureRegion: (displayID: CGDirectDisplayID, rect: CGRect)?
+    private var lastCaptureRegion: (displayID: CGDirectDisplayID, normalizedRect: CGRect)?
     private var recordRegionController: RecordRegionController?
     private var scrollCaptureController: ScrollCaptureController?
-    private var isCapturingScreenshot = false
+    private var pendingScreenshot: UUID?
     private var pinControllers: [UUID: PinPanelController] = [:]
     private var textPinControllers: [UUID: TextPinPanelController] = [:]
     private var clickThroughPinIds: Set<UUID> = []
@@ -127,6 +127,7 @@ final class AppCoordinator: NSObject {
     }
 
     func shutdown() {
+        pendingScreenshot = nil
         autoBackupTimer?.cancel()
         autoBackupTimer = nil
         memoryTrimWorkItem?.cancel()
@@ -138,10 +139,10 @@ final class AppCoordinator: NSObject {
         translateController = nil
         settingsController?.close()
         settingsController = nil
-        editorController?.closeAndCleanup()
-        editorController = nil
-        delayCaptureController?.cancel()
-        delayCaptureController = nil
+        for editor in Array(editorsByPin.values) {
+            editor.closeAndCleanup()
+        }
+        cancelDelayCapture()
         screenshotController?.closeAndCleanup()
         screenshotController = nil
         recordRegionController?.closeAndCleanup()
@@ -424,6 +425,8 @@ final class AppCoordinator: NSObject {
             triggerNativeMacScreenshot(forTranslate: false)
         case .pinClipboard:
             pinCurrentClipboard()
+        case .cancelDelayCapture:
+            cancelDelayCapture()
         }
     }
 
@@ -572,10 +575,8 @@ final class AppCoordinator: NSObject {
     }
 
     private func startDelayCapture(seconds: Int, forTranslate: Bool) {
-        if let activeDelay = delayCaptureController {
-            activeDelay.cancel()
-            delayCaptureController = nil
-        }
+        cancelDelayCapture()
+        pendingScreenshot = nil
         if let active = screenshotController {
             active.closeAndCleanup()
             screenshotController = nil
@@ -591,23 +592,38 @@ final class AppCoordinator: NSObject {
         let countdown = DelayCaptureCountdownController(
             seconds: seconds,
             locale: themeLocale,
+            canCancelWithEscape: hotKeyManager.registerDelayCancel(),
             onFire: { [weak self] in
-                self?.delayCaptureController = nil
+                self?.clearDelayCapture()
                 self?.triggerNativeMacScreenshot(forTranslate: forTranslate)
             },
             onCancel: { [weak self] in
-                self?.delayCaptureController = nil
+                self?.clearDelayCapture()
             }
         )
         delayCaptureController = countdown
         countdown.start()
     }
 
-    private func recordLastCaptureRegion(displayID: CGDirectDisplayID, rect: CGRect) {
+    private func cancelDelayCapture() {
+        delayCaptureController?.cancel()
+        clearDelayCapture()
+    }
+
+    private func clearDelayCapture() {
+        delayCaptureController = nil
+        hotKeyManager?.unregisterDelayCancel()
+    }
+
+    private func recordLastCaptureRegion(snapshot: FrozenScreenSnapshot, rect: CGRect) {
         let s = rect.standardized
-        guard s.width >= 8, s.height >= 8 else { return }
+        let size = snapshot.screen.frame.size
+        guard s.width >= 8, s.height >= 8, size.width > 0, size.height > 0 else { return }
         let wasNil = (lastCaptureRegion == nil)
-        lastCaptureRegion = (displayID: displayID, rect: s)
+        lastCaptureRegion = (snapshot.displayID, CGRect(
+            x: s.minX / size.width, y: s.minY / size.height,
+            width: s.width / size.width, height: s.height / size.height
+        ))
         if wasNil {
             refreshStatusMenu()
         }
@@ -616,16 +632,20 @@ final class AppCoordinator: NSObject {
     private func resolvedLastRegion(for snapshot: FrozenScreenSnapshot) -> CGRect? {
         guard let saved = lastCaptureRegion, saved.displayID == snapshot.displayID else { return nil }
         let bounds = CGRect(origin: .zero, size: snapshot.screen.frame.size)
-        let clipped = saved.rect.intersection(bounds)
+        let normalized = saved.normalizedRect
+        let rect = CGRect(
+            x: normalized.minX * bounds.width, y: normalized.minY * bounds.height,
+            width: normalized.width * bounds.width, height: normalized.height * bounds.height
+        )
+        let clipped = rect.intersection(bounds)
         return (!clipped.isNull && clipped.width >= 8 && clipped.height >= 8) ? clipped : nil
     }
 
     private func triggerNativeMacScreenshot(forTranslate: Bool, useLastRegion: Bool = false) {
-        guard !isCapturingScreenshot else { return }
+        guard pendingScreenshot == nil else { return }
 
-        if let activeDelay = delayCaptureController {
-            activeDelay.cancel()
-            delayCaptureController = nil
+        if delayCaptureController != nil {
+            cancelDelayCapture()
             return
         }
 
@@ -659,10 +679,12 @@ final class AppCoordinator: NSObject {
             return
         }
 
-        isCapturingScreenshot = true
-        ScreenFreezeCapture.captureCursorDisplay { [weak self] snapshot in
-            guard let self else { return }
-            self.isCapturingScreenshot = false
+        let request = UUID()
+        pendingScreenshot = request
+        let preferredDisplayID = useLastRegion ? lastCaptureRegion?.displayID : nil
+        ScreenFreezeCapture.captureDisplay(preferredDisplayID: preferredDisplayID) { [weak self] snapshot in
+            guard let self, self.pendingScreenshot == request else { return }
+            self.pendingScreenshot = nil
             guard let snapshot else {
                 self.showScreenRecordingPermissionAlert()
                 return
@@ -729,7 +751,7 @@ final class AppCoordinator: NSObject {
             return
 
         case .pin(let payload):
-            recordLastCaptureRegion(displayID: snapshot.displayID, rect: payload.rect)
+            recordLastCaptureRegion(snapshot: snapshot, rect: payload.rect)
             guard let path = ScreenFreezeCapture.exportCroppedPNG(
                 from: snapshot,
                 localRect: payload.rect,
@@ -749,7 +771,7 @@ final class AppCoordinator: NSObject {
             openPinPanel(imagePath: path, isOwnedTempFile: true, anchorScreenRect: appKitRect)
 
         case .qr(let payload):
-            recordLastCaptureRegion(displayID: snapshot.displayID, rect: payload.rect)
+            recordLastCaptureRegion(snapshot: snapshot, rect: payload.rect)
             guard let path = ScreenFreezeCapture.exportCroppedPNG(
                 from: snapshot,
                 localRect: payload.rect,
@@ -806,7 +828,7 @@ final class AppCoordinator: NSObject {
             }
 
         case .ocr(let payload):
-            recordLastCaptureRegion(displayID: snapshot.displayID, rect: payload.rect)
+            recordLastCaptureRegion(snapshot: snapshot, rect: payload.rect)
             guard let path = ScreenFreezeCapture.exportCroppedPNG(
                 from: snapshot,
                 localRect: payload.rect,
@@ -830,7 +852,7 @@ final class AppCoordinator: NSObject {
             )
 
         case .ocrTable(let payload, let format):
-            recordLastCaptureRegion(displayID: snapshot.displayID, rect: payload.rect)
+            recordLastCaptureRegion(snapshot: snapshot, rect: payload.rect)
             guard let clientRef = client else { return }
             guard let path = ScreenFreezeCapture.exportCroppedPNG(
                 from: snapshot,
@@ -885,7 +907,7 @@ final class AppCoordinator: NSObject {
             }
 
         case .translate(let payload):
-            recordLastCaptureRegion(displayID: snapshot.displayID, rect: payload.rect)
+            recordLastCaptureRegion(snapshot: snapshot, rect: payload.rect)
             guard let path = ScreenFreezeCapture.exportCroppedPNG(
                 from: snapshot,
                 localRect: payload.rect,
@@ -907,7 +929,7 @@ final class AppCoordinator: NSObject {
             )
 
         case .record(let localRect):
-            recordLastCaptureRegion(displayID: snapshot.displayID, rect: localRect)
+            recordLastCaptureRegion(snapshot: snapshot, rect: localRect)
             let appKitRect = NSRect(
                 x: screenFrame.origin.x + localRect.minX,
                 y: screenFrame.maxY - localRect.maxY,
@@ -960,7 +982,7 @@ final class AppCoordinator: NSObject {
             controller.show()
 
         case .scroll(let localRect):
-            recordLastCaptureRegion(displayID: snapshot.displayID, rect: localRect)
+            recordLastCaptureRegion(snapshot: snapshot, rect: localRect)
             if scrollCaptureController?.isExportLocked == true { return }
             let appKitRect = NSRect(
                 x: screenFrame.origin.x + localRect.minX,
@@ -1027,7 +1049,7 @@ final class AppCoordinator: NSObject {
             controller.show()
 
         case .copy(let payload):
-            recordLastCaptureRegion(displayID: snapshot.displayID, rect: payload.rect)
+            recordLastCaptureRegion(snapshot: snapshot, rect: payload.rect)
             guard let path = ScreenFreezeCapture.exportCroppedPNG(
                 from: snapshot,
                 localRect: payload.rect,
@@ -1044,7 +1066,7 @@ final class AppCoordinator: NSObject {
             try? client.copyImageFileToClipboard(path)
 
         case .save(let payload):
-            recordLastCaptureRegion(displayID: snapshot.displayID, rect: payload.rect)
+            recordLastCaptureRegion(snapshot: snapshot, rect: payload.rect)
             guard let path = ScreenFreezeCapture.exportCroppedPNG(
                 from: snapshot,
                 localRect: payload.rect,
@@ -1193,6 +1215,11 @@ final class AppCoordinator: NSObject {
     }
 
     private func openEditorFromPin(pinId: UUID, imagePath: String) {
+        if let editor = editorsByPin[pinId] {
+            editor.show()
+            return
+        }
+
         let tmpPath = NSTemporaryDirectory() + "pinclip_pin_edit_\(Int(Date().timeIntervalSince1970 * 1000))_\(UUID().uuidString.prefix(6)).png"
         do {
             try FileManager.default.copyItem(atPath: imagePath, toPath: tmpPath)
@@ -1208,21 +1235,11 @@ final class AppCoordinator: NSObject {
             }
             return
         }
-        if openEditor(imagePath: tmpPath, isOwnedTempFile: true) {
-            pinControllers[pinId]?.closeAnimated()
-        }
-    }
-
-    @discardableResult
-    private func openEditor(imagePath: String, isOwnedTempFile: Bool) -> Bool {
-        editorController?.closeAndCleanup()
-        editorController = nil
-
         guard let controller = EditorWindowController(
             client: client,
             locale: themeLocale,
-            pngPath: imagePath,
-            isOwnedTempFile: isOwnedTempFile,
+            pngPath: tmpPath,
+            isOwnedTempFile: true,
             onPin: { [weak self] pinnedPath, owns in
                 self?.openPinPanel(imagePath: pinnedPath, isOwnedTempFile: owns)
             },
@@ -1230,18 +1247,15 @@ final class AppCoordinator: NSObject {
                 self?.openPinPanel(imagePath: transPath, isOwnedTempFile: owns, initialMode: .translate)
             },
             onClose: { [weak self] in
-                self?.editorController = nil
+                self?.editorsByPin[pinId] = nil
                 self?.scheduleMemoryTrim()
             }
         ) else {
-            if isOwnedTempFile {
-                try? FileManager.default.removeItem(atPath: imagePath)
-            }
-            return false
+            try? FileManager.default.removeItem(atPath: tmpPath)
+            return
         }
-        editorController = controller
+        editorsByPin[pinId] = controller
         controller.show()
-        return true
     }
 
     private func openTextPin(text: String, isCode: Bool) {
@@ -2182,8 +2196,18 @@ private final class EditorWindowController: NSObject, NSWindowDelegate {
     }
 
     func show() {
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         ThemeLocaleService.activateApp()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        // The source pin stays floating while its editor is open.
+        window.level = .floating
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        window.level = .normal
     }
 
     func closeAndCleanup() {

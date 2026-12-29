@@ -350,6 +350,7 @@ public static class L10n
     public static string CaptureHintRepeatSuffix => I18n.T("Space 复用上次", "Space repeat");
     public static string CaptureHintToolsSuffix => I18n.T("D 标尺 · 3/5 延时", "D ruler · 3/5 delay");
     public static string CaptureDelayHint => I18n.T("秒后截屏 · 点击或 Esc 取消", "s to capture · Click or Esc to cancel");
+    public static string CaptureDelayClickHint => I18n.T("秒后截屏 · 点击取消", "s to capture · Click to cancel");
     public static string CaptureRulerHint => I18n.T("标尺测量：拖拽测距 · Shift 对齐角度 · C 复制 · D / Esc 退出", "Ruler: Drag to measure · Shift snap angle · C copy · D / Esc exit");
     public static string CaptureRulerCopied => I18n.T("已复制尺寸", "Copied measurement");
     public static string CaptureHintTranslateWin => I18n.T("截图翻译：拖动框选文字区域 · 右键 / Esc 取消", "Screenshot Translate: Drag to select text · Right-click / Esc to cancel");

@@ -141,50 +141,44 @@ pub fn blocks_to_table(raw_blocks: &[TableOcrBlock]) -> OcrTableResult {
         row.blocks.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
 
-    // 2. Discover columns via 1D horizontal interval clustering (ignoring full-width spanning titles).
-    let global_min_x = row_clusters
-        .iter()
-        .flat_map(|r| r.blocks.iter())
-        .map(|b| b.x)
-        .fold(f64::INFINITY, f64::min);
-    let global_max_x = row_clusters
-        .iter()
-        .flat_map(|r| r.blocks.iter())
+    // 2. Discover columns from narrower blocks, then consider wide cells.
+    let all_blocks = || row_clusters.iter().flat_map(|r| r.blocks.iter());
+    let global_min_x = all_blocks().map(|b| b.x).fold(f64::INFINITY, f64::min);
+    let global_max_x = all_blocks()
         .map(|b| b.right())
         .fold(f64::NEG_INFINITY, f64::max);
     let table_span = (global_max_x - global_min_x).max(1e-4);
-
-    let mut intervals: Vec<(f64, f64)> = row_clusters
-        .iter()
-        .flat_map(|r| r.blocks.iter())
-        .filter(|b| b.w <= table_span * 0.65)
-        .map(|b| {
-            let inset = (b.w * 0.06).min(0.004);
-            let l = b.x + inset;
-            let r = (b.right() - inset).max(l + 1e-5);
-            (l, r)
-        })
-        .collect();
-
-    // Fallback when every block spans >65% of width (e.g. single-column list)
-    if intervals.is_empty() {
-        intervals = row_clusters
+    let wide_threshold = table_span * 0.65;
+    let mut col_intervals = merge_intervals(
+        all_blocks()
+            .filter(|b| b.w <= wide_threshold)
+            .map(column_interval)
+            .collect(),
+    );
+    if col_intervals.is_empty() {
+        // A single-column list may contain only wide blocks.
+        col_intervals = merge_intervals(all_blocks().map(|b| (b.x, b.right())).collect());
+    } else {
+        let wide_cells: Vec<_> = row_clusters
             .iter()
-            .flat_map(|r| r.blocks.iter())
-            .map(|b| (b.x, b.right()))
+            .filter(|row| row.blocks.len() > 1)
+            .flat_map(|row| row.blocks.iter())
+            .filter(|b| b.w > wide_threshold)
+            .map(column_interval)
+            // A heading accompanied by a date or note can still span existing columns.
+            .filter(|&(left, right)| {
+                col_intervals
+                    .iter()
+                    .filter(|&&(l, r)| left <= r && l <= right)
+                    .take(2)
+                    .count()
+                    < 2
+            })
             .collect();
-    }
-
-    intervals.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
-    let mut col_intervals: Vec<(f64, f64)> = Vec::new();
-    for (l, r) in intervals {
-        if let Some(last) = col_intervals.last_mut() {
-            if l <= last.1 {
-                last.1 = last.1.max(r);
-                continue;
-            }
+        if !wide_cells.is_empty() {
+            col_intervals.extend(wide_cells);
+            col_intervals = merge_intervals(col_intervals);
         }
-        col_intervals.push((l, r));
     }
 
     let col_count = col_intervals.len().max(1);
@@ -216,6 +210,27 @@ pub fn blocks_to_table(raw_blocks: &[TableOcrBlock]) -> OcrTableResult {
         tsv,
         markdown,
     }
+}
+
+fn column_interval(block: &CleanBlock) -> (f64, f64) {
+    let inset = (block.w * 0.06).min(0.004);
+    let left = block.x + inset;
+    (left, (block.right() - inset).max(left + 1e-5))
+}
+
+fn merge_intervals(mut intervals: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    intervals.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for (left, right) in intervals {
+        if let Some(last) = merged.last_mut() {
+            if left <= last.1 {
+                last.1 = last.1.max(right);
+                continue;
+            }
+        }
+        merged.push((left, right));
+    }
+    merged
 }
 
 fn best_column_index(blk: &CleanBlock, cols: &[(f64, f64)]) -> usize {
@@ -368,8 +383,8 @@ mod tests {
 
     #[test]
     fn wide_title_does_not_collapse_columns() {
-        let blocks = vec![
-            blk("Q4 Sales Report Summary 2026", 0.05, 0.02, 0.85, 0.07),
+        let mut blocks = vec![
+            blk("Q4 Sales Report Summary 2026", 0.05, 0.02, 0.73, 0.07),
             blk("Item", 0.05, 0.20, 0.15, 0.06),
             blk("Qty", 0.45, 0.20, 0.10, 0.06),
             blk("Price", 0.75, 0.20, 0.15, 0.06),
@@ -383,6 +398,28 @@ mod tests {
         assert_eq!(table.cols, 3);
         assert!(table.tsv.contains("Item\tQty\tPrice"));
         assert!(table.tsv.contains("Apple\t10\t$12"));
+
+        blocks.push(blk("Draft", 0.82, 0.02, 0.08, 0.07));
+        let table = blocks_to_table(&blocks);
+        assert_eq!(table.cols, 3);
+        assert!(table.tsv.contains("Item\tQty\tPrice"));
+    }
+
+    #[test]
+    fn wide_cells_with_a_neighbor_remain_a_column() {
+        let blocks = vec![
+            blk("First long description", 0.05, 0.05, 0.67, 0.06),
+            blk("10", 0.80, 0.05, 0.10, 0.06),
+            blk("Second long description", 0.05, 0.20, 0.65, 0.06),
+            blk("25", 0.81, 0.20, 0.08, 0.06),
+        ];
+
+        let table = blocks_to_table(&blocks);
+        assert_eq!(table.cols, 2);
+        assert_eq!(
+            table.tsv,
+            "First long description\t10\nSecond long description\t25"
+        );
     }
 
     #[test]

@@ -348,6 +348,7 @@
   "capture_hint_repeat_suffix": "Space 复用上次",
   "capture_hint_tools_suffix": "D 标尺 · 3/5 延时",
   "capture_delay_hint": "秒后截屏 · 点击或 Esc 取消",
+  "capture_delay_click_hint": "秒后截屏 · 点击取消",
   "capture_ruler_hint": "标尺测量：拖拽测距 · Shift 对齐角度 · C 复制 · D / Esc 退出",
   "capture_ruler_copied": "已复制尺寸",
   "capture_hint_translate_win": "截图翻译：拖动框选文字区域 · 右键 / Esc 取消",

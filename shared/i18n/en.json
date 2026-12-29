@@ -348,6 +348,7 @@
   "capture_hint_repeat_suffix": "Space repeat",
   "capture_hint_tools_suffix": "D ruler · 3/5 delay",
   "capture_delay_hint": "s to capture · Click or Esc to cancel",
+  "capture_delay_click_hint": "s to capture · Click to cancel",
   "capture_ruler_hint": "Ruler: Drag to measure · Shift snap angle · C copy · D / Esc exit",
   "capture_ruler_copied": "Copied measurement",
   "capture_hint_translate_win": "Screenshot Translate: Drag to select text · Right-click / Esc to cancel",

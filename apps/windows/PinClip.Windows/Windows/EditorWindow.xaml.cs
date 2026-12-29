@@ -36,8 +36,8 @@ public partial class EditorWindow : Window
     private MediaColor _activeColor = PaletteColors[0];
     private double _strokeSize = 4.5;
 
-    private readonly Stack<UIElement> _undoStack = new();
-    private readonly Stack<UIElement> _redoStack = new();
+    private readonly AnnotationHistory _annotationHistory;
+    private Action? _commitTextInput;
     private bool _isDrawing;
     private Point _startPoint;
     private UIElement? _activeElement;
@@ -54,7 +54,11 @@ public partial class EditorWindow : Window
     public EditorWindow(PinClipClient core, string pngPath, uint width, uint height, bool ownsTempFile = true)
     {
         InitializeComponent();
+        _annotationHistory = new AnnotationHistory(AnnotationCanvas.Children);
         Win32Interop.ConfigureCustomChrome(this, Win32Interop.DWMSBT_MAINWINDOW);
+        // The source pin remains open and topmost. Keep the active editor above it.
+        Activated += (_, _) => Topmost = true;
+        Deactivated += (_, _) => Topmost = false;
         _core = core;
         _sourcePngPath = pngPath;
         _ownsSourceFile = ownsTempFile;
@@ -124,7 +128,9 @@ public partial class EditorWindow : Window
         HudLayer.Teardown();
         _sourceBitmap = null;
         BaseImage.Source = null;
+        _commitTextInput = null;
         AnnotationCanvas.Children.Clear();
+        _annotationHistory.Clear();
         if (_ownsSourceFile)
         {
             Win32Interop.TryDeleteFile(_sourcePngPath);
@@ -213,25 +219,21 @@ public partial class EditorWindow : Window
 
     private void LayoutStage()
     {
-        if (_imageWidth == 0 || _imageHeight == 0) return;
+        if (_imageWidth == 0 || _imageHeight == 0 || !IsLoaded) return;
         double availW = Math.Max(120, StageBorder.ActualWidth - 24);
         double availH = Math.Max(100, StageBorder.ActualHeight - 72);
         double scale = Math.Min(availW / _imageWidth, availH / _imageHeight);
         scale = Math.Min(scale, 1.5);
 
-        double dispW = Math.Max(80, _imageWidth * scale);
-        double dispH = Math.Max(60, _imageHeight * scale);
-        ExportContainer.Width = dispW;
-        ExportContainer.Height = dispH;
-        AnnotationCanvas.Width = dispW;
-        AnnotationCanvas.Height = dispH;
-        OcrCanvas.Width = dispW;
-        OcrCanvas.Height = dispH;
+        StageViewbox.Width = _imageWidth * scale;
+        StageViewbox.Height = _imageHeight * scale;
 
-        if (OcrToggleBtn.IsChecked == true)
-        {
-            RenderOcrOverlay(animate: false);
-        }
+        // Keep the image and all annotations in their initial coordinate space.
+        // Resizing the window only changes the Viewbox's display scale.
+        if (!double.IsNaN(ExportContainer.Width)) return;
+
+        ExportContainer.Width = AnnotationCanvas.Width = OcrCanvas.Width = StageViewbox.Width;
+        ExportContainer.Height = AnnotationCanvas.Height = OcrCanvas.Height = StageViewbox.Height;
     }
 
     private void AnnotationCanvas_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -431,8 +433,7 @@ public partial class EditorWindow : Window
 
         if (_activeElement is not null)
         {
-            _undoStack.Push(_activeElement);
-            _redoStack.Clear();
+            _annotationHistory.RecordAddition(_activeElement);
         }
         _activeElement = null;
         _activePolyline = null;
@@ -455,6 +456,7 @@ public partial class EditorWindow : Window
 
     private void PlaceTextInput(Point pos, TextBlock? editingExisting = null)
     {
+        _commitTextInput?.Invoke();
         if (editingExisting is not null)
         {
             editingExisting.Visibility = Visibility.Collapsed;
@@ -474,24 +476,25 @@ public partial class EditorWindow : Window
             AcceptsReturn = false
         };
 
-        void Commit()
+        bool finished = false;
+        void Finish(bool commit)
         {
-            if (!AnnotationCanvas.Children.Contains(tb)) return;
+            if (finished || _commitTextInput is null) return;
+            finished = true;
+            _commitTextInput = null;
             AnnotationCanvas.Children.Remove(tb);
-            var text = tb.Text.Trim();
             if (editingExisting is not null)
             {
-                if (string.IsNullOrEmpty(text))
+                editingExisting.Visibility = Visibility.Visible;
+                if (commit)
                 {
-                    AnnotationCanvas.Children.Remove(editingExisting);
-                }
-                else
-                {
-                    editingExisting.Text = text;
-                    editingExisting.Visibility = Visibility.Visible;
+                    _annotationHistory.EditText(editingExisting, tb.Text.Trim(), tb.Foreground);
                 }
                 return;
             }
+            if (!commit) return;
+
+            var text = tb.Text.Trim();
             if (string.IsNullOrEmpty(text)) return;
 
             var label = new TextBlock
@@ -504,31 +507,27 @@ public partial class EditorWindow : Window
             Canvas.SetLeft(label, pos.X);
             Canvas.SetTop(label, pos.Y);
             AnnotationCanvas.Children.Add(label);
-            _undoStack.Push(label);
-            _redoStack.Clear();
+            _annotationHistory.RecordAddition(label);
         }
 
-        tb.KeyDown += (_, ke) =>
+        tb.PreviewKeyDown += (_, ke) =>
         {
             if (ke.Key == Key.Enter)
             {
                 ke.Handled = true;
-                Commit();
+                Finish(commit: true);
             }
             else if (ke.Key == Key.Escape)
             {
                 ke.Handled = true;
-                AnnotationCanvas.Children.Remove(tb);
-                if (editingExisting is not null) editingExisting.Visibility = Visibility.Visible;
+                Finish(commit: false);
             }
         };
-        tb.LostFocus += (_, _) =>
-        {
-            if (AnnotationCanvas.Children.Contains(tb)) Commit();
-        };
+        tb.LostFocus += (_, _) => Finish(commit: true);
 
         Canvas.SetLeft(tb, pos.X);
         Canvas.SetTop(tb, pos.Y);
+        _commitTextInput = () => Finish(commit: true);
         AnnotationCanvas.Children.Add(tb);
         tb.Focus();
         if (editingExisting is not null) tb.SelectAll();
@@ -581,33 +580,27 @@ public partial class EditorWindow : Window
 
     private void UndoBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_undoStack.Count == 0)
+        _commitTextInput?.Invoke();
+        if (_annotationHistory.Undo() is null)
         {
             PinMotion.Shake(UndoBtn, 4.0);
-            return;
         }
-        var el = _undoStack.Pop();
-        AnnotationCanvas.Children.Remove(el);
-        _redoStack.Push(el);
     }
 
     private void RedoBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_redoStack.Count == 0)
+        _commitTextInput?.Invoke();
+        if (_annotationHistory.Redo() is null)
         {
             PinMotion.Shake(RedoBtn, 4.0);
-            return;
         }
-        var el = _redoStack.Pop();
-        AnnotationCanvas.Children.Add(el);
-        _undoStack.Push(el);
     }
 
     private void ResetBtn_Click(object sender, RoutedEventArgs e)
     {
+        _commitTextInput = null;
         AnnotationCanvas.Children.Clear();
-        _undoStack.Clear();
-        _redoStack.Clear();
+        _annotationHistory.Clear();
     }
 
     private async void OcrToggleBtn_Changed(object sender, RoutedEventArgs e)
@@ -663,6 +656,7 @@ public partial class EditorWindow : Window
 
     private (string Path, bool IsNewlyCreated) ExportAnnotatedPngToTemp()
     {
+        _commitTextInput?.Invoke();
         if (AnnotationCanvas.Children.Count == 0)
         {
             return (_sourcePngPath, false);
@@ -676,8 +670,8 @@ public partial class EditorWindow : Window
 
         int outW = Math.Max(1, (int)_imageWidth);
         int outH = Math.Max(1, (int)_imageHeight);
-        double scaleX = outW / Math.Max(1, ExportContainer.ActualWidth);
-        double scaleY = outH / Math.Max(1, ExportContainer.ActualHeight);
+        double scaleX = outW / ExportContainer.Width;
+        double scaleY = outH / ExportContainer.Height;
 
         var rtb = new RenderTargetBitmap(outW, outH, 96 * scaleX, 96 * scaleY, PixelFormats.Pbgra32);
         rtb.Render(ExportContainer);

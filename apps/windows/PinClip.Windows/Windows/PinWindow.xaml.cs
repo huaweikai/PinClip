@@ -63,7 +63,7 @@ public partial class PinWindow : Window
     private readonly bool _initialOcrMode;
 
     public event Action<string, uint, uint, bool>? TranslateRequested;
-    public event Action<string, uint, uint, bool>? EditRequested;
+    public event Action<string, uint, uint>? EditRequested;
     public event Action<PinWindow, bool>? ClickThroughChanged;
 
     public PinWindow(
@@ -517,28 +517,30 @@ public partial class PinWindow : Window
     private async Task ToggleOcrAsync()
     {
         if (_isClosing || _isRescanningOcr) return;
+        string path = _pngPath;
         bool needsScan = _cachedOcr is null;
         if (needsScan) OcrScanBeam.Start();
 
         try
         {
             await EnsureOcrAsync();
-            if (_isClosing || _isRescanningOcr || _cachedOcr is null) return;
+            if (!IsCurrentOcrImage(path) || _isRescanningOcr || _cachedOcr is null) return;
             ShowOcrFeedback(_cachedOcr.Count);
         }
         catch
         {
-            if (!_isClosing && !_isRescanningOcr) ShowToast(L10n.PinToastOcrFailed, "\uE783");
+            if (IsCurrentOcrImage(path) && !_isRescanningOcr) ShowToast(L10n.PinToastOcrFailed, "\uE783");
         }
         finally
         {
-            if (needsScan && !_isRescanningOcr) OcrScanBeam.Stop();
+            if (needsScan && IsCurrentOcrImage(path) && !_isRescanningOcr) OcrScanBeam.Stop();
         }
     }
 
     private async Task RescanOcrAsync()
     {
         if (_isClosing || _clickThrough || _isRescanningOcr) return;
+        string path = _pngPath;
         _isRescanningOcr = true;
         OcrScanBeam.Start();
 
@@ -549,32 +551,36 @@ public partial class PinWindow : Window
                 try { await pending; }
                 catch { /* A failed background scan can still be retried in detailed mode. */ }
             }
-            if (_isClosing) return;
+            if (!IsCurrentOcrImage(path)) return;
 
-            var blocks = await _core.OcrImageFileAsync(_pngPath, detailed: true);
-            if (_isClosing) return;
+            var blocks = await _core.OcrImageFileAsync(path, detailed: true);
+            if (!IsCurrentOcrImage(path)) return;
             if (blocks.Count > 0 || _cachedOcr is null) ShowOcrBlocks(blocks);
             ShowOcrFeedback(blocks.Count);
         }
         catch
         {
-            if (!_isClosing) ShowToast(L10n.PinToastOcrFailed, "\uE783");
+            if (IsCurrentOcrImage(path)) ShowToast(L10n.PinToastOcrFailed, "\uE783");
         }
         finally
         {
-            _isRescanningOcr = false;
-            OcrScanBeam.Stop();
+            if (IsCurrentOcrImage(path))
+            {
+                _isRescanningOcr = false;
+                OcrScanBeam.Stop();
+            }
         }
     }
 
     private async Task EnsureOcrAsync()
     {
         if (_isClosing || _isRescanningOcr || _cachedOcr is not null) return;
-        var task = _ocrTask ??= _core.OcrImageFileAsync(_pngPath);
+        string path = _pngPath;
+        var task = _ocrTask ??= _core.OcrImageFileAsync(path);
         try
         {
             var blocks = await task;
-            if (_isClosing || _cachedOcr is not null) return;
+            if (!IsCurrentOcrImage(path) || _cachedOcr is not null) return;
             ShowOcrBlocks(blocks);
         }
         finally
@@ -582,6 +588,8 @@ public partial class PinWindow : Window
             if (ReferenceEquals(_ocrTask, task)) _ocrTask = null;
         }
     }
+
+    private bool IsCurrentOcrImage(string path) => !_isClosing && _pngPath == path;
 
     private void ShowOcrBlocks(List<OcrBlock> blocks)
     {
@@ -673,6 +681,7 @@ public partial class PinWindow : Window
     private async Task CopyAsTableAsync(bool markdown)
     {
         if (_isClosing) return;
+        string path = _pngPath;
         string label = markdown ? "Markdown" : "TSV";
         try
         {
@@ -686,15 +695,15 @@ public partial class PinWindow : Window
                 OcrScanBeam.Start();
                 try
                 {
-                    table = await _core.OcrTableFromImageFileAsync(_pngPath);
+                    table = await _core.OcrTableFromImageFileAsync(path);
                 }
                 finally
                 {
-                    OcrScanBeam.Stop();
+                    if (IsCurrentOcrImage(path)) OcrScanBeam.Stop();
                 }
             }
 
-            if (_isClosing) return;
+            if (!IsCurrentOcrImage(path)) return;
             string output = markdown ? table.Markdown : table.Tsv;
             if (table.Rows == 0 || string.IsNullOrEmpty(output))
             {
@@ -706,7 +715,7 @@ public partial class PinWindow : Window
         }
         catch
         {
-            if (!_isClosing) ShowToast(L10n.PinToastOcrFailed, "\uE783");
+            if (IsCurrentOcrImage(path)) ShowToast(L10n.PinToastOcrFailed, "\uE783");
         }
     }
 
@@ -765,12 +774,20 @@ public partial class PinWindow : Window
             }
 
             // Invalidate cached OCR so subsequent selection/rescan matches transformed geometry
+            bool wasRescanning = _isRescanningOcr;
+            bool hadPendingOcr = _ocrTask is not null;
+            _isRescanningOcr = false;
             _cachedOcr = null;
             _ocrTask = null;
+            OcrScanBeam.Stop();
             OcrOverlayCanvas.Children.Clear();
-            if (_ocrActive && !_clickThrough)
+            if (wasRescanning && !_clickThrough)
             {
-                _ = EnsureOcrAsync();
+                _ = RescanOcrAsync();
+            }
+            else if ((_ocrActive || hadPendingOcr) && !_clickThrough)
+            {
+                _ = StartSilentLiveTextAsync();
             }
 
             ShowToast(rotate90CW ? L10n.PinToastRotated : L10n.PinToastFlipped, "\uE73E");
@@ -785,12 +802,7 @@ public partial class PinWindow : Window
     {
         try
         {
-            var copyPath = Path.Combine(
-                Path.GetTempPath(),
-                $"pinclip_pin_edit_{Guid.NewGuid():N}.png");
-            File.Copy(_pngPath, copyPath, overwrite: true);
-            EditRequested?.Invoke(copyPath, _imageWidth, _imageHeight, true);
-            CloseAnimated();
+            EditRequested?.Invoke(_pngPath, _imageWidth, _imageHeight);
         }
         catch
         {

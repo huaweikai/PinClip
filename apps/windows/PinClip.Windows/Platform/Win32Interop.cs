@@ -14,6 +14,7 @@ public sealed record WindowSnapCandidate(
     string Title);
 
 public sealed record FrozenMonitorCapture(
+    IntPtr Monitor,
     int X,
     int Y,
     int Width,
@@ -614,17 +615,21 @@ public static class Win32Interop
     /// Coordinates are returned in physical pixels relative to (monitorX, monitorY).
     /// </summary>
     /// <summary>
-    /// Zero-disk Win32 GDI BitBlt capture of the monitor containing (cursorX, cursorY) directly into
+    /// Zero-disk Win32 GDI BitBlt capture of the requested monitor, falling back to the cursor monitor, into
     /// a frozen WPF Bgr32 BitmapSource + raw top-down BGRA pixel buffer (~10-20ms on 4K displays).
     /// Eliminates PNG encode -> disk write -> disk read -> PNG decode -> FormatConvertedBitmap overhead.
     /// </summary>
-    public static FrozenMonitorCapture CaptureMonitorToMemory(int cursorX, int cursorY)
+    public static FrozenMonitorCapture CaptureMonitorToMemory(int cursorX, int cursorY, IntPtr preferredMonitor = default)
     {
-        var hMon = MonitorFromPoint(new POINT { X = cursorX, Y = cursorY }, MONITOR_DEFAULTTONEAREST);
+        var hMon = preferredMonitor;
         var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
         if (hMon == IntPtr.Zero || !GetMonitorInfo(hMon, ref mi))
         {
-            throw new InvalidOperationException("Failed to resolve target monitor bounds.");
+            hMon = MonitorFromPoint(new POINT { X = cursorX, Y = cursorY }, MONITOR_DEFAULTTONEAREST);
+            if (hMon == IntPtr.Zero || !GetMonitorInfo(hMon, ref mi))
+            {
+                throw new InvalidOperationException("Failed to resolve target monitor bounds.");
+            }
         }
 
         int left = mi.rcMonitor.Left;
@@ -683,7 +688,7 @@ public static class Win32Interop
             wb.WritePixels(new Int32Rect(0, 0, width, height), bitsPtr, stride * height, stride);
             wb.Freeze();
 
-            return new FrozenMonitorCapture(left, top, width, height, wb);
+            return new FrozenMonitorCapture(hMon, left, top, width, height, wb);
         }
         finally
         {

@@ -49,16 +49,18 @@
                     BorderThickness="1"
                     ClipToBounds="True"
                     SizeChanged="StageBorder_SizeChanged">
-                <Grid x:Name="ExportContainer" HorizontalAlignment="Center" VerticalAlignment="Center" ClipToBounds="True">
-                    <Image x:Name="BaseImage" Stretch="Fill" />
-                    <Canvas x:Name="AnnotationCanvas"
-                            Background="Transparent"
-                            MouseLeftButtonDown="AnnotationCanvas_MouseLeftButtonDown"
-                            MouseMove="AnnotationCanvas_MouseMove"
-                            MouseLeftButtonUp="AnnotationCanvas_MouseLeftButtonUp" />
-                    <Canvas x:Name="OcrCanvas" Visibility="Collapsed" />
-                    <controls:PinScanBeam x:Name="OcrScanBeam" Panel.ZIndex="8" />
-                </Grid>
+                <Viewbox x:Name="StageViewbox" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Grid x:Name="ExportContainer" ClipToBounds="True">
+                        <Image x:Name="BaseImage" Stretch="Fill" />
+                        <Canvas x:Name="AnnotationCanvas"
+                                Background="Transparent"
+                                MouseLeftButtonDown="AnnotationCanvas_MouseLeftButtonDown"
+                                MouseMove="AnnotationCanvas_MouseMove"
+                                MouseLeftButtonUp="AnnotationCanvas_MouseLeftButtonUp" />
+                        <Canvas x:Name="OcrCanvas" Visibility="Collapsed" />
+                        <controls:PinScanBeam x:Name="OcrScanBeam" Panel.ZIndex="8" />
+                    </Grid>
+                </Viewbox>
             </Border>
 
             <!-- Floating Capsule Annotation Toolbar (D6: bottom centered L2 capsule) -->

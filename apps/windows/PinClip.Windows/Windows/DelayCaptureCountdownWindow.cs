@@ -26,7 +26,7 @@ public sealed class DelayCaptureCountdownWindow : Window
     private int _remaining;
     private bool _finished;
 
-    public DelayCaptureCountdownWindow(int seconds, Action onFire, Action onCancel)
+    public DelayCaptureCountdownWindow(int seconds, bool canCancelWithEscape, Action onFire, Action onCancel)
     {
         _remaining = Math.Max(1, seconds);
         _onFire = onFire;
@@ -64,7 +64,7 @@ public sealed class DelayCaptureCountdownWindow : Window
 
         var hint = new TextBlock
         {
-            Text = L10n.CaptureDelayHint,
+            Text = canCancelWithEscape ? L10n.CaptureDelayHint : L10n.CaptureDelayClickHint,
             Foreground = new SolidColorBrush(MediaColor.FromRgb(0xF1, 0xF5, 0xF9)),
             FontSize = 12,
             FontWeight = FontWeights.Medium,
@@ -109,8 +109,6 @@ public sealed class DelayCaptureCountdownWindow : Window
     public void Cancel()
     {
         _fireCts?.Cancel();
-        _fireCts?.Dispose();
-        _fireCts = null;
         if (_finished) return;
         _finished = true;
         _timer.Stop();
@@ -139,7 +137,7 @@ public sealed class DelayCaptureCountdownWindow : Window
         }
     }
 
-    private void OnTick(object? sender, EventArgs e)
+    private async void OnTick(object? sender, EventArgs e)
     {
         if (_finished) return;
         _remaining--;
@@ -149,13 +147,18 @@ public sealed class DelayCaptureCountdownWindow : Window
             _timer.Stop();
             Hide();
             Close();
-            var cts = new CancellationTokenSource();
+            using var cts = new CancellationTokenSource();
             _fireCts = cts;
-            _ = Task.Delay(75, cts.Token).ContinueWith(t =>
+            try
             {
-                if (t.IsCanceled) return;
-                System.Windows.Application.Current?.Dispatcher.BeginInvoke(_onFire);
-            }, TaskScheduler.Default);
+                await Task.Delay(75, cts.Token);
+                if (!cts.IsCancellationRequested) _onFire();
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+            finally
+            {
+                _fireCts = null;
+            }
             return;
         }
 

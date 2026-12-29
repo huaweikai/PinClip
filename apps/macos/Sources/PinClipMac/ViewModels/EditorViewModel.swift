@@ -64,9 +64,9 @@ final class EditorViewModel: ObservableObject {
 
     private(set) var committedComposite: CGImage?
     private var mosaicCGImage: CGImage?
-    private var committedItems: [AnnotationItem] = []
-    private var redoStack: [AnnotationItem] = []
+    private var committedItems = AnnotationHistory()
     private var editingHiddenIndex: Int?
+    var commitPendingTextEdit: (() -> Void)?
     private var cachedOcrBlocks: [OcrBlock]?
     private let ownsSourceTempFile: Bool
     private let client: PinClipClient
@@ -137,7 +137,6 @@ final class EditorViewModel: ObservableObject {
 
     func commit(_ item: AnnotationItem) {
         committedItems.append(item)
-        redoStack.removeAll()
         rebuildOffscreenComposite()
     }
 
@@ -158,14 +157,11 @@ final class EditorViewModel: ObservableObject {
         return nil
     }
 
-    func updateTextAnnotation(at index: Int, newText: String, origin: CGPoint, color: NSColor, fontSize: CGFloat) {
-        guard committedItems.indices.contains(index) else { return }
-        if newText.isEmpty {
-            committedItems.remove(at: index)
-        } else {
-            committedItems[index] = .text(origin, newText, color, fontSize)
+    func updateTextAnnotation(at index: Int, newText: String, color: NSColor) {
+        editingHiddenIndex = nil
+        if committedItems.indices.contains(index) {
+            committedItems.editText(at: index, text: newText, color: color)
         }
-        redoStack.removeAll()
         rebuildOffscreenComposite()
     }
 
@@ -175,24 +171,21 @@ final class EditorViewModel: ObservableObject {
     }
 
     func undo() {
-        editingHiddenIndex = nil
-        guard let last = committedItems.popLast() else { return }
-        redoStack.append(last)
+        commitPendingTextEdit?()
+        guard committedItems.undo() else { return }
         rebuildOffscreenComposite()
     }
 
     func redo() {
-        editingHiddenIndex = nil
-        guard let next = redoStack.popLast() else { return }
-        committedItems.append(next)
+        commitPendingTextEdit?()
+        guard committedItems.redo() else { return }
         rebuildOffscreenComposite()
     }
 
     func resetAnnotations() {
+        commitPendingTextEdit?()
         editingHiddenIndex = nil
-        guard !committedItems.isEmpty else { return }
-        committedItems.removeAll()
-        redoStack.removeAll()
+        committedItems = AnnotationHistory()
         committedComposite = nil
         syncUndoRedoFlags()
     }
@@ -239,7 +232,7 @@ final class EditorViewModel: ObservableObject {
         if let hiddenIdx = editingHiddenIndex, committedItems.indices.contains(hiddenIdx) {
             visibleItems = committedItems.enumerated().compactMap { $0.offset == hiddenIdx ? nil : $0.element }
         } else {
-            visibleItems = committedItems
+            visibleItems = committedItems.items
         }
         let mosaic = visibleItems.contains(where: {
             if case .mosaic = $0 { return true }
@@ -260,8 +253,8 @@ final class EditorViewModel: ObservableObject {
     }
 
     private func syncUndoRedoFlags() {
-        canUndo = !committedItems.isEmpty
-        canRedo = !redoStack.isEmpty
+        canUndo = committedItems.canUndo
+        canRedo = committedItems.canRedo
         canvasRevision &+= 1
     }
 
@@ -393,10 +386,7 @@ final class EditorViewModel: ObservableObject {
     }
 
     private func exportFlattenedTempPNG(alwaysCreateFreshCopy: Bool = false) -> (path: String, isTemp: Bool)? {
-        if editingHiddenIndex != nil {
-            editingHiddenIndex = nil
-            rebuildOffscreenComposite()
-        }
+        commitPendingTextEdit?()
         if committedItems.isEmpty && !alwaysCreateFreshCopy {
             return (sourcePngPath, false)
         }

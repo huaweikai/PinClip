@@ -6,6 +6,7 @@ enum MacHotKeyAction: UInt32, CaseIterable {
     case translate = 2
     case screenshotAnnotate = 4
     case pinClipboard = 8
+    case cancelDelayCapture = 16
 }
 
 struct ParsedMacShortcut {
@@ -17,6 +18,7 @@ struct ParsedMacShortcut {
 /// Dynamic Carbon global hotkey registrar synced with `pinclip-core`'s `ShortcutConfig`.
 final class HotKeyManager {
     private var hotKeyRefs: [EventHotKeyRef?] = []
+    private var delayCancelRef: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
     private var currentConfig: ShortcutConfig?
     private var suspended: Bool = false
@@ -28,6 +30,7 @@ final class HotKeyManager {
     }
 
     deinit {
+        unregisterDelayCancel()
         unregisterAll()
         if let eventHandler {
             RemoveEventHandler(eventHandler)
@@ -59,6 +62,31 @@ final class HotKeyManager {
         hotKeyRefs.removeAll()
     }
 
+    func registerDelayCancel() -> Bool {
+        guard delayCancelRef == nil else { return true }
+        return Self.register(.cancelDelayCapture, keyCode: UInt32(kVK_Escape), modifiers: 0, ref: &delayCancelRef) == noErr
+    }
+
+    func unregisterDelayCancel() {
+        guard let delayCancelRef else { return }
+        UnregisterEventHotKey(delayCancelRef)
+        self.delayCancelRef = nil
+    }
+
+    private static func register(
+        _ action: MacHotKeyAction, keyCode: UInt32, modifiers: UInt32, ref: inout EventHotKeyRef?
+    ) -> OSStatus {
+        #if DEBUG
+        let signature = OSType(0x50434C44) // 'PCLD'
+        #else
+        let signature = OSType(0x50434C50) // 'PCLP'
+        #endif
+        return RegisterEventHotKey(
+            keyCode, modifiers, EventHotKeyID(signature: signature, id: action.rawValue),
+            GetEventDispatcherTarget(), 0, &ref
+        )
+    }
+
     @discardableResult
     private func registerCurrentConfig() -> [String] {
         unregisterAll()
@@ -78,20 +106,7 @@ final class HotKeyManager {
                 continue
             }
             var ref: EventHotKeyRef?
-            #if DEBUG
-            let signature = OSType(0x50434C44) // 'PCLD'
-            #else
-            let signature = OSType(0x50434C50) // 'PCLP'
-            #endif
-            let hotKeyID = EventHotKeyID(signature: signature, id: action.rawValue)
-            let status = RegisterEventHotKey(
-                parsed.keyCode,
-                parsed.modifiers,
-                hotKeyID,
-                GetEventDispatcherTarget(),
-                0,
-                &ref
-            )
+            let status = Self.register(action, keyCode: parsed.keyCode, modifiers: parsed.modifiers, ref: &ref)
             if status == noErr {
                 hotKeyRefs.append(ref)
             } else {

@@ -443,6 +443,7 @@ enum L10n {
         static let hintRepeatSuffix = L10nText(zh: "Space 复用上次", en: "Space repeat")
         static let hintToolsSuffix = L10nText(zh: "D 标尺 · 3/5 延时", en: "D ruler · 3/5 delay")
         static let delayHint = L10nText(zh: "秒后截屏 · 点击或 Esc 取消", en: "s to capture · Click or Esc to cancel")
+        static let delayClickHint = L10nText(zh: "秒后截屏 · 点击取消", en: "s to capture · Click to cancel")
         static let rulerHint = L10nText(zh: "标尺测量：拖拽测距 · Shift 对齐角度 · C 复制 · D / Esc 退出", en: "Ruler: Drag to measure · Shift snap angle · C copy · D / Esc exit")
         static let rulerCopied = L10nText(zh: "已复制尺寸", en: "Copied measurement")
         static let hintTranslateWin = L10nText(zh: "截图翻译：拖动框选文字区域 · 右键 / Esc 取消", en: "Screenshot Translate: Drag to select text · Right-click / Esc to cancel")

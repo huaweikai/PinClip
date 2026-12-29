@@ -18,6 +18,7 @@ final class DelayCaptureCountdownController {
     init(
         seconds: Int,
         locale: ThemeLocaleService,
+        canCancelWithEscape: Bool,
         onFire: @escaping () -> Void,
         onCancel: @escaping () -> Void
     ) {
@@ -25,7 +26,7 @@ final class DelayCaptureCountdownController {
         self.onFire = onFire
         self.onCancel = onCancel
 
-        let hintText = locale.str(L10n.Capture.delayHint)
+        let hintText = locale.str(canCancelWithEscape ? L10n.Capture.delayHint : L10n.Capture.delayClickHint)
         let hintLabel = CaptureHudLabel(
             text: hintText,
             font: .systemFont(ofSize: DesignTokens.TypeScale.caption.size, weight: .medium),

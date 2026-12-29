@@ -9,7 +9,8 @@ public enum HotkeyAction
     Clipboard = 1,
     Translate = 2,
     ScreenshotAnnotate = 4,
-    PinClipboard = 8
+    PinClipboard = 8,
+    CancelDelayCapture = 16
 }
 
 public sealed class GlobalHotkeyService : IDisposable
@@ -20,6 +21,7 @@ public sealed class GlobalHotkeyService : IDisposable
     private const uint MOD_SHIFT = 0x0004;
     private const uint MOD_WIN = 0x0008;
     private const uint MOD_NOREPEAT = 0x4000;
+    private const uint VK_ESCAPE = 0x1B;
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -33,6 +35,7 @@ public sealed class GlobalHotkeyService : IDisposable
     private readonly HashSet<int> _registeredIds = [];
     private ShortcutConfig _currentConfig = new();
     private bool _paused;
+    private bool _delayCancelRegistered;
     private bool _disposed;
 
     public event Action<HotkeyAction>? HotkeyPressed;
@@ -78,6 +81,24 @@ public sealed class GlobalHotkeyService : IDisposable
         }
     }
 
+    public bool RegisterDelayCancel()
+    {
+        if (_disposed) return false;
+        if (!_delayCancelRegistered)
+        {
+            _delayCancelRegistered = RegisterHotKey(
+                _messageWindow.Handle, (int)HotkeyAction.CancelDelayCapture, MOD_NOREPEAT, VK_ESCAPE);
+        }
+        return _delayCancelRegistered;
+    }
+
+    public void UnregisterDelayCancel()
+    {
+        if (!_delayCancelRegistered) return;
+        _ = UnregisterHotKey(_messageWindow.Handle, (int)HotkeyAction.CancelDelayCapture);
+        _delayCancelRegistered = false;
+    }
+
     private void TryRegister(HotkeyAction action, string shortcut, List<string> errors)
     {
         if (!TryParseShortcut(shortcut, out var mods, out var vk))
@@ -108,10 +129,13 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WM_HOTKEY && !_paused)
+        if (msg == WM_HOTKEY)
         {
             var id = wParam.ToInt32();
-            if (Enum.IsDefined(typeof(HotkeyAction), id))
+            bool isRegistered = id == (int)HotkeyAction.CancelDelayCapture
+                ? _delayCancelRegistered
+                : !_paused && _registeredIds.Contains(id);
+            if (isRegistered)
             {
                 HotkeyPressed?.Invoke((HotkeyAction)id);
                 handled = true;
@@ -222,6 +246,7 @@ public sealed class GlobalHotkeyService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        UnregisterDelayCancel();
         UnregisterAll();
         _messageWindow.RemoveHook(WndProc);
         _messageWindow.Dispose();

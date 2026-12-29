@@ -34,12 +34,19 @@ struct PrivacyPixels {
 }
 
 enum ScreenFreezeCapture {
-    /// Captures the display containing the mouse cursor into a frozen `CGImage` plus Z-ordered window bounds.
+    /// Captures the requested display, or the cursor display if it is unavailable.
     /// Uses `ScreenCaptureKit` (`SCScreenshotManager`) on macOS 14+ for ~15ms GPU zero-disk capture,
     /// with automatic silent `/usr/sbin/screencapture` fallback on macOS 13.
-    static func captureCursorDisplay(completion: @escaping (FrozenScreenSnapshot?) -> Void) {
+    static func captureDisplay(
+        preferredDisplayID: CGDirectDisplayID?,
+        completion: @escaping (FrozenScreenSnapshot?) -> Void
+    ) {
         let mouseLoc = NSEvent.mouseLocation
-        let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) }) ?? NSScreen.main
+        let screens = NSScreen.screens
+        let preferredScreen = preferredDisplayID.flatMap { id in
+            screens.first(where: { displayID(for: $0) == id })
+        }
+        let targetScreen = preferredScreen ?? screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) }) ?? NSScreen.main
         guard let screen = targetScreen,
               let displayID = displayID(for: screen) else {
             DispatchQueue.main.async { completion(nil) }

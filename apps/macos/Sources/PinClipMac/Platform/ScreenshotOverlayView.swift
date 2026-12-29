@@ -132,8 +132,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private var activeTool: AnnotationTool? = nil
     private var activeColorIndex: Int = 0
     private var activeStrokeIndex: Int = 1
-    private var committedAnnotations: [AnnotationItem] = []
-    private var redoAnnotations: [AnnotationItem] = []
+    private var committedAnnotations = AnnotationHistory()
     private var activePreviewAnnotation: AnnotationItem?
     private var selectedAnnotationIndex: Int?
     private var annotationDrag: AnnotationDragState?
@@ -158,7 +157,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     // Inline native text field when `.text` tool is used or double-clicking existing text
     private weak var inlineTextField: NSTextField?
     private var inlineTextOrigin: CGPoint?
-    private var editingTextAnnotationIndex: Int?
+    private var editingTextAnnotationID: Int?
     private var editingTextColor: NSColor?
     private var editingTextFontSize: CGFloat?
     private var isCancellingInlineText = false
@@ -726,8 +725,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             toolIndicator.setVisible(false, animated: !actionBar.isHidden)
         }
 
-        let canUndo = !committedAnnotations.isEmpty
-        let canRedo = !redoAnnotations.isEmpty
+        let canUndo = committedAnnotations.canUndo
+        let canRedo = committedAnnotations.canRedo
         // Keep undo/redo clickable so empty taps trigger shake feedback
         undoButton.isEnabled = true
         undoButton.alphaValue = canUndo ? 1.0 : 0.34
@@ -959,7 +958,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
         if let selIndex = selectedAnnotationIndex,
            selIndex < committedAnnotations.count,
-           editingTextAnnotationIndex != selIndex,
+           editingTextAnnotationID != committedAnnotations.id(at: selIndex),
            validCutout != nil {
             let selBounds = annotationBounds(for: committedAnnotations[selIndex])
             let outline = CGMutablePath()
@@ -1010,10 +1009,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
         // 2. Annotation subview: only allocated & sized to cutoutRect when annotations exist
         let sourceAnnotations: [AnnotationItem]
-        if let editIdx = editingTextAnnotationIndex, committedAnnotations.indices.contains(editIdx) {
+        if let editID = editingTextAnnotationID, let editIdx = committedAnnotations.index(forID: editID) {
             sourceAnnotations = committedAnnotations.enumerated().compactMap { $0.offset == editIdx ? nil : $0.element }
         } else {
-            sourceAnnotations = committedAnnotations
+            sourceAnnotations = committedAnnotations.items
         }
         let previewAnnotations = Self.visibleAnnotations(
             sourceAnnotations, hidingPrivacyMasks: hidesPrivacyMasksInPreview
@@ -1440,8 +1439,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 setActiveTool(nil)
             } else {
                 // Next right-click resets selection back to hover
-                committedAnnotations.removeAll()
-                redoAnnotations.removeAll()
+                committedAnnotations = AnnotationHistory()
                 hidesPrivacyMasksInPreview = false
                 selectedAnnotationIndex = nil
                 annotationDrag = nil
@@ -1719,7 +1717,6 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     private func commitAnnotation(_ item: AnnotationItem) {
         committedAnnotations.append(item)
-        redoAnnotations.removeAll()
         selectedAnnotationIndex = committedAnnotations.count - 1
         annotationDrag = nil
         refreshToolbarState()
@@ -1728,11 +1725,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     private func undoAnnotation() {
         commitInlineTextIfNeeded()
-        guard let last = committedAnnotations.popLast() else {
+        guard committedAnnotations.undo() else {
             PinMotion.shake(layer: undoButton.layer, amplitude: 4)
             return
         }
-        redoAnnotations.append(last)
         selectedAnnotationIndex = nil
         annotationDrag = nil
         refreshToolbarState()
@@ -1741,11 +1737,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     private func redoAnnotation() {
         commitInlineTextIfNeeded()
-        guard let next = redoAnnotations.popLast() else {
+        guard committedAnnotations.redo() else {
             PinMotion.shake(layer: redoButton.layer, amplitude: 4)
             return
         }
-        committedAnnotations.append(next)
         selectedAnnotationIndex = nil
         annotationDrag = nil
         refreshToolbarState()
@@ -1793,7 +1788,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         addSubview(field)
         inlineTextField = field
         inlineTextOrigin = editingIndex != nil ? pt : CGPoint(x: originX + 3, y: originY + 3)
-        editingTextAnnotationIndex = editingIndex
+        editingTextAnnotationID = editingIndex.map { committedAnnotations.id(at: $0) }
         editingTextColor = resolvedColor
         editingTextFontSize = resolvedFontSize
         window?.makeFirstResponder(field)
@@ -1854,7 +1849,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private func commitInlineTextIfNeeded() {
         guard let field = inlineTextField, let origin = inlineTextOrigin else { return }
         let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let editIdx = editingTextAnnotationIndex
+        let editID = editingTextAnnotationID
         let color = editingTextColor ?? activeColor
         let fontSize = editingTextFontSize ?? max(14, activeStrokeWidth * 3.4)
 
@@ -1863,21 +1858,16 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         field.removeFromSuperview()
         inlineTextField = nil
         inlineTextOrigin = nil
-        editingTextAnnotationIndex = nil
+        editingTextAnnotationID = nil
         editingTextColor = nil
         editingTextFontSize = nil
         isCancellingInlineText = false
         window?.makeFirstResponder(self)
 
-        if let editIdx, committedAnnotations.indices.contains(editIdx) {
-            if text.isEmpty {
-                committedAnnotations.remove(at: editIdx)
-                selectedAnnotationIndex = nil
-            } else {
-                committedAnnotations[editIdx] = .text(origin, text, color, fontSize)
-                selectedAnnotationIndex = editIdx
-            }
-            redoAnnotations.removeAll()
+        if let editID {
+            guard let editIdx = committedAnnotations.index(forID: editID) else { return }
+            committedAnnotations.editText(at: editIdx, text: text, color: color)
+            selectedAnnotationIndex = text.isEmpty ? nil : editIdx
             annotationDrag = nil
             refreshToolbarState()
             refreshOverlayLayers()
@@ -1888,13 +1878,13 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     private func cancelInlineTextInput() {
         guard let field = inlineTextField else { return }
-        let wasEditing = editingTextAnnotationIndex != nil
+        let wasEditing = editingTextAnnotationID != nil
         isCancellingInlineText = true
         field.delegate = nil
         field.removeFromSuperview()
         inlineTextField = nil
         inlineTextOrigin = nil
-        editingTextAnnotationIndex = nil
+        editingTextAnnotationID = nil
         editingTextColor = nil
         editingTextFontSize = nil
         isCancellingInlineText = false
@@ -1912,7 +1902,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         commitInlineTextIfNeeded()
         guard case .selected(let rect) = phase else { return }
         let annotations = Self.visibleAnnotations(
-            committedAnnotations,
+            committedAnnotations.items,
             hidingPrivacyMasks: !includeHiddenPrivacyMasks && hidesPrivacyMasksInPreview
         )
         let payload = ScreenshotCapturePayload(
@@ -2066,7 +2056,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     private func triggerScroll(rect: CGRect) {
         guard !isFinishing, rect.width >= 48, rect.height >= 48 else { return }
-        if Self.blocksScrollCapture(scanning: isPrivacyScanning, annotations: committedAnnotations) {
+        if Self.blocksScrollCapture(scanning: isPrivacyScanning, annotations: committedAnnotations.items) {
             showPrivacyToast(L10n.Scroll.privacyBlocked.resolve(isChinese: isChinese))
             return
         }
@@ -2350,7 +2340,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     @objc private func toggleSolidPrivacyMasks() {
         let solid = !solidPrivacyMasks
-        if !solid && (hasActivePrivacyMasks || redoAnnotations.contains(where: {
+        if !solid && (hasActivePrivacyMasks || committedAnnotations.redoItems.contains(where: {
             if case .redaction = $0 { return true }
             return false
         })) {
@@ -2362,8 +2352,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             if case .redaction(let rect, _) = item { return .redaction(rect, solid: solid) }
             return item
         }
-        committedAnnotations = committedAnnotations.map(restyle)
-        redoAnnotations = redoAnnotations.map(restyle)
+        committedAnnotations.restyleItems(restyle)
         refreshOverlayLayers()
     }
 
@@ -2535,14 +2524,13 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             guard cachedMosaicImage != nil else { return 0 }
         }
         if replacingExisting {
-            committedAnnotations.removeAll {
+            committedAnnotations.forgetAll {
                 if case .redaction = $0 { return true }
                 return false
             }
         }
-        committedAnnotations.append(contentsOf: newItems)
+        for item in newItems { committedAnnotations.append(item) }
         hidesPrivacyMasksInPreview = false
-        redoAnnotations.removeAll()
         selectedAnnotationIndex = nil
         annotationDrag = nil
         refreshToolbarState()
@@ -2868,7 +2856,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     private func deleteSelectedAnnotation() {
         guard let index = selectedAnnotationIndex, index < committedAnnotations.count else { return }
-        committedAnnotations.remove(at: index)
+        committedAnnotations.forget(at: index)
         selectedAnnotationIndex = nil
         annotationDrag = nil
         refreshToolbarState()
