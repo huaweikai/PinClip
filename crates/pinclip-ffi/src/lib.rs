@@ -571,6 +571,22 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             serde_json::to_value(apps).map_err(|e| e.to_string())
         }
 
+        "clipboard_set_bundled_packs_dir" => {
+            #[derive(Deserialize)]
+            struct Req {
+                bundled_packs_dir: Option<String>,
+            }
+            let req: Req = parse_payload(payload)?;
+            let dir = req
+                .bundled_packs_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            core.clipboard.set_bundled_packs_dir(dir);
+            Ok(json!(true))
+        }
+
         "paste_stack_state" => {
             let snap = core.clipboard.paste_stack_state()?;
             serde_json::to_value(snap).map_err(|e| e.to_string())

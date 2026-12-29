@@ -4,9 +4,10 @@ pub mod paste_stack;
 pub mod store;
 
 use std::borrow::Cow;
-use std::path::Path;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use arboard::{Clipboard, ImageData};
@@ -33,14 +34,21 @@ pub struct PasteStackPasteResult {
 }
 
 pub type ChangeCallback = Arc<dyn Fn() + Send + Sync>;
+type OcrIndexQueue = Arc<(Mutex<VecDeque<(i64, String)>>, Condvar)>;
 
 pub struct ClipboardManager {
+    data_dir: PathBuf,
     store: Mutex<ClipboardStore>,
     last_hash: Mutex<Option<String>>,
     suppress_until: Mutex<Option<Instant>>,
     ignore_concealed: AtomicBool,
     ignore_secrets: AtomicBool,
+    index_image_ocr: AtomicBool,
     ignored_apps: RwLock<Vec<String>>,
+    bundled_packs_dir: RwLock<Option<PathBuf>>,
+    ocr_queue: OcrIndexQueue,
+    ocr_worker_running: AtomicBool,
+    ocr_stop: Arc<AtomicBool>,
     paste_stack: Mutex<PasteStackState>,
     on_changed: RwLock<Option<ChangeCallback>>,
     on_stack_changed: RwLock<Option<ChangeCallback>>,
@@ -53,12 +61,18 @@ impl ClipboardManager {
         let initial_hash = store.latest_hash().unwrap_or(None);
         let normalized_ignored = normalize_ignored_rules(&settings.ignored_apps);
         Ok(Arc::new(Self {
+            data_dir: data_dir.to_path_buf(),
             store: Mutex::new(store),
             last_hash: Mutex::new(initial_hash),
             suppress_until: Mutex::new(None),
             ignore_concealed: AtomicBool::new(settings.ignore_concealed),
             ignore_secrets: AtomicBool::new(settings.ignore_secrets),
+            index_image_ocr: AtomicBool::new(settings.index_image_ocr),
             ignored_apps: RwLock::new(normalized_ignored),
+            bundled_packs_dir: RwLock::new(None),
+            ocr_queue: Arc::new((Mutex::new(VecDeque::new()), Condvar::new())),
+            ocr_worker_running: AtomicBool::new(false),
+            ocr_stop: Arc::new(AtomicBool::new(false)),
             paste_stack: Mutex::new(PasteStackState::default()),
             on_changed: RwLock::new(None),
             on_stack_changed: RwLock::new(None),
@@ -126,11 +140,83 @@ impl ClipboardManager {
         store.list_known_apps(40)
     }
 
-    pub fn apply_settings(&self, settings: &ClipboardSettings) -> Result<usize, String> {
+    pub fn set_bundled_packs_dir(&self, dir: Option<&Path>) {
+        if let Ok(mut guard) = self.bundled_packs_dir.write() {
+            *guard = dir.map(Path::to_path_buf);
+        }
+    }
+
+    pub fn index_image_ocr(&self) -> bool {
+        self.index_image_ocr.load(Ordering::Relaxed)
+    }
+
+    /// Starts the low-priority background image OCR indexing worker if enabled,
+    /// and queues up to 25 recent unindexed screenshots for backfill.
+    pub fn ensure_ocr_indexer(self: &Arc<Self>) {
+        if !self.index_image_ocr() {
+            return;
+        }
+        self.ocr_stop.store(false, Ordering::SeqCst);
+        if self
+            .ocr_worker_running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            let weak_mgr = Arc::downgrade(self);
+            let queue_pair = self.ocr_queue.clone();
+            let stop_flag = self.ocr_stop.clone();
+            let _ = std::thread::Builder::new()
+                .name("pinclip-clip-ocr-indexer".to_string())
+                .spawn(move || {
+                    ocr_indexer_loop(weak_mgr, queue_pair, stop_flag);
+                });
+        }
+
+        // Backfill recent unindexed images (newest first, capped at 25 to keep startup light)
+        let pending = self
+            .store
+            .lock()
+            .ok()
+            .and_then(|store| store.list_unindexed_images(25).ok())
+            .unwrap_or_default();
+        for (id, path) in pending {
+            self.enqueue_ocr_job(id, path);
+        }
+    }
+
+    pub fn stop_ocr_indexer(&self) {
+        self.ocr_stop.store(true, Ordering::SeqCst);
+        let (lock, cv) = &*self.ocr_queue;
+        if let Ok(mut q) = lock.lock() {
+            q.clear();
+        }
+        cv.notify_all();
+    }
+
+    fn enqueue_ocr_job(&self, id: i64, image_path: String) {
+        if !self.index_image_ocr() || self.ocr_stop.load(Ordering::Relaxed) {
+            return;
+        }
+        let (lock, cv) = &*self.ocr_queue;
+        if let Ok(mut q) = lock.lock() {
+            if !q.iter().any(|(existing, _)| *existing == id) {
+                if q.len() >= 64 {
+                    q.pop_back();
+                }
+                q.push_back((id, image_path));
+                cv.notify_one();
+            }
+        }
+    }
+
+    pub fn apply_settings(self: &Arc<Self>, settings: &ClipboardSettings) -> Result<usize, String> {
         self.ignore_concealed
             .store(settings.ignore_concealed, Ordering::Relaxed);
         self.ignore_secrets
             .store(settings.ignore_secrets, Ordering::Relaxed);
+        let prev_ocr = self
+            .index_image_ocr
+            .swap(settings.index_image_ocr, Ordering::SeqCst);
         if let Ok(mut guard) = self.ignored_apps.write() {
             *guard = normalize_ignored_rules(&settings.ignored_apps);
         }
@@ -141,6 +227,14 @@ impl ClipboardManager {
                 .map_err(|_| "Clipboard store lock poisoned")?;
             store.set_retention(settings.max_items, settings.retention_days)?
         };
+        if settings.index_image_ocr && !prev_ocr {
+            self.ensure_ocr_indexer();
+        } else if !settings.index_image_ocr && prev_ocr {
+            let (lock, _) = &*self.ocr_queue;
+            if let Ok(mut q) = lock.lock() {
+                q.clear();
+            }
+        }
         if deleted > 0 {
             self.notify_changed();
         }
@@ -202,14 +296,23 @@ impl ClipboardManager {
         rgba: &[u8],
         source: Option<&SourceApp>,
     ) -> Result<bool, String> {
-        let (id, hash) = {
+        let (id, hash, unindexed_path) = {
             let mut store = self
                 .store
                 .lock()
                 .map_err(|_| "Clipboard store lock poisoned")?;
-            store.upsert_image(width, height, rgba, source)?
+            let (id, hash) = store.upsert_image(width, height, rgba, source)?;
+            let unindexed = if self.index_image_ocr() {
+                store.get_unindexed_image(id).ok().flatten().map(|(_, p)| p)
+            } else {
+                None
+            };
+            (id, hash, unindexed)
         };
         self.set_last_hash(hash);
+        if let Some(path) = unindexed_path {
+            self.enqueue_ocr_job(id, path);
+        }
         let stack_changed = self
             .paste_stack
             .lock()
@@ -591,6 +694,95 @@ impl ClipboardManager {
         if let Ok(store) = self.store.lock() {
             store.shrink_memory();
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn with_ocr_autoreleasepool<R>(f: impl FnOnce() -> R) -> R {
+    objc2::rc::autoreleasepool(|_| f())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn with_ocr_autoreleasepool<R>(f: impl FnOnce() -> R) -> R {
+    f()
+}
+
+fn ocr_indexer_loop(
+    weak_mgr: std::sync::Weak<ClipboardManager>,
+    queue_pair: OcrIndexQueue,
+    stop_flag: Arc<AtomicBool>,
+) {
+    let (lock, cv) = &*queue_pair;
+    loop {
+        let job = {
+            let Ok(mut q) = lock.lock() else {
+                break;
+            };
+            while q.is_empty() && !stop_flag.load(Ordering::Relaxed) {
+                let Ok(next) = cv.wait(q) else {
+                    return;
+                };
+                q = next;
+            }
+            if stop_flag.load(Ordering::Relaxed) {
+                break;
+            }
+            q.pop_front()
+        };
+
+        let Some((id, image_path)) = job else {
+            continue;
+        };
+        let Some(mgr) = weak_mgr.upgrade() else {
+            break;
+        };
+        if !mgr.index_image_ocr() || stop_flag.load(Ordering::Relaxed) {
+            continue;
+        }
+
+        let png_bytes = match std::fs::read(&image_path) {
+            Ok(bytes) if !bytes.is_empty() => bytes,
+            _ => continue,
+        };
+        let bundled = mgr.bundled_packs_dir.read().ok().and_then(|g| g.clone());
+        let data_dir = mgr.data_dir.clone();
+
+        let ocr_result = with_ocr_autoreleasepool(|| {
+            crate::translate::ocr::recognize_png_text_only_with_pack(
+                &png_bytes,
+                &data_dir,
+                bundled.as_deref(),
+            )
+        });
+
+        let extracted = match ocr_result {
+            Ok(blocks) => blocks
+                .into_iter()
+                .map(|b| b.text.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" "),
+            Err(_) => continue,
+        };
+
+        let wrote_text = mgr
+            .store
+            .lock()
+            .ok()
+            .and_then(|mut store| store.set_image_ocr_text(id, &extracted).ok())
+            .unwrap_or(false);
+        if wrote_text {
+            mgr.notify_changed();
+        }
+
+        // Gentle pacing so backlog indexing never competes with foreground UI
+        if !stop_flag.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+
+    if let Some(mgr) = weak_mgr.upgrade() {
+        mgr.ocr_worker_running.store(false, Ordering::SeqCst);
     }
 }
 

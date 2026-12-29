@@ -542,6 +542,7 @@ private final class ClipboardCardCellView: NSTableCellView {
     private let codeBgView = FlippedLayerView()
     private let bodyLabel = makeLabel(size: 13, weight: .regular)
     private let thumbView = NSImageView()
+    private let imageOcrLabel = makeLabel(size: 11.5, weight: .regular)
 
     private let colorSwatch = FlippedLayerView()
     private let colorHexLabel = makeLabel(size: 13.5, weight: .semibold, mono: true)
@@ -635,9 +636,15 @@ private final class ClipboardCardCellView: NSTableCellView {
         bodyLabel.cell?.truncatesLastVisibleLine = true
         cardView.addSubview(bodyLabel)
 
-        // Body: image thumbnail
+        // Body: image thumbnail + optional OCR snippet
         thumbView.wantsLayer = true
         thumbView.layer?.cornerRadius = 7
+        imageOcrLabel.maximumNumberOfLines = 3
+        imageOcrLabel.lineBreakMode = .byTruncatingTail
+        imageOcrLabel.cell?.wraps = true
+        imageOcrLabel.cell?.truncatesLastVisibleLine = true
+        imageOcrLabel.textColor = DesignTokens.Theme.Text.secondary.dynamic
+        cardView.addSubview(imageOcrLabel)
         thumbView.layer?.cornerCurve = .continuous
         thumbView.layer?.masksToBounds = true
         thumbView.imageScaling = .scaleProportionallyUpOrDown
@@ -867,6 +874,7 @@ private final class ClipboardCardCellView: NSTableCellView {
         codeBgView.isHidden = true
         bodyLabel.isHidden = true
         thumbView.isHidden = true
+        imageOcrLabel.isHidden = true
         colorSwatch.isHidden = true
         colorHexLabel.isHidden = true
         colorRgbLabel.isHidden = true
@@ -891,6 +899,18 @@ private final class ClipboardCardCellView: NSTableCellView {
                 }
             } else {
                 thumbView.image = nil
+            }
+            if let ocrText = row.item.ocr_text, !ocrText.isEmpty {
+                imageOcrLabel.isHidden = false
+                let font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+                let boldFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+                imageOcrLabel.attributedStringValue = Self.highlightedPreview(
+                    ocrText,
+                    terms: row.highlightTerms,
+                    font: font,
+                    boldFont: boldFont,
+                    baseColor: DesignTokens.Theme.Text.secondary.dynamic
+                )
             }
 
         case .color(let hexDisplay, let r, let g, let b, let a):
@@ -1045,6 +1065,10 @@ private final class ClipboardCardCellView: NSTableCellView {
 
         if !thumbView.isHidden {
             thumbView.frame = NSRect(x: innerX, y: bodyY, width: 140, height: min(68, bodyH))
+            if !imageOcrLabel.isHidden {
+                let ocrX = innerX + 150
+                imageOcrLabel.frame = NSRect(x: ocrX, y: bodyY + 2, width: max(0, innerW - 150), height: min(64, bodyH))
+            }
         } else if !colorSwatch.isHidden {
             colorSwatch.frame = NSRect(x: innerX, y: bodyY, width: 28, height: 28)
             colorHexLabel.frame = NSRect(x: innerX + 38, y: bodyY - 1, width: max(0, innerW - 38), height: 16)

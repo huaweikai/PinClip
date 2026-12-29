@@ -171,6 +171,8 @@ public static class L10n
     public static string SettingsClipConcealedDesc => I18n.T("跳过 1Password、Bitwarden、钥匙串等隐私剪贴板标记", "Skip concealed clipboard items written by password managers");
     public static string SettingsClipSecretsTitle => I18n.T("自动跳过疑似密钥与口令", "Auto-skip Suspected Secrets & API Keys");
     public static string SettingsClipSecretsDesc => I18n.T("跳过包含 API Key、私钥、Bearer Token 或密码键值对的文本（不影响普通邮箱与 IP）", "Skip text matching API keys, private keys, Bearer tokens, or secret key-value pairs (keeps normal emails and IPs)");
+    public static string SettingsClipImageOcrTitle => I18n.T("后台索引图片文字（以文搜图）", "Index Clipboard Image Text (OCR Search)");
+    public static string SettingsClipImageOcrDesc => I18n.T("图片入库后低优先级运行本地 OCR 提取文字索引，支持按关键词或拼音直接搜出历史截图", "Extract text from copied images offline in the background so screenshots can be searched by text or Pinyin");
     public static string SettingsClipIgnoredAppsSection => I18n.T("忽略应用列表", "IGNORED APPS");
     public static string SettingsClipIgnoredAppsTitle => I18n.T("不记录以下应用的复制内容", "Exclude Apps from Clipboard History");
     public static string SettingsClipIgnoredAppsDesc => I18n.T("支持应用名称、Bundle ID（macOS）或可执行文件名（Windows），对文本与图片同时生效", "Matches app name, macOS Bundle ID, or Windows executable name for both text and images");

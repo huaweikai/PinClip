@@ -35,6 +35,9 @@ pub struct ClipboardSettings {
     /// App names, bundle IDs (macOS), or executable names/paths (Windows) whose copies are never recorded.
     #[serde(default)]
     pub ignored_apps: Vec<String>,
+    /// Extract local OCR text in the background for copied images so screenshots can be searched by text.
+    #[serde(default)]
+    pub index_image_ocr: bool,
     /// Maximum unpinned items to retain (0 = unlimited).
     #[serde(default = "default_max_items")]
     pub max_items: u32,
@@ -49,6 +52,7 @@ impl Default for ClipboardSettings {
             ignore_concealed: true,
             ignore_secrets: false,
             ignored_apps: Vec::new(),
+            index_image_ocr: false,
             max_items: default_max_items(),
             retention_days: default_retention_days(),
         }
@@ -391,6 +395,7 @@ mod tests {
             serde_json::from_str(r#"{"ignore_concealed":true,"max_items":200,"retention_days":7}"#)
                 .unwrap();
         assert!(!legacy.ignore_secrets);
+        assert!(!legacy.index_image_ocr);
         assert!(legacy.ignored_apps.is_empty());
 
         let cleaned = sanitize_ignored_apps(vec![

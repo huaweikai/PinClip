@@ -161,6 +161,8 @@
   "settings_clip_concealed_desc": "Skip concealed clipboard items written by password managers",
   "settings_clip_secrets_title": "Auto-skip Suspected Secrets & API Keys",
   "settings_clip_secrets_desc": "Skip text matching API keys, private keys, Bearer tokens, or secret key-value pairs (keeps normal emails and IPs)",
+  "settings_clip_image_ocr_title": "Index Clipboard Image Text (OCR Search)",
+  "settings_clip_image_ocr_desc": "Extract text from copied images offline in the background so screenshots can be searched by text or Pinyin",
   "settings_clip_ignored_apps_section": "IGNORED APPS",
   "settings_clip_ignored_apps_title": "Exclude Apps from Clipboard History",
   "settings_clip_ignored_apps_desc": "Matches app name, macOS Bundle ID, or Windows executable name for both text and images",

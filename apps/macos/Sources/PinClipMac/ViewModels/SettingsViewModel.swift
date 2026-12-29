@@ -61,6 +61,7 @@ final class SettingsViewModel: ObservableObject {
     @Published var launchAtLogin: Bool = false
     @Published var ignoreConcealed: Bool = true
     @Published var ignoreSecrets: Bool = false
+    @Published var indexImageOcr: Bool = false
     @Published var ignoredApps: [String] = []
     @Published var ignoredAppDraft: String = ""
     @Published private(set) var knownApps: [KnownAppItem] = []
@@ -156,6 +157,7 @@ final class SettingsViewModel: ObservableObject {
             privacyRedactAvatars = snapshot.resolvedPrivacyRedactAvatars
             ignoreConcealed = snapshot.clipboard.ignore_concealed
             ignoreSecrets = snapshot.clipboard.ignore_secrets
+            indexImageOcr = snapshot.clipboard.index_image_ocr
             ignoredApps = snapshot.clipboard.ignored_apps
             maxItems = Int(snapshot.clipboard.max_items)
             retentionDays = Int(snapshot.clipboard.retention_days)
@@ -365,11 +367,13 @@ final class SettingsViewModel: ObservableObject {
                 ignore_concealed: ignoreConcealed,
                 ignore_secrets: ignoreSecrets,
                 ignored_apps: ignoredApps,
+                index_image_ocr: indexImageOcr,
                 max_items: UInt32(max(0, maxItems)),
                 retention_days: UInt32(max(0, retentionDays))
             ))
             ignoreConcealed = saved.ignore_concealed
             ignoreSecrets = saved.ignore_secrets
+            indexImageOcr = saved.index_image_ocr
             ignoredApps = saved.ignored_apps
             maxItems = Int(saved.max_items)
             retentionDays = Int(saved.retention_days)

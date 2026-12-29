@@ -235,6 +235,8 @@ public partial class SettingsWindow : Window
         ConcealedDesc.Text = L10n.SettingsClipConcealedDesc;
         SecretsTitle.Text = L10n.SettingsClipSecretsTitle;
         SecretsDesc.Text = L10n.SettingsClipSecretsDesc;
+        ImageOcrTitle.Text = L10n.SettingsClipImageOcrTitle;
+        ImageOcrDesc.Text = L10n.SettingsClipImageOcrDesc;
         IgnoredAppsTitle.Text = L10n.SettingsClipIgnoredAppsTitle;
         IgnoredAppsDesc.Text = L10n.SettingsClipIgnoredAppsDesc;
         IgnoredAppInputBox.ToolTip = L10n.SettingsClipIgnoredAppsPlaceholder;
@@ -342,6 +344,7 @@ public partial class SettingsWindow : Window
 
         IgnoreConcealedCheck.IsChecked = appSettings.Clipboard.IgnoreConcealed;
         IgnoreSecretsCheck.IsChecked = appSettings.Clipboard.IgnoreSecrets;
+        IndexImageOcrCheck.IsChecked = appSettings.Clipboard.IndexImageOcr;
         _ignoredApps = appSettings.Clipboard.IgnoredApps?.ToList() ?? [];
         MaxItemsBox.Text = appSettings.Clipboard.MaxItems.ToString();
         RetentionDaysBox.Text = appSettings.Clipboard.RetentionDays.ToString();
@@ -672,12 +675,14 @@ public partial class SettingsWindow : Window
             {
                 IgnoreConcealed = IgnoreConcealedCheck.IsChecked == true,
                 IgnoreSecrets = IgnoreSecretsCheck.IsChecked == true,
+                IndexImageOcr = IndexImageOcrCheck.IsChecked == true,
                 IgnoredApps = _ignoredApps.ToList(),
                 MaxItems = maxItems,
                 RetentionDays = retentionDays
             });
             IgnoreConcealedCheck.IsChecked = saved.IgnoreConcealed;
             IgnoreSecretsCheck.IsChecked = saved.IgnoreSecrets;
+            IndexImageOcrCheck.IsChecked = saved.IndexImageOcr;
             _ignoredApps = saved.IgnoredApps?.ToList() ?? [];
             MaxItemsBox.Text = saved.MaxItems.ToString();
             RetentionDaysBox.Text = saved.RetentionDays.ToString();

@@ -35,6 +35,7 @@ public partial class ClipboardWindow : Window
     private string _activeFilter = "all";
     private bool _suppressDeactivate;
     private bool _suppressFilterEvents;
+    private bool _isImeComposing;
     private bool _hasPlayedEntrance;
     private ClipCardItem? _previewCard;
     private long _previewGeneration;
@@ -152,6 +153,10 @@ public partial class ClipboardWindow : Window
 
         ClipListBox.PreviewMouseLeftButtonDown += ClipListBox_PreviewMouseLeftButtonDown;
         ClipListBox.PreviewMouseMove += ClipListBox_PreviewMouseMove;
+        TextCompositionManager.AddPreviewTextInputStartHandler(SearchBox, (_, _) => _isImeComposing = true);
+        TextCompositionManager.AddPreviewTextInputUpdateHandler(SearchBox, (_, e) => _isImeComposing = !string.IsNullOrEmpty(e.TextComposition.CompositionText));
+        TextCompositionManager.AddPreviewTextInputHandler(SearchBox, (_, _) => _isImeComposing = false);
+        SearchBox.LostKeyboardFocus += (_, _) => _isImeComposing = false;
 
         RefreshLocalizedText();
     }
@@ -1688,6 +1693,11 @@ public partial class ClipboardWindow : Window
                 e.Handled = true;
                 ConfirmEdit();
             }
+            return;
+        }
+
+        if (e.Key == Key.ImeProcessed || _isImeComposing)
+        {
             return;
         }
 

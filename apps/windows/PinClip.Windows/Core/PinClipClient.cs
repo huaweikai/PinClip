@@ -57,6 +57,7 @@ public sealed class PinClipClient : IDisposable
 
     public void StartClipboardWatcher()
     {
+        try { InvokeVoid("clipboard_set_bundled_packs_dir", new { bundled_packs_dir = BundledPacksDir }); } catch { }
         _handleLock.EnterReadLock();
         try
         {

@@ -6,6 +6,7 @@ struct ClipboardSettings: Codable, Equatable {
     var ignore_concealed: Bool
     var ignore_secrets: Bool
     var ignored_apps: [String]
+    var index_image_ocr: Bool
     var max_items: UInt32
     var retention_days: UInt32
 
@@ -13,12 +14,14 @@ struct ClipboardSettings: Codable, Equatable {
         ignore_concealed: Bool = true,
         ignore_secrets: Bool = false,
         ignored_apps: [String] = [],
+        index_image_ocr: Bool = false,
         max_items: UInt32 = 500,
         retention_days: UInt32 = 30
     ) {
         self.ignore_concealed = ignore_concealed
         self.ignore_secrets = ignore_secrets
         self.ignored_apps = ignored_apps
+        self.index_image_ocr = index_image_ocr
         self.max_items = max_items
         self.retention_days = retention_days
     }
@@ -28,6 +31,7 @@ struct ClipboardSettings: Codable, Equatable {
         ignore_concealed = try c.decodeIfPresent(Bool.self, forKey: .ignore_concealed) ?? true
         ignore_secrets = try c.decodeIfPresent(Bool.self, forKey: .ignore_secrets) ?? false
         ignored_apps = try c.decodeIfPresent([String].self, forKey: .ignored_apps) ?? []
+        index_image_ocr = try c.decodeIfPresent(Bool.self, forKey: .index_image_ocr) ?? false
         max_items = try c.decodeIfPresent(UInt32.self, forKey: .max_items) ?? 500
         retention_days = try c.decodeIfPresent(UInt32.self, forKey: .retention_days) ?? 30
     }
@@ -98,6 +102,7 @@ struct ClipItem: Codable, Identifiable, Equatable {
     let source_app: String?
     let source_app_name: String?
     let content_truncated: Bool?
+    let ocr_text: String?
 
     var isImage: Bool { kind == "image" }
     var isContentTruncated: Bool { content_truncated == true }
@@ -611,6 +616,7 @@ final class PinClipClient: ObservableObject {
     }
 
     func startClipboardWatcher() {
+        try? invokeVoid("clipboard_set_bundled_packs_dir", payload: Self.packsPayload([:]))
         try? withReadHandle { current in
             pinclip_start_clipboard_watcher(current)
         }
@@ -691,6 +697,7 @@ final class PinClipClient: ObservableObject {
             "ignore_concealed": settings.ignore_concealed,
             "ignore_secrets": settings.ignore_secrets,
             "ignored_apps": settings.ignored_apps,
+            "index_image_ocr": settings.index_image_ocr,
             "max_items": settings.max_items,
             "retention_days": settings.retention_days
         ])

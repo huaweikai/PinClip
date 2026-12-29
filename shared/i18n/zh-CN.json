@@ -161,6 +161,8 @@
   "settings_clip_concealed_desc": "跳过 1Password、Bitwarden、钥匙串等隐私剪贴板标记",
   "settings_clip_secrets_title": "自动跳过疑似密钥与口令",
   "settings_clip_secrets_desc": "跳过包含 API Key、私钥、Bearer Token 或密码键值对的文本（不影响普通邮箱与 IP）",
+  "settings_clip_image_ocr_title": "后台索引图片文字（以文搜图）",
+  "settings_clip_image_ocr_desc": "图片入库后低优先级运行本地 OCR 提取文字索引，支持按关键词或拼音直接搜出历史截图",
   "settings_clip_ignored_apps_section": "忽略应用列表",
   "settings_clip_ignored_apps_title": "不记录以下应用的复制内容",
   "settings_clip_ignored_apps_desc": "支持应用名称、Bundle ID（macOS）或可执行文件名（Windows），对文本与图片同时生效",

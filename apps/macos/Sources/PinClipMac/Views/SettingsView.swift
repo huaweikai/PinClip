@@ -577,6 +577,19 @@ struct SettingsView: View {
                     Divider().padding(.leading, 56)
 
                     IconSettingsRow(
+                        icon: PinClipIcons.ocrTranslate,
+                        iconTint: .teal,
+                        title: locale.str(L10n.Settings.clipImageOcrTitle),
+                        subtitle: locale.str(L10n.Settings.clipImageOcrDesc)
+                    ) {
+                        Toggle("", isOn: $vm.indexImageOcr)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                    }
+
+                    Divider().padding(.leading, 56)
+
+                    IconSettingsRow(
                         icon: "cylinder.split.1x2.fill",
                         iconTint: .blue,
                         title: locale.t("最大未置顶条数（0 = 不限）", "Max Unpinned Items (0 = Unlimited)"),

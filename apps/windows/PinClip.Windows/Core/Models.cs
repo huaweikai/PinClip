@@ -13,6 +13,9 @@ public sealed class ClipboardSettings
     [JsonPropertyName("ignored_apps")]
     public List<string> IgnoredApps { get; set; } = [];
 
+    [JsonPropertyName("index_image_ocr")]
+    public bool IndexImageOcr { get; set; }
+
     [JsonPropertyName("max_items")]
     public uint MaxItems { get; set; } = 500;
 
@@ -153,12 +156,15 @@ public sealed class ClipItem
     [JsonPropertyName("content_truncated")]
     public bool ContentTruncated { get; set; }
 
+    [JsonPropertyName("ocr_text")]
+    public string? OcrText { get; set; }
+
     [JsonIgnore]
     public bool IsImage => string.Equals(Kind, "image", StringComparison.OrdinalIgnoreCase);
 
     [JsonIgnore]
     public string DisplayPreview => IsImage
-        ? $"{Content}"
+        ? (!string.IsNullOrWhiteSpace(OcrText) ? OcrText : $"{Content}")
         : Content.Replace("\r\n", " ").Replace('\n', ' ').Trim();
 }
 

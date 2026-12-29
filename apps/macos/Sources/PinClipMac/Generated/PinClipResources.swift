@@ -190,6 +190,8 @@ enum L10n {
         static let clipConcealedDesc = L10nText(zh: "跳过 1Password、Bitwarden、钥匙串等隐私剪贴板标记", en: "Skip concealed clipboard items written by password managers")
         static let clipSecretsTitle = L10nText(zh: "自动跳过疑似密钥与口令", en: "Auto-skip Suspected Secrets & API Keys")
         static let clipSecretsDesc = L10nText(zh: "跳过包含 API Key、私钥、Bearer Token 或密码键值对的文本（不影响普通邮箱与 IP）", en: "Skip text matching API keys, private keys, Bearer tokens, or secret key-value pairs (keeps normal emails and IPs)")
+        static let clipImageOcrTitle = L10nText(zh: "后台索引图片文字（以文搜图）", en: "Index Clipboard Image Text (OCR Search)")
+        static let clipImageOcrDesc = L10nText(zh: "图片入库后低优先级运行本地 OCR 提取文字索引，支持按关键词或拼音直接搜出历史截图", en: "Extract text from copied images offline in the background so screenshots can be searched by text or Pinyin")
         static let clipIgnoredAppsSection = L10nText(zh: "忽略应用列表", en: "IGNORED APPS")
         static let clipIgnoredAppsTitle = L10nText(zh: "不记录以下应用的复制内容", en: "Exclude Apps from Clipboard History")
         static let clipIgnoredAppsDesc = L10nText(zh: "支持应用名称、Bundle ID（macOS）或可执行文件名（Windows），对文本与图片同时生效", en: "Matches app name, macOS Bundle ID, or Windows executable name for both text and images")

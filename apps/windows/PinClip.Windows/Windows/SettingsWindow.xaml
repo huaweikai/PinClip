@@ -361,6 +361,24 @@
                     </Border>
 
                     <Border Style="{StaticResource SettingsCardStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{DynamicResource PinAccentSoftBrush}" Margin="0,0,12,0" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE8B4;" FontFamily="{StaticResource PinIconFont}" FontSize="15" Foreground="{DynamicResource PinAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock x:Name="ImageOcrTitle" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                <TextBlock x:Name="ImageOcrDesc" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                            </StackPanel>
+                            <CheckBox x:Name="IndexImageOcrCheck" Grid.Column="2" Style="{StaticResource FluentToggleSwitchStyle}" VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingsCardStyle}">
                         <StackPanel>
                             <Grid>
                                 <Grid.ColumnDefinitions>

@@ -179,9 +179,11 @@ impl PinClipCore {
                 *guard = Some(listener::spawn_listener(self.clipboard.clone()));
             }
         }
+        self.clipboard.ensure_ocr_indexer();
     }
 
     pub fn stop_clipboard_watcher(&self) {
+        self.clipboard.stop_ocr_indexer();
         if let Ok(mut guard) = self.listener_handle.lock() {
             if let Some(handle) = guard.take() {
                 handle.stop();

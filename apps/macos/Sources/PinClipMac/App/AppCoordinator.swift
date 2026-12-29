@@ -1584,6 +1584,11 @@ private final class ClipboardPanelController {
             guard let self, self.isVisible, let vm = self.viewModel else { return event }
             // While editing, let the text view own all keys (Esc / ⌘↩ handled by the overlay).
             if vm.isEditing { return event }
+            // Never intercept Space / Enter / Arrows / Esc / Tab while an IME (e.g. Chinese Pinyin)
+            // is actively composing marked text in the search field.
+            if let textInput = self.panel?.firstResponder as? NSTextInputClient, textInput.hasMarkedText() {
+                return event
+            }
             if vm.isDiffOpen {
                 if Int(event.keyCode) == kVK_Escape {
                     vm.handleEscape()
@@ -1632,6 +1637,9 @@ private final class ClipboardPanelController {
                 vm.togglePreviewForSelected()
                 return nil
             case kVK_Space where mods.isEmpty && vm.query.isEmpty:
+                if let editor = self.panel?.firstResponder as? NSTextView, !editor.string.isEmpty {
+                    return event
+                }
                 vm.togglePreviewForSelected()
                 return nil
             case kVK_ANSI_P where mods == [.command, .shift]:

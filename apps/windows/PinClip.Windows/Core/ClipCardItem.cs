@@ -210,7 +210,7 @@ public sealed class ClipCardItem : INotifyPropertyChanged
                 item: item,
                 quickIndex: quickIndex,
                 visualKind: ClipVisualKind.Image,
-                previewText: L10n.ClipboardKindImage,
+                previewText: !string.IsNullOrWhiteSpace(item.OcrText) ? item.OcrText : L10n.ClipboardKindImage,
                 charCount: 0,
                 kindLabel: L10n.ClipboardKindImage,
                 metricText: dim,

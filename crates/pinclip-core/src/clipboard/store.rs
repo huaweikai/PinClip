@@ -68,6 +68,9 @@ pub struct ClipItem {
     /// Human-readable name of the app that copied the item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_app_name: Option<String>,
+    /// Background-extracted OCR text preview for image items (used for text-to-image search).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocr_text: Option<String>,
 }
 
 /// Identity of the application that put an item on the system clipboard.
@@ -138,6 +141,7 @@ impl ClipboardStore {
         ensure_column(&conn, "clipboard_items", "source_app", "TEXT")?;
         ensure_column(&conn, "clipboard_items", "source_app_name", "TEXT")?;
         ensure_column(&conn, "clipboard_items", "pinyin_index", "TEXT")?;
+        ensure_column(&conn, "clipboard_items", "ocr_text", "TEXT")?;
 
         let store = Self {
             conn,
@@ -507,6 +511,7 @@ impl ClipboardStore {
         let source_app = if has_col("source_app") { "source_app" } else { "NULL" };
         let source_app_name = if has_col("source_app_name") { "source_app_name" } else { "NULL" };
         let pinyin_index = if has_col("pinyin_index") { "pinyin_index" } else { "NULL" };
+        let ocr_text = if has_col("ocr_text") { "ocr_text" } else { "NULL" };
 
         let has_local_history: i64 = self
             .conn
@@ -530,8 +535,8 @@ impl ClipboardStore {
             .map_err(|e| e.to_string())?;
         tx.execute(
             &format!(
-                "INSERT INTO clipboard_items (id, kind, content, content_hash, pinyin_index, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name) \
-                 SELECT id, kind, content, content_hash, {pinyin_index}, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, {source_app}, {source_app_name} \
+                "INSERT INTO clipboard_items (id, kind, content, content_hash, pinyin_index, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text) \
+                 SELECT id, kind, content, content_hash, {pinyin_index}, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, {source_app}, {source_app_name}, {ocr_text} \
                  FROM restored.clipboard_items"
             ),
             [],
@@ -570,7 +575,7 @@ impl ClipboardStore {
         let parsed = parse_search_query(req.query.as_deref().unwrap_or(""));
 
         let mut sql = String::from(
-            "SELECT id, kind, content, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name
+            "SELECT id, kind, content, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text
              FROM clipboard_items WHERE 1=1",
         );
         let mut like_params: Vec<String> = Vec::new();
@@ -594,7 +599,7 @@ impl ClipboardStore {
             like_params.push(format!("%{}%", escape_like(term)));
             let idx = like_params.len();
             sql.push_str(&format!(
-                " AND (content LIKE ?{idx} ESCAPE '\\' OR pinyin_index LIKE ?{idx} ESCAPE '\\')"
+                " AND (content LIKE ?{idx} ESCAPE '\\' OR pinyin_index LIKE ?{idx} ESCAPE '\\' OR ocr_text LIKE ?{idx} ESCAPE '\\')"
             ));
         }
 
@@ -659,6 +664,9 @@ impl ClipboardStore {
                 content_truncated,
                 source_app: row.get(10)?,
                 source_app_name: row.get(11)?,
+                ocr_text: row
+                    .get::<_, Option<String>>(12)?
+                    .and_then(|raw| compact_ocr_preview(&raw, 240)),
             })
         };
 
@@ -728,11 +736,67 @@ impl ClipboardStore {
         Ok(apps)
     }
 
+    /// Stores background-extracted OCR text (and its pinyin search index) for an image item.
+    /// Stores `""` when OCR found no text so the image is not repeatedly re-scanned.
+    pub fn set_image_ocr_text(&mut self, id: i64, raw_text: &str) -> Result<bool, String> {
+        let cleaned = compact_ocr_preview(raw_text, 4000).unwrap_or_default();
+        let pinyin = build_pinyin_index(&cleaned);
+        let updated = self
+            .conn
+            .execute(
+                "UPDATE clipboard_items SET ocr_text = ?1, pinyin_index = ?2 WHERE id = ?3 AND kind = 'image'",
+                params![cleaned, pinyin, id],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(updated > 0 && !cleaned.is_empty())
+    }
+
+    /// Returns `(id, image_path)` if the given image item has not yet been OCR-indexed (`ocr_text IS NULL`).
+    pub fn get_unindexed_image(&self, id: i64) -> Result<Option<(i64, String)>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, image_path FROM clipboard_items
+                 WHERE id = ?1 AND kind = 'image' AND ocr_text IS NULL AND image_path IS NOT NULL AND TRIM(image_path) != ''",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt.query(params![id]).map_err(|e| e.to_string())?;
+        if let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let row_id: i64 = row.get(0).map_err(|e| e.to_string())?;
+            let path: String = row.get(1).map_err(|e| e.to_string())?;
+            Ok(Some((row_id, path)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Returns recent image items that do not have an OCR index yet, newest first.
+    pub fn list_unindexed_images(&self, limit: usize) -> Result<Vec<(i64, String)>, String> {
+        let cap = limit.clamp(1, 200) as i64;
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, image_path FROM clipboard_items
+                 WHERE kind = 'image' AND ocr_text IS NULL AND image_path IS NOT NULL AND TRIM(image_path) != ''
+                 ORDER BY updated_at DESC
+                 LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt.query(params![cap]).map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let row_id: i64 = row.get(0).map_err(|e| e.to_string())?;
+            let path: String = row.get(1).map_err(|e| e.to_string())?;
+            out.push((row_id, path));
+        }
+        Ok(out)
+    }
+
     pub fn get_by_id(&self, id: i64) -> Result<Option<(ClipItem, String)>, String> {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, kind, content, content_hash, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name
+                "SELECT id, kind, content, content_hash, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text
                  FROM clipboard_items WHERE id = ?1",
             )
             .map_err(|e| e.to_string())?;
@@ -772,6 +836,10 @@ impl ClipboardStore {
                     content_truncated: false,
                     source_app: row.get(11).map_err(|e| e.to_string())?,
                     source_app_name: row.get(12).map_err(|e| e.to_string())?,
+                    ocr_text: row
+                        .get::<_, Option<String>>(13)
+                        .map_err(|e| e.to_string())?
+                        .and_then(|raw| compact_ocr_preview(&raw, 240)),
                 },
                 hash,
             )))
@@ -1078,6 +1146,38 @@ fn escape_like(input: &str) -> String {
         .replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_")
+}
+
+fn compact_ocr_preview(raw: &str, max_chars: usize) -> Option<String> {
+    let mut out = String::new();
+    let mut prev_space = false;
+    let mut count = 0usize;
+    for ch in raw.trim().chars() {
+        if ch.is_whitespace() {
+            if !prev_space && !out.is_empty() {
+                if count >= max_chars {
+                    out.push('…');
+                    break;
+                }
+                out.push(' ');
+                count += 1;
+                prev_space = true;
+            }
+        } else {
+            if count >= max_chars {
+                out.push('…');
+                break;
+            }
+            out.push(ch);
+            count += 1;
+            prev_space = false;
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
 }
 
 fn read_png_as_data_url(path: &str) -> Option<String> {
@@ -1567,6 +1667,40 @@ mod tests {
         assert_eq!(q("EXAMPLE type:link").len(), 1);
         assert_eq!(q("EXAMPLE type:image").len(), 0);
         assert!(q("app:missing").is_empty());
+
+        // Image OCR indexing enables text & pinyin search for screenshots
+        let unindexed = store.list_unindexed_images(10).unwrap();
+        assert_eq!(unindexed.len(), 1);
+        assert_eq!(unindexed[0].0, img_id);
+        assert!(store
+            .set_image_ocr_text(img_id, "订单号 ORD-2026-8899\n连接超时报错")
+            .unwrap());
+        assert!(store.list_unindexed_images(10).unwrap().is_empty());
+
+        let ocr_hits = store
+            .list(&ClipQuery {
+                query: Some("ORD-2026-8899".to_string()),
+                limit: Some(50),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(ocr_hits.len(), 1);
+        assert_eq!(ocr_hits[0].id, img_id);
+        assert!(ocr_hits[0]
+            .ocr_text
+            .as_deref()
+            .unwrap_or("")
+            .contains("订单号"));
+
+        let pinyin_ocr_hits = store
+            .list(&ClipQuery {
+                query: Some("baocuo".to_string()),
+                limit: Some(50),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(pinyin_ocr_hits.len(), 1);
+        assert_eq!(pinyin_ocr_hits[0].id, img_id);
 
         let _ = fs::remove_dir_all(dir);
     }
