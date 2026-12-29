@@ -800,7 +800,6 @@ impl ClipboardStore {
             let idx = like_params.len();
             sql.push_str(&format!(" AND note LIKE ?{idx} ESCAPE '\\'"));
         }
-
         let has_post_filter = !parsed.visual_kinds.is_empty() || !parsed.app_terms.is_empty();
         sql.push_str(" ORDER BY updated_at DESC");
         if !has_post_filter {
@@ -810,10 +809,31 @@ impl ClipboardStore {
         let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
 
         let summary_only = req.summary_only;
-        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<ClipItem> {
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Option<ClipItem>> {
+            let source_app: Option<String> = row.get(10)?;
+            let source_app_name: Option<String> = row.get(11)?;
+            if !parsed.app_terms.is_empty() {
+                let name = source_app_name.as_deref().unwrap_or("").to_lowercase();
+                let id = source_app.as_deref().unwrap_or("").to_lowercase();
+                if !parsed
+                    .app_terms
+                    .iter()
+                    .all(|term| name.contains(term) || id.contains(term))
+                {
+                    return Ok(None);
+                }
+            }
+
             let kind_str: String = row.get(1)?;
             let kind = ClipKind::from_str(&kind_str);
             let raw_content: String = row.get(2)?;
+            let meta = classify_clip_content(&kind, &raw_content);
+            if !parsed.visual_kinds.is_empty()
+                && !parsed.visual_kinds.iter().any(|want| want == meta.visual_kind)
+            {
+                return Ok(None);
+            }
+
             let image_path: Option<String> = row.get(3)?;
             let thumb_path: Option<String> = row.get(4)?;
             let width: Option<i64> = row.get(5)?;
@@ -835,7 +855,6 @@ impl ClipboardStore {
                 None
             };
 
-            let meta = classify_clip_content(&kind, &raw_content);
             let has_placeholders = kind == ClipKind::Text && row.get::<_, bool>(14)?;
             let file_paths = if kind == ClipKind::File {
                 Some(parse_file_paths(&raw_content))
@@ -856,7 +875,7 @@ impl ClipboardStore {
                 (raw_content, false)
             };
 
-            Ok(ClipItem {
+            Ok(Some(ClipItem {
                 id: row.get(0)?,
                 kind,
                 content,
@@ -874,8 +893,8 @@ impl ClipboardStore {
                 color_rgba: meta.color_rgba,
                 url_host: meta.url_host,
                 content_truncated,
-                source_app: row.get(10)?,
-                source_app_name: row.get(11)?,
+                source_app,
+                source_app_name,
                 ocr_text: row
                     .get::<_, Option<String>>(12)?
                     .and_then(|raw| compact_ocr_preview(&raw, 240)),
@@ -883,39 +902,22 @@ impl ClipboardStore {
                 tags,
                 has_placeholders,
                 file_paths,
-            })
+            }))
         };
 
-        let mut items = if like_params.is_empty() {
-            stmt.query_map([], map_row)
-                .map_err(|e| e.to_string())?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())?
-        } else {
-            stmt.query_map(rusqlite::params_from_iter(like_params.iter()), map_row)
-                .map_err(|e| e.to_string())?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())?
-        };
-
-        if !parsed.visual_kinds.is_empty() {
-            items.retain(|item| {
-                let kind = item.visual_kind.as_deref().unwrap_or("");
-                parsed.visual_kinds.iter().any(|want| want == kind)
-            });
-        }
-        if !parsed.app_terms.is_empty() {
-            items.retain(|item| {
-                let name = item.source_app_name.as_deref().unwrap_or("").to_lowercase();
-                let id = item.source_app.as_deref().unwrap_or("").to_lowercase();
-                parsed
-                    .app_terms
-                    .iter()
-                    .all(|term| name.contains(term) || id.contains(term))
-            });
-        }
-        if has_post_filter {
-            items.truncate(limit);
+        // The SQL cursor already visits newest rows first. Count only accepted
+        // rows towards the limit so sparse filters can reach older matches.
+        let mut rows = stmt
+            .query(rusqlite::params_from_iter(&like_params))
+            .map_err(|e| e.to_string())?;
+        let mut items = Vec::new();
+        while items.len() < limit {
+            let Some(row) = rows.next().map_err(|e| e.to_string())? else {
+                break;
+            };
+            if let Some(item) = map_row(row).map_err(|e| e.to_string())? {
+                items.push(item);
+            }
         }
 
         Ok(items)
@@ -2060,6 +2062,57 @@ mod tests {
         assert_eq!(note_pinyin_hits[0].id, tpl_id);
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn filtered_search_applies_limit_after_matching_unicode_app_and_kind() {
+        let (mut store, dir) = temp_store("limited_unicode_app_search");
+        let editor = SourceApp {
+            id: "org.example.Ωmega".into(),
+            name: "Éditeur".into(),
+        };
+        let other = SourceApp {
+            id: "org.example.other".into(),
+            name: editor.name.clone(),
+        };
+        let (old, _) = store
+            .upsert_text("https://example.test/old", Some(&editor))
+            .unwrap();
+        let (new, _) = store
+            .upsert_text("https://example.test/new", Some(&editor))
+            .unwrap();
+        store.upsert_text("plain text", Some(&editor)).unwrap();
+        store
+            .upsert_text("https://example.test/other", Some(&other))
+            .unwrap();
+        store
+            .upsert_text("https://example.test/no-source", None)
+            .unwrap();
+        store
+            .conn
+            .execute("UPDATE clipboard_items SET updated_at = id", [])
+            .unwrap();
+
+        let mut query = ClipQuery {
+            query: Some("type:link app:ÉDITEUR app:ΩMEGA".into()),
+            limit: Some(1),
+            ..ClipQuery::default()
+        };
+        let ids = |query: &ClipQuery| {
+            store
+                .list(query)
+                .unwrap()
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&query), vec![new]);
+        query.limit = Some(2);
+        assert_eq!(ids(&query), vec![new, old]);
+        drop(store);
+        let _ = fs::remove_file(dir.join("clipboard.db"));
+        let _ = fs::remove_dir(dir.join("clipboard_images"));
+        let _ = fs::remove_dir(dir);
     }
 
     #[test]
