@@ -148,10 +148,7 @@ public partial class ClipboardWindow : Window
             });
         };
 
-        _core.ClipboardChanged += () =>
-        {
-            if (IsVisible) ReloadItems();
-        };
+        _core.ClipboardChanged += OnClipboardChanged;
 
         ClipListBox.PreviewMouseLeftButtonDown += ClipListBox_PreviewMouseLeftButtonDown;
         ClipListBox.PreviewMouseMove += ClipListBox_PreviewMouseMove;
@@ -166,6 +163,27 @@ public partial class ClipboardWindow : Window
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         Win32Interop.ApplyWin11Chrome(this, ThemeService.IsDark, Win32Interop.DWMSBT_TRANSIENTWINDOW);
+    }
+
+    private void OnClipboardChanged()
+    {
+        if (IsVisible) ReloadItems();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _core.ClipboardChanged -= OnClipboardChanged;
+        _animator.CancelPendingHide();
+        _searchDebounce.Stop();
+        _hideTrimTimer.Stop();
+        _idleCleanupTimer.Stop();
+        _pasteHideTimer.Stop();
+        _pendingPaste = null;
+        _reloadGeneration++;
+        ClosePreview();
+        CloseEdit();
+        CloseDiff();
+        base.OnClosed(e);
     }
 
     public void RefreshLocalizedText()
@@ -258,19 +276,35 @@ public partial class ClipboardWindow : Window
         _core.RestorePreviousApp();
     }
 
-    private void HidePanel()
+    internal void HideForCapture()
     {
+        if (IsVisible) HidePanel(immediately: true);
+    }
+
+    private void HidePanel(bool immediately = false)
+    {
+        _searchDebounce.Stop();
+        _reloadGeneration++;
         ClosePreview();
         CloseEdit();
         CloseDiff();
-        // Collapse fast (motion.fast + ease.exit) instead of snapping away.
-        _animator.AnimateOut(RootGrid, () =>
+        if (immediately)
         {
-            _hideTrimTimer.Stop();
-            _hideTrimTimer.Start();
-            _idleCleanupTimer.Stop();
-            _idleCleanupTimer.Start();
-        });
+            _animator.CancelPendingHide();
+            Hide();
+            ScheduleHiddenCleanup();
+            return;
+        }
+
+        _animator.AnimateOut(RootGrid, ScheduleHiddenCleanup);
+    }
+
+    private void ScheduleHiddenCleanup()
+    {
+        _hideTrimTimer.Stop();
+        _hideTrimTimer.Start();
+        _idleCleanupTimer.Stop();
+        _idleCleanupTimer.Start();
     }
 
     private void TeardownIdleCache()

@@ -56,7 +56,8 @@ PinClip/
 ├── apps/windows/
 │   ├── dev-windows.ps1 / build-windows.ps1 / installer.iss
 │   └── PinClip.Windows/
-│       ├── App.xaml.cs                   # 单实例、托盘、全局热键、窗口调度
+│       ├── App.xaml.cs                   # 单实例、托盘、全局热键、核心事件和应用启停
+│       ├── Features/                     # Clipboard（含粘贴队列）、Capture、Pins、Editor、Translate、Settings 的窗口协调器
 │       ├── Windows/                      # Clipboard / Translate / Editor / Pin / ScreenshotOverlay / Settings 窗口
 │       ├── Controls/                     # PinHUD / PinSegmented / PinSkeleton / PinScanBeam 等自绘控件
 │       ├── Platform/                     # PinMotion / ThemeService / Win32Interop / WindowAnimator / I18n ...

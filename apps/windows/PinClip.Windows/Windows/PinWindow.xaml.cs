@@ -186,6 +186,8 @@ public partial class PinWindow : Window
         Deactivated += (_, _) => RefreshFocusGlow();
     }
 
+    internal void TakeOwnershipOfImage() => _ownsTempFile = true;
+
     protected override void OnClosed(EventArgs e)
     {
         _isClosing = true;

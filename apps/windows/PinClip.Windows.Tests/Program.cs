@@ -9,6 +9,8 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using PinClip.Windows.Controls;
 using PinClip.Windows.Core;
+using PinClip.Windows.Features.Capture;
+using PinClip.Windows.Features.Pins;
 using PinClip.Windows.Platform;
 using PinClip.Windows.Windows;
 
@@ -58,8 +60,76 @@ static class Program
     {
         CheckEditableAnnotationGeometry();
         CheckPrivacyMaskCopyAndExport();
+        await CheckCoreEventDispatchAsync(core);
         await RunClipboardTestsAsync(core);
+        CheckRejectedPinOwnership(core, tempDir);
+        CheckScrollPinExportOwnership(core, tempDir);
         await RunScrollCaptureUiTestsAsync(core, tempDir);
+    }
+
+    static async Task CheckCoreEventDispatchAsync(PinClipClient core)
+    {
+        var updated = new TaskCompletionSource<PasteStackSnapshot>();
+        void OnStackChanged() => updated.TrySetResult(core.PasteStackState());
+        core.PasteStackChanged += OnStackChanged;
+        try
+        {
+            core.PasteStackStart();
+            Check(!updated.Task.IsCompleted, "Paste stack event ran inside the native call");
+            var snapshot = await updated.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Check(snapshot.Active, "Queued paste stack event could not read the updated core state");
+        }
+        finally
+        {
+            core.PasteStackChanged -= OnStackChanged;
+            core.PasteStackStop();
+        }
+    }
+
+    static void CheckRejectedPinOwnership(PinClipClient core, string tempDir)
+    {
+        var pins = new PinCoordinator(core, (_, _, _, _) => { }, (_, _, _, _) => { },
+            () => { }, () => { }, _ => { });
+        var path = Path.Combine(tempDir, "invalid-pin.png");
+        File.WriteAllText(path, "invalid PNG");
+
+        static void ExpectRejection(Action show)
+        {
+            try { show(); }
+            catch (NotSupportedException) { return; }
+            catch (FileFormatException) { return; }
+            throw new InvalidOperationException("Pin accepted an invalid PNG");
+        }
+
+        ExpectRejection(() => pins.ShowImage(path, 10, 10, ownsTempFile: false));
+        Check(File.Exists(path), "A rejected borrowed image was deleted");
+        ExpectRejection(() => pins.AcceptImage(path, 10, 10, true, null, false));
+        Check(File.Exists(path), "A rejected scroll export lost its retry file");
+        ExpectRejection(() => pins.ShowImage(path, 10, 10));
+        Check(!File.Exists(path) && pins.Count == 0, "A rejected owned image was not cleaned up");
+    }
+
+    static void CheckScrollPinExportOwnership(PinClipClient core, string tempDir)
+    {
+        var path = Path.Combine(tempDir, "scroll-pin.png");
+        File.WriteAllBytes(path, []);
+        bool fail = true;
+        int attempts = 0;
+        var exporter = new ScrollResultExporter(core, (pngPath, width, height, ownsTempFile, rect, initialOcr) =>
+        {
+            Check(pngPath == path && width == 680 && height == 760 && ownsTempFile && rect is null && !initialOcr,
+                "Scroll pin did not pass the pending file and expected pin options");
+            attempts++;
+            if (fail) throw new InvalidOperationException("pin unavailable");
+        });
+
+        Check(!exporter.TryPinPng(path, 1000, 1200, out var error) &&
+            error == "pin unavailable" && File.Exists(path),
+            "Failed pin lost the PNG needed to retry the scroll export");
+        fail = false;
+        Check(exporter.TryPinPng(path, 1000, 1200, out error) &&
+            error is null && attempts == 2 && File.Exists(path),
+            "Successful retry must leave the PNG with the pin window");
     }
 
     static void CheckEditableAnnotationGeometry()
@@ -203,7 +273,18 @@ static class Program
         var patch = await core.DevDiffPatchAsync(prefix + "a", prefix + "b", true);
         Check(patch.EndsWith("-a\n+b") && patch.Split('\n').Length == 1202, "Incomplete patch");
         Check(!copy.IsEnabled, "Closed diff was repopulated");
+
+        window.ShowActivated = false;
+        window.Show();
+        Invoke("OpenPreview", rows[0]);
+        window.HideForCapture();
+        var trim = (DispatcherTimer)type.GetField("_hideTrimTimer", flags)!.GetValue(window)!;
+        var cleanup = (DispatcherTimer)type.GetField("_idleCleanupTimer", flags)!.GetValue(window)!;
+        Check(!window.IsVisible && Control<Grid>("QuickLookOverlay").Visibility == Visibility.Collapsed,
+            "Capture must hide the clipboard and dismiss preview synchronously");
+        Check(trim.IsEnabled && cleanup.IsEnabled, "Capture hide must schedule clipboard cleanup");
         window.Close();
+        Check(!trim.IsEnabled && !cleanup.IsEnabled, "Closing the clipboard left cleanup timers active");
     }
 
     sealed class FakeScrollBackend(string tempDir) : IScrollCaptureBackend

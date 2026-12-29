@@ -57,6 +57,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
     public List<string> ApplyConfig(ShortcutConfig config)
     {
+        if (_disposed) return [];
         _currentConfig = config;
         UnregisterAll();
         var errors = new List<string>();
@@ -71,7 +72,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
     public void SetPaused(bool paused)
     {
-        if (_paused == paused) return;
+        if (_disposed || _paused == paused) return;
         _paused = paused;
         if (_paused)
         {

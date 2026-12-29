@@ -94,6 +94,7 @@ public sealed class PinClipClient : IDisposable
         var dispatcher = System.Windows.Application.Current?.Dispatcher;
         void DispatchEvent()
         {
+            if (_disposed) return;
             switch (name)
             {
                 case "clipboard:changed":
@@ -132,7 +133,9 @@ public sealed class PinClipClient : IDisposable
             }
         }
 
-        if (dispatcher is not null && !dispatcher.CheckAccess())
+        // A native callback can run inside Invoke while the handle read lock is held.
+        // Let the native call return before a WPF listener makes another core call.
+        if (dispatcher is not null)
         {
             dispatcher.BeginInvoke(DispatchEvent);
         }
