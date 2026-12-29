@@ -53,6 +53,8 @@ enum L10n {
 
     enum Menu {
         static let clipboard = L10nText(zh: "剪贴板历史", en: "Clipboard History")
+        static let pasteStack = L10nText(zh: "粘贴队列 (顺序粘贴)", en: "Paste Stack (Sequential)")
+        static let pasteStackStop = L10nText(zh: "关闭粘贴队列", en: "Close Paste Stack")
         static let translate = L10nText(zh: "划词 / 文本翻译", en: "Selection Translate")
         static let screenshotPin = L10nText(zh: "截图 & 贴图", en: "Screenshot & Pin")
         static let screenshotTranslate = L10nText(zh: "截图翻译", en: "Screenshot Translate")
@@ -638,6 +640,30 @@ enum L10n {
         static let failed = L10nText(zh: "长截图失败", en: "Scrolling capture failed")
     }
 
+    enum Stack {
+        static let title = L10nText(zh: "粘贴队列", en: "Paste Stack")
+        static let fifo = L10nText(zh: "顺序", en: "FIFO")
+        static let lifo = L10nText(zh: "倒序", en: "LIFO")
+        static let fifoTooltip = L10nText(zh: "先进先出（按复制顺序粘贴），点击切换倒序", en: "First-in first-out order; click to switch to LIFO")
+        static let lifoTooltip = L10nText(zh: "后进先出（最新复制先粘贴），点击切换顺序", en: "Last-in first-out order; click to switch to FIFO")
+        static let recordingTooltip = L10nText(zh: "正在自动收集新复制内容，点击暂停录制", en: "Auto-capturing new copies; click to pause")
+        static let pausedTooltip = L10nText(zh: "已暂停自动收集，点击恢复录制", en: "Auto-capture paused; click to resume")
+        static let emptyHint = L10nText(zh: "复制内容自动入队，或在历史面板按 ⌘⇧Q 加入", en: "Copy items to queue them, or press ⌘⇧Q in Clipboard")
+        static let emptyHintWin = L10nText(zh: "复制内容自动入队，或在历史面板按 Ctrl+Shift+Q 加入", en: "Copy items to queue them, or press Ctrl+Shift+Q in Clipboard")
+        static let nextPrefix = L10nText(zh: "下一条：", en: "Next: ")
+        static let pasteNext = L10nText(zh: "粘贴下一条", en: "Paste Next")
+        static let skip = L10nText(zh: "跳过", en: "Skip")
+        static let clear = L10nText(zh: "清空", en: "Clear")
+        static let close = L10nText(zh: "关闭", en: "Close")
+        static let itemsUnit = L10nText(zh: "项", en: "items")
+        static let imageTag = L10nText(zh: "[图片]", en: "[Image]")
+        static let addToQueue = L10nText(zh: "加入粘贴队列", en: "Add to Paste Stack")
+        static let addedToast = L10nText(zh: "已加入粘贴队列", en: "Added to Paste Stack")
+        static let panelBtn = L10nText(zh: "粘贴队列", en: "Paste Stack")
+        static let hotkeyMac = L10nText(zh: "⌥⇧V", en: "⌥⇧V")
+        static let hotkeyWin = L10nText(zh: "Alt+Shift+V", en: "Alt+Shift+V")
+    }
+
 }
 
 enum DesignTokens {
@@ -1076,6 +1102,7 @@ enum PinClipIcons {
     static let navHistory = "clock.arrow.circlepath"
     static let navAbout = "info.circle"
     static let clipboard = "clipboard"
+    static let pasteStack = "list.number"
     static let translate = "character.bubble"
     static let ocrTranslate = "text.viewfinder"
     static let screenshot = "viewfinder"

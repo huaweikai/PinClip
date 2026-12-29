@@ -171,6 +171,60 @@ public sealed class PasteResult
     public bool NeedsPermission { get; set; }
 }
 
+public sealed class PasteStackEntry
+{
+    [JsonPropertyName("item_id")]
+    public long ItemId { get; set; }
+
+    [JsonPropertyName("kind")]
+    public string Kind { get; set; } = "text";
+
+    [JsonPropertyName("preview")]
+    public string Preview { get; set; } = string.Empty;
+
+    [JsonPropertyName("image_width")]
+    public uint? ImageWidth { get; set; }
+
+    [JsonPropertyName("image_height")]
+    public uint? ImageHeight { get; set; }
+}
+
+public sealed class PasteStackSnapshot
+{
+    [JsonPropertyName("active")]
+    public bool Active { get; set; }
+
+    [JsonPropertyName("recording")]
+    public bool Recording { get; set; }
+
+    [JsonPropertyName("order")]
+    public string Order { get; set; } = "fifo";
+
+    [JsonPropertyName("count")]
+    public int Count { get; set; }
+
+    [JsonPropertyName("next_item")]
+    public PasteStackEntry? NextItem { get; set; }
+
+    [JsonPropertyName("items")]
+    public List<PasteStackEntry> Items { get; set; } = [];
+}
+
+public sealed class PasteStackPasteResult
+{
+    [JsonPropertyName("popped")]
+    public bool Popped { get; set; }
+
+    [JsonPropertyName("pasted")]
+    public bool Pasted { get; set; }
+
+    [JsonPropertyName("needs_permission")]
+    public bool NeedsPermission { get; set; }
+
+    [JsonPropertyName("snapshot")]
+    public PasteStackSnapshot Snapshot { get; set; } = new();
+}
+
 public sealed class PluginSelectOption
 {
     [JsonPropertyName("label")]

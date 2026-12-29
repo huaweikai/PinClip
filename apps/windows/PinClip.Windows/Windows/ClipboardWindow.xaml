@@ -446,7 +446,11 @@
                 BorderBrush="{DynamicResource PinDividerBrush}"
                 Background="{DynamicResource PinSidebarBrush}">
             <Grid>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                     <Border Height="19" CornerRadius="4" Background="{DynamicResource PinKeycapBrush}" BorderBrush="{DynamicResource PinBorderBrush}" BorderThickness="1" Padding="5,0" Margin="0,0,4,0" VerticalAlignment="Center">
                         <TextBlock Text="↵" FontSize="10.5" FontWeight="Medium" FontFamily="{StaticResource PinUiFont}" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource PinTextSecondaryBrush}" />
                     </Border>
@@ -468,14 +472,23 @@
                     <TextBlock x:Name="HintTab" Text="分类" FontSize="10.5" Foreground="{DynamicResource PinTextSecondaryBrush}" VerticalAlignment="Center" />
                 </StackPanel>
 
-                <Button x:Name="ClearAllBtn"
-                        Style="{StaticResource SecondaryButtonStyle}"
-                        HorizontalAlignment="Right"
-                        VerticalAlignment="Center"
-                        Padding="9,3"
-                        FontSize="10.5"
-                        Content="清空未置顶"
-                        Click="ClearAllBtn_Click" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="PasteStackBtn"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            VerticalAlignment="Center"
+                            Padding="8,3"
+                            Margin="0,0,6,0"
+                            FontSize="10.5"
+                            Content="粘贴队列"
+                            Click="PasteStackBtn_Click" />
+                    <Button x:Name="ClearAllBtn"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            VerticalAlignment="Center"
+                            Padding="9,3"
+                            FontSize="10.5"
+                            Content="清空未置顶"
+                            Click="ClearAllBtn_Click" />
+                </StackPanel>
             </Grid>
         </Border>
 

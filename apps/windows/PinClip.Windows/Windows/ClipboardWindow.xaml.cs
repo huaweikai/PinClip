@@ -170,6 +170,8 @@ public partial class ClipboardWindow : Window
         HintQuick.Text = L10n.ClipboardFooterQuick;
         HintLook.Text = L10n.ClipboardFooterLook;
         HintTab.Text = L10n.ClipboardFooterFilter;
+        PasteStackBtn.Content = L10n.StackPanelBtn;
+        PasteStackBtn.ToolTip = L10n.StackEmptyHintWin;
         ClearAllBtn.Content = L10n.ClipboardClearUnpinned;
 
         PreviewTitleText.Text = L10n.ClipboardPreviewTitle;
@@ -1740,6 +1742,21 @@ public partial class ClipboardWindow : Window
             return;
         }
 
+        if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.Q)
+        {
+            e.Handled = true;
+            if (SelectedCard is { } queueCard)
+            {
+                try
+                {
+                    _core.PasteStackEnqueue(queueCard.Id);
+                    HudLayer.Show(L10n.StackAddedToast, "\uE8FD");
+                }
+                catch { /* ignore */ }
+            }
+            return;
+        }
+
         if (Keyboard.Modifiers == ModifierKeys.Control)
         {
             // Ctrl+1..9 instant paste
@@ -1840,6 +1857,12 @@ public partial class ClipboardWindow : Window
     {
         SearchBox.Text = string.Empty;
         SearchBox.Focus();
+    }
+
+    private void PasteStackBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try { _core.PasteStackStart(); } catch { /* ignore */ }
+        HideAndRestoreFocus();
     }
 
     private void ClearAllBtn_Click(object sender, RoutedEventArgs e)

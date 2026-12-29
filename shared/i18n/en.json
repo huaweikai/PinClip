@@ -22,6 +22,8 @@
   "common_not_granted": "Required",
 
   "menu_clipboard": "Clipboard History",
+  "menu_paste_stack": "Paste Stack (Sequential)",
+  "menu_paste_stack_stop": "Close Paste Stack",
   "menu_translate": "Selection Translate",
   "menu_screenshot_pin": "Screenshot & Pin",
   "menu_screenshot_translate": "Screenshot Translate",
@@ -601,5 +603,27 @@
   "scroll_finish_pin": "Pin",
   "scroll_cancel": "Cancel",
   "scroll_copied": "Scrolling capture copied",
-  "scroll_failed": "Scrolling capture failed"
+  "scroll_failed": "Scrolling capture failed",
+
+  "stack_title": "Paste Stack",
+  "stack_fifo": "FIFO",
+  "stack_lifo": "LIFO",
+  "stack_fifo_tooltip": "First-in first-out order; click to switch to LIFO",
+  "stack_lifo_tooltip": "Last-in first-out order; click to switch to FIFO",
+  "stack_recording_tooltip": "Auto-capturing new copies; click to pause",
+  "stack_paused_tooltip": "Auto-capture paused; click to resume",
+  "stack_empty_hint": "Copy items to queue them, or press ⌘⇧Q in Clipboard",
+  "stack_empty_hint_win": "Copy items to queue them, or press Ctrl+Shift+Q in Clipboard",
+  "stack_next_prefix": "Next: ",
+  "stack_paste_next": "Paste Next",
+  "stack_skip": "Skip",
+  "stack_clear": "Clear",
+  "stack_close": "Close",
+  "stack_items_unit": "items",
+  "stack_image_tag": "[Image]",
+  "stack_add_to_queue": "Add to Paste Stack",
+  "stack_added_toast": "Added to Paste Stack",
+  "stack_panel_btn": "Paste Stack",
+  "stack_hotkey_mac": "⌥⇧V",
+  "stack_hotkey_win": "Alt+Shift+V"
 }

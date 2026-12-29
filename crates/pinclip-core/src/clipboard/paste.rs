@@ -159,6 +159,26 @@ pub fn trigger_paste_async() -> bool {
     true
 }
 
+/// Triggers synthetic paste directly into the currently focused application without
+/// switching windows (used by Paste Stack hotkey / non-activating floating HUD).
+pub fn trigger_paste_in_place_async() -> bool {
+    if !check_accessibility(false) {
+        return false;
+    }
+
+    thread::spawn(|| {
+        #[cfg(target_os = "macos")]
+        wait_for_macos_modifiers_release();
+        #[cfg(target_os = "windows")]
+        wait_and_clear_windows_modifiers();
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        thread::sleep(Duration::from_millis(35));
+        simulate_cmd_keystroke(ShortcutKey::V);
+    });
+
+    true
+}
+
 pub fn capture_selected_text(clipboard_manager: &ClipboardManager) -> Option<String> {
     if !check_accessibility(false) {
         return None;

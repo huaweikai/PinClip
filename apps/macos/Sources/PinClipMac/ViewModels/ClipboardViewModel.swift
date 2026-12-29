@@ -38,6 +38,7 @@ enum ClipboardFeedbackEvent {
     case pinned(id: Int64, nowPinned: Bool)
     case deleted
     case cleared
+    case stackAdded
     case devCopied
     case diffCopied
     case diffNeedTwo
@@ -565,6 +566,25 @@ final class ClipboardViewModel: ObservableObject {
         try? client.clearUnpinned()
         onFeedback?(.cleared)
         reloadNow()
+    }
+
+    func enqueueSelectedToPasteStack() {
+        guard let row = selectedRow else { return }
+        enqueueToPasteStack(item: row.item)
+    }
+
+    func enqueueToPasteStack(item: ClipItem) {
+        do {
+            _ = try client.pasteStackEnqueue(id: item.id)
+            onFeedback?(.stackAdded)
+        } catch {
+            // ignore
+        }
+    }
+
+    func startPasteStack() {
+        _ = try? client.pasteStackStart()
+        onDismiss(true)
     }
 
     func handleEscape() {

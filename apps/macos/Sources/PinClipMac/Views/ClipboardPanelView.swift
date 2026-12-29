@@ -45,6 +45,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     private let footerQuickHint = FooterHintView(key: "⌘1-9")
     private let footerLookHint = FooterHintView(key: "⌘Y")
     private let footerFilterHint = FooterHintView(key: "Tab")
+    private let pasteStackButton = NSButton()
     private let clearUnpinnedButton = NSButton()
 
     private let previewOverlay = QuickPreviewOverlayView()
@@ -257,6 +258,17 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         hintsStack.alignment = .centerY
         hintsStack.translatesAutoresizingMaskIntoConstraints = false
 
+        pasteStackButton.isBordered = false
+        pasteStackButton.bezelStyle = .regularSquare
+        pasteStackButton.font = .systemFont(ofSize: 11, weight: .medium)
+        pasteStackButton.image = NSImage(systemSymbolName: PinClipIcons.pasteStack, accessibilityDescription: nil)
+        pasteStackButton.imagePosition = .imageLeading
+        pasteStackButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .medium)
+        pasteStackButton.contentTintColor = DesignTokens.Theme.Accent.fg.dynamic
+        pasteStackButton.target = self
+        pasteStackButton.action = #selector(handleStartPasteStack)
+        pasteStackButton.translatesAutoresizingMaskIntoConstraints = false
+
         clearUnpinnedButton.isBordered = false
         clearUnpinnedButton.bezelStyle = .regularSquare
         clearUnpinnedButton.font = .systemFont(ofSize: 11)
@@ -266,6 +278,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         clearUnpinnedButton.translatesAutoresizingMaskIntoConstraints = false
 
         footerContainer.addSubview(hintsStack)
+        footerContainer.addSubview(pasteStackButton)
         footerContainer.addSubview(clearUnpinnedButton)
         addSubview(footerContainer)
 
@@ -274,7 +287,9 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             hintsStack.centerYAnchor.constraint(equalTo: footerContainer.centerYAnchor),
             clearUnpinnedButton.trailingAnchor.constraint(equalTo: footerContainer.trailingAnchor, constant: -12),
             clearUnpinnedButton.centerYAnchor.constraint(equalTo: footerContainer.centerYAnchor),
-            hintsStack.trailingAnchor.constraint(lessThanOrEqualTo: clearUnpinnedButton.leadingAnchor, constant: -8)
+            pasteStackButton.trailingAnchor.constraint(equalTo: clearUnpinnedButton.leadingAnchor, constant: -10),
+            pasteStackButton.centerYAnchor.constraint(equalTo: footerContainer.centerYAnchor),
+            hintsStack.trailingAnchor.constraint(lessThanOrEqualTo: pasteStackButton.leadingAnchor, constant: -8)
         ])
     }
 
@@ -609,6 +624,13 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
                 symbol: "checkmark.circle.fill",
                 tint: DesignTokens.Theme.Status.success.dynamic
             )
+        case .stackAdded:
+            PinMotion.haptic(.alignment)
+            hudToast.show(
+                text: locale.str(L10n.Stack.addedToast),
+                symbol: PinClipIcons.pasteStack,
+                tint: DesignTokens.Theme.Accent.fg.dynamic
+            )
         case .devCopied:
             hudToast.show(
                 text: locale.str(L10n.Dev.transformedCopied),
@@ -877,6 +899,8 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             string: locale.str(L10n.Clipboard.clearUnpinned),
             attributes: clearAttrs
         )
+        pasteStackButton.title = locale.str(L10n.Stack.panelBtn)
+        pasteStackButton.toolTip = locale.str(L10n.Stack.emptyHint)
         clearUnpinnedButton.toolTip = locale.str(L10n.Settings.clipClear)
     }
 
@@ -917,6 +941,10 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
 
     @objc private func handleFilterTap(_ sender: FilterPillButton) {
         vm?.filter = sender.filterTag
+    }
+
+    @objc private func handleStartPasteStack() {
+        vm?.startPasteStack()
     }
 
     @objc private func handleClearUnpinned() {

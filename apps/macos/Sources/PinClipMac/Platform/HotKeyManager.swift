@@ -7,6 +7,7 @@ enum MacHotKeyAction: UInt32, CaseIterable {
     case screenshotAnnotate = 4
     case pinClipboard = 8
     case cancelDelayCapture = 16
+    case pasteStackNext = 32
 }
 
 struct ParsedMacShortcut {
@@ -19,6 +20,7 @@ struct ParsedMacShortcut {
 final class HotKeyManager {
     private var hotKeyRefs: [EventHotKeyRef?] = []
     private var delayCancelRef: EventHotKeyRef?
+    private var pasteStackNextRef: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
     private var currentConfig: ShortcutConfig?
     private var suspended: Bool = false
@@ -31,6 +33,7 @@ final class HotKeyManager {
 
     deinit {
         unregisterDelayCancel()
+        unregisterPasteStackNext()
         unregisterAll()
         if let eventHandler {
             RemoveEventHandler(eventHandler)
@@ -71,6 +74,22 @@ final class HotKeyManager {
         guard let delayCancelRef else { return }
         UnregisterEventHotKey(delayCancelRef)
         self.delayCancelRef = nil
+    }
+
+    func registerPasteStackNext() -> Bool {
+        guard pasteStackNextRef == nil else { return true }
+        return Self.register(
+            .pasteStackNext,
+            keyCode: UInt32(kVK_ANSI_V),
+            modifiers: UInt32(optionKey | shiftKey),
+            ref: &pasteStackNextRef
+        ) == noErr
+    }
+
+    func unregisterPasteStackNext() {
+        guard let pasteStackNextRef else { return }
+        UnregisterEventHotKey(pasteStackNextRef)
+        self.pasteStackNextRef = nil
     }
 
     private static func register(

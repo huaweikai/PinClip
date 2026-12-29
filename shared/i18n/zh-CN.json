@@ -22,6 +22,8 @@
   "common_not_granted": "未授权",
 
   "menu_clipboard": "剪贴板历史",
+  "menu_paste_stack": "粘贴队列 (顺序粘贴)",
+  "menu_paste_stack_stop": "关闭粘贴队列",
   "menu_translate": "划词 / 文本翻译",
   "menu_screenshot_pin": "截图 & 贴图",
   "menu_screenshot_translate": "截图翻译",
@@ -601,5 +603,27 @@
   "scroll_finish_pin": "贴图",
   "scroll_cancel": "取消",
   "scroll_copied": "长截图已复制到剪贴板",
-  "scroll_failed": "长截图失败"
+  "scroll_failed": "长截图失败",
+
+  "stack_title": "粘贴队列",
+  "stack_fifo": "顺序",
+  "stack_lifo": "倒序",
+  "stack_fifo_tooltip": "先进先出（按复制顺序粘贴），点击切换倒序",
+  "stack_lifo_tooltip": "后进先出（最新复制先粘贴），点击切换顺序",
+  "stack_recording_tooltip": "正在自动收集新复制内容，点击暂停录制",
+  "stack_paused_tooltip": "已暂停自动收集，点击恢复录制",
+  "stack_empty_hint": "复制内容自动入队，或在历史面板按 ⌘⇧Q 加入",
+  "stack_empty_hint_win": "复制内容自动入队，或在历史面板按 Ctrl+Shift+Q 加入",
+  "stack_next_prefix": "下一条：",
+  "stack_paste_next": "粘贴下一条",
+  "stack_skip": "跳过",
+  "stack_clear": "清空",
+  "stack_close": "关闭",
+  "stack_items_unit": "项",
+  "stack_image_tag": "[图片]",
+  "stack_add_to_queue": "加入粘贴队列",
+  "stack_added_toast": "已加入粘贴队列",
+  "stack_panel_btn": "粘贴队列",
+  "stack_hotkey_mac": "⌥⇧V",
+  "stack_hotkey_win": "Alt+Shift+V"
 }

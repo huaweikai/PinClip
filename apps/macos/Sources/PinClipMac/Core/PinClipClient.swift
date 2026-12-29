@@ -108,6 +108,35 @@ struct PasteResult: Codable {
     let needs_permission: Bool
 }
 
+enum PasteStackOrder: String, Codable, Equatable {
+    case fifo
+    case lifo
+}
+
+struct PasteStackEntry: Codable, Equatable {
+    let item_id: Int64
+    let kind: String
+    let preview: String
+    let image_width: UInt32?
+    let image_height: UInt32?
+}
+
+struct PasteStackSnapshot: Codable, Equatable {
+    let active: Bool
+    let recording: Bool
+    let order: PasteStackOrder
+    let count: Int
+    let next_item: PasteStackEntry?
+    let items: [PasteStackEntry]
+}
+
+struct PasteStackPasteResult: Codable {
+    let popped: Bool
+    let pasted: Bool
+    let needs_permission: Bool
+    let snapshot: PasteStackSnapshot
+}
+
 struct BackupConfig: Codable, Equatable {
     var provider: String
     var url: String
@@ -474,6 +503,7 @@ enum PinClipCoreError: LocalizedError {
 
 enum PinClipCoreEvent: String {
     case clipboardChanged = "clipboard:changed"
+    case pasteStackChanged = "clipboard:stack-changed"
     case pluginsChanged = "translate:plugins-changed"
     case historyChanged = "translate:history-changed"
     case shortcutsChanged = "shortcuts:changed"
@@ -493,6 +523,7 @@ final class PinClipClient: ObservableObject {
     private var handle: OpaquePointer?
 
     @Published private(set) var clipboardVersion: Int = 0
+    @Published private(set) var pasteStackVersion: Int = 0
     @Published private(set) var pluginsVersion: Int = 0
     @Published private(set) var historyVersion: Int = 0
     @Published private(set) var shortcutsVersion: Int = 0
@@ -557,6 +588,8 @@ final class PinClipClient: ObservableObject {
         switch event {
         case .clipboardChanged:
             clipboardVersion &+= 1
+        case .pasteStackChanged:
+            pasteStackVersion &+= 1
         case .pluginsChanged:
             pluginsVersion &+= 1
         case .historyChanged:
@@ -764,6 +797,34 @@ final class PinClipClient: ObservableObject {
     func togglePin(id: Int64) throws -> Bool { try invoke("clipboard_toggle_pin", payload: ["id": id]) }
     func deleteItem(id: Int64) throws { try invokeVoid("clipboard_delete", payload: ["id": id]) }
     func clearUnpinned() throws { try invokeVoid("clipboard_clear_unpinned") }
+
+    // MARK: - Paste Stack
+
+    func pasteStackState() throws -> PasteStackSnapshot { try invoke("paste_stack_state") }
+    @discardableResult
+    func pasteStackStart() throws -> PasteStackSnapshot { try invoke("paste_stack_start") }
+    @discardableResult
+    func pasteStackStop() throws -> PasteStackSnapshot { try invoke("paste_stack_stop") }
+    @discardableResult
+    func pasteStackSetRecording(_ recording: Bool) throws -> PasteStackSnapshot {
+        try invoke("paste_stack_set_recording", payload: ["recording": recording])
+    }
+    @discardableResult
+    func pasteStackSetOrder(_ order: PasteStackOrder) throws -> PasteStackSnapshot {
+        try invoke("paste_stack_set_order", payload: ["order": order.rawValue])
+    }
+    @discardableResult
+    func pasteStackEnqueue(id: Int64) throws -> PasteStackSnapshot {
+        try invoke("paste_stack_enqueue", payload: ["id": id])
+    }
+    @discardableResult
+    func pasteStackSkip() throws -> PasteStackSnapshot { try invoke("paste_stack_skip") }
+    @discardableResult
+    func pasteStackClear() throws -> PasteStackSnapshot { try invoke("paste_stack_clear") }
+    @discardableResult
+    func pasteStackPasteNext(autoPaste: Bool = true) throws -> PasteStackPasteResult {
+        try invoke("paste_stack_paste_next", payload: ["auto_paste": autoPaste])
+    }
 
     func captureSelectedText() -> String? {
         try? invoke("capture_selected_text")

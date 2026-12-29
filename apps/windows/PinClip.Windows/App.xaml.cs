@@ -31,6 +31,8 @@ public partial class App : System.Windows.Application
     private (IntPtr Monitor, Rect NormalizedRect)? _lastCaptureRegion;
     private RecordRegionWindow? _recordRegionWindow;
     private ScrollCaptureWindow? _scrollCaptureWindow;
+    private PasteStackWindow? _pasteStackWindow;
+    private bool _pasteStackHasHotkey;
     private readonly Dictionary<Guid, EditorWindow> _editorsByPin = [];
     private SettingsWindow? _settingsWindow;
     private readonly List<PinWindow> _pinWindows = [];
@@ -97,7 +99,8 @@ public partial class App : System.Windows.Application
             pinClipboard: PinCurrentClipboard,
             repeatLastCapture: () => StartScreenshotFlow("annotate", useLastRegion: true),
             startDelayCapture3s: () => StartDelayCapture(3, "annotate"),
-            startDelayCapture5s: () => StartDelayCapture(5, "annotate"));
+            startDelayCapture5s: () => StartDelayCapture(5, "annotate"),
+            togglePasteStack: TogglePasteStack);
 
         var shortcuts = Core.GetShortcuts();
         var hotkeyErrors = Hotkeys.ApplyConfig(shortcuts);
@@ -109,6 +112,7 @@ public partial class App : System.Windows.Application
             I18n.SetLocale(latest.ResolvedLocale);
             RefreshTrayMenu();
             _clipboardWindow?.RefreshLocalizedText();
+            _pasteStackWindow?.RefreshLocalizedText();
             _translateWindow?.RefreshLocalizedText();
             foreach (var editor in _editorsByPin.Values) editor.RefreshLocalizedText();
             _settingsWindow?.RefreshLocalizedText();
@@ -150,6 +154,8 @@ public partial class App : System.Windows.Application
             Hotkeys.ApplyConfig(latest);
             RefreshTrayMenu(latest);
         };
+
+        Core.PasteStackChanged += SyncPasteStackWindow;
 
         Core.StartClipboardWatcher();
         StartAutoBackupTimer();
@@ -237,7 +243,107 @@ public partial class App : System.Windows.Application
             case HotkeyAction.CancelDelayCapture:
                 CancelDelayCapture();
                 break;
+            case HotkeyAction.PasteStackNext:
+                PerformPasteStackNext();
+                break;
         }
+    }
+
+    private void TogglePasteStack()
+    {
+        try
+        {
+            var snap = Core.PasteStackState();
+            if (snap.Active) Core.PasteStackStop();
+            else Core.PasteStackStart();
+        }
+        catch { /* ignore */ }
+        SyncPasteStackWindow();
+    }
+
+    private void SyncPasteStackWindow()
+    {
+        PasteStackSnapshot snap;
+        try
+        {
+            snap = Core.PasteStackState();
+        }
+        catch
+        {
+            ClosePasteStackWindow();
+            return;
+        }
+
+        if (!snap.Active)
+        {
+            ClosePasteStackWindow();
+            RefreshTrayMenu();
+            return;
+        }
+
+        if (!_pasteStackHasHotkey)
+        {
+            _pasteStackHasHotkey = Hotkeys.RegisterPasteStackNext();
+        }
+
+        if (_pasteStackWindow is not null)
+        {
+            _pasteStackWindow.UpdateState(snap, _pasteStackHasHotkey);
+        }
+        else
+        {
+            _pasteStackWindow = new PasteStackWindow(
+                snap,
+                _pasteStackHasHotkey,
+                onPasteNext: PerformPasteStackNext,
+                onSkip: () => { try { Core.PasteStackSkip(); } catch { } },
+                onToggleRecording: () =>
+                {
+                    try
+                    {
+                        var cur = Core.PasteStackState();
+                        Core.PasteStackSetRecording(!cur.Recording);
+                    }
+                    catch { }
+                },
+                onToggleOrder: () =>
+                {
+                    try
+                    {
+                        var cur = Core.PasteStackState();
+                        string nextOrder = string.Equals(cur.Order, "fifo", StringComparison.OrdinalIgnoreCase) ? "lifo" : "fifo";
+                        Core.PasteStackSetOrder(nextOrder);
+                    }
+                    catch { }
+                },
+                onClear: () => { try { Core.PasteStackClear(); } catch { } },
+                onClose: () => { try { Core.PasteStackStop(); } catch { } });
+            _pasteStackWindow.Show();
+        }
+        RefreshTrayMenu();
+    }
+
+    private void ClosePasteStackWindow()
+    {
+        if (_pasteStackWindow is not null)
+        {
+            try { _pasteStackWindow.Close(); } catch { }
+            _pasteStackWindow = null;
+        }
+        if (_pasteStackHasHotkey)
+        {
+            Hotkeys.UnregisterPasteStackNext();
+            _pasteStackHasHotkey = false;
+        }
+    }
+
+    private void PerformPasteStackNext()
+    {
+        _ = Task.Run(() =>
+        {
+            try { _ = Core.PasteStackPasteNext(autoPaste: true); }
+            catch { /* ignore */ }
+        });
     }
 
     public void ToggleAllPinsVisibility()
@@ -422,12 +528,23 @@ public partial class App : System.Windows.Application
     private void RefreshTrayMenu(ShortcutConfig? shortcuts = null)
     {
         int totalPins = _pinWindows.Count + _textPinWindows.Count;
+        bool stackActive = false;
+        int stackCount = 0;
+        try
+        {
+            var stack = Core.PasteStackState();
+            stackActive = stack.Active;
+            stackCount = stack.Count;
+        }
+        catch { /* ignore */ }
         Tray?.RefreshMenu(
             shortcuts ?? Core.GetShortcuts(),
             _clickThroughPins.Count,
             _lastCaptureRegion.HasValue,
             totalPins,
-            _pinsHidden);
+            _pinsHidden,
+            stackActive,
+            stackCount);
     }
 
     public void StartDelayCapture(int seconds, string mode)
@@ -953,6 +1070,7 @@ public partial class App : System.Windows.Application
         _wakeCts?.Cancel();
         _wakeEvent?.Dispose();
         try { CancelDelayCapture(); } catch { /* ignore */ }
+        try { ClosePasteStackWindow(); } catch { /* ignore */ }
         Hotkeys?.Dispose();
         Tray?.Dispose();
 

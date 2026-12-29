@@ -19,6 +19,7 @@ public sealed class PinClipClient : IDisposable
     private bool _disposed;
 
     public event Action? ClipboardChanged;
+    public event Action? PasteStackChanged;
     public event Action? PluginsChanged;
     public event Action? HistoryChanged;
     public event Action? LanguageChanged;
@@ -95,6 +96,9 @@ public sealed class PinClipClient : IDisposable
             {
                 case "clipboard:changed":
                     ClipboardChanged?.Invoke();
+                    break;
+                case "clipboard:stack-changed":
+                    PasteStackChanged?.Invoke();
                     break;
                 case "translate:plugins-changed":
                     PluginsChanged?.Invoke();
@@ -212,6 +216,16 @@ public sealed class PinClipClient : IDisposable
     public bool ToggleClipboardPin(long id) => Invoke<bool>("clipboard_toggle_pin", new { id });
     public void DeleteClipboardItem(long id) => InvokeVoid("clipboard_delete", new { id });
     public void ClearUnpinnedClipboard() => InvokeVoid("clipboard_clear_unpinned");
+
+    public PasteStackSnapshot PasteStackState() => Invoke<PasteStackSnapshot>("paste_stack_state");
+    public PasteStackSnapshot PasteStackStart() => Invoke<PasteStackSnapshot>("paste_stack_start");
+    public PasteStackSnapshot PasteStackStop() => Invoke<PasteStackSnapshot>("paste_stack_stop");
+    public PasteStackSnapshot PasteStackSetRecording(bool recording) => Invoke<PasteStackSnapshot>("paste_stack_set_recording", new { recording });
+    public PasteStackSnapshot PasteStackSetOrder(string order) => Invoke<PasteStackSnapshot>("paste_stack_set_order", new { order });
+    public PasteStackSnapshot PasteStackEnqueue(long id) => Invoke<PasteStackSnapshot>("paste_stack_enqueue", new { id });
+    public PasteStackSnapshot PasteStackSkip() => Invoke<PasteStackSnapshot>("paste_stack_skip");
+    public PasteStackSnapshot PasteStackClear() => Invoke<PasteStackSnapshot>("paste_stack_clear");
+    public PasteStackPasteResult PasteStackPasteNext(bool autoPaste = true) => Invoke<PasteStackPasteResult>("paste_stack_paste_next", new { auto_paste = autoPaste });
     public Task<string?> CaptureSelectedTextAsync() => InvokeAsync<string?>("capture_selected_text");
 
     public List<TranslatorPluginView> ListTranslatorPlugins() => Invoke<List<TranslatorPluginView>>("list_translator_plugins");

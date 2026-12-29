@@ -38,6 +38,8 @@ public static class L10n
     public static string CommonGranted => I18n.T("已授权", "Granted");
     public static string CommonNotGranted => I18n.T("未授权", "Required");
     public static string MenuClipboard => I18n.T("剪贴板历史", "Clipboard History");
+    public static string MenuPasteStack => I18n.T("粘贴队列 (顺序粘贴)", "Paste Stack (Sequential)");
+    public static string MenuPasteStackStop => I18n.T("关闭粘贴队列", "Close Paste Stack");
     public static string MenuTranslate => I18n.T("划词 / 文本翻译", "Selection Translate");
     public static string MenuScreenshotPin => I18n.T("截图 & 贴图", "Screenshot & Pin");
     public static string MenuScreenshotTranslate => I18n.T("截图翻译", "Screenshot Translate");
@@ -591,6 +593,27 @@ public static class L10n
     public static string ScrollCancel => I18n.T("取消", "Cancel");
     public static string ScrollCopied => I18n.T("长截图已复制到剪贴板", "Scrolling capture copied");
     public static string ScrollFailed => I18n.T("长截图失败", "Scrolling capture failed");
+    public static string StackTitle => I18n.T("粘贴队列", "Paste Stack");
+    public static string StackFifo => I18n.T("顺序", "FIFO");
+    public static string StackLifo => I18n.T("倒序", "LIFO");
+    public static string StackFifoTooltip => I18n.T("先进先出（按复制顺序粘贴），点击切换倒序", "First-in first-out order; click to switch to LIFO");
+    public static string StackLifoTooltip => I18n.T("后进先出（最新复制先粘贴），点击切换顺序", "Last-in first-out order; click to switch to FIFO");
+    public static string StackRecordingTooltip => I18n.T("正在自动收集新复制内容，点击暂停录制", "Auto-capturing new copies; click to pause");
+    public static string StackPausedTooltip => I18n.T("已暂停自动收集，点击恢复录制", "Auto-capture paused; click to resume");
+    public static string StackEmptyHint => I18n.T("复制内容自动入队，或在历史面板按 ⌘⇧Q 加入", "Copy items to queue them, or press ⌘⇧Q in Clipboard");
+    public static string StackEmptyHintWin => I18n.T("复制内容自动入队，或在历史面板按 Ctrl+Shift+Q 加入", "Copy items to queue them, or press Ctrl+Shift+Q in Clipboard");
+    public static string StackNextPrefix => I18n.T("下一条：", "Next: ");
+    public static string StackPasteNext => I18n.T("粘贴下一条", "Paste Next");
+    public static string StackSkip => I18n.T("跳过", "Skip");
+    public static string StackClear => I18n.T("清空", "Clear");
+    public static string StackClose => I18n.T("关闭", "Close");
+    public static string StackItemsUnit => I18n.T("项", "items");
+    public static string StackImageTag => I18n.T("[图片]", "[Image]");
+    public static string StackAddToQueue => I18n.T("加入粘贴队列", "Add to Paste Stack");
+    public static string StackAddedToast => I18n.T("已加入粘贴队列", "Added to Paste Stack");
+    public static string StackPanelBtn => I18n.T("粘贴队列", "Paste Stack");
+    public static string StackHotkeyMac => I18n.T("⌥⇧V", "⌥⇧V");
+    public static string StackHotkeyWin => I18n.T("Alt+Shift+V", "Alt+Shift+V");
 }
 
 public static class DesignTokens
@@ -919,6 +942,7 @@ public static class PinClipIcons
     public const string NavHistory = "\uE81C";
     public const string NavAbout = "\uE946";
     public const string Clipboard = "\uF0E3";
+    public const string PasteStack = "\uE8FD";
     public const string Translate = "\uE8C1";
     public const string OcrTranslate = "\uE8B4";
     public const string Screenshot = "\uF406";

@@ -55,6 +55,7 @@ public sealed class TrayIconService : IDisposable
     private readonly Action? _repeatLastCapture;
     private readonly Action? _startDelayCapture3s;
     private readonly Action? _startDelayCapture5s;
+    private readonly Action? _togglePasteStack;
 
     private ContextMenu _contextMenu = new();
     private bool _iconAdded;
@@ -73,7 +74,8 @@ public sealed class TrayIconService : IDisposable
         Action? pinClipboard = null,
         Action? repeatLastCapture = null,
         Action? startDelayCapture3s = null,
-        Action? startDelayCapture5s = null)
+        Action? startDelayCapture5s = null,
+        Action? togglePasteStack = null)
     {
         _openClipboard = openClipboard;
         _openTranslate = openTranslate;
@@ -87,6 +89,7 @@ public sealed class TrayIconService : IDisposable
         _repeatLastCapture = repeatLastCapture;
         _startDelayCapture3s = startDelayCapture3s;
         _startDelayCapture5s = startDelayCapture5s;
+        _togglePasteStack = togglePasteStack;
 
         var parameters = new HwndSourceParameters("PinClipTrayHost")
         {
@@ -111,7 +114,9 @@ public sealed class TrayIconService : IDisposable
         int clickThroughCount = 0,
         bool hasLastCapture = false,
         int totalPinCount = 0,
-        bool pinsHidden = false)
+        bool pinsHidden = false,
+        bool pasteStackActive = false,
+        int pasteStackCount = 0)
     {
         var menu = new ContextMenu();
 
@@ -135,6 +140,13 @@ public sealed class TrayIconService : IDisposable
         }
 
         menu.Items.Add(CreateItem($"{L10n.MenuClipboard}   ({shortcuts.Clipboard})", _openClipboard));
+        if (_togglePasteStack is not null)
+        {
+            string stackLabel = pasteStackActive
+                ? $"{L10n.MenuPasteStackStop} ({pasteStackCount})"
+                : L10n.MenuPasteStack;
+            menu.Items.Add(CreateItem(stackLabel, _togglePasteStack));
+        }
         menu.Items.Add(CreateItem($"{L10n.MenuTranslate}   ({shortcuts.Translate})", _openTranslate));
         menu.Items.Add(CreateItem($"{L10n.MenuScreenshotPin}   ({shortcuts.Screenshot})", _startScreenshotAnnotate));
         if (_pinClipboard is not null)

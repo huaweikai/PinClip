@@ -10,7 +10,8 @@ public enum HotkeyAction
     Translate = 2,
     ScreenshotAnnotate = 4,
     PinClipboard = 8,
-    CancelDelayCapture = 16
+    CancelDelayCapture = 16,
+    PasteStackNext = 32
 }
 
 public sealed class GlobalHotkeyService : IDisposable
@@ -36,6 +37,7 @@ public sealed class GlobalHotkeyService : IDisposable
     private ShortcutConfig _currentConfig = new();
     private bool _paused;
     private bool _delayCancelRegistered;
+    private bool _pasteStackNextRegistered;
     private bool _disposed;
 
     public event Action<HotkeyAction>? HotkeyPressed;
@@ -99,6 +101,27 @@ public sealed class GlobalHotkeyService : IDisposable
         _delayCancelRegistered = false;
     }
 
+    public bool RegisterPasteStackNext()
+    {
+        if (_disposed) return false;
+        if (!_pasteStackNextRegistered)
+        {
+            _pasteStackNextRegistered = RegisterHotKey(
+                _messageWindow.Handle,
+                (int)HotkeyAction.PasteStackNext,
+                MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
+                (uint)'V');
+        }
+        return _pasteStackNextRegistered;
+    }
+
+    public void UnregisterPasteStackNext()
+    {
+        if (!_pasteStackNextRegistered) return;
+        _ = UnregisterHotKey(_messageWindow.Handle, (int)HotkeyAction.PasteStackNext);
+        _pasteStackNextRegistered = false;
+    }
+
     private void TryRegister(HotkeyAction action, string shortcut, List<string> errors)
     {
         if (!TryParseShortcut(shortcut, out var mods, out var vk))
@@ -134,7 +157,9 @@ public sealed class GlobalHotkeyService : IDisposable
             var id = wParam.ToInt32();
             bool isRegistered = id == (int)HotkeyAction.CancelDelayCapture
                 ? _delayCancelRegistered
-                : !_paused && _registeredIds.Contains(id);
+                : id == (int)HotkeyAction.PasteStackNext
+                    ? _pasteStackNextRegistered
+                    : !_paused && _registeredIds.Contains(id);
             if (isRegistered)
             {
                 HotkeyPressed?.Invoke((HotkeyAction)id);
@@ -247,6 +272,7 @@ public sealed class GlobalHotkeyService : IDisposable
         if (_disposed) return;
         _disposed = true;
         UnregisterDelayCancel();
+        UnregisterPasteStackNext();
         UnregisterAll();
         _messageWindow.RemoveHook(WndProc);
         _messageWindow.Dispose();

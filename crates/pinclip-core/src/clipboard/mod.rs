@@ -1,5 +1,6 @@
 pub mod listener;
 pub mod paste;
+pub mod paste_stack;
 pub mod store;
 
 use std::borrow::Cow;
@@ -13,6 +14,7 @@ use serde::Serialize;
 
 use crate::settings::ClipboardSettings;
 
+pub use paste_stack::{PasteStackEntry, PasteStackOrder, PasteStackSnapshot, PasteStackState};
 pub use store::{ClipItem, ClipKind, ClipQuery, ClipboardStore, SourceApp};
 use store::hash_text;
 
@@ -20,6 +22,14 @@ use store::hash_text;
 pub struct PasteResult {
     pub pasted: bool,
     pub needs_permission: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PasteStackPasteResult {
+    pub popped: bool,
+    pub pasted: bool,
+    pub needs_permission: bool,
+    pub snapshot: PasteStackSnapshot,
 }
 
 pub type ChangeCallback = Arc<dyn Fn() + Send + Sync>;
@@ -31,7 +41,9 @@ pub struct ClipboardManager {
     ignore_concealed: AtomicBool,
     ignore_secrets: AtomicBool,
     ignored_apps: RwLock<Vec<String>>,
+    paste_stack: Mutex<PasteStackState>,
     on_changed: RwLock<Option<ChangeCallback>>,
+    on_stack_changed: RwLock<Option<ChangeCallback>>,
 }
 
 impl ClipboardManager {
@@ -47,7 +59,9 @@ impl ClipboardManager {
             ignore_concealed: AtomicBool::new(settings.ignore_concealed),
             ignore_secrets: AtomicBool::new(settings.ignore_secrets),
             ignored_apps: RwLock::new(normalized_ignored),
+            paste_stack: Mutex::new(PasteStackState::default()),
             on_changed: RwLock::new(None),
+            on_stack_changed: RwLock::new(None),
         }))
     }
 
@@ -57,8 +71,22 @@ impl ClipboardManager {
         }
     }
 
+    pub fn set_on_stack_changed(&self, callback: Option<ChangeCallback>) {
+        if let Ok(mut guard) = self.on_stack_changed.write() {
+            *guard = callback;
+        }
+    }
+
     pub fn notify_changed(&self) {
         if let Ok(guard) = self.on_changed.read() {
+            if let Some(cb) = guard.as_ref() {
+                cb();
+            }
+        }
+    }
+
+    pub fn notify_stack_changed(&self) {
+        if let Ok(guard) = self.on_stack_changed.read() {
             if let Some(cb) = guard.as_ref() {
                 cb();
             }
@@ -148,12 +176,22 @@ impl ClipboardManager {
     }
 
     pub fn record_text(&self, text: &str, source: Option<&SourceApp>) -> Result<bool, String> {
-        let mut store = self
-            .store
-            .lock()
-            .map_err(|_| "Clipboard store lock poisoned")?;
-        let (_id, hash) = store.upsert_text(text, source)?;
+        let (id, hash) = {
+            let mut store = self
+                .store
+                .lock()
+                .map_err(|_| "Clipboard store lock poisoned")?;
+            store.upsert_text(text, source)?
+        };
         self.set_last_hash(hash);
+        let stack_changed = self
+            .paste_stack
+            .lock()
+            .map(|mut st| st.push_recorded(PasteStackEntry::from_text(id, text)))
+            .unwrap_or(false);
+        if stack_changed {
+            self.notify_stack_changed();
+        }
         Ok(true)
     }
 
@@ -164,12 +202,22 @@ impl ClipboardManager {
         rgba: &[u8],
         source: Option<&SourceApp>,
     ) -> Result<bool, String> {
-        let mut store = self
-            .store
-            .lock()
-            .map_err(|_| "Clipboard store lock poisoned")?;
-        let (_id, hash) = store.upsert_image(width, height, rgba, source)?;
+        let (id, hash) = {
+            let mut store = self
+                .store
+                .lock()
+                .map_err(|_| "Clipboard store lock poisoned")?;
+            store.upsert_image(width, height, rgba, source)?
+        };
         self.set_last_hash(hash);
+        let stack_changed = self
+            .paste_stack
+            .lock()
+            .map(|mut st| st.push_recorded(PasteStackEntry::from_image(id, width, height)))
+            .unwrap_or(false);
+        if stack_changed {
+            self.notify_stack_changed();
+        }
         Ok(true)
     }
 
@@ -202,6 +250,18 @@ impl ClipboardManager {
         drop(store);
         if let Ok(mut guard) = self.last_hash.lock() {
             *guard = latest;
+        }
+        let cleared_stack = self
+            .paste_stack
+            .lock()
+            .map(|mut st| {
+                let had = st.snapshot().count > 0;
+                st.clear_entries();
+                had
+            })
+            .unwrap_or(false);
+        if cleared_stack {
+            self.notify_stack_changed();
         }
         self.notify_changed();
         Ok(image_count)
@@ -240,43 +300,7 @@ impl ClipboardManager {
         };
 
         self.set_last_hash(hash);
-
-        match item.kind {
-            ClipKind::Text => write_text_to_clipboard(&item.content)?,
-            ClipKind::Image => {
-                let path = item
-                    .image_path
-                    .ok_or_else(|| "Missing image path for clipboard item".to_string())?;
-                let dyn_img = image::open(&path)
-                    .map_err(|e| format!("Failed to load image from disk: {e}"))?;
-                let rgba = dyn_img.to_rgba8();
-                let (w, h) = rgba.dimensions();
-                let raw_bytes = rgba.into_raw();
-                let mut last_err = String::new();
-                let mut ok = false;
-                for attempt in 0..5 {
-                    match Clipboard::new().and_then(|mut cb| {
-                        cb.set_image(ImageData {
-                            width: w as usize,
-                            height: h as usize,
-                            bytes: Cow::Borrowed(&raw_bytes),
-                        })
-                    }) {
-                        Ok(()) => {
-                            ok = true;
-                            break;
-                        }
-                        Err(e) => last_err = format!("Failed to write image to clipboard: {e}"),
-                    }
-                    if attempt < 4 {
-                        std::thread::sleep(Duration::from_millis(25 * (attempt as u64 + 1)));
-                    }
-                }
-                if !ok {
-                    return Err(last_err);
-                }
-            }
-        }
+        write_clip_item_to_clipboard(&item)?;
 
         {
             let mut store = self
@@ -289,6 +313,203 @@ impl ClipboardManager {
         self.notify_changed();
 
         Ok(complete_paste(auto_paste))
+    }
+
+    // MARK: - Paste Stack (Sequential Paste Queue)
+
+    pub fn paste_stack_state(&self) -> Result<PasteStackSnapshot, String> {
+        let st = self
+            .paste_stack
+            .lock()
+            .map_err(|_| "Paste stack lock poisoned")?;
+        Ok(st.snapshot())
+    }
+
+    pub fn paste_stack_start(&self) -> Result<PasteStackSnapshot, String> {
+        let snap = {
+            let mut st = self
+                .paste_stack
+                .lock()
+                .map_err(|_| "Paste stack lock poisoned")?;
+            st.start()
+        };
+        self.notify_stack_changed();
+        Ok(snap)
+    }
+
+    pub fn paste_stack_stop(&self) -> Result<PasteStackSnapshot, String> {
+        let snap = {
+            let mut st = self
+                .paste_stack
+                .lock()
+                .map_err(|_| "Paste stack lock poisoned")?;
+            st.stop()
+        };
+        self.notify_stack_changed();
+        Ok(snap)
+    }
+
+    pub fn paste_stack_set_recording(&self, recording: bool) -> Result<PasteStackSnapshot, String> {
+        let snap = {
+            let mut st = self
+                .paste_stack
+                .lock()
+                .map_err(|_| "Paste stack lock poisoned")?;
+            st.set_recording(recording)
+        };
+        self.notify_stack_changed();
+        Ok(snap)
+    }
+
+    pub fn paste_stack_set_order(&self, order: PasteStackOrder) -> Result<PasteStackSnapshot, String> {
+        let snap = {
+            let mut st = self
+                .paste_stack
+                .lock()
+                .map_err(|_| "Paste stack lock poisoned")?;
+            st.set_order(order)
+        };
+        self.notify_stack_changed();
+        Ok(snap)
+    }
+
+    pub fn paste_stack_enqueue_item(&self, id: i64) -> Result<PasteStackSnapshot, String> {
+        let (item, _) = {
+            let store = self
+                .store
+                .lock()
+                .map_err(|_| "Clipboard store lock poisoned")?;
+            store
+                .get_by_id(id)?
+                .ok_or_else(|| format!("Clipboard item {id} not found"))?
+        };
+        let entry = PasteStackEntry::from_clip_item(&item);
+        let snap = {
+            let mut st = self
+                .paste_stack
+                .lock()
+                .map_err(|_| "Paste stack lock poisoned")?;
+            st.enqueue_manual(entry)
+        };
+        self.notify_stack_changed();
+        Ok(snap)
+    }
+
+    pub fn paste_stack_skip(&self) -> Result<PasteStackSnapshot, String> {
+        let (popped, snap) = {
+            let mut st = self
+                .paste_stack
+                .lock()
+                .map_err(|_| "Paste stack lock poisoned")?;
+            let popped = st.pop_next().is_some();
+            (popped, st.snapshot())
+        };
+        if popped {
+            self.notify_stack_changed();
+        }
+        Ok(snap)
+    }
+
+    pub fn paste_stack_clear(&self) -> Result<PasteStackSnapshot, String> {
+        let snap = {
+            let mut st = self
+                .paste_stack
+                .lock()
+                .map_err(|_| "Paste stack lock poisoned")?;
+            st.clear_entries()
+        };
+        self.notify_stack_changed();
+        Ok(snap)
+    }
+
+    /// Pops the next valid item from the Paste Stack, writes it to the OS clipboard without
+    /// re-enqueuing it, and optionally fires an in-place paste into the currently focused app.
+    pub fn paste_stack_paste_next(&self, auto_paste: bool) -> Result<PasteStackPasteResult, String> {
+        let mut resolved: Option<(PasteStackEntry, ClipItem, String)> = None;
+        let mut mutated = false;
+
+        loop {
+            let next = {
+                let mut st = self
+                    .paste_stack
+                    .lock()
+                    .map_err(|_| "Paste stack lock poisoned")?;
+                st.pop_next()
+            };
+            let Some(entry) = next else {
+                break;
+            };
+            mutated = true;
+            let found = {
+                let store = self
+                    .store
+                    .lock()
+                    .map_err(|_| "Clipboard store lock poisoned")?;
+                store.get_by_id(entry.item_id)?
+            };
+            if let Some((item, hash)) = found {
+                resolved = Some((entry, item, hash));
+                break;
+            }
+        }
+
+        let Some((entry, item, hash)) = resolved else {
+            let snapshot = self.paste_stack_state()?;
+            if mutated {
+                self.notify_stack_changed();
+            }
+            return Ok(PasteStackPasteResult {
+                popped: false,
+                pasted: false,
+                needs_permission: false,
+                snapshot,
+            });
+        };
+
+        // Text self-copies are deduplicated accurately by `last_hash`; images need a brief
+        // capture suppression window in case OS PNG/color-space roundtrip alters raw RGBA bytes.
+        if item.kind == ClipKind::Image {
+            self.suppress_capture_for(Duration::from_millis(500));
+        }
+        self.set_last_hash(hash);
+        if let Err(err) = write_clip_item_to_clipboard(&item) {
+            if let Ok(mut st) = self.paste_stack.lock() {
+                st.restore_popped(entry);
+            }
+            if mutated {
+                self.notify_stack_changed();
+            }
+            return Err(err);
+        }
+
+        {
+            let mut store = self
+                .store
+                .lock()
+                .map_err(|_| "Clipboard store lock poisoned")?;
+            let _ = store.touch_item(item.id);
+        }
+
+        let snapshot = self.paste_stack_state()?;
+        self.notify_changed();
+        self.notify_stack_changed();
+
+        let (pasted, needs_permission) = if auto_paste {
+            if paste::trigger_paste_in_place_async() {
+                (true, false)
+            } else {
+                (false, true)
+            }
+        } else {
+            (false, false)
+        };
+
+        Ok(PasteStackPasteResult {
+            popped: true,
+            pasted,
+            needs_permission,
+            snapshot,
+        })
     }
 
     /// Writes arbitrary (user-edited) text to the OS clipboard and optionally pastes it
@@ -326,6 +547,14 @@ impl ClipboardManager {
         if let Ok(mut guard) = self.last_hash.lock() {
             *guard = None;
         }
+        let stack_changed = self
+            .paste_stack
+            .lock()
+            .map(|mut st| st.remove_item_id(id))
+            .unwrap_or(false);
+        if stack_changed {
+            self.notify_stack_changed();
+        }
         self.notify_changed();
         Ok(())
     }
@@ -341,6 +570,19 @@ impl ClipboardManager {
         if let Ok(mut guard) = self.last_hash.lock() {
             *guard = None;
         }
+        let stack_changed = {
+            let store = self
+                .store
+                .lock()
+                .map_err(|_| "Clipboard store lock poisoned")?;
+            self.paste_stack
+                .lock()
+                .map(|mut st| st.retain_ids(|id| store.get_by_id(id).ok().flatten().is_some()))
+                .unwrap_or(false)
+        };
+        if stack_changed {
+            self.notify_stack_changed();
+        }
         self.notify_changed();
         Ok(())
     }
@@ -348,6 +590,40 @@ impl ClipboardManager {
     pub fn shrink_memory(&self) {
         if let Ok(store) = self.store.lock() {
             store.shrink_memory();
+        }
+    }
+}
+
+fn write_clip_item_to_clipboard(item: &ClipItem) -> Result<(), String> {
+    match item.kind {
+        ClipKind::Text => write_text_to_clipboard(&item.content),
+        ClipKind::Image => {
+            let path = item
+                .image_path
+                .as_deref()
+                .ok_or_else(|| "Missing image path for clipboard item".to_string())?;
+            let dyn_img = image::open(path)
+                .map_err(|e| format!("Failed to load image from disk: {e}"))?;
+            let rgba = dyn_img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            let raw_bytes = rgba.into_raw();
+            let mut last_err = String::new();
+            for attempt in 0..5 {
+                match Clipboard::new().and_then(|mut cb| {
+                    cb.set_image(ImageData {
+                        width: w as usize,
+                        height: h as usize,
+                        bytes: Cow::Borrowed(&raw_bytes),
+                    })
+                }) {
+                    Ok(()) => return Ok(()),
+                    Err(e) => last_err = format!("Failed to write image to clipboard: {e}"),
+                }
+                if attempt < 4 {
+                    std::thread::sleep(Duration::from_millis(25 * (attempt as u64 + 1)));
+                }
+            }
+            Err(last_err)
         }
     }
 }

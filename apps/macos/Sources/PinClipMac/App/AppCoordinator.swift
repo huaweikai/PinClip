@@ -27,6 +27,8 @@ final class AppCoordinator: NSObject {
     private var lastCaptureRegion: (displayID: CGDirectDisplayID, normalizedRect: CGRect)?
     private var recordRegionController: RecordRegionController?
     private var scrollCaptureController: ScrollCaptureController?
+    private var pasteStackController: PasteStackHudController?
+    private var pasteStackHasHotkey: Bool = false
     private var pendingScreenshot: UUID?
     private var pinControllers: [UUID: PinPanelController] = [:]
     private var textPinControllers: [UUID: TextPinPanelController] = [:]
@@ -149,6 +151,7 @@ final class AppCoordinator: NSObject {
         recordRegionController = nil
         scrollCaptureController?.closeAndCleanup(force: true)
         scrollCaptureController = nil
+        closePasteStackHud()
         for (_, pin) in pinControllers {
             pin.closeAndCleanup()
         }
@@ -174,6 +177,8 @@ final class AppCoordinator: NSObject {
                 // Reclaim temporary Rust RGBA/PNG encoder pages after background image copies
                 scheduleMemoryTrim(delay: 1.0)
             }
+        case .pasteStackChanged:
+            syncPasteStackHud()
         case .pluginsChanged:
             translateController?.viewModel.refreshPlugins()
             settingsController?.viewModel.loadAll()
@@ -191,11 +196,13 @@ final class AppCoordinator: NSObject {
             if let settings = try? client.getAppSettings() {
                 themeLocale.apply(settings: settings)
             }
+            pasteStackController?.refreshAppearanceAndLocale()
             refreshStatusMenu()
         case .themeChanged, .motionChanged, .pinGlowChanged, .privacyAvatarsChanged:
             if let settings = try? client.getAppSettings() {
                 themeLocale.apply(settings: settings)
             }
+            pasteStackController?.refreshAppearanceAndLocale()
         }
     }
 
@@ -382,6 +389,11 @@ final class AppCoordinator: NSObject {
             menu.addItem(.separator())
         }
         menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.clipboard)) (\(clipKey))", action: #selector(menuClipboard), keyEquivalent: "")
+        if let stack = try? client.pasteStackState(), stack.active {
+            menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.pasteStackStop)) (\(stack.count))", action: #selector(menuTogglePasteStack), keyEquivalent: "")
+        } else {
+            menu.addItem(withTitle: themeLocale.str(L10n.Menu.pasteStack), action: #selector(menuTogglePasteStack), keyEquivalent: "")
+        }
         menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.translate)) (\(transKey))", action: #selector(menuTranslate), keyEquivalent: "")
         menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.screenshotPin)) (\(shotPinKey))", action: #selector(menuScreenshotPin), keyEquivalent: "")
         menu.addItem(withTitle: "\(themeLocale.str(L10n.Menu.pinClipboard)) (\(pinClipKey))", action: #selector(menuPinClipboard), keyEquivalent: "")
@@ -400,6 +412,7 @@ final class AppCoordinator: NSObject {
     }
 
     @objc private func menuClipboard() { toggleClipboardPanel() }
+    @objc private func menuTogglePasteStack() { togglePasteStack() }
     @objc private func menuUnlockPinPassthrough() { unlockAllClickThroughPins() }
     @objc private func menuToggleAllPins() { toggleAllPinsVisibility() }
     @objc private func menuPinClipboard() { pinCurrentClipboard() }
@@ -427,6 +440,83 @@ final class AppCoordinator: NSObject {
             pinCurrentClipboard()
         case .cancelDelayCapture:
             cancelDelayCapture()
+        case .pasteStackNext:
+            performPasteStackNext()
+        }
+    }
+
+    // MARK: - Paste Stack (Sequential Paste Queue)
+
+    private func togglePasteStack() {
+        guard let client else { return }
+        if let snap = try? client.pasteStackState(), snap.active {
+            _ = try? client.pasteStackStop()
+        } else {
+            _ = try? client.pasteStackStart()
+        }
+        syncPasteStackHud()
+    }
+
+    private func syncPasteStackHud() {
+        guard let client, let snap = try? client.pasteStackState() else {
+            closePasteStackHud()
+            return
+        }
+        if !snap.active {
+            closePasteStackHud()
+            refreshStatusMenu()
+            return
+        }
+
+        if !pasteStackHasHotkey {
+            pasteStackHasHotkey = hotKeyManager?.registerPasteStackNext() ?? false
+        }
+
+        if let hud = pasteStackController {
+            hud.update(snapshot: snap, hasHotkey: pasteStackHasHotkey)
+        } else {
+            let hud = PasteStackHudController(
+                snapshot: snap,
+                locale: themeLocale,
+                hasHotkey: pasteStackHasHotkey,
+                callbacks: PasteStackHudController.Callbacks(
+                    onPasteNext: { [weak self] in self?.performPasteStackNext() },
+                    onSkip: { [weak self] in _ = try? self?.client?.pasteStackSkip() },
+                    onToggleRecording: { [weak self] in
+                        guard let self, let current = try? self.client?.pasteStackState() else { return }
+                        _ = try? self.client?.pasteStackSetRecording(!current.recording)
+                    },
+                    onToggleOrder: { [weak self] in
+                        guard let self, let current = try? self.client?.pasteStackState() else { return }
+                        let nextOrder: PasteStackOrder = current.order == .fifo ? .lifo : .fifo
+                        _ = try? self.client?.pasteStackSetOrder(nextOrder)
+                    },
+                    onClear: { [weak self] in _ = try? self?.client?.pasteStackClear() },
+                    onClose: { [weak self] in _ = try? self?.client?.pasteStackStop() }
+                )
+            )
+            pasteStackController = hud
+            hud.show()
+        }
+        refreshStatusMenu()
+    }
+
+    private func closePasteStackHud() {
+        pasteStackController?.closeAndCleanup()
+        pasteStackController = nil
+        if pasteStackHasHotkey {
+            hotKeyManager?.unregisterPasteStackNext()
+            pasteStackHasHotkey = false
+        }
+    }
+
+    private func performPasteStackNext() {
+        guard let clientRef = client else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let res = try? clientRef.pasteStackPasteNext(autoPaste: true), res.popped else { return }
+            DispatchQueue.main.async {
+                PinMotion.haptic(.alignment)
+            }
         }
     }
 
@@ -1546,6 +1636,9 @@ private final class ClipboardPanelController {
                 return nil
             case kVK_ANSI_P where mods == [.command, .shift]:
                 vm.pinSelectedTextToScreen()
+                return nil
+            case kVK_ANSI_Q where mods == [.command, .shift]:
+                vm.enqueueSelectedToPasteStack()
                 return nil
             case kVK_ANSI_P where mods.contains(.command):
                 vm.togglePinSelected()

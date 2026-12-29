@@ -117,6 +117,10 @@ pub unsafe extern "C" fn pinclip_create(
             let cb_for_clip = callback.clone();
             core.clipboard
                 .set_on_changed(Some(Arc::new(move || emit_to_slot(&cb_for_clip, "clipboard:changed"))));
+            let cb_for_stack = callback.clone();
+            core.clipboard.set_on_stack_changed(Some(Arc::new(move || {
+                emit_to_slot(&cb_for_stack, "clipboard:stack-changed")
+            })));
 
             Box::into_raw(Box::new(PinClipHandle {
                 core,
@@ -565,6 +569,72 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
         "clipboard_list_known_apps" => {
             let apps = core.clipboard.list_known_apps()?;
             serde_json::to_value(apps).map_err(|e| e.to_string())
+        }
+
+        "paste_stack_state" => {
+            let snap = core.clipboard.paste_stack_state()?;
+            serde_json::to_value(snap).map_err(|e| e.to_string())
+        }
+
+        "paste_stack_start" => {
+            let snap = core.clipboard.paste_stack_start()?;
+            serde_json::to_value(snap).map_err(|e| e.to_string())
+        }
+
+        "paste_stack_stop" => {
+            let snap = core.clipboard.paste_stack_stop()?;
+            serde_json::to_value(snap).map_err(|e| e.to_string())
+        }
+
+        "paste_stack_set_recording" => {
+            #[derive(Deserialize)]
+            struct Req {
+                recording: bool,
+            }
+            let req: Req = parse_payload(payload)?;
+            let snap = core.clipboard.paste_stack_set_recording(req.recording)?;
+            serde_json::to_value(snap).map_err(|e| e.to_string())
+        }
+
+        "paste_stack_set_order" => {
+            #[derive(Deserialize)]
+            struct Req {
+                order: pinclip_core::clipboard::PasteStackOrder,
+            }
+            let req: Req = parse_payload(payload)?;
+            let snap = core.clipboard.paste_stack_set_order(req.order)?;
+            serde_json::to_value(snap).map_err(|e| e.to_string())
+        }
+
+        "paste_stack_enqueue" => {
+            #[derive(Deserialize)]
+            struct Req {
+                id: i64,
+            }
+            let req: Req = parse_payload(payload)?;
+            let snap = core.clipboard.paste_stack_enqueue_item(req.id)?;
+            serde_json::to_value(snap).map_err(|e| e.to_string())
+        }
+
+        "paste_stack_skip" => {
+            let snap = core.clipboard.paste_stack_skip()?;
+            serde_json::to_value(snap).map_err(|e| e.to_string())
+        }
+
+        "paste_stack_clear" => {
+            let snap = core.clipboard.paste_stack_clear()?;
+            serde_json::to_value(snap).map_err(|e| e.to_string())
+        }
+
+        "paste_stack_paste_next" => {
+            #[derive(Deserialize, Default)]
+            struct Req {
+                #[serde(default = "default_true")]
+                auto_paste: bool,
+            }
+            let req: Req = parse_payload(payload).unwrap_or_default();
+            let res = core.clipboard.paste_stack_paste_next(req.auto_paste)?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
         }
 
         "clipboard_get_content" => {
