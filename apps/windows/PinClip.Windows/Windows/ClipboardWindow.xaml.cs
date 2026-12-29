@@ -197,8 +197,12 @@ public partial class ClipboardWindow : Window
 
         EditTitleText.Text = L10n.ClipboardEditTitle;
         EditDescText.Text = L10n.ClipboardEditDesc;
+        EditNoteLabel.Text = L10n.ClipboardSnippetNoteLabel;
+        EditNoteBox.ToolTip = L10n.ClipboardSnippetNotePlaceholder;
+        EditPlaceholderHintText.Text = L10n.ClipboardSnippetPlaceholderHint;
         EditHintText.Text = L10n.ClipboardEditHintWin;
         EditCancelBtn.Content = L10n.ClipboardEditCancel;
+        EditSaveSnippetBtn.Content = L10n.ClipboardSnippetSave;
         EditConfirmBtn.Content = L10n.ClipboardEditConfirm;
 
         if (IsVisible)
@@ -1107,20 +1111,36 @@ public partial class ClipboardWindow : Window
 
     private void BeginEdit(ClipCardItem? card)
     {
-        if (card is null || card.IsImage) return;
+        if (card is null) return;
         ClosePreview();
         _editCard = card;
+        bool allowText = !card.IsImage && !card.IsFile;
+        EditNoteBox.Text = card.Item.Note ?? string.Empty;
+        EditPlaceholderHintText.Visibility = allowText ? Visibility.Visible : Visibility.Collapsed;
+        EditTextBox.Visibility = allowText ? Visibility.Visible : Visibility.Collapsed;
+        EditConfirmBtn.Visibility = allowText ? Visibility.Visible : Visibility.Collapsed;
+        EditHintText.Visibility = allowText ? Visibility.Visible : Visibility.Collapsed;
+
         EditTextBox.FontFamily = (System.Windows.Media.FontFamily)FindResource(
             card.IsMonoText ? "PinMonoFont" : "PinUiFont");
         EditTextBox.FontSize = card.IsMonoText ? 12.5 : 13.5;
-        EditTextBox.Text = card.Item.ContentTruncated ? string.Empty : card.Item.Content;
+        EditTextBox.Text = (!allowText || card.Item.ContentTruncated) ? string.Empty : card.Item.Content;
         _editPrefill = EditTextBox.Text;
         EditOverlay.Visibility = Visibility.Visible;
-        EditTextBox.Focus();
-        Keyboard.Focus(EditTextBox);
-        EditTextBox.CaretIndex = EditTextBox.Text.Length;
+        if (allowText)
+        {
+            EditTextBox.Focus();
+            Keyboard.Focus(EditTextBox);
+            EditTextBox.CaretIndex = EditTextBox.Text.Length;
+        }
+        else
+        {
+            EditNoteBox.Focus();
+            Keyboard.Focus(EditNoteBox);
+            EditNoteBox.CaretIndex = EditNoteBox.Text.Length;
+        }
 
-        if (card.Item.ContentTruncated)
+        if (allowText && card.Item.ContentTruncated)
         {
             long id = card.Id;
             _ = _core.GetClipboardContentAsync(id).ContinueWith(t =>
@@ -1139,6 +1159,29 @@ public partial class ClipboardWindow : Window
                 });
             }, TaskScheduler.Default);
         }
+    }
+
+    private void EditSaveSnippetBtn_Click(object sender, RoutedEventArgs e) => SaveSnippetEdit();
+
+    private void SaveSnippetEdit()
+    {
+        if (_editCard is null) return;
+        long id = _editCard.Id;
+        bool allowText = !_editCard.IsImage && !_editCard.IsFile;
+        string note = EditNoteBox.Text;
+        string? content = allowText ? EditTextBox.Text : null;
+        CloseEdit();
+        try
+        {
+            _core.UpdateClipboardSnippet(id, note, content);
+            ReloadItems();
+            HudLayer.Show(L10n.ClipboardSnippetSaved, "\uE73E");
+        }
+        catch (Exception ex)
+        {
+            HudLayer.Show(ex.Message, "\uE783");
+        }
+        SearchBox.Focus();
     }
 
     private void ConfirmEdit()
@@ -1688,10 +1731,19 @@ public partial class ClipboardWindow : Window
                 CloseEdit();
                 SearchBox.Focus();
             }
-            else if (e.Key == Key.Enter && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+            else if (e.Key == Key.Enter)
             {
-                e.Handled = true;
-                ConfirmEdit();
+                bool allowText = !_editCard.IsImage && !_editCard.IsFile;
+                if (!allowText)
+                {
+                    e.Handled = true;
+                    SaveSnippetEdit();
+                }
+                else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+                {
+                    e.Handled = true;
+                    ConfirmEdit();
+                }
             }
             return;
         }
@@ -1731,7 +1783,19 @@ public partial class ClipboardWindow : Window
         if (e.Key == Key.Enter)
         {
             e.Handled = true;
-            PasteCard(_previewCard ?? SelectedCard, autoPaste: true);
+            var target = _previewCard ?? SelectedCard;
+            if (Keyboard.Modifiers == ModifierKeys.Shift && target is { IsFile: true })
+            {
+                HidePanel();
+                long fileId = target.Id;
+                _ = Task.Run(() =>
+                {
+                    try { _core.CopyClipboardFilePaths(fileId, autoPaste: true); }
+                    catch { /* ignore */ }
+                });
+                return;
+            }
+            PasteCard(target, autoPaste: true);
             return;
         }
         if (e.Key == Key.Tab)

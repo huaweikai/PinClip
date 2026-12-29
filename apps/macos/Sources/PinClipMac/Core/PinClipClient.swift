@@ -103,9 +103,15 @@ struct ClipItem: Codable, Identifiable, Equatable {
     let source_app_name: String?
     let content_truncated: Bool?
     let ocr_text: String?
+    let note: String?
+    let tags: [String]?
+    let has_placeholders: Bool?
+    let file_paths: [String]?
 
     var isImage: Bool { kind == "image" }
+    var isFile: Bool { kind == "file" }
     var isContentTruncated: Bool { content_truncated == true }
+    var hasDynamicPlaceholders: Bool { has_placeholders == true }
 }
 
 struct PasteResult: Codable {
@@ -799,6 +805,19 @@ final class PinClipClient: ObservableObject {
     @discardableResult
     func copyClipboardText(_ text: String, autoPaste: Bool = true) throws -> PasteResult {
         try invoke("clipboard_copy_text", payload: ["text": text, "auto_paste": autoPaste])
+    }
+
+    @discardableResult
+    func copyClipboardFilePaths(id: Int64, autoPaste: Bool = true) throws -> PasteResult {
+        try invoke("clipboard_copy_file_paths", payload: ["id": id, "auto_paste": autoPaste])
+    }
+
+    @discardableResult
+    func updateClipboardSnippet(id: Int64, note: String?, content: String?) throws -> ClipItem {
+        var payload: [String: Any] = ["id": id]
+        if let note { payload["note"] = note }
+        if let content { payload["content"] = content }
+        return try invoke("clipboard_update_snippet", payload: payload)
     }
 
     func togglePin(id: Int64) throws -> Bool { try invoke("clipboard_toggle_pin", payload: ["id": id]) }

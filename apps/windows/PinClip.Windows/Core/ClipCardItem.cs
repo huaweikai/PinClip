@@ -12,6 +12,7 @@ namespace PinClip.Windows.Core;
 public enum ClipVisualKind
 {
     Image,
+    File,
     Color,
     Url,
     Code,
@@ -71,6 +72,7 @@ public sealed class ClipCardItem : INotifyPropertyChanged
     // Visibility / binding helpers (avoids converter overhead inside recycled cells)
     public bool IsPinned => Item.Pinned;
     public bool IsImage => VisualKind == ClipVisualKind.Image;
+    public bool IsFile => VisualKind == ClipVisualKind.File;
     public bool IsColor => VisualKind == ClipVisualKind.Color;
     public bool IsUrl => VisualKind == ClipVisualKind.Url;
     public bool IsCode => VisualKind == ClipVisualKind.Code;
@@ -95,7 +97,7 @@ public sealed class ClipCardItem : INotifyPropertyChanged
     public string TooltipDelete => L10n.ClipboardTooltipDeleteWin;
     public string TooltipEdit => L10n.ClipboardTooltipEditWin;
 
-    public Visibility EditVisibility => IsImage ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility EditVisibility => Visibility.Visible;
 
     private SourceAppCache.Info? SourceApp
     {
@@ -117,6 +119,7 @@ public sealed class ClipCardItem : INotifyPropertyChanged
 
     public string LeadingIconGlyph => VisualKind switch
     {
+        ClipVisualKind.File => PinClipIcons.Folder,
         ClipVisualKind.Url => PinClipIcons.Language,
         ClipVisualKind.Code => PinClipIcons.Code,
         _ => "\uE8A5"
@@ -160,7 +163,7 @@ public sealed class ClipCardItem : INotifyPropertyChanged
         PreviewText = previewText;
         CharCount = charCount;
         KindLabel = kindLabel;
-        MetricText = metricText;
+        MetricText = BuildMetricWithSnippet(item, metricText);
         RelativeTime = relativeTime;
         UrlHost = urlHost;
         FullUri = fullUri;
@@ -168,6 +171,24 @@ public sealed class ClipCardItem : INotifyPropertyChanged
         ThumbnailPath = thumbnailPath;
         _thumbnail = cachedThumb;
         _thumbLoadStarted = cachedThumb is not null;
+    }
+
+    private static string BuildMetricWithSnippet(ClipItem item, string baseMetric)
+    {
+        var parts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(item.Note))
+        {
+            parts.Add($"★ {item.Note}");
+        }
+        if (item.HasPlaceholders)
+        {
+            parts.Add($"[{L10n.ClipboardSnippetTplBadge}]");
+        }
+        if (!string.IsNullOrWhiteSpace(baseMetric))
+        {
+            parts.Add(baseMetric);
+        }
+        return string.Join(" · ", parts);
     }
 
     public void EnsureThumbnailLoaded(ThumbnailCache cache, System.Windows.Threading.Dispatcher dispatcher)
@@ -220,6 +241,33 @@ public sealed class ClipCardItem : INotifyPropertyChanged
                 colorSwatchBrush: null,
                 thumbnailPath: thumbPath,
                 cachedThumb: cachedThumb);
+        }
+
+        if (item.IsFile)
+        {
+            var paths = item.FilePaths is { Count: > 0 }
+                ? item.FilePaths
+                : (item.Content ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+            string first = paths.Count > 0 ? paths[0] : (item.Content ?? string.Empty);
+            string name = !string.IsNullOrWhiteSpace(item.PreviewText)
+                ? item.PreviewText
+                : Path.GetFileName(first);
+            string dir = Path.GetDirectoryName(first) ?? string.Empty;
+            string fileMetric = paths.Count > 0 ? $"{paths.Count} {L10n.ClipboardFileCountUnit}" : string.Empty;
+            return new ClipCardItem(
+                item: item,
+                quickIndex: quickIndex,
+                visualKind: ClipVisualKind.File,
+                previewText: string.IsNullOrEmpty(dir) ? name : $"{name}  ·  {dir}",
+                charCount: paths.Count,
+                kindLabel: L10n.ClipboardKindFile,
+                metricText: fileMetric,
+                relativeTime: relTime,
+                urlHost: null,
+                fullUri: null,
+                colorSwatchBrush: null,
+                thumbnailPath: null,
+                cachedThumb: null);
         }
 
         // Fast path: consume pre-computed Rust core classification & summary (zero string scanning on UI thread)

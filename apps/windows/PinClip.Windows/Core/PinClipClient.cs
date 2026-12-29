@@ -213,6 +213,8 @@ public sealed class PinClipClient : IDisposable
     public void RestorePreviousApp() => InvokeVoid("clipboard_restore_previous");
     public PasteResult CopyClipboardItem(long id, bool autoPaste = true) => Invoke<PasteResult>("clipboard_copy_item", new { id, auto_paste = autoPaste });
     public PasteResult CopyClipboardText(string text, bool autoPaste = true) => Invoke<PasteResult>("clipboard_copy_text", new { text, auto_paste = autoPaste });
+    public PasteResult CopyClipboardFilePaths(long id, bool autoPaste = true) => Invoke<PasteResult>("clipboard_copy_file_paths", new { id, auto_paste = autoPaste });
+    public ClipItem UpdateClipboardSnippet(long id, string? note, string? content) => Invoke<ClipItem>("clipboard_update_snippet", new { id, note, content });
     public string GetClipboardContent(long id) => Invoke<string>("clipboard_get_content", new { id });
     public bool ToggleClipboardPin(long id) => Invoke<bool>("clipboard_toggle_pin", new { id });
     public void DeleteClipboardItem(long id) => InvokeVoid("clipboard_delete", new { id });

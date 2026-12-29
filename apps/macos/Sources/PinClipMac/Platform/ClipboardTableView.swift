@@ -395,6 +395,13 @@ final class ClipboardListContainerView: NSView {
                 guard let path = row.item.image_path, FileManager.default.fileExists(atPath: path) else { return nil }
                 return URL(fileURLWithPath: path) as NSURL
             }
+            if row.item.isFile {
+                let firstPath = row.item.file_paths?.first
+                    ?? row.item.content.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let path = firstPath, !path.isEmpty, FileManager.default.fileExists(atPath: path) {
+                    return URL(fileURLWithPath: path) as NSURL
+                }
+            }
             var text = row.item.content
             if row.item.isContentTruncated, let full = actions.onRequestFullText(row.item), !full.isEmpty {
                 text = full
@@ -409,7 +416,7 @@ final class ClipboardListContainerView: NSView {
             switch row.visualKind {
             case .image:
                 return 104
-            case .color, .url:
+            case .file, .color, .url:
                 return 68
             case .code:
                 let lineCount = min(3, max(1, row.previewText.components(separatedBy: .newlines).count))
@@ -817,6 +824,8 @@ private final class ClipboardCardCellView: NSTableCellView {
             switch row.visualKind {
             case .image:
                 return (L10n.Clipboard.kindImage.resolve(isChinese: isChinese), DesignTokens.ContentType.image)
+            case .file:
+                return (L10n.Clipboard.kindFile.resolve(isChinese: isChinese), DesignTokens.ContentType.link)
             case .color(_, let r, let g, let b, let a):
                 // Color rows show the captured color itself as the badge tint.
                 return (
@@ -844,6 +853,12 @@ private final class ClipboardCardCellView: NSTableCellView {
         var metaStr = metricStr.isEmpty ? timeStr : "\(timeStr) \(metricStr)"
         if let app = row.sourceAppName?.trimmingCharacters(in: .whitespacesAndNewlines), !app.isEmpty {
             metaStr = "\(app) · \(metaStr)"
+        }
+        if row.item.hasDynamicPlaceholders {
+            metaStr = "[\(L10n.Clipboard.snippetTplBadge.resolve(isChinese: isChinese))] · \(metaStr)"
+        }
+        if let note = row.item.note, !note.isEmpty {
+            metaStr = "★ \(note) · \(metaStr)"
         }
         metaLabel.stringValue = metaStr
 
@@ -921,10 +936,33 @@ private final class ClipboardCardCellView: NSTableCellView {
             colorHexLabel.stringValue = hexDisplay
             colorRgbLabel.stringValue = "RGB(\(Int(round(r * 255))), \(Int(round(g * 255))), \(Int(round(b * 255))))"
 
+        case .file(_, let firstPath):
+            urlIconBg.isHidden = false
+            urlHostLabel.isHidden = false
+            urlPathLabel.isHidden = false
+            urlIconView.image = NSImage(systemSymbolName: PinClipIcons.folder, accessibilityDescription: nil)
+            let nameFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+            urlHostLabel.attributedStringValue = Self.highlightedPreview(
+                row.previewText,
+                terms: row.highlightTerms,
+                font: nameFont,
+                boldFont: NSFont.systemFont(ofSize: 12.5, weight: .bold)
+            )
+            let dirPath = URL(fileURLWithPath: firstPath).deletingLastPathComponent().path
+            let pathFont = NSFont.systemFont(ofSize: 11, weight: .regular)
+            urlPathLabel.attributedStringValue = Self.highlightedPreview(
+                dirPath,
+                terms: row.highlightTerms,
+                font: pathFont,
+                boldFont: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                baseColor: DesignTokens.Theme.Text.secondary.dynamic
+            )
+
         case .url(let host, _):
             urlIconBg.isHidden = false
             urlHostLabel.isHidden = false
             urlPathLabel.isHidden = false
+            urlIconView.image = NSImage(systemSymbolName: PinClipIcons.link, accessibilityDescription: nil)
             let hostFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
             urlHostLabel.attributedStringValue = Self.highlightedPreview(
                 host,
@@ -1003,7 +1041,8 @@ private final class ClipboardCardCellView: NSTableCellView {
 
         let showActions = isHoveredState || isSelectedState
         let isImage = currentRow?.item.isImage == true
-        let canTranslate = !isImage || !(currentRow?.item.image_path?.isEmpty ?? true)
+        let isFile = currentRow?.item.isFile == true
+        let canTranslate = !isFile && (!isImage || !(currentRow?.item.image_path?.isEmpty ?? true))
         let isUrl: Bool = {
             if case .url = currentRow?.visualKind { return true }
             return false
@@ -1012,7 +1051,7 @@ private final class ClipboardCardCellView: NSTableCellView {
         previewBtn.isHidden = !showActions
         openUrlBtn.isHidden = !(showActions && isUrl)
         translateBtn.isHidden = !(showActions && canTranslate)
-        editBtn.isHidden = !(showActions && !isImage)
+        editBtn.isHidden = !showActions
         pinBtn.isHidden = !showActions
         deleteBtn.isHidden = !showActions
         quickKeycap.isHidden = showActions || (currentRow?.quickIndex == nil)

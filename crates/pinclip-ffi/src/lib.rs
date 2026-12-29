@@ -697,6 +697,36 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
 
+        "clipboard_copy_file_paths" => {
+            #[derive(Deserialize)]
+            struct Req {
+                id: i64,
+                #[serde(default = "default_true")]
+                auto_paste: bool,
+            }
+            let req: Req = parse_payload(payload)?;
+            let res = core.clipboard.copy_file_paths(req.id, req.auto_paste)?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+
+        "clipboard_update_snippet" => {
+            #[derive(Deserialize)]
+            struct Req {
+                id: i64,
+                #[serde(default)]
+                note: Option<String>,
+                #[serde(default)]
+                content: Option<String>,
+            }
+            let req: Req = parse_payload(payload)?;
+            let updated = core.clipboard.update_snippet(
+                req.id,
+                req.note.as_deref(),
+                req.content.as_deref(),
+            )?;
+            serde_json::to_value(updated).map_err(|e| e.to_string())
+        }
+
         "clipboard_toggle_pin" => {
             #[derive(Deserialize)]
             struct Req {

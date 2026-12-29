@@ -3,6 +3,7 @@ import Foundation
 
 enum ClipVisualKind: Equatable {
     case image
+    case file(count: Int, firstPath: String)
     case color(hexDisplay: String, red: Double, green: Double, blue: Double, alpha: Double)
     case url(host: String, fullURL: URL)
     case code
@@ -39,6 +40,8 @@ enum ClipboardFeedbackEvent {
     case deleted
     case cleared
     case stackAdded
+    case snippetSaved
+    case snippetSaveFailed(String)
     case devCopied
     case diffCopied
     case diffNeedTwo
@@ -526,9 +529,37 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func editSelected() {
-        guard let row = selectedRow, !row.item.isImage else { return }
+        guard let row = selectedRow else { return }
         closePreview()
         onRequestEdit?(row)
+    }
+
+    func saveSnippet(id: Int64, note: String, content: String?) {
+        do {
+            _ = try client.updateClipboardSnippet(id: id, note: note, content: content)
+            onFeedback?(.snippetSaved)
+            reloadNow()
+        } catch {
+            onFeedback?(.snippetSaveFailed(error.localizedDescription))
+        }
+    }
+
+    @discardableResult
+    func pasteSelectedFilePaths() -> Bool {
+        guard let row = selectedRow, row.item.isFile else { return false }
+        pasteFilePaths(item: row.item)
+        return true
+    }
+
+    func pasteFilePaths(item: ClipItem) {
+        guard !isPasting, item.isFile else { return }
+        isPasting = true
+        closePreview()
+        PinMotion.haptic(.levelChange)
+        onDismiss(false)
+        DispatchQueue.global(qos: .userInitiated).async { [weak client = self.client] in
+            _ = try? client?.copyClipboardFilePaths(id: item.id, autoPaste: true)
+        }
     }
 
     func loadFullContent(for item: ClipItem, completion: @escaping (String) -> Void) {
@@ -636,6 +667,29 @@ final class ClipboardViewModel: ObservableObject {
         }
 
         // Fast path: consume pre-computed Rust core classification & summary
+        if item.isFile {
+            let paths = item.file_paths ?? item.content
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let firstPath = paths.first ?? item.content
+            let count = max(1, paths.count)
+            let preview = item.preview_text ?? URL(fileURLWithPath: firstPath).lastPathComponent
+            return ClipRowPresentation(
+                item: item,
+                quickIndex: quickIdx,
+                visualKind: .file(count: count, firstPath: firstPath),
+                previewText: preview,
+                charCount: count,
+                metricZh: "· \(count) \(L10n.Clipboard.fileCountUnit.zh)",
+                metricEn: "· \(count) \(L10n.Clipboard.fileCountUnit.en)",
+                relativeTimeZh: zhTime,
+                relativeTimeEn: enTime,
+                sourceAppName: item.source_app_name,
+                highlightTerms: highlightTerms
+            )
+        }
+
         if let rustKind = item.visual_kind {
             let count = Int(item.char_count ?? UInt32(item.content.count))
             let preview = item.preview_text ?? item.content

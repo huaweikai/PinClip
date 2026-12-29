@@ -159,13 +159,30 @@ public sealed class ClipItem
     [JsonPropertyName("ocr_text")]
     public string? OcrText { get; set; }
 
+    [JsonPropertyName("note")]
+    public string? Note { get; set; }
+
+    [JsonPropertyName("tags")]
+    public List<string>? Tags { get; set; }
+
+    [JsonPropertyName("has_placeholders")]
+    public bool HasPlaceholders { get; set; }
+
+    [JsonPropertyName("file_paths")]
+    public List<string>? FilePaths { get; set; }
+
     [JsonIgnore]
     public bool IsImage => string.Equals(Kind, "image", StringComparison.OrdinalIgnoreCase);
 
     [JsonIgnore]
+    public bool IsFile => string.Equals(Kind, "file", StringComparison.OrdinalIgnoreCase);
+
+    [JsonIgnore]
     public string DisplayPreview => IsImage
         ? (!string.IsNullOrWhiteSpace(OcrText) ? OcrText : $"{Content}")
-        : Content.Replace("\r\n", " ").Replace('\n', ' ').Trim();
+        : IsFile
+            ? (!string.IsNullOrWhiteSpace(PreviewText) ? PreviewText : Content)
+            : Content.Replace("\r\n", " ").Replace('\n', ' ').Trim();
 }
 
 public sealed class PasteResult

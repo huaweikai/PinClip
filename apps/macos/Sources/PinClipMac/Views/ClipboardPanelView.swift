@@ -333,6 +333,9 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         editOverlay.onConfirm = { [weak self] text in
             self?.confirmEdit(text: text)
         }
+        editOverlay.onSaveSnippet = { [weak self] note, content in
+            self?.saveSnippetEdit(note: note, content: content)
+        }
         addSubview(editOverlay)
     }
 
@@ -631,6 +634,19 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
                 symbol: PinClipIcons.pasteStack,
                 tint: DesignTokens.Theme.Accent.fg.dynamic
             )
+        case .snippetSaved:
+            PinMotion.haptic(.alignment)
+            hudToast.show(
+                text: locale.str(L10n.Clipboard.snippetSaved),
+                symbol: "checkmark.circle.fill",
+                tint: DesignTokens.Theme.Status.success.dynamic
+            )
+        case .snippetSaveFailed(let msg):
+            hudToast.show(
+                text: msg,
+                symbol: "exclamationmark.triangle.fill",
+                tint: DesignTokens.Theme.Status.danger.dynamic
+            )
         case .devCopied:
             hudToast.show(
                 text: locale.str(L10n.Dev.transformedCopied),
@@ -782,19 +798,34 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     // MARK: - Edit & Paste Overlay
 
     private func beginEdit(row: ClipRowPresentation) {
-        guard let vm, !row.item.isImage else { return }
+        guard let vm else { return }
         vm.closePreview()
         previewOverlay.isHidden = true
         editingItemId = row.id
-        editOverlay.present(text: row.item.content, isCode: row.visualKind == .code, locale: locale)
+        let allowText = !row.item.isImage && !row.item.isFile
+        editOverlay.present(
+            text: allowText ? row.item.content : "",
+            note: row.item.note,
+            isCode: row.visualKind == .code,
+            allowTextEdit: allowText,
+            locale: locale
+        )
         editOverlay.isHidden = false
         vm.beginEditing()
-        if row.item.isContentTruncated {
+        if allowText && row.item.isContentTruncated {
             vm.loadFullContent(for: row.item) { [weak self] full in
                 guard let self, self.editingItemId == row.id, !self.editOverlay.isHidden else { return }
                 self.editOverlay.replaceTextIfUnedited(full)
             }
         }
+    }
+
+    private func saveSnippetEdit(note: String, content: String?) {
+        guard let vm, let itemId = editingItemId else { return }
+        vm.endEditing()
+        hideEditOverlayIfNeeded()
+        vm.saveSnippet(id: itemId, note: note, content: content)
+        focusSearchField()
     }
 
     private func hideEditOverlayIfNeeded() {

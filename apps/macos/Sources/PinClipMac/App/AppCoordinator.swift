@@ -1624,6 +1624,11 @@ private final class ClipboardPanelController {
             case kVK_Escape:
                 vm.handleEscape()
                 return nil
+            case kVK_Return where mods == .shift:
+                if vm.pasteSelectedFilePaths() {
+                    return nil
+                }
+                return event
             case kVK_Return where vm.previewRow != nil:
                 vm.pasteSelected()
                 return nil

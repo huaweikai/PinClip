@@ -46,6 +46,25 @@ impl PasteStackEntry {
         }
     }
 
+    pub fn from_files(item_id: i64, paths: &[String]) -> Self {
+        let first = paths
+            .first()
+            .and_then(|p| p.rsplit(['/', '\\']).next())
+            .unwrap_or("file");
+        let preview = if paths.len() > 1 {
+            format!("{first} +{}", paths.len() - 1)
+        } else {
+            first.to_string()
+        };
+        Self {
+            item_id,
+            kind: ClipKind::File,
+            preview,
+            image_width: None,
+            image_height: None,
+        }
+    }
+
     pub fn from_clip_item(item: &ClipItem) -> Self {
         match item.kind {
             ClipKind::Text => {
@@ -60,6 +79,13 @@ impl PasteStackEntry {
                 item.image_width.unwrap_or(0),
                 item.image_height.unwrap_or(0),
             ),
+            ClipKind::File => {
+                let paths: Vec<String> = item
+                    .file_paths
+                    .clone()
+                    .unwrap_or_else(|| super::store::parse_file_paths(&item.content));
+                Self::from_files(item.id, &paths)
+            }
         }
     }
 }

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use arboard::Clipboard;
 
-use super::store::{hash_image, hash_text, SourceApp};
+use super::store::{hash_files, hash_image, hash_text, SourceApp};
 use super::ClipboardManager;
 
 const POLL_INTERVAL_MS: u64 = 350;
@@ -244,6 +244,94 @@ fn frontmost_source_app() -> Option<SourceApp> {
     None
 }
 
+#[cfg(target_os = "macos")]
+fn read_clipboard_files() -> Option<Vec<String>> {
+    use std::ffi::CStr;
+
+    extern "C" {
+        fn pinclip_core_read_clipboard_files() -> *mut std::ffi::c_char;
+        fn pinclip_core_free_cstr(ptr: *mut std::ffi::c_char);
+    }
+
+    unsafe {
+        let ptr = pinclip_core_read_clipboard_files();
+        if ptr.is_null() {
+            return None;
+        }
+        let raw = CStr::from_ptr(ptr).to_string_lossy().to_string();
+        pinclip_core_free_cstr(ptr);
+        let paths: Vec<String> = raw
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        if paths.is_empty() {
+            None
+        } else {
+            Some(paths)
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn read_clipboard_files() -> Option<Vec<String>> {
+    const CF_HDROP: u32 = 15;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn IsClipboardFormatAvailable(format: u32) -> i32;
+        fn OpenClipboard(hwnd: *mut std::ffi::c_void) -> i32;
+        fn CloseClipboard() -> i32;
+        fn GetClipboardData(format: u32) -> *mut std::ffi::c_void;
+    }
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn DragQueryFileW(hdrop: *mut std::ffi::c_void, idx: u32, buf: *mut u16, cch: u32) -> u32;
+    }
+
+    unsafe {
+        if IsClipboardFormatAvailable(CF_HDROP) == 0 {
+            return None;
+        }
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let hdrop = GetClipboardData(CF_HDROP);
+        let mut paths = Vec::new();
+        if !hdrop.is_null() {
+            let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, std::ptr::null_mut(), 0).min(64);
+            for i in 0..count {
+                let len = DragQueryFileW(hdrop, i, std::ptr::null_mut(), 0);
+                if len == 0 {
+                    continue;
+                }
+                let mut buf = vec![0u16; (len as usize) + 1];
+                let copied = DragQueryFileW(hdrop, i, buf.as_mut_ptr(), buf.len() as u32);
+                if copied > 0 {
+                    let s = String::from_utf16_lossy(&buf[..copied as usize]);
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        paths.push(trimmed.to_string());
+                    }
+                }
+            }
+        }
+        let _ = CloseClipboard();
+        if paths.is_empty() {
+            None
+        } else {
+            Some(paths)
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn read_clipboard_files() -> Option<Vec<String>> {
+    None
+}
+
 fn read_and_record(clipboard: &mut Clipboard, manager: &ClipboardManager) -> bool {
     if manager.ignore_concealed() && is_concealed_clipboard() {
         return false;
@@ -252,6 +340,22 @@ fn read_and_record(clipboard: &mut Clipboard, manager: &ClipboardManager) -> boo
     let source = frontmost_source_app();
     if manager.is_source_app_ignored(source.as_ref()) {
         return false;
+    }
+
+    // Check copied files first so Finder / Explorer file icons or filename text
+    // do not shadow real copied file entries.
+    if let Some(files) = read_clipboard_files() {
+        let hash = hash_files(&files);
+        if manager.is_last_hash(&hash) {
+            return false;
+        }
+        match manager.record_files(&files, source.as_ref()) {
+            Ok(changed) => return changed,
+            Err(err) => {
+                eprintln!("[PinClip] Failed to store file clipboard item: {err}");
+                return false;
+            }
+        }
     }
 
     if let Ok(text) = clipboard.get_text() {

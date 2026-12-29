@@ -20,12 +20,14 @@ const THUMBNAIL_MAX_DIM: u32 = 220;
 pub enum ClipKind {
     Text,
     Image,
+    File,
 }
 
 impl ClipKind {
     fn from_str(s: &str) -> Self {
         match s {
             "image" => ClipKind::Image,
+            "file" => ClipKind::File,
             _ => ClipKind::Text,
         }
     }
@@ -71,6 +73,18 @@ pub struct ClipItem {
     /// Background-extracted OCR text preview for image items (used for text-to-image search).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ocr_text: Option<String>,
+    /// Optional user note / alias and `#tags` for lightweight snippets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Extracted `#tag` labels from `note`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// True when text content contains dynamic placeholders (`{{date}}`, `{{time}}`, `{{datetime}}`, `{{uuid}}`).
+    #[serde(default)]
+    pub has_placeholders: bool,
+    /// File paths when `kind == ClipKind::File`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_paths: Option<Vec<String>>,
 }
 
 /// Identity of the application that put an item on the system clipboard.
@@ -142,6 +156,7 @@ impl ClipboardStore {
         ensure_column(&conn, "clipboard_items", "source_app_name", "TEXT")?;
         ensure_column(&conn, "clipboard_items", "pinyin_index", "TEXT")?;
         ensure_column(&conn, "clipboard_items", "ocr_text", "TEXT")?;
+        ensure_column(&conn, "clipboard_items", "note", "TEXT")?;
 
         let store = Self {
             conn,
@@ -255,6 +270,149 @@ impl ClipboardStore {
 
         self.prune_old_unpinned()?;
         Ok((id, hash))
+    }
+
+    /// Inserts or deduplicates a copied file-list clipboard entry (`kind = 'file'`).
+    pub fn upsert_files(
+        &mut self,
+        paths: &[String],
+        source: Option<&SourceApp>,
+    ) -> Result<(i64, String), String> {
+        let cleaned: Vec<String> = paths
+            .iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .take(64)
+            .collect();
+        if cleaned.is_empty() {
+            return Err("Empty file list".to_string());
+        }
+        let content = cleaned.join("\n");
+        let hash = hash_files(&cleaned);
+        let now = now_millis();
+        let source_id = source.map(|s| s.id.as_str());
+        let source_name = source.map(|s| s.name.as_str());
+        let basenames: String = cleaned
+            .iter()
+            .filter_map(|p| path_basename(p))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let pinyin_index = build_pinyin_index(&basenames);
+
+        self.conn
+            .execute(
+                "
+                INSERT INTO clipboard_items (kind, content, content_hash, pinyin_index, source_app, source_app_name, created_at, updated_at)
+                VALUES ('file', ?1, ?2, ?3, ?4, ?5, ?6, ?6)
+                ON CONFLICT(content_hash) DO UPDATE SET
+                    updated_at = excluded.updated_at,
+                    pinyin_index = COALESCE(NULLIF(clipboard_items.pinyin_index, ''), excluded.pinyin_index),
+                    source_app = COALESCE(excluded.source_app, clipboard_items.source_app),
+                    source_app_name = COALESCE(excluded.source_app_name, clipboard_items.source_app_name)
+                ",
+                params![content, &hash, pinyin_index, source_id, source_name, now],
+            )
+            .map_err(|e| format!("Failed to upsert file item: {e}"))?;
+
+        let id: i64 = self
+            .conn
+            .query_row(
+                "SELECT id FROM clipboard_items WHERE content_hash = ?1",
+                params![&hash],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("Failed to fetch upserted file id: {e}"))?;
+
+        self.prune_old_unpinned()?;
+        Ok((id, hash))
+    }
+
+    /// Updates a clipboard item's lightweight snippet metadata (`note` / `#tags`) and optionally
+    /// updates `content` for text items, refreshing `pinyin_index` so aliases are searchable by Pinyin.
+    pub fn update_snippet(
+        &mut self,
+        id: i64,
+        note: Option<&str>,
+        new_content: Option<&str>,
+    ) -> Result<ClipItem, String> {
+        let (existing, _) = self
+            .get_by_id(id)?
+            .ok_or_else(|| format!("Clipboard item {id} not found"))?;
+
+        let cleaned_note = note
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(240).collect::<String>());
+
+        let now = now_millis();
+
+        if let Some(raw_new) = new_content {
+            if existing.kind == ClipKind::Text {
+                let text = raw_new;
+                if text.is_empty() {
+                    return Err("Snippet content cannot be empty".to_string());
+                }
+                let new_hash = hash_text(text);
+                let clash: Option<i64> = self
+                    .conn
+                    .query_row(
+                        "SELECT id FROM clipboard_items WHERE content_hash = ?1 AND id != ?2",
+                        params![&new_hash, id],
+                        |r| r.get(0),
+                    )
+                    .ok();
+                if clash.is_some() {
+                    return Err("An identical clipboard item already exists".to_string());
+                }
+                let index_src = match &cleaned_note {
+                    Some(n) => format!("{text} {n}"),
+                    None => text.to_string(),
+                };
+                let pinyin = build_pinyin_index(&index_src);
+                self.conn
+                    .execute(
+                        "UPDATE clipboard_items SET content = ?1, content_hash = ?2, note = ?3, pinyin_index = ?4, updated_at = ?5 WHERE id = ?6",
+                        params![text, new_hash, cleaned_note, pinyin, now, id],
+                    )
+                    .map_err(|e| format!("Failed to update snippet content: {e}"))?;
+            } else {
+                self.update_note_only(id, &existing, cleaned_note.as_deref(), now)?;
+            }
+        } else {
+            self.update_note_only(id, &existing, cleaned_note.as_deref(), now)?;
+        }
+
+        let (updated, _) = self
+            .get_by_id(id)?
+            .ok_or_else(|| format!("Clipboard item {id} not found"))?;
+        Ok(updated)
+    }
+
+    fn update_note_only(
+        &mut self,
+        id: i64,
+        existing: &ClipItem,
+        cleaned_note: Option<&str>,
+        now: i64,
+    ) -> Result<(), String> {
+        let base_text = match existing.kind {
+            ClipKind::Image => existing.ocr_text.as_deref().unwrap_or(""),
+            ClipKind::File => existing.content.as_str(),
+            ClipKind::Text => existing.content.as_str(),
+        };
+        let index_src = match cleaned_note {
+            Some(n) if !base_text.is_empty() => format!("{base_text} {n}"),
+            Some(n) => n.to_string(),
+            None => base_text.to_string(),
+        };
+        let pinyin = build_pinyin_index(&index_src);
+        self.conn
+            .execute(
+                "UPDATE clipboard_items SET note = ?1, pinyin_index = ?2, updated_at = ?3 WHERE id = ?4",
+                params![cleaned_note, pinyin, now, id],
+            )
+            .map_err(|e| format!("Failed to update snippet note: {e}"))?;
+        Ok(())
     }
 
     pub fn upsert_image(
@@ -512,6 +670,7 @@ impl ClipboardStore {
         let source_app_name = if has_col("source_app_name") { "source_app_name" } else { "NULL" };
         let pinyin_index = if has_col("pinyin_index") { "pinyin_index" } else { "NULL" };
         let ocr_text = if has_col("ocr_text") { "ocr_text" } else { "NULL" };
+        let note = if has_col("note") { "note" } else { "NULL" };
 
         let has_local_history: i64 = self
             .conn
@@ -535,8 +694,8 @@ impl ClipboardStore {
             .map_err(|e| e.to_string())?;
         tx.execute(
             &format!(
-                "INSERT INTO clipboard_items (id, kind, content, content_hash, pinyin_index, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text) \
-                 SELECT id, kind, content, content_hash, {pinyin_index}, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, {source_app}, {source_app_name}, {ocr_text} \
+                "INSERT INTO clipboard_items (id, kind, content, content_hash, pinyin_index, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text, note) \
+                 SELECT id, kind, content, content_hash, {pinyin_index}, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, {source_app}, {source_app_name}, {ocr_text}, {note} \
                  FROM restored.clipboard_items"
             ),
             [],
@@ -575,7 +734,7 @@ impl ClipboardStore {
         let parsed = parse_search_query(req.query.as_deref().unwrap_or(""));
 
         let mut sql = String::from(
-            "SELECT id, kind, content, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text
+            "SELECT id, kind, content, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text, note
              FROM clipboard_items WHERE 1=1",
         );
         let mut like_params: Vec<String> = Vec::new();
@@ -583,6 +742,7 @@ impl ClipboardStore {
         match filter {
             "text" => sql.push_str(" AND kind = 'text'"),
             "image" => sql.push_str(" AND kind = 'image'"),
+            "file" => sql.push_str(" AND kind = 'file'"),
             "pinned" => sql.push_str(" AND pinned = 1"),
             _ => {}
         }
@@ -592,6 +752,9 @@ impl ClipboardStore {
         if parsed.kind_text {
             sql.push_str(" AND kind = 'text'");
         }
+        if parsed.kind_file {
+            sql.push_str(" AND kind = 'file'");
+        }
         if parsed.pinned_only {
             sql.push_str(" AND pinned = 1");
         }
@@ -599,8 +762,13 @@ impl ClipboardStore {
             like_params.push(format!("%{}%", escape_like(term)));
             let idx = like_params.len();
             sql.push_str(&format!(
-                " AND (content LIKE ?{idx} ESCAPE '\\' OR pinyin_index LIKE ?{idx} ESCAPE '\\' OR ocr_text LIKE ?{idx} ESCAPE '\\')"
+                " AND (content LIKE ?{idx} ESCAPE '\\' OR pinyin_index LIKE ?{idx} ESCAPE '\\' OR ocr_text LIKE ?{idx} ESCAPE '\\' OR note LIKE ?{idx} ESCAPE '\\')"
             ));
+        }
+        for tag in &parsed.tag_terms {
+            like_params.push(format!("%#{}%", escape_like(tag)));
+            let idx = like_params.len();
+            sql.push_str(&format!(" AND note LIKE ?{idx} ESCAPE '\\'"));
         }
 
         let has_post_filter = !parsed.visual_kinds.is_empty() || !parsed.app_terms.is_empty();
@@ -638,6 +806,21 @@ impl ClipboardStore {
             };
 
             let meta = classify_clip_content(&kind, &raw_content);
+            let has_placeholders = kind == ClipKind::Text
+                && super::snippet::contains_placeholders(&raw_content);
+            let file_paths = if kind == ClipKind::File {
+                Some(parse_file_paths(&raw_content))
+            } else {
+                None
+            };
+            let note: Option<String> = row
+                .get::<_, Option<String>>(13)?
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let tags = note
+                .as_deref()
+                .map(super::snippet::extract_tags)
+                .unwrap_or_default();
             let (content, content_truncated) = if summary_only && kind == ClipKind::Text && meta.char_count > 300 {
                 (meta.preview_text.clone().unwrap_or_default(), true)
             } else {
@@ -667,6 +850,10 @@ impl ClipboardStore {
                 ocr_text: row
                     .get::<_, Option<String>>(12)?
                     .and_then(|raw| compact_ocr_preview(&raw, 240)),
+                note,
+                tags,
+                has_placeholders,
+                file_paths,
             })
         };
 
@@ -740,7 +927,21 @@ impl ClipboardStore {
     /// Stores `""` when OCR found no text so the image is not repeatedly re-scanned.
     pub fn set_image_ocr_text(&mut self, id: i64, raw_text: &str) -> Result<bool, String> {
         let cleaned = compact_ocr_preview(raw_text, 4000).unwrap_or_default();
-        let pinyin = build_pinyin_index(&cleaned);
+        let existing_note: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT note FROM clipboard_items WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .ok()
+            .flatten();
+        let index_src = match existing_note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(note) if !cleaned.is_empty() => format!("{cleaned} {note}"),
+            Some(note) => note.to_string(),
+            None => cleaned.clone(),
+        };
+        let pinyin = build_pinyin_index(&index_src);
         let updated = self
             .conn
             .execute(
@@ -796,7 +997,7 @@ impl ClipboardStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, kind, content, content_hash, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text
+                "SELECT id, kind, content, content_hash, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text, note
                  FROM clipboard_items WHERE id = ?1",
             )
             .map_err(|e| e.to_string())?;
@@ -814,6 +1015,22 @@ impl ClipboardStore {
             let kind = ClipKind::from_str(&kind_str);
             let raw_content: String = row.get(2).map_err(|e| e.to_string())?;
             let meta = classify_clip_content(&kind, &raw_content);
+            let has_placeholders = kind == ClipKind::Text
+                && super::snippet::contains_placeholders(&raw_content);
+            let file_paths = if kind == ClipKind::File {
+                Some(parse_file_paths(&raw_content))
+            } else {
+                None
+            };
+            let note: Option<String> = row
+                .get::<_, Option<String>>(14)
+                .map_err(|e| e.to_string())?
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let tags = note
+                .as_deref()
+                .map(super::snippet::extract_tags)
+                .unwrap_or_default();
 
             Ok(Some((
                 ClipItem {
@@ -840,6 +1057,10 @@ impl ClipboardStore {
                         .get::<_, Option<String>>(13)
                         .map_err(|e| e.to_string())?
                         .and_then(|raw| compact_ocr_preview(&raw, 240)),
+                    note,
+                    tags,
+                    has_placeholders,
+                    file_paths,
                 },
                 hash,
             )))
@@ -1042,15 +1263,18 @@ struct ParsedSearch {
     like_terms: Vec<String>,
     kind_image: bool,
     kind_text: bool,
+    kind_file: bool,
     pinned_only: bool,
     /// Matches against pre-computed `visual_kind` (url / code / color).
     visual_kinds: Vec<String>,
     /// Matches against source app display name or identifier.
     app_terms: Vec<String>,
+    /// Matches against `#tag` labels inside `note`.
+    tag_terms: Vec<String>,
 }
 
-/// Splits a raw search query into filter tokens (`type:` / `kind:` / `app:`) and
-/// plain keywords. Plain keywords are AND-ed together against item content.
+/// Splits a raw search query into filter tokens (`type:` / `kind:` / `app:` / `#tag`) and
+/// plain keywords. Plain keywords are AND-ed together against item content, note, OCR & pinyin.
 fn parse_search_query(raw: &str) -> ParsedSearch {
     let mut parsed = ParsedSearch::default();
     for token in raw.split_whitespace() {
@@ -1062,6 +1286,7 @@ fn parse_search_query(raw: &str) -> ParsedSearch {
             match value {
                 "image" | "img" | "图片" => parsed.kind_image = true,
                 "text" | "文本" => parsed.kind_text = true,
+                "file" | "files" | "文件" => parsed.kind_file = true,
                 "link" | "url" | "链接" => push_unique(&mut parsed.visual_kinds, "url"),
                 "code" | "代码" => push_unique(&mut parsed.visual_kinds, "code"),
                 "color" | "colour" | "颜色" => push_unique(&mut parsed.visual_kinds, "color"),
@@ -1075,6 +1300,13 @@ fn parse_search_query(raw: &str) -> ParsedSearch {
                 parsed.app_terms.push(value.to_string());
             }
             continue;
+        }
+        if let Some(tag) = token.strip_prefix('#') {
+            let trimmed_tag = tag.trim();
+            if !trimmed_tag.is_empty() && !trimmed_tag.chars().all(|c| c.is_ascii_hexdigit()) {
+                parsed.tag_terms.push(trimmed_tag.to_lowercase());
+                continue;
+            }
         }
         parsed.like_terms.push(token.to_string());
     }
@@ -1101,6 +1333,24 @@ pub fn hash_image(width: u32, height: u32, rgba: &[u8]) -> String {
     hasher.update(height.to_le_bytes());
     hasher.update(rgba);
     hex_encode(&hasher.finalize())
+}
+
+pub fn hash_files(paths: &[String]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"file:");
+    for path in paths {
+        hasher.update(path.as_bytes());
+        hasher.update(b"\0");
+    }
+    hex_encode(&hasher.finalize())
+}
+
+pub fn parse_file_paths(raw: &str) -> Vec<String> {
+    raw.lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
@@ -1213,6 +1463,26 @@ fn classify_clip_content(kind: &ClipKind, raw: &str) -> ClipClassification {
             visual_kind: "image",
             preview_text: None,
             char_count: 0,
+            color_rgba: None,
+            url_host: None,
+        };
+    }
+
+    if *kind == ClipKind::File {
+        let paths = parse_file_paths(raw);
+        let first_name = paths
+            .first()
+            .and_then(|p| path_basename(p))
+            .unwrap_or_else(|| raw.trim().to_string());
+        let preview = if paths.len() > 1 {
+            format!("{first_name} +{}", paths.len() - 1)
+        } else {
+            first_name
+        };
+        return ClipClassification {
+            visual_kind: "file",
+            preview_text: Some(preview),
+            char_count: paths.len() as u32,
             color_rgba: None,
             url_host: None,
         };
@@ -1701,6 +1971,59 @@ mod tests {
             .unwrap();
         assert_eq!(pinyin_ocr_hits.len(), 1);
         assert_eq!(pinyin_ocr_hits[0].id, img_id);
+
+        // File entries + type:file filter
+        let (file_id, _) = store
+            .upsert_files(
+                &[
+                    "/Users/alice/需求文档.pdf".to_string(),
+                    "/Users/alice/notes.md".to_string(),
+                ],
+                Some(&chrome),
+            )
+            .unwrap();
+        let file_hits = store
+            .list(&ClipQuery {
+                query: Some("type:file".to_string()),
+                limit: Some(50),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(file_hits.len(), 1);
+        assert_eq!(file_hits[0].id, file_id);
+        assert_eq!(file_hits[0].preview_text.as_deref(), Some("需求文档.pdf +1"));
+        assert_eq!(file_hits[0].file_paths.as_ref().map(Vec::len), Some(2));
+
+        // Snippet note, #tags, pinyin search on note, and placeholder detection
+        let (tpl_id, _) = store
+            .upsert_text("SELECT * FROM orders WHERE day = '{{date}}';", Some(&editor))
+            .unwrap();
+        let updated = store
+            .update_snippet(tpl_id, Some("查订单模板 #sql #常用"), None)
+            .unwrap();
+        assert_eq!(updated.note.as_deref(), Some("查订单模板 #sql #常用"));
+        assert_eq!(updated.tags, vec!["sql", "常用"]);
+        assert!(updated.has_placeholders);
+
+        let tag_hits = store
+            .list(&ClipQuery {
+                query: Some("#sql".to_string()),
+                limit: Some(50),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(tag_hits.len(), 1);
+        assert_eq!(tag_hits[0].id, tpl_id);
+
+        let note_pinyin_hits = store
+            .list(&ClipQuery {
+                query: Some("chadingdan".to_string()),
+                limit: Some(50),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(note_pinyin_hits.len(), 1);
+        assert_eq!(note_pinyin_hits[0].id, tpl_id);
 
         let _ = fs::remove_dir_all(dir);
     }

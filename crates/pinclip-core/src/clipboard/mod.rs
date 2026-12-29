@@ -1,6 +1,7 @@
 pub mod listener;
 pub mod paste;
 pub mod paste_stack;
+pub mod snippet;
 pub mod store;
 
 use std::borrow::Cow;
@@ -324,6 +325,64 @@ impl ClipboardManager {
         Ok(true)
     }
 
+    pub fn record_files(&self, paths: &[String], source: Option<&SourceApp>) -> Result<bool, String> {
+        let (id, hash) = {
+            let mut store = self
+                .store
+                .lock()
+                .map_err(|_| "Clipboard store lock poisoned")?;
+            store.upsert_files(paths, source)?
+        };
+        self.set_last_hash(hash);
+        let stack_changed = self
+            .paste_stack
+            .lock()
+            .map(|mut st| st.push_recorded(PasteStackEntry::from_files(id, paths)))
+            .unwrap_or(false);
+        if stack_changed {
+            self.notify_stack_changed();
+        }
+        Ok(true)
+    }
+
+    pub fn update_snippet(
+        &self,
+        id: i64,
+        note: Option<&str>,
+        content: Option<&str>,
+    ) -> Result<ClipItem, String> {
+        let updated = {
+            let mut store = self
+                .store
+                .lock()
+                .map_err(|_| "Clipboard store lock poisoned")?;
+            store.update_snippet(id, note, content)?
+        };
+        self.notify_changed();
+        Ok(updated)
+    }
+
+    /// Copies shell-escaped file path(s) of a `ClipKind::File` item to the OS clipboard.
+    pub fn copy_file_paths(&self, id: i64, auto_paste: bool) -> Result<PasteResult, String> {
+        let (item, _) = {
+            let store = self
+                .store
+                .lock()
+                .map_err(|_| "Clipboard store lock poisoned")?;
+            store
+                .get_by_id(id)?
+                .ok_or_else(|| format!("Clipboard item {id} not found"))?
+        };
+        let paths = item
+            .file_paths
+            .unwrap_or_else(|| store::parse_file_paths(&item.content));
+        if paths.is_empty() {
+            return Err("No file paths found for item".to_string());
+        }
+        let escaped = snippet::format_escaped_file_paths(&paths);
+        self.copy_text(&escaped, auto_paste)
+    }
+
     /// Writes a consistent snapshot of the clipboard database for backups.
     pub fn snapshot_database_to(&self, dest: &Path) -> Result<(), String> {
         let store = self
@@ -402,8 +461,8 @@ impl ClipboardManager {
                 .ok_or_else(|| format!("Clipboard item {id} not found"))?
         };
 
-        self.set_last_hash(hash);
-        write_clip_item_to_clipboard(&item)?;
+        let written_hash = write_clip_item_to_clipboard(&item, &hash)?;
+        self.set_last_hash(written_hash);
 
         {
             let mut store = self
@@ -574,15 +633,17 @@ impl ClipboardManager {
         if item.kind == ClipKind::Image {
             self.suppress_capture_for(Duration::from_millis(500));
         }
-        self.set_last_hash(hash);
-        if let Err(err) = write_clip_item_to_clipboard(&item) {
-            if let Ok(mut st) = self.paste_stack.lock() {
-                st.restore_popped(entry);
+        match write_clip_item_to_clipboard(&item, &hash) {
+            Ok(written_hash) => self.set_last_hash(written_hash),
+            Err(err) => {
+                if let Ok(mut st) = self.paste_stack.lock() {
+                    st.restore_popped(entry);
+                }
+                if mutated {
+                    self.notify_stack_changed();
+                }
+                return Err(err);
             }
-            if mutated {
-                self.notify_stack_changed();
-            }
-            return Err(err);
         }
 
         {
@@ -622,8 +683,9 @@ impl ClipboardManager {
         if text.is_empty() {
             return Err("Cannot copy empty text".to_string());
         }
-        write_text_to_clipboard(text)?;
-        self.set_last_hash(hash_text(text));
+        let resolved = snippet::expand_placeholders(text);
+        write_text_to_clipboard(&resolved)?;
+        self.set_last_hash(hash_text(&resolved));
         Ok(complete_paste(auto_paste))
     }
 
@@ -786,9 +848,25 @@ fn ocr_indexer_loop(
     }
 }
 
-fn write_clip_item_to_clipboard(item: &ClipItem) -> Result<(), String> {
+fn write_clip_item_to_clipboard(item: &ClipItem, stored_hash: &str) -> Result<String, String> {
     match item.kind {
-        ClipKind::Text => write_text_to_clipboard(&item.content),
+        ClipKind::Text => {
+            let resolved = snippet::expand_placeholders(&item.content);
+            write_text_to_clipboard(&resolved)?;
+            if resolved != item.content {
+                Ok(hash_text(&resolved))
+            } else {
+                Ok(stored_hash.to_string())
+            }
+        }
+        ClipKind::File => {
+            let paths = item
+                .file_paths
+                .clone()
+                .unwrap_or_else(|| store::parse_file_paths(&item.content));
+            write_files_to_clipboard(&paths)?;
+            Ok(stored_hash.to_string())
+        }
         ClipKind::Image => {
             let path = item
                 .image_path
@@ -808,7 +886,7 @@ fn write_clip_item_to_clipboard(item: &ClipItem) -> Result<(), String> {
                         bytes: Cow::Borrowed(&raw_bytes),
                     })
                 }) {
-                    Ok(()) => return Ok(()),
+                    Ok(()) => return Ok(stored_hash.to_string()),
                     Err(e) => last_err = format!("Failed to write image to clipboard: {e}"),
                 }
                 if attempt < 4 {
@@ -818,6 +896,126 @@ fn write_clip_item_to_clipboard(item: &ClipItem) -> Result<(), String> {
             Err(last_err)
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn write_files_to_clipboard(paths: &[String]) -> Result<(), String> {
+    use std::ffi::CString;
+
+    extern "C" {
+        fn pinclip_core_write_clipboard_files(paths_utf8: *const std::ffi::c_char) -> i32;
+    }
+
+    if paths.is_empty() {
+        return Err("No file paths to write".to_string());
+    }
+    let joined = paths.join("\n");
+    let cstr = CString::new(joined).map_err(|_| "File path contains NUL byte".to_string())?;
+    let ok = unsafe { pinclip_core_write_clipboard_files(cstr.as_ptr()) };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err("Failed to write files to macOS pasteboard".to_string())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn write_files_to_clipboard(paths: &[String]) -> Result<(), String> {
+    const CF_HDROP: u32 = 15;
+    const GMEM_MOVEABLE: u32 = 0x0002;
+    const GMEM_ZEROINIT: u32 = 0x0040;
+
+    #[repr(C)]
+    struct DropFiles {
+        p_files: u32,
+        pt_x: i32,
+        pt_y: i32,
+        f_nc: i32,
+        f_wide: i32,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn OpenClipboard(hwnd: *mut std::ffi::c_void) -> i32;
+        fn CloseClipboard() -> i32;
+        fn EmptyClipboard() -> i32;
+        fn SetClipboardData(format: u32, hmem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut std::ffi::c_void;
+        fn GlobalLock(hmem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+        fn GlobalUnlock(hmem: *mut std::ffi::c_void) -> i32;
+        fn GlobalFree(hmem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    }
+
+    if paths.is_empty() {
+        return Err("No file paths to write".to_string());
+    }
+    let mut wide: Vec<u16> = Vec::new();
+    for p in paths {
+        wide.extend(p.encode_utf16());
+        wide.push(0);
+    }
+    wide.push(0);
+
+    let header_size = std::mem::size_of::<DropFiles>();
+    let total_bytes = header_size + wide.len() * std::mem::size_of::<u16>();
+
+    unsafe {
+        let hmem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total_bytes);
+        if hmem.is_null() {
+            return Err("GlobalAlloc failed for CF_HDROP".to_string());
+        }
+        let ptr = GlobalLock(hmem) as *mut u8;
+        if ptr.is_null() {
+            let _ = GlobalFree(hmem);
+            return Err("GlobalLock failed for CF_HDROP".to_string());
+        }
+        let header = DropFiles {
+            p_files: header_size as u32,
+            pt_x: 0,
+            pt_y: 0,
+            f_nc: 0,
+            f_wide: 1,
+        };
+        std::ptr::copy_nonoverlapping(&header as *const DropFiles as *const u8, ptr, header_size);
+        std::ptr::copy_nonoverlapping(
+            wide.as_ptr() as *const u8,
+            ptr.add(header_size),
+            wide.len() * std::mem::size_of::<u16>(),
+        );
+        let _ = GlobalUnlock(hmem);
+
+        let mut opened = false;
+        for attempt in 0..5 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            if attempt < 4 {
+                std::thread::sleep(Duration::from_millis(25 * (attempt as u64 + 1)));
+            }
+        }
+        if !opened {
+            let _ = GlobalFree(hmem);
+            return Err("Failed to open Windows clipboard".to_string());
+        }
+        let _ = EmptyClipboard();
+        let res = SetClipboardData(CF_HDROP, hmem);
+        let _ = CloseClipboard();
+        if res.is_null() {
+            let _ = GlobalFree(hmem);
+            return Err("SetClipboardData(CF_HDROP) failed".to_string());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn write_files_to_clipboard(_paths: &[String]) -> Result<(), String> {
+    Err("File clipboard not supported on this platform".to_string())
 }
 
 fn write_text_to_clipboard(text: &str) -> Result<(), String> {

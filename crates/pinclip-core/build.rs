@@ -10,6 +10,7 @@ fn main() {
             .flag(format!("-mmacosx-version-min={min_os}"))
             .compile("pinclip_core_vision_ocr");
         println!("cargo:rustc-link-lib=framework=Foundation");
+        println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=Vision");
         println!("cargo:rustc-link-lib=framework=ImageIO");
         println!("cargo:rustc-link-lib=framework=CoreGraphics");

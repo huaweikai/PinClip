@@ -284,6 +284,16 @@ public static class L10n
     public static string ClipboardEditHint => I18n.T("⌘↩ 粘贴 · Esc 取消", "⌘↩ Paste · Esc Cancel");
     public static string ClipboardEditHintWin => I18n.T("Ctrl+Enter 粘贴 · Esc 取消", "Ctrl+Enter Paste · Esc Cancel");
     public static string ClipboardSourceTooltip => I18n.T("来源", "Source");
+    public static string ClipboardKindFile => I18n.T("文件", "File");
+    public static string ClipboardFileCountUnit => I18n.T("个文件", "files");
+    public static string ClipboardCopyFilePath => I18n.T("粘贴路径", "Paste Path");
+    public static string ClipboardCopyFilePathTooltip => I18n.T("复制 / 粘贴转义后的文件路径 (⇧↩)", "Copy / paste shell-escaped file path(s) (⇧↩)");
+    public static string ClipboardSnippetNoteLabel => I18n.T("备注 / 标签", "Note / Tags");
+    public static string ClipboardSnippetNotePlaceholder => I18n.T("可选备注与 #标签（如：发票抬头 #常用 #sql）", "Optional alias & #tags (e.g. Order SQL #sql #work)");
+    public static string ClipboardSnippetPlaceholderHint => I18n.T("支持动态占位符：{{date}} · {{time}} · {{datetime}} · {{uuid}}", "Dynamic placeholders: {{date}} · {{time}} · {{datetime}} · {{uuid}}");
+    public static string ClipboardSnippetSave => I18n.T("保存备注/模板", "Save Note / Template");
+    public static string ClipboardSnippetSaved => I18n.T("已保存备注与模板", "Note & template saved");
+    public static string ClipboardSnippetTplBadge => I18n.T("模板", "Tpl");
     public static string TranslateWindowTitle => I18n.T("PinClip 翻译", "PinClip Translate");
     public static string TranslateSourceHeadingWin => I18n.T("原文 · Ctrl+Enter 翻译", "Source · Ctrl+Enter to translate");
     public static string TranslateClear => I18n.T("清空", "Clear");

@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #import <Vision/Vision.h>
 #import <ImageIO/ImageIO.h>
 #include <stdlib.h>
@@ -430,5 +431,60 @@ char *pinclip_core_vision_faces_bgra(
         char *result = recognize_vision_faces(image, out_error);
         CGImageRelease(image);
         return result;
+    }
+}
+
+char *pinclip_core_read_clipboard_files(void) {
+    @autoreleasepool {
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        NSDictionary *options = @{ NSPasteboardURLReadingFileURLsOnlyKey: @YES };
+        NSArray *urls = [pb readObjectsForClasses:@[[NSURL class]] options:options];
+        if (!urls || urls.count == 0) {
+            return NULL;
+        }
+        NSMutableArray<NSString *> *paths = [NSMutableArray arrayWithCapacity:MIN(urls.count, 64)];
+        for (id obj in urls) {
+            if (![obj isKindOfClass:[NSURL class]]) continue;
+            NSURL *url = (NSURL *)obj;
+            if (!url.isFileURL) continue;
+            NSString *path = url.path;
+            if (path.length == 0) continue;
+            [paths addObject:path];
+            if (paths.count >= 64) break;
+        }
+        if (paths.count == 0) {
+            return NULL;
+        }
+        NSString *joined = [paths componentsJoinedByString:@"\n"];
+        const char *utf8 = [joined UTF8String];
+        return utf8 ? strdup(utf8) : NULL;
+    }
+}
+
+int pinclip_core_write_clipboard_files(const char *paths_utf8) {
+    if (!paths_utf8 || paths_utf8[0] == '\0') {
+        return 0;
+    }
+    @autoreleasepool {
+        NSString *raw = [NSString stringWithUTF8String:paths_utf8];
+        if (!raw || raw.length == 0) {
+            return 0;
+        }
+        NSArray<NSString *> *lines = [raw componentsSeparatedByString:@"\n"];
+        NSMutableArray<NSURL *> *urls = [NSMutableArray arrayWithCapacity:lines.count];
+        for (NSString *line in lines) {
+            NSString *trimmed = [line stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]];
+            if (trimmed.length == 0) continue;
+            NSURL *url = [NSURL fileURLWithPath:trimmed];
+            if (url) {
+                [urls addObject:url];
+            }
+        }
+        if (urls.count == 0) {
+            return 0;
+        }
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        [pb clearContents];
+        return [pb writeObjects:urls] ? 1 : 0;
     }
 }
