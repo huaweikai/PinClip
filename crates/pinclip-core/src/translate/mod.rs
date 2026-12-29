@@ -368,6 +368,7 @@ pub struct TranslateManager {
     stream_state: Mutex<StreamRuntimeState>,
     history: TranslateHistoryStore,
     client: OnceLock<Result<Client, String>>,
+    stream_client: OnceLock<Result<Client, String>>,
 }
 
 impl TranslateManager {
@@ -408,6 +409,7 @@ impl TranslateManager {
             stream_state: Mutex::new(StreamRuntimeState::default()),
             history,
             client: OnceLock::new(),
+            stream_client: OnceLock::new(),
         });
 
         // Persist migrated state once if needed.
@@ -1006,7 +1008,7 @@ impl TranslateManager {
                 glossary: matched_glossary_entries(&text, &self.list_glossary()),
             };
 
-            let client = match self.http_client() {
+            let client = match self.stream_http_client() {
                 Ok(c) => c,
                 Err(err) => {
                     self.finish_stream_error(job_id, err, &on_update);
@@ -1090,7 +1092,63 @@ impl TranslateManager {
                     return;
                 }
                 Err(err) => {
-                    // If the streaming LLM failed BEFORE producing any token and fallback is allowed,
+                    // First: if the streaming request failed BEFORE emitting any token (e.g.
+                    // an LLM gateway rejected `stream: true` or used a custom response schema),
+                    // transparently retry the SAME AI plugin via non-streaming HTTP so any
+                    // plugin that passes Settings → Test also works reliably in the popup.
+                    let mut final_err = err;
+                    if !emitted_any {
+                        if let Ok(non_stream_client) = self.http_client() {
+                            let retry = http_adapter::translate_one_with_extras(
+                                non_stream_client,
+                                &spec,
+                                &cfg_map,
+                                &text,
+                                req.source_lang.as_deref(),
+                                &resolved_target,
+                                &extras,
+                            )
+                            .await;
+                            if self.is_plugin_debug_logging() {
+                                on_debug();
+                            }
+                            match retry {
+                                Ok(out) => {
+                                    let detected = out.detected_source_lang.or(detected_local);
+                                    let (history_id, history_starred) = match self.history.record_now(
+                                        &text,
+                                        &out.translated_text,
+                                        detected.as_deref(),
+                                        &resolved_target,
+                                        &primary_provider,
+                                    ) {
+                                        Ok((id, starred)) => (Some(id), starred),
+                                        Err(_) => (None, false),
+                                    };
+                                    let committed = self.update_stream_snapshot(job_id, |snap| {
+                                        snap.status = "done".to_string();
+                                        snap.text = out.translated_text;
+                                        snap.provider_id = Some(primary_provider);
+                                        snap.detected_source_lang = detected;
+                                        snap.resolved_target_lang = Some(resolved_target);
+                                        snap.history_id = history_id;
+                                        snap.history_starred = history_starred;
+                                        snap.error = None;
+                                    });
+                                    if committed {
+                                        on_history();
+                                        on_update();
+                                    }
+                                    return;
+                                }
+                                Err(retry_err) => {
+                                    final_err = retry_err;
+                                }
+                            }
+                        }
+                    }
+
+                    // If still failed before producing any token and fallback is allowed,
                     // seamlessly fall back to remaining configured engines.
                     let allow_fallback = req.allow_fallback.unwrap_or(true);
                     if !emitted_any && allow_fallback {
@@ -1148,14 +1206,14 @@ impl TranslateManager {
                                 }
                             }
                             let combined = format!(
-                                "{err}（已尝试备用引擎 {} 均失败）",
+                                "{final_err}（已尝试备用引擎 {} 均失败）",
                                 tried.join("、")
                             );
                             self.finish_stream_error(job_id, combined, &on_update);
                             return;
                         }
                     }
-                    self.finish_stream_error(job_id, err, &on_update);
+                    self.finish_stream_error(job_id, final_err, &on_update);
                     return;
                 }
             }
@@ -1822,12 +1880,31 @@ impl TranslateManager {
         self.client
             .get_or_init(|| {
                 Client::builder()
-                    .timeout(Duration::from_secs(20))
+                    .connect_timeout(Duration::from_secs(15))
+                    .timeout(Duration::from_secs(60))
                     .user_agent("PinClip/0.1")
                     .pool_idle_timeout(Duration::from_secs(30))
                     .pool_max_idle_per_host(2)
                     .build()
                     .map_err(|e| format!("Failed to create HTTP client: {e}"))
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// Dedicated HTTP client for SSE/NDJSON streaming with no total-body timeout
+    /// (individual header and chunk idle timeouts are enforced in `translate_one_stream`),
+    /// preventing reasoning/thinking LLMs from being cut off mid-stream.
+    fn stream_http_client(&self) -> Result<&Client, String> {
+        self.stream_client
+            .get_or_init(|| {
+                Client::builder()
+                    .connect_timeout(Duration::from_secs(15))
+                    .user_agent("PinClip/0.1")
+                    .pool_idle_timeout(Duration::from_secs(30))
+                    .pool_max_idle_per_host(2)
+                    .build()
+                    .map_err(|e| format!("Failed to create streaming HTTP client: {e}"))
             })
             .as_ref()
             .map_err(Clone::clone)

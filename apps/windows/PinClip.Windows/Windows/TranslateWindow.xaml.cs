@@ -569,8 +569,15 @@ public partial class TranslateWindow : Window
         {
             snap = _core.GetTranslateStreamState(streamId);
         }
-        catch
+        catch (Exception ex)
         {
+            _activeStreamJobId = null;
+            _isBusy = false;
+            _isStreaming = false;
+            ResultSkeletonPanel.Visibility = Visibility.Collapsed;
+            ResultTextBox.Visibility = Visibility.Visible;
+            StatusLabel.Text = string.Empty;
+            ShowError(ex.Message);
             return;
         }
         if (snap is null || snap.JobId != streamId) return;

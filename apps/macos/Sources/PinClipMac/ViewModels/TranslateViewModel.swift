@@ -233,8 +233,18 @@ final class TranslateViewModel: ObservableObject {
 
     func handleStreamUpdated() {
         guard let jobId = activeStreamJobId else { return }
-        guard let snap = try? client.getTranslateStreamState(jobId: jobId) else { return }
-        guard snap.job_id == jobId else { return }
+        let snap: TranslateStreamSnapshot?
+        do {
+            snap = try client.getTranslateStreamState(jobId: jobId)
+        } catch {
+            activeStreamJobId = nil
+            isLoading = false
+            isStreaming = false
+            errorMessage = error.localizedDescription
+            errorCounter &+= 1
+            return
+        }
+        guard let snap, snap.job_id == jobId else { return }
 
         switch snap.status {
         case "streaming":

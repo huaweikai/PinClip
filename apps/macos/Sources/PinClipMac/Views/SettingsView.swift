@@ -1703,6 +1703,16 @@ struct SettingsView: View {
                                     vm.deleteCustomPlugin(plugin)
                                 }
                                 .controlSize(.small)
+
+                                if plugin.custom_spec_json != nil {
+                                    Button(locale.str(L10n.Settings.pluginEditJson)) {
+                                        vm.editCustomPluginJson(
+                                            plugin,
+                                            notice: locale.str(L10n.Settings.pluginEditJsonLoaded)
+                                        )
+                                    }
+                                    .controlSize(.small)
+                                }
                             }
                             Spacer()
                             Button(locale.str(L10n.Settings.pluginSaveConfig)) {
@@ -1718,6 +1728,15 @@ struct SettingsView: View {
                 } else if !plugin.builtin && plugin.config_schema.isEmpty {
                     Divider()
                     HStack {
+                        if plugin.custom_spec_json != nil {
+                            Button(locale.str(L10n.Settings.pluginEditJson)) {
+                                vm.editCustomPluginJson(
+                                    plugin,
+                                    notice: locale.str(L10n.Settings.pluginEditJsonLoaded)
+                                )
+                            }
+                            .controlSize(.small)
+                        }
                         Spacer()
                         Button(locale.str(L10n.Settings.pluginDelete), role: .destructive) {
                             vm.deleteCustomPlugin(plugin)

@@ -14,7 +14,16 @@
         { "key": "base_url", "label": "API Base URL", "field_type": "text", "required": true, "default_value": "https://api.openai.com/v1" },
         { "key": "api_key", "label": "API Key", "field_type": "secret", "required": true, "placeholder": "sk-..." },
         { "key": "model", "label": "Model", "field_type": "text", "required": true, "default_value": "gpt-4o-mini" },
-        { "key": "system_prompt", "label": "System Prompt", "field_type": "textarea", "required": false, "default_value": "You are a professional translator. Translate the user text directly into {{target}} without explanations." }
+        { "key": "system_prompt", "label": "System Prompt", "field_type": "textarea", "required": false, "default_value": "You are a professional translator. Translate the user text directly into {{target}} without explanations." },
+        {
+          "key": "extra_body",
+          "label": "额外请求参数 (JSON)",
+          "field_type": "textarea",
+          "required": false,
+          "default_value": "",
+          "placeholder": "{\"thinking\":{\"type\":\"disabled\"}}",
+          "description": "可选：合并到请求体顶层的 JSON 对象（如关闭深度思考、top_p、max_tokens 等），留空不传"
+        }
       ],
       "lang_map": { "zh-CN": "Simplified Chinese", "en": "English", "ja": "Japanese", "ko": "Korean" },
       "request": {
@@ -24,7 +33,8 @@
           "Content-Type": "application/json",
           "Authorization": "Bearer {{config.api_key}}"
         },
-        "body": "{\"model\":{{json:config.model}},\"temperature\":0.1,\"messages\":[{\"role\":\"system\",\"content\":{{json:config.system_prompt}}},{\"role\":\"user\",\"content\":{{json:text}}}]}"
+        "body": "{\"model\":{{json:config.model}},\"temperature\":0.1,\"messages\":[{\"role\":\"system\",\"content\":{{json:config.system_prompt}}},{\"role\":\"user\",\"content\":{{json:text}}}]}",
+        "merge_body_fields": ["extra_body"]
       },
       "response": {
         "text_path": "choices.0.message.content",
@@ -46,14 +56,24 @@
       "description": "本地运行的 Ollama 离线翻译",
       "config_schema": [
         { "key": "base_url", "label": "Ollama URL", "field_type": "text", "required": true, "default_value": "http://127.0.0.1:11434" },
-        { "key": "model", "label": "Model", "field_type": "text", "required": true, "default_value": "qwen2.5:7b" }
+        { "key": "model", "label": "Model", "field_type": "text", "required": true, "default_value": "qwen2.5:7b" },
+        {
+          "key": "extra_body",
+          "label": "额外请求参数 (JSON)",
+          "field_type": "textarea",
+          "required": false,
+          "default_value": "",
+          "placeholder": "{\"think\":false}",
+          "description": "可选：合并到请求体顶层的 JSON 对象（如关闭思考 {\"think\":false}），留空不传"
+        }
       ],
       "lang_map": { "zh-CN": "Simplified Chinese", "en": "English", "ja": "Japanese", "ko": "Korean" },
       "request": {
         "method": "POST",
         "url": "{{config.base_url}}/api/chat",
         "headers": { "Content-Type": "application/json" },
-        "body": "{\"model\":{{json:config.model}},\"stream\":false,\"messages\":[{\"role\":\"system\",\"content\":\"Translate directly into {{target}}. Output translation only.\"},{\"role\":\"user\",\"content\":{{json:text}}}]}"
+        "body": "{\"model\":{{json:config.model}},\"stream\":false,\"messages\":[{\"role\":\"system\",\"content\":\"Translate directly into {{target}}. Output translation only.\"},{\"role\":\"user\",\"content\":{{json:text}}}]}",
+        "merge_body_fields": ["extra_body"]
       },
       "response": {
         "text_path": "message.content",

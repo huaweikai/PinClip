@@ -65,6 +65,72 @@ fn effective_stream_delta_path(spec: &CustomHttpPluginSpec) -> &str {
     }
 }
 
+/// Merges optional JSON-object config fields listed in `spec.request.merge_body_fields`
+/// into the root JSON request body. Empty config values are skipped cleanly so strict APIs
+/// never receive unknown keys; invalid JSON surfaces a clear error naming the field.
+fn merge_config_body_fields(
+    spec: &CustomHttpPluginSpec,
+    rendered_body: String,
+    effective_cfg: &HashMap<String, String>,
+) -> Result<String, String> {
+    if spec.request.merge_body_fields.is_empty() {
+        return Ok(rendered_body);
+    }
+
+    let mut non_empty: Vec<(&str, &str)> = Vec::new();
+    for key in &spec.request.merge_body_fields {
+        let k = key.trim();
+        if k.is_empty() {
+            continue;
+        }
+        if let Some(raw) = effective_cfg.get(k).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            non_empty.push((k, raw));
+        }
+    }
+    if non_empty.is_empty() {
+        return Ok(rendered_body);
+    }
+
+    let mut root: Value = serde_json::from_str(&rendered_body).map_err(|e| {
+        format!(
+            "插件「{}」请求体不是合法 JSON，无法合并额外参数: {e}",
+            spec.name
+        )
+    })?;
+    let Some(root_obj) = root.as_object_mut() else {
+        return Err(format!(
+            "插件「{}」请求体顶层必须是 JSON 对象才能使用 merge_body_fields",
+            spec.name
+        ));
+    };
+
+    for (key, raw_json) in non_empty {
+        let field_label = spec
+            .config_schema
+            .iter()
+            .find(|f| f.key == key)
+            .map(|f| f.label.as_str())
+            .unwrap_or(key);
+        let parsed: Value = serde_json::from_str(raw_json).map_err(|e| {
+            format!(
+                "插件「{}」配置项「{}」不是合法 JSON 对象: {e}",
+                spec.name, field_label
+            )
+        })?;
+        let Some(extra_obj) = parsed.as_object() else {
+            return Err(format!(
+                "插件「{}」配置项「{}」必须是 JSON 对象（例如 {{\"thinking\":{{\"type\":\"disabled\"}}}}）",
+                spec.name, field_label
+            ));
+        };
+        for (ek, ev) in extra_obj {
+            root_obj.insert(ek.clone(), ev.clone());
+        }
+    }
+
+    serde_json::to_string(&root).map_err(|e| format!("序列化合并后的请求体失败: {e}"))
+}
+
 fn inject_stream_true_into_body(rendered_body: String) -> String {
     let Ok(mut root) = serde_json::from_str::<Value>(&rendered_body) else {
         return rendered_body;
@@ -384,6 +450,10 @@ pub struct CustomHttpRequestSpec {
     pub headers: HashMap<String, String>,
     #[serde(default)]
     pub body: Option<String>,
+    /// Optional list of config field keys whose non-empty JSON object values are shallow-merged
+    /// into the top-level JSON request body (e.g. `["thinking", "extra_body"]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merge_body_fields: Vec<String>,
 }
 
 fn default_post() -> String {
@@ -674,19 +744,26 @@ async fn execute_translate_request(
         }
     }
 
-    let rendered_body = spec.request.body.as_deref().map(|body_tpl| {
-        let base = render_template_full(
-            body_tpl,
-            text,
-            mapped_source,
-            mapped_target,
-            effective_cfg,
-            auth_token,
-            &scene_str,
-            &glossary_str,
-        );
-        inject_llm_extras_if_needed(body_tpl, base, &scene_str, &glossary_str)
-    });
+    let rendered_body = match spec.request.body.as_deref() {
+        Some(body_tpl) => {
+            let base = render_template_full(
+                body_tpl,
+                text,
+                mapped_source,
+                mapped_target,
+                effective_cfg,
+                auth_token,
+                &scene_str,
+                &glossary_str,
+            );
+            let with_extras =
+                inject_llm_extras_if_needed(body_tpl, base, &scene_str, &glossary_str);
+            let merged = merge_config_body_fields(spec, with_extras, effective_cfg)
+                .map_err(ExecuteError::Fatal)?;
+            Some(merged)
+        }
+        None => None,
+    };
     if let Some(body) = &rendered_body {
         req_builder = req_builder.body(body.clone());
     }
@@ -998,20 +1075,25 @@ where
         }
     }
 
-    let rendered_body = spec.request.body.as_deref().map(|body_tpl| {
-        let base = render_template_full(
-            body_tpl,
-            text,
-            mapped_source,
-            mapped_target,
-            &effective_cfg,
-            auth_token.as_deref(),
-            &scene_str,
-            &glossary_str,
-        );
-        let with_extras = inject_llm_extras_if_needed(body_tpl, base, &scene_str, &glossary_str);
-        inject_stream_true_into_body(with_extras)
-    });
+    let rendered_body = match spec.request.body.as_deref() {
+        Some(body_tpl) => {
+            let base = render_template_full(
+                body_tpl,
+                text,
+                mapped_source,
+                mapped_target,
+                &effective_cfg,
+                auth_token.as_deref(),
+                &scene_str,
+                &glossary_str,
+            );
+            let with_extras =
+                inject_llm_extras_if_needed(body_tpl, base, &scene_str, &glossary_str);
+            let merged = merge_config_body_fields(spec, with_extras, &effective_cfg)?;
+            Some(inject_stream_true_into_body(merged))
+        }
+        None => None,
+    };
     if let Some(body) = &rendered_body {
         req_builder = req_builder.body(body.clone());
     }
@@ -1023,10 +1105,29 @@ where
     };
     let started = Instant::now();
 
-    let mut resp = match req_builder.send().await {
-        Ok(r) => r,
-        Err(e) => {
+    let resp_result = tokio::time::timeout(Duration::from_secs(45), req_builder.send()).await;
+    let mut resp = match resp_result {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
             let msg = format!("插件「{}」网络请求失败: {e}", spec.name);
+            record_debug_log(
+                &spec.id,
+                &spec.name,
+                "translate",
+                &method_str,
+                &url,
+                &rendered_headers,
+                rendered_body.as_deref(),
+                None,
+                started.elapsed().as_millis() as u64,
+                None,
+                Some(&msg),
+                &secrets,
+            );
+            return Err(msg);
+        }
+        Err(_) => {
+            let msg = format!("插件「{}」等待响应头超时（45s）", spec.name);
             record_debug_log(
                 &spec.id,
                 &spec.name,
@@ -1080,13 +1181,67 @@ where
 
     if is_plain_json {
         // Server ignored `stream: true` and replied with a single JSON object.
-        let raw_body = resp
-            .text()
-            .await
-            .map_err(|e| format!("读取插件「{}」响应失败: {e}", spec.name))?;
+        let raw_body = match tokio::time::timeout(Duration::from_secs(60), resp.text()).await {
+            Ok(Ok(b)) => b,
+            Ok(Err(e)) => {
+                let msg = format!("读取插件「{}」响应失败: {e}", spec.name);
+                record_debug_log(
+                    &spec.id,
+                    &spec.name,
+                    "translate",
+                    &method_str,
+                    &url,
+                    &rendered_headers,
+                    rendered_body.as_deref(),
+                    Some(status.as_u16()),
+                    started.elapsed().as_millis() as u64,
+                    None,
+                    Some(&msg),
+                    &secrets,
+                );
+                return Err(msg);
+            }
+            Err(_) => {
+                let msg = format!("读取插件「{}」响应超时（60s）", spec.name);
+                record_debug_log(
+                    &spec.id,
+                    &spec.name,
+                    "translate",
+                    &method_str,
+                    &url,
+                    &rendered_headers,
+                    rendered_body.as_deref(),
+                    Some(status.as_u16()),
+                    started.elapsed().as_millis() as u64,
+                    None,
+                    Some(&msg),
+                    &secrets,
+                );
+                return Err(msg);
+            }
+        };
         let elapsed_ms = started.elapsed().as_millis() as u64;
-        let json: Value = serde_json::from_str(&raw_body)
-            .map_err(|e| format!("插件「{}」响应不是有效 JSON: {e}", spec.name))?;
+        let json: Value = match serde_json::from_str(&raw_body) {
+            Ok(v) => v,
+            Err(e) => {
+                let msg = format!("插件「{}」响应不是有效 JSON: {e}", spec.name);
+                record_debug_log(
+                    &spec.id,
+                    &spec.name,
+                    "translate",
+                    &method_str,
+                    &url,
+                    &rendered_headers,
+                    rendered_body.as_deref(),
+                    Some(status.as_u16()),
+                    elapsed_ms,
+                    Some(&raw_body),
+                    Some(&msg),
+                    &secrets,
+                );
+                return Err(msg);
+            }
+        };
         if let Some((code, msg)) = extract_api_error(&json, &spec.response) {
             let formatted = if let Some(m) = msg {
                 format!("插件「{}」接口报错 [{code}]: {m}", spec.name)
@@ -1111,9 +1266,29 @@ where
         }
         let path = spec.response.text_path.trim();
         let join_sep = spec.response.text_join.as_deref().unwrap_or("\n");
-        let translated = extract_json_text(&json, path, join_sep)
+        let translated = match extract_json_text(&json, path, join_sep)
             .map(|s| s.trim().to_string())
-            .ok_or_else(|| format!("插件「{}」未能按路径 \"{path}\" 提取译文", spec.name))?;
+        {
+            Some(t) => t,
+            None => {
+                let msg = format!("插件「{}」未能按路径 \"{path}\" 提取译文", spec.name);
+                record_debug_log(
+                    &spec.id,
+                    &spec.name,
+                    "translate",
+                    &method_str,
+                    &url,
+                    &rendered_headers,
+                    rendered_body.as_deref(),
+                    Some(status.as_u16()),
+                    elapsed_ms,
+                    Some(&raw_body),
+                    Some(&msg),
+                    &secrets,
+                );
+                return Err(msg);
+            }
+        };
         if !translated.is_empty() {
             on_delta(&translated);
         }
@@ -1141,17 +1316,68 @@ where
     let delta_path = effective_stream_delta_path(spec);
     let fallback_path = spec.response.text_path.trim();
     let mut byte_buf: Vec<u8> = Vec::with_capacity(4096);
+    let mut raw_capture: Vec<u8> = Vec::new();
+    const MAX_RAW_CAPTURE: usize = 64 * 1024;
     let mut accumulated = String::new();
     let mut stream_done = false;
 
     while !stream_done {
-        let next_chunk = resp
-            .chunk()
-            .await
-            .map_err(|e| format!("读取插件「{}」流式响应失败: {e}", spec.name))?;
+        let next_chunk = match tokio::time::timeout(Duration::from_secs(60), resp.chunk()).await {
+            Ok(Ok(chunk)) => chunk,
+            Ok(Err(e)) => {
+                let msg = format!("读取插件「{}」流式响应失败: {e}", spec.name);
+                let raw_preview = if !accumulated.is_empty() {
+                    accumulated.clone()
+                } else {
+                    String::from_utf8_lossy(&raw_capture).into_owned()
+                };
+                record_debug_log(
+                    &spec.id,
+                    &spec.name,
+                    "translate",
+                    &method_str,
+                    &url,
+                    &rendered_headers,
+                    rendered_body.as_deref(),
+                    Some(status.as_u16()),
+                    started.elapsed().as_millis() as u64,
+                    (!raw_preview.is_empty()).then_some(raw_preview.as_str()),
+                    Some(&msg),
+                    &secrets,
+                );
+                return Err(msg);
+            }
+            Err(_) => {
+                let msg = format!("读取插件「{}」流式响应超时（60s 无新数据）", spec.name);
+                let raw_preview = if !accumulated.is_empty() {
+                    accumulated.clone()
+                } else {
+                    String::from_utf8_lossy(&raw_capture).into_owned()
+                };
+                record_debug_log(
+                    &spec.id,
+                    &spec.name,
+                    "translate",
+                    &method_str,
+                    &url,
+                    &rendered_headers,
+                    rendered_body.as_deref(),
+                    Some(status.as_u16()),
+                    started.elapsed().as_millis() as u64,
+                    (!raw_preview.is_empty()).then_some(raw_preview.as_str()),
+                    Some(&msg),
+                    &secrets,
+                );
+                return Err(msg);
+            }
+        };
         let Some(chunk) = next_chunk else {
             break;
         };
+        if accumulated.is_empty() && raw_capture.len() < MAX_RAW_CAPTURE {
+            let take = (MAX_RAW_CAPTURE - raw_capture.len()).min(chunk.len());
+            raw_capture.extend_from_slice(&chunk[..take]);
+        }
         byte_buf.extend_from_slice(&chunk);
 
         while let Some(pos) = byte_buf.iter().position(|&b| b == b'\n') {
@@ -1218,10 +1444,27 @@ where
         }
     }
 
+    // Fallback: if the server returned a pretty-printed plain JSON object with a non-JSON
+    // Content-Type (e.g. text/plain), try parsing the full captured payload as JSON.
+    if accumulated.trim().is_empty() && !raw_capture.is_empty() {
+        let raw_text = String::from_utf8_lossy(&raw_capture);
+        if let Ok(json) = serde_json::from_str::<Value>(raw_text.trim()) {
+            let join_sep = spec.response.text_join.as_deref().unwrap_or("\n");
+            if let Some(t) = extract_json_text(&json, fallback_path, join_sep)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
+                accumulated = t.clone();
+                on_delta(&t);
+            }
+        }
+    }
+
     let final_text = accumulated.trim().to_string();
     let elapsed_ms = started.elapsed().as_millis() as u64;
     if final_text.is_empty() {
         let msg = format!("插件「{}」流式响应未返回有效译文", spec.name);
+        let raw_preview = String::from_utf8_lossy(&raw_capture).into_owned();
         record_debug_log(
             &spec.id,
             &spec.name,
@@ -1232,7 +1475,7 @@ where
             rendered_body.as_deref(),
             Some(status.as_u16()),
             elapsed_ms,
-            None,
+            (!raw_preview.is_empty()).then_some(raw_preview.as_str()),
             Some(&msg),
             &secrets,
         );
@@ -2229,6 +2472,7 @@ mod tests {
                     r#"{"from":{{json:source}},"to":{{json:target}},"q":{{json:text}}}"#
                         .to_string(),
                 ),
+                merge_body_fields: Vec::new(),
             },
             response: CustomHttpResponseSpec {
                 text_path: "result.trans_result.*.dst".to_string(),
@@ -2298,6 +2542,15 @@ mod tests {
         };
         assert_eq!(
             parse_stream_line(
+                r#"data: {"choices":[{"delta":{"content":"","reasoning_content":"思考中","role":"assistant"},"index":0}]}"#,
+                "choices.0.delta.content",
+                "choices.0.message.content",
+                &dummy_spec
+            ),
+            StreamLineOutcome::Ignore
+        );
+        assert_eq!(
+            parse_stream_line(
                 r#"data: {"choices":[{"delta":{"content":"你好"}}]}"#,
                 "choices.0.delta.content",
                 "choices.0.message.content",
@@ -2363,5 +2616,54 @@ mod tests {
         let injected = inject_stream_true_into_body(r#"{"model":"gpt-4o-mini","stream":false}"#.to_string());
         let parsed: Value = serde_json::from_str(&injected).unwrap();
         assert_eq!(parsed["stream"], Value::Bool(true));
+
+        let merge_spec = CustomHttpPluginSpec {
+            schema_version: 1,
+            id: "merge-test".to_string(),
+            name: "Merge Test".to_string(),
+            version: "1.0.0".to_string(),
+            author: "PinClip".to_string(),
+            description: String::new(),
+            max_concurrency: None,
+            config_schema: Vec::new(),
+            lang_map: HashMap::new(),
+            auth: None,
+            request: CustomHttpRequestSpec {
+                method: "POST".to_string(),
+                url: "https://example.com/v1/chat/completions".to_string(),
+                headers: HashMap::new(),
+                body: Some(r#"{"model":"doubao-seed","messages":[]}"#.to_string()),
+                merge_body_fields: vec!["thinking".to_string(), "extra_body".to_string()],
+            },
+            response: dummy_spec,
+        };
+        let base = r#"{"model":"doubao-seed","messages":[]}"#.to_string();
+        // Empty config values leave body untouched.
+        assert_eq!(
+            merge_config_body_fields(&merge_spec, base.clone(), &HashMap::new()).unwrap(),
+            base
+        );
+        // Plugin-defined select/textarea JSON objects merge cleanly into root body.
+        let cfg = HashMap::from([
+            (
+                "thinking".to_string(),
+                r#"{"thinking":{"type":"disabled"}}"#.to_string(),
+            ),
+            (
+                "extra_body".to_string(),
+                r#"{"max_tokens":512,"enable_thinking":false}"#.to_string(),
+            ),
+        ]);
+        let merged: Value = serde_json::from_str(
+            &merge_config_body_fields(&merge_spec, base.clone(), &cfg).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(merged["thinking"]["type"], Value::String("disabled".into()));
+        assert_eq!(merged["max_tokens"], json!(512));
+        assert_eq!(merged["enable_thinking"], Value::Bool(false));
+
+        // Invalid JSON surfaces an error instead of silently sending garbage.
+        let bad_cfg = HashMap::from([("extra_body".to_string(), "{bad json".to_string())]);
+        assert!(merge_config_body_fields(&merge_spec, base, &bad_cfg).is_err());
     }
 }

@@ -1156,13 +1156,16 @@ public partial class SettingsWindow : Window
                 formStack.Children.Add(row);
             }
 
+            var actionRow = new StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal,
+                Margin = new Thickness(150, 4, 0, 0)
+            };
             var saveCfgBtn = new System.Windows.Controls.Button
             {
                 Content = L10n.SettingsPluginSaveConfig,
                 Style = (Style)FindResource("PrimaryButtonStyle"),
-                HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
                 Padding = new Thickness(12, 5, 12, 5),
-                Margin = new Thickness(150, 4, 0, 0),
                 FontSize = 12
             };
             saveCfgBtn.Click += (_, _) =>
@@ -1176,7 +1179,28 @@ public partial class SettingsWindow : Window
                 }
                 catch (Exception ex) { ShowError(ex.Message); }
             };
-            formStack.Children.Add(saveCfgBtn);
+            actionRow.Children.Add(saveCfgBtn);
+
+            if (!plugin.Builtin && !string.IsNullOrWhiteSpace(plugin.CustomSpecJson))
+            {
+                var editJsonBtn = new System.Windows.Controls.Button
+                {
+                    Content = L10n.SettingsPluginEditJson,
+                    Style = (Style)FindResource("SecondaryButtonStyle"),
+                    Padding = new Thickness(10, 5, 10, 5),
+                    Margin = new Thickness(8, 0, 0, 0),
+                    FontSize = 12
+                };
+                editJsonBtn.Click += (_, _) =>
+                {
+                    CustomPluginJsonBox.Text = plugin.CustomSpecJson!;
+                    CustomPluginJsonBox.Focus();
+                    ShowStatus(L10n.SettingsPluginEditJsonLoaded);
+                };
+                actionRow.Children.Add(editJsonBtn);
+            }
+
+            formStack.Children.Add(actionRow);
             root.Children.Add(formStack);
         }
 

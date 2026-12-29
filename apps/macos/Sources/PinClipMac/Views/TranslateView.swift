@@ -86,7 +86,7 @@ struct TranslateView: View {
             .disabled(vm.compareMode && vm.imagePath == nil)
             .opacity((vm.compareMode && vm.imagePath == nil) ? 0.5 : 1)
             .onChange(of: vm.selectedProviderId) { _ in
-                if vm.imageResult != nil || !vm.translatedText.isEmpty {
+                if vm.imageResult != nil || !vm.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     vm.runPrimaryAction()
                 }
             }
@@ -167,7 +167,7 @@ struct TranslateView: View {
                 .labelsHidden()
                 .frame(width: 118)
                 .onChange(of: vm.targetLang) { _ in
-                    if vm.imageResult != nil || !vm.translatedText.isEmpty {
+                    if vm.imageResult != nil || !vm.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         vm.runPrimaryAction()
                     }
                 }

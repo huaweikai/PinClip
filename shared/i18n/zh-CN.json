@@ -709,5 +709,7 @@
   "settings_glossary_empty": "暂无术语条目",
   "settings_glossary_keep_original": "保留原文",
   "settings_glossary_saved": "术语表已保存",
-  "translate_streaming": "正在流式输出..."
+  "translate_streaming": "正在流式输出...",
+  "settings_plugin_edit_json": "编辑 JSON",
+  "settings_plugin_edit_json_loaded": "已加载到下方插件 JSON 编辑器，修改后点击「安装 / 更新」即可生效"
 }

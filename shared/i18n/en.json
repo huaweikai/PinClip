@@ -709,5 +709,7 @@
   "settings_glossary_empty": "No glossary terms yet",
   "settings_glossary_keep_original": "Keep original",
   "settings_glossary_saved": "Glossary saved",
-  "translate_streaming": "Streaming..."
+  "translate_streaming": "Streaming...",
+  "settings_plugin_edit_json": "Edit JSON",
+  "settings_plugin_edit_json_loaded": "Loaded into the Plugin JSON Editor below — edit and click Install / Update to apply"
 }

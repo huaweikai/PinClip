@@ -671,6 +671,12 @@ final class SettingsViewModel: ObservableObject {
         showSuccess("已填入「\(preset.name)」模板")
     }
 
+    func editCustomPluginJson(_ plugin: TranslatorPluginView, notice: String) {
+        guard let specJson = plugin.custom_spec_json, !specJson.isEmpty else { return }
+        customPluginJson = specJson
+        showSuccess(notice)
+    }
+
     func openDataFolder() {
         if let dir = try? client.getDataDir() {
             NSWorkspace.shared.open(URL(fileURLWithPath: dir, isDirectory: true))
