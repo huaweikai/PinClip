@@ -2,6 +2,8 @@
 #import <AppKit/AppKit.h>
 #import <Vision/Vision.h>
 #import <ImageIO/ImageIO.h>
+#include <errno.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
@@ -439,19 +441,34 @@ char *pinclip_core_read_clipboard_files(void) {
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
         NSDictionary *options = @{ NSPasteboardURLReadingFileURLsOnlyKey: @YES };
         NSArray *urls = [pb readObjectsForClasses:@[[NSURL class]] options:options];
-        if (!urls || urls.count == 0) {
-            return NULL;
-        }
         NSMutableArray<NSString *> *paths = [NSMutableArray arrayWithCapacity:MIN(urls.count, 64)];
+        NSUInteger expectedCount = MIN(urls.count, 64);
         for (id obj in urls) {
             if (![obj isKindOfClass:[NSURL class]]) continue;
             NSURL *url = (NSURL *)obj;
             if (!url.isFileURL) continue;
-            NSString *path = url.path;
-            if (path.length == 0) continue;
+            NSString *path = url.isFileReferenceURL ? url.filePathURL.path : url.path;
+            if (!path.isAbsolutePath) continue;
             [paths addObject:path];
             if (paths.count >= 64) break;
         }
+
+        // A protected Finder reference may not resolve, but Finder can also supply the original paths.
+        id legacy = [pb propertyListForType:@"NSFilenamesPboardType"];
+        if ([legacy isKindOfClass:[NSArray class]]) {
+            NSArray *entries = (NSArray *)legacy;
+            NSUInteger legacyCount = MIN(entries.count, 64);
+            if (legacyCount > paths.count && legacyCount >= expectedCount) {
+                NSMutableArray<NSString *> *legacyPaths = [NSMutableArray arrayWithCapacity:legacyCount];
+                for (NSUInteger i = 0; i < legacyCount; i++) {
+                    id path = entries[i];
+                    if (![path isKindOfClass:[NSString class]] || ![(NSString *)path isAbsolutePath]) break;
+                    [legacyPaths addObject:path];
+                }
+                if (legacyPaths.count == legacyCount) paths = legacyPaths;
+            }
+        }
+        if (paths.count < expectedCount) return NULL;
         if (paths.count == 0) {
             return NULL;
         }
@@ -461,8 +478,8 @@ char *pinclip_core_read_clipboard_files(void) {
     }
 }
 
-int pinclip_core_write_clipboard_files(const char *paths_utf8) {
-    if (!paths_utf8 || paths_utf8[0] == '\0') {
+int pinclip_core_write_clipboard_files(const char *paths_utf8, int64_t *change_count) {
+    if (!paths_utf8 || paths_utf8[0] == '\0' || !change_count) {
         return 0;
     }
     @autoreleasepool {
@@ -471,20 +488,42 @@ int pinclip_core_write_clipboard_files(const char *paths_utf8) {
             return 0;
         }
         NSArray<NSString *> *lines = [raw componentsSeparatedByString:@"\n"];
-        NSMutableArray<NSURL *> *urls = [NSMutableArray arrayWithCapacity:lines.count];
+        NSMutableArray<NSPasteboardItem *> *items = [NSMutableArray arrayWithCapacity:lines.count];
+        NSMutableArray<NSString *> *paths = [NSMutableArray arrayWithCapacity:lines.count];
+        NSFileManager *fileManager = [NSFileManager defaultManager];
         for (NSString *line in lines) {
-            NSString *trimmed = [line stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]];
-            if (trimmed.length == 0) continue;
-            NSURL *url = [NSURL fileURLWithPath:trimmed];
-            if (url) {
-                [urls addObject:url];
+            if (line.length == 0) continue;
+            if (!line.isAbsolutePath) return -1;
+            NSError *error = nil;
+            if (![fileManager attributesOfItemAtPath:line error:&error]) {
+                for (NSError *failure = error; failure; failure = failure.userInfo[NSUnderlyingErrorKey]) {
+                    if (([failure.domain isEqualToString:NSCocoaErrorDomain] && failure.code == NSFileReadNoPermissionError)
+                        || ([failure.domain isEqualToString:NSPOSIXErrorDomain] && (failure.code == EACCES || failure.code == EPERM))) {
+                        return -2;
+                    }
+                }
+                return -1;
             }
+            NSURL *url = [NSURL fileURLWithPath:line];
+            NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
+            if (![item setString:url.absoluteString forType:NSPasteboardTypeFileURL]) return 0;
+
+            // Finder's file operation flavor points to a stable file reference.
+            NSURL *reference = url.fileReferenceURL;
+            if (reference) {
+                [item setString:reference.absoluteString forType:@"com.apple.finder.node"];
+            }
+            [items addObject:item];
+            [paths addObject:line];
         }
-        if (urls.count == 0) {
-            return 0;
-        }
+        if (items.count == 0) return 0;
+        // Expose the full selection as a filename list for file receivers using the legacy flavor.
+        if (![items.firstObject setPropertyList:paths forType:@"NSFilenamesPboardType"]) return 0;
+
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
         [pb clearContents];
-        return [pb writeObjects:urls] ? 1 : 0;
+        if (![pb writeObjects:items]) return 0;
+        *change_count = pb.changeCount;
+        return 1;
     }
 }

@@ -56,10 +56,19 @@ pub fn capture_frontmost_app() {}
 /// Restore focus to the previously frontmost external application / window.
 #[cfg(target_os = "macos")]
 pub fn restore_previous_app() {
+    activate_macos_app(previous_app_pid());
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn previous_app_pid() -> i32 {
+    PREVIOUS_APP_PID.load(Ordering::SeqCst)
+}
+
+#[cfg(target_os = "macos")]
+fn activate_macos_app(pid: i32) {
     use objc2::rc::autoreleasepool;
     use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
 
-    let pid = PREVIOUS_APP_PID.load(Ordering::SeqCst);
     if pid > 0 {
         autoreleasepool(|_| {
             if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
@@ -69,6 +78,52 @@ pub fn restore_previous_app() {
             }
         });
     }
+}
+
+/// Paste only after the captured app is frontmost and while our file selection is still on the pasteboard.
+#[cfg(target_os = "macos")]
+pub(super) fn paste_macos_files(pid: i32, change_count: i64) -> super::PasteResult {
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::NSWorkspace;
+
+    let needs_permission = !check_accessibility(false);
+    let mut result = super::PasteResult {
+        pasted: false,
+        needs_permission,
+    };
+    let is_current = || previous_app_pid() == pid && clipboard_change_count() == Some(change_count);
+    let is_frontmost = || {
+        autoreleasepool(|_| {
+            NSWorkspace::sharedWorkspace()
+                .frontmostApplication()
+                .is_some_and(|app| app.processIdentifier() == pid)
+        })
+    };
+    if pid <= 0 || !is_current() {
+        return result;
+    }
+    if !is_frontmost() {
+        activate_macos_app(pid);
+    }
+    if needs_permission {
+        return result;
+    }
+    wait_for_macos_modifiers_release();
+
+    // The caller runs this on a worker. Finder can take longer to activate across Spaces.
+    for _ in 0..40 {
+        if !is_current() {
+            break;
+        }
+        if is_frontmost() {
+            if is_current() {
+                result.pasted = post_macos_keystroke(ShortcutKey::V, Some(pid));
+            }
+            break;
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    result
 }
 
 #[cfg(target_os = "windows")]
@@ -363,6 +418,11 @@ fn wait_for_macos_modifiers_release() {
 
 #[cfg(target_os = "macos")]
 fn simulate_cmd_keystroke(key: ShortcutKey) {
+    post_macos_keystroke(key, None);
+}
+
+#[cfg(target_os = "macos")]
+fn post_macos_keystroke(key: ShortcutKey, target_pid: Option<i32>) -> bool {
     use std::ffi::c_void;
 
     const K_CG_EVENT_SOURCE_STATE_HID_SYSTEM_STATE: i32 = 1;
@@ -384,6 +444,7 @@ fn simulate_cmd_keystroke(key: ShortcutKey) {
         ) -> *mut c_void;
         fn CGEventSetFlags(event: *mut c_void, flags: u64);
         fn CGEventPost(tap: u32, event: *mut c_void);
+        fn CGEventPostToPid(pid: i32, event: *mut c_void);
     }
 
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -396,12 +457,17 @@ fn simulate_cmd_keystroke(key: ShortcutKey) {
         let key_down = CGEventCreateKeyboardEvent(source, virtual_key, true);
         let key_up = CGEventCreateKeyboardEvent(source, virtual_key, false);
 
-        if !key_down.is_null() && !key_up.is_null() {
+        let post = |event| match target_pid {
+            Some(pid) => CGEventPostToPid(pid, event),
+            None => CGEventPost(K_CG_HID_EVENT_TAP, event),
+        };
+        let sent = !key_down.is_null() && !key_up.is_null();
+        if sent {
             CGEventSetFlags(key_down, K_CG_EVENT_FLAG_MASK_COMMAND);
             CGEventSetFlags(key_up, K_CG_EVENT_FLAG_MASK_COMMAND);
-            CGEventPost(K_CG_HID_EVENT_TAP, key_down);
+            post(key_down);
             thread::sleep(Duration::from_millis(18));
-            CGEventPost(K_CG_HID_EVENT_TAP, key_up);
+            post(key_up);
         }
 
         if !key_down.is_null() {
@@ -413,6 +479,7 @@ fn simulate_cmd_keystroke(key: ShortcutKey) {
         if !source.is_null() {
             CFRelease(source as *const c_void);
         }
+        sent
     }
 }
 

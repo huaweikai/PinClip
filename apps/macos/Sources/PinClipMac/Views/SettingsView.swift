@@ -524,6 +524,20 @@ struct SettingsView: View {
                         }
                     }
 
+                    Divider().padding(.leading, 56)
+
+                    IconSettingsRow(
+                        icon: PinClipIcons.privacyShield,
+                        iconTint: .indigo,
+                        title: locale.str(L10n.Settings.permFullDiskTitle),
+                        subtitle: locale.str(L10n.Settings.permFullDiskDesc)
+                    ) {
+                        Button(locale.str(L10n.Settings.permFullDiskOpen)) {
+                            FullDiskAccess.openSystemSettings()
+                        }
+                        .controlSize(.small)
+                    }
+
                     Divider().padding(.leading, 14)
 
                     HStack {

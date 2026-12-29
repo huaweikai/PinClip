@@ -164,6 +164,9 @@ public static class L10n
     public static string SettingsPermAccessibilityDesc => I18n.T("用于划词取词（模拟 ⌘C）与剪贴板自动粘贴（模拟 ⌘V）", "Required for selection capture and clipboard auto-paste");
     public static string SettingsPermScreenTitle => I18n.T("录屏与系统录音", "Screen Recording");
     public static string SettingsPermScreenDesc => I18n.T("用于区域截图、贴图与本地 Apple Vision OCR", "Required for screenshot capture and local Apple Vision OCR");
+    public static string SettingsPermFullDiskTitle => I18n.T("完全磁盘访问权限", "Full Disk Access");
+    public static string SettingsPermFullDiskDesc => I18n.T("可选。用于粘贴剪贴板历史中位于受保护位置的文件。", "Optional. Lets PinClip paste files from clipboard history that are stored in protected locations.");
+    public static string SettingsPermFullDiskOpen => I18n.T("打开系统设置", "Open System Settings");
     public static string SettingsPermRecheckHint => I18n.T("授权后如状态未刷新，点击右侧重新检测", "Recheck status after granting permissions in System Settings");
     public static string SettingsPermRecheckBtn => I18n.T("重新检查权限", "Recheck");
     public static string SettingsSectionClipboard => I18n.T("隐私与存储上限", "PRIVACY & RETENTION");
@@ -286,6 +289,10 @@ public static class L10n
     public static string ClipboardEditHintWin => I18n.T("Ctrl+Enter 粘贴 · Esc 取消", "Ctrl+Enter Paste · Esc Cancel");
     public static string ClipboardSourceTooltip => I18n.T("来源", "Source");
     public static string ClipboardKindFile => I18n.T("文件", "File");
+    public static string ClipboardFilesUnavailable => I18n.T("原文件已不可访问。", "The original files are no longer accessible.");
+    public static string ClipboardFileAutoPasteFailed => I18n.T("文件自动粘贴未完成。", "Automatic file paste did not complete.");
+    public static string ClipboardFileAccessDenied => I18n.T("文件访问被拒绝，请检查「完全磁盘访问权限」。", "File access denied. Check Full Disk Access.");
+    public static string ClipboardFileAccessRequestDesc => I18n.T("PinClip 无法访问剪贴板历史中选中的文件。完全磁盘访问权限可用于粘贴位于受保护位置的历史文件，也会允许 PinClip 广泛访问这台 Mac 上的文件。你可以在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」中添加或启用 PinClip，也可以暂不授权或稍后更改。", "PinClip could not access a file selected from clipboard history. Full Disk Access lets PinClip paste files stored in protected locations and grants broad access to files on this Mac. In System Settings, add or enable PinClip under Privacy & Security → Full Disk Access. You can skip this or change it later.");
     public static string ClipboardFileCountUnit => I18n.T("个文件", "files");
     public static string ClipboardCopyFilePath => I18n.T("粘贴路径", "Paste Path");
     public static string ClipboardCopyFilePathTooltip => I18n.T("复制 / 粘贴转义后的文件路径 (⇧↩)", "Copy / paste shell-escaped file path(s) (⇧↩)");

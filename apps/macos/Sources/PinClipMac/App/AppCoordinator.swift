@@ -19,6 +19,7 @@ final class AppCoordinator: NSObject {
 
     // Window controllers managed with deterministic ownership
     private var clipboardController: ClipboardPanelController?
+    private var offeredFullDiskAccess = false
     private var translateController: TranslatePanelController?
     private var settingsController: SettingsWindowController?
     private var editorsByPin: [UUID: EditorWindowController] = [:]
@@ -627,6 +628,9 @@ final class AppCoordinator: NSObject {
                 client: client,
                 locale: themeLocale,
                 idleTeardownSeconds: Self.clipboardIdleTeardownSeconds,
+                showFilePasteFailure: { [weak self] failure in
+                    self?.handleFilePasteFailure(failure)
+                },
                 onTranslateText: { [weak self] text in
                     self?.openTranslate(text: text)
                 },
@@ -646,6 +650,47 @@ final class AppCoordinator: NSObject {
             )
         }
         clipboardController?.show()
+    }
+
+    private func handleFilePasteFailure(_ failure: FilePasteFailure) {
+        if case .accessDenied = failure, !offeredFullDiskAccess {
+            if let controller = clipboardController, controller.isVisible {
+                if controller.hide(restoreFocus: false, afterClose: { [weak self] in
+                    self?.showFullDiskAccessRequest()
+                }) {
+                    return
+                }
+            } else {
+                showFullDiskAccessRequest()
+                return
+            }
+        }
+
+        let cursor = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main else { return }
+        showTransientHud(
+            text: themeLocale.str(failure.message),
+            symbol: "exclamationmark.triangle.fill",
+            tint: DesignTokens.Theme.Status.danger.dynamic,
+            screenFrame: screen.visibleFrame
+        )
+    }
+
+    private func showFullDiskAccessRequest() {
+        guard !offeredFullDiskAccess else { return }
+        offeredFullDiskAccess = true
+        ThemeLocaleService.activateApp()
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = themeLocale.str(L10n.Settings.permFullDiskTitle)
+        alert.informativeText = themeLocale.str(L10n.Clipboard.fileAccessRequestDesc)
+        alert.addButton(withTitle: themeLocale.str(L10n.Settings.permFullDiskOpen))
+        alert.addButton(withTitle: themeLocale.str(L10n.Common.cancel)).keyEquivalent = "\u{1b}"
+        if alert.runModal() == .alertFirstButtonReturn {
+            FullDiskAccess.openSystemSettings()
+        } else {
+            client?.restorePreviousApp()
+        }
     }
 
     private func triggerSelectionTranslate() {
@@ -1471,6 +1516,7 @@ private final class ClipboardPanelController {
         client: PinClipClient,
         locale: ThemeLocaleService,
         idleTeardownSeconds: TimeInterval,
+        showFilePasteFailure: @escaping (FilePasteFailure) -> Void,
         onTranslateText: @escaping (String) -> Void,
         onTranslateImage: @escaping (String) -> Void,
         onPinText: @escaping (String, Bool) -> Void,
@@ -1484,9 +1530,10 @@ private final class ClipboardPanelController {
 
         let vm = ClipboardViewModel(
             client: client,
-            onDismiss: { [weak self] restoreFocus in
-                self?.hide(restoreFocus: restoreFocus)
+            onDismiss: { [weak self] restoreFocus, afterClose in
+                _ = self?.hide(restoreFocus: restoreFocus, afterClose: afterClose)
             },
+            showFilePasteFailure: showFilePasteFailure,
             onTranslateText: onTranslateText,
             onTranslateImage: onTranslateImage,
             onPinText: onPinText,
@@ -1542,8 +1589,9 @@ private final class ClipboardPanelController {
         installKeyMonitor()
     }
 
-    func hide(restoreFocus: Bool) {
-        guard !isHiding else { return }
+    @discardableResult
+    func hide(restoreFocus: Bool, afterClose: (() -> Void)? = nil) -> Bool {
+        guard !isHiding else { return false }
         isHiding = true
         removeKeyMonitor()
         viewModel?.handleWillHide()
@@ -1555,13 +1603,17 @@ private final class ClipboardPanelController {
             panel?.orderOut(nil)
             isHiding = false
             scheduleIdleTeardown()
-            return
+            afterClose?()
+            return true
         }
 
         animator.animateOut { [weak self] in
-            self?.isHiding = false
-            self?.scheduleIdleTeardown()
+            guard let self else { return }
+            self.isHiding = false
+            self.scheduleIdleTeardown()
+            afterClose?()
         }
+        return true
     }
 
     func notifyClipboardChanged() {
@@ -1600,12 +1652,14 @@ private final class ClipboardPanelController {
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.isVisible, let vm = self.viewModel else { return event }
+            guard let self, let panel = self.panel, panel.isKeyWindow,
+                  event.window == nil || event.window === panel,
+                  let vm = self.viewModel else { return event }
             // While editing, let the text view own all keys (Esc / ⌘↩ handled by the overlay).
             if vm.isEditing { return event }
             // Never intercept Space / Enter / Arrows / Esc / Tab while an IME (e.g. Chinese Pinyin)
             // is actively composing marked text in the search field.
-            if let textInput = self.panel?.firstResponder as? NSTextInputClient, textInput.hasMarkedText() {
+            if let textInput = panel.firstResponder as? NSTextInputClient, textInput.hasMarkedText() {
                 return event
             }
             if vm.isDiffOpen {
@@ -1643,14 +1697,16 @@ private final class ClipboardPanelController {
             case kVK_Escape:
                 vm.handleEscape()
                 return nil
-            case kVK_Return where mods == .shift:
-                if vm.pasteSelectedFilePaths() {
+            case kVK_Return, kVK_ANSI_KeypadEnter:
+                let returnModifiers = mods.intersection([.shift, .command, .option, .control])
+                if returnModifiers == .shift, vm.pasteSelectedFilePaths() {
+                    return nil
+                }
+                if returnModifiers.isEmpty {
+                    vm.pasteSelected()
                     return nil
                 }
                 return event
-            case kVK_Return where vm.previewRow != nil:
-                vm.pasteSelected()
-                return nil
             case kVK_ANSI_E where mods.contains(.command):
                 vm.editSelected()
                 return nil

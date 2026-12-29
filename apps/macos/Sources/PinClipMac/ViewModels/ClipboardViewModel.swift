@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 enum ClipVisualKind: Equatable {
@@ -47,8 +48,57 @@ enum ClipboardFeedbackEvent {
     case diffNeedTwo
     case qrFailed(tooLong: Bool)
     case textUnavailable
+    case filePasteFailed(FilePasteFailure)
     case diffFailed(limit: Bool)
     case diffCopyFailed
+}
+
+enum FilePasteFailure {
+    case accessDenied
+    case unavailable
+    case clipboardWriteFailed
+    case automaticPasteFailed
+
+    var message: L10nText {
+        switch self {
+        case .accessDenied: return L10n.Clipboard.fileAccessDenied
+        case .unavailable: return L10n.Clipboard.filesUnavailable
+        case .clipboardWriteFailed: return L10n.Pin.toastCopyFailed
+        case .automaticPasteFailed: return L10n.Clipboard.fileAutoPasteFailed
+        }
+    }
+
+    init(clipboardError: Error) {
+        guard let error = clipboardError as? PinClipCoreError, case .message(let code) = error else {
+            self = .clipboardWriteFailed
+            return
+        }
+        switch code {
+        case "clipboard_file_access_denied": self = .accessDenied
+        case "clipboard_files_unavailable": self = .unavailable
+        default: self = .clipboardWriteFailed
+        }
+    }
+
+    static func checkAccess(to paths: [String]) -> FilePasteFailure? {
+        guard !paths.isEmpty else { return .unavailable }
+        for path in paths {
+            do {
+                _ = try FileManager.default.attributesOfItem(atPath: path)
+            } catch {
+                var underlying: NSError? = error as NSError
+                while let failure = underlying {
+                    if (failure.domain == NSCocoaErrorDomain && failure.code == CocoaError.Code.fileReadNoPermission.rawValue)
+                        || (failure.domain == NSPOSIXErrorDomain && [Int(EACCES), Int(EPERM)].contains(failure.code)) {
+                        return .accessDenied
+                    }
+                    underlying = failure.userInfo[NSUnderlyingErrorKey] as? NSError
+                }
+                return .unavailable
+            }
+        }
+        return nil
+    }
 }
 
 struct ClipboardDiffInput {
@@ -100,7 +150,8 @@ final class ClipboardViewModel: ObservableObject {
     var onCancelDiff: (() -> Void)?
 
     private let client: PinClipClient
-    private let onDismiss: (_ restoreFocus: Bool) -> Void
+    private let dismissPanel: (_ restoreFocus: Bool, _ afterClose: (() -> Void)?) -> Void
+    private let showFilePasteFailure: (FilePasteFailure) -> Void
     private let onTranslateText: (String) -> Void
     private let onTranslateImage: (String) -> Void
     private let onPinText: (String, Bool) -> Void
@@ -114,18 +165,21 @@ final class ClipboardViewModel: ObservableObject {
     private var pendingColdStagger = false
     private var pendingArrivalCheck = false
     private var isPasting = false
+    private var pendingFilePaste: UUID?
     private var deletingIds: Set<Int64> = []
 
     init(
         client: PinClipClient,
-        onDismiss: @escaping (_ restoreFocus: Bool) -> Void,
+        onDismiss: @escaping (_ restoreFocus: Bool, _ afterClose: (() -> Void)?) -> Void,
+        showFilePasteFailure: @escaping (FilePasteFailure) -> Void,
         onTranslateText: @escaping (String) -> Void,
         onTranslateImage: @escaping (String) -> Void,
         onPinText: @escaping (String, Bool) -> Void,
         onPinImage: @escaping (String) -> Void
     ) {
         self.client = client
-        self.onDismiss = onDismiss
+        self.dismissPanel = onDismiss
+        self.showFilePasteFailure = showFilePasteFailure
         self.onTranslateText = onTranslateText
         self.onTranslateImage = onTranslateImage
         self.onPinText = onPinText
@@ -134,6 +188,10 @@ final class ClipboardViewModel: ObservableObject {
 
     deinit {
         debounceWorkItem?.cancel()
+    }
+
+    private func onDismiss(_ restoreFocus: Bool) {
+        dismissPanel(restoreFocus, nil)
     }
 
     func prepareForOpen() {
@@ -154,6 +212,7 @@ final class ClipboardViewModel: ObservableObject {
 
     func handleWillHide() {
         closePreview()
+        pendingFilePaste = nil
         isEditing = false
         isDiffOpen = false
         isPasting = false
@@ -261,6 +320,10 @@ final class ClipboardViewModel: ObservableObject {
 
     func paste(item: ClipItem) {
         guard !isPasting else { return }
+        if item.isFile {
+            pasteFiles(item)
+            return
+        }
         isPasting = true
         closePreview()
         PinMotion.haptic(.levelChange)
@@ -278,6 +341,48 @@ final class ClipboardViewModel: ObservableObject {
             animatePaste(item.id, finishPaste)
         } else {
             finishPaste()
+        }
+    }
+
+    private func pasteFiles(_ item: ClipItem) {
+        isPasting = true
+        let request = UUID()
+        pendingFilePaste = request
+        let paths = item.file_paths ?? item.content.split(separator: "\n").map(String.init)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let failure = FilePasteFailure.checkAccess(to: paths)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.pendingFilePaste == request else { return }
+                self.pendingFilePaste = nil
+                if let failure {
+                    self.isPasting = false
+                    if case .accessDenied = failure {
+                        self.showFilePasteFailure(failure)
+                    } else {
+                        self.onFeedback?(.filePasteFailed(failure))
+                    }
+                    return
+                }
+                self.closePreview()
+                PinMotion.haptic(.levelChange)
+                let reportFailure = self.showFilePasteFailure
+                self.dismissPanel(false) { [weak client = self.client] in
+                    guard let client else { return }
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        do {
+                            let result = try client.copyClipboardItem(id: item.id, autoPaste: true)
+                            if result.needs_permission {
+                                DispatchQueue.main.async { _ = try? client.getPermissions(promptAccessibility: true) }
+                            } else if !result.pasted {
+                                DispatchQueue.main.async { reportFailure(.automaticPasteFailed) }
+                            }
+                        } catch {
+                            let failure = FilePasteFailure(clipboardError: error)
+                            DispatchQueue.main.async { reportFailure(failure) }
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -666,12 +666,13 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
                 symbol: "info.circle.fill",
                 tint: DesignTokens.Theme.Text.secondary.dynamic
             )
-        case .qrFailed, .diffFailed, .diffCopyFailed, .textUnavailable:
+        case .qrFailed, .diffFailed, .diffCopyFailed, .textUnavailable, .filePasteFailed:
             let message: L10nText
             switch event {
             case .qrFailed(let tooLong): message = tooLong ? L10n.Dev.qrTooLong : L10n.Dev.qrFailed
             case .diffFailed(let limit): message = limit ? L10n.Dev.diffLimit : L10n.Dev.diffFailed
             case .diffCopyFailed: message = L10n.Pin.toastCopyFailed
+            case .filePasteFailed(let failure): message = failure.message
             default: message = L10n.Dev.textUnavailable
             }
             hudToast.show(

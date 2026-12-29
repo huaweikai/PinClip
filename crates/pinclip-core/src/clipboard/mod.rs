@@ -476,6 +476,8 @@ impl ClipboardManager {
     /// synthetic paste into the previously focused application.
     /// Native callers should hide their clipboard window immediately before (or right after) calling.
     pub fn copy_item(&self, id: i64, auto_paste: bool) -> Result<PasteResult, String> {
+        #[cfg(target_os = "macos")]
+        let target_pid = paste::previous_app_pid();
         let (item, hash) = {
             let store = self
                 .store
@@ -486,9 +488,20 @@ impl ClipboardManager {
                 .ok_or_else(|| format!("Clipboard item {id} not found"))?
         };
 
-        let written_hash = write_clip_item_to_clipboard(&item, &hash)?;
-        self.set_last_hash(written_hash);
+        #[cfg(target_os = "macos")]
+        if auto_paste && item.kind == ClipKind::File {
+            let change_count = write_files_to_clipboard(&file_paths(&item))?;
+            self.record_item_copy(id, hash)?;
+            return Ok(paste::paste_macos_files(target_pid, change_count));
+        }
 
+        let written_hash = write_clip_item_to_clipboard(&item, &hash)?;
+        self.record_item_copy(id, written_hash)?;
+        Ok(complete_paste(auto_paste))
+    }
+
+    fn record_item_copy(&self, id: i64, hash: String) -> Result<(), String> {
+        self.set_last_hash(hash);
         {
             let mut store = self
                 .store
@@ -498,8 +511,7 @@ impl ClipboardManager {
         }
 
         self.notify_changed();
-
-        Ok(complete_paste(auto_paste))
+        Ok(())
     }
 
     // MARK: - Paste Stack (Sequential Paste Queue)
@@ -887,11 +899,7 @@ fn write_clip_item_to_clipboard(item: &ClipItem, stored_hash: &str) -> Result<St
             }
         }
         ClipKind::File => {
-            let paths = item
-                .file_paths
-                .clone()
-                .unwrap_or_else(|| store::parse_file_paths(&item.content));
-            write_files_to_clipboard(&paths)?;
+            write_files_to_clipboard(&file_paths(item))?;
             Ok(stored_hash.to_string())
         }
         ClipKind::Image => {
@@ -925,12 +933,22 @@ fn write_clip_item_to_clipboard(item: &ClipItem, stored_hash: &str) -> Result<St
     }
 }
 
+fn file_paths(item: &ClipItem) -> Cow<'_, [String]> {
+    item.file_paths
+        .as_deref()
+        .map(Cow::Borrowed)
+        .unwrap_or_else(|| Cow::Owned(store::parse_file_paths(&item.content)))
+}
+
 #[cfg(target_os = "macos")]
-fn write_files_to_clipboard(paths: &[String]) -> Result<(), String> {
+fn write_files_to_clipboard(paths: &[String]) -> Result<i64, String> {
     use std::ffi::CString;
 
     extern "C" {
-        fn pinclip_core_write_clipboard_files(paths_utf8: *const std::ffi::c_char) -> i32;
+        fn pinclip_core_write_clipboard_files(
+            paths_utf8: *const std::ffi::c_char,
+            change_count: *mut i64,
+        ) -> i32;
     }
 
     if paths.is_empty() {
@@ -938,11 +956,12 @@ fn write_files_to_clipboard(paths: &[String]) -> Result<(), String> {
     }
     let joined = paths.join("\n");
     let cstr = CString::new(joined).map_err(|_| "File path contains NUL byte".to_string())?;
-    let ok = unsafe { pinclip_core_write_clipboard_files(cstr.as_ptr()) };
-    if ok != 0 {
-        Ok(())
-    } else {
-        Err("Failed to write files to macOS pasteboard".to_string())
+    let mut change_count = 0;
+    match unsafe { pinclip_core_write_clipboard_files(cstr.as_ptr(), &mut change_count) } {
+        1 => Ok(change_count),
+        -1 => Err("clipboard_files_unavailable".to_string()),
+        -2 => Err("clipboard_file_access_denied".to_string()),
+        _ => Err("Failed to write files to macOS pasteboard".to_string()),
     }
 }
 
