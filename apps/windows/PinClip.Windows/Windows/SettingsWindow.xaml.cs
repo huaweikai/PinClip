@@ -589,6 +589,9 @@ public partial class SettingsWindow : Window
             var label = new TextBlock
             {
                 Text = captured,
+                ToolTip = captured,
+                MaxWidth = DesignTokens.Space.S8 * 8,
+                TextTrimming = TextTrimming.CharacterEllipsis,
                 FontSize = 12,
                 FontWeight = FontWeights.Medium,
                 VerticalAlignment = VerticalAlignment.Center,

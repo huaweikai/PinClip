@@ -674,6 +674,8 @@ struct SettingsView: View {
                                         Text(vm.displayLabel(forIgnoredApp: entry))
                                             .font(.system(size: 12, weight: .medium))
                                             .lineLimit(1)
+                                            .truncationMode(.middle)
+                                            .help(entry)
                                         Button {
                                             vm.removeIgnoredApp(entry)
                                         } label: {
@@ -2444,12 +2446,13 @@ private struct SettingsFlowLayout: Layout {
 
         for subview in subviews {
             let size = subview.sizeThatFits(.unspecified)
-            if x > 0 && x + size.width > maxWidth {
+            let width = min(size.width, maxWidth)
+            if x > 0 && x + width > maxWidth {
                 x = 0
                 y += rowHeight + verticalSpacing
                 rowHeight = 0
             }
-            x += size.width + horizontalSpacing
+            x += width + horizontalSpacing
             rowHeight = max(rowHeight, size.height)
         }
         return CGSize(width: maxWidth, height: y + rowHeight)
@@ -2461,7 +2464,8 @@ private struct SettingsFlowLayout: Layout {
         var rowHeight: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let ideal = subview.sizeThatFits(.unspecified)
+            let size = CGSize(width: min(ideal.width, bounds.width), height: ideal.height)
             if x > bounds.minX && x + size.width > bounds.maxX {
                 x = bounds.minX
                 y += rowHeight + verticalSpacing

@@ -8,6 +8,9 @@
 
   "clipboard": { "macos": "clipboard", "windows": "\uF0E3" },
   "paste_stack": { "macos": "list.number", "windows": "\uE8FD" },
+  "stack_record": { "macos": "record.circle.fill", "windows": "\uEA3B" },
+  "stack_resume": { "macos": "play.fill", "windows": "\uE768" },
+  "stack_skip": { "macos": "forward.end.fill", "windows": "\uE893" },
   "translate": { "macos": "character.bubble", "windows": "\uE8C1" },
   "ocr_translate": { "macos": "text.viewfinder", "windows": "\uE8B4" },
   "screenshot": { "macos": "viewfinder", "windows": "\uF406" },

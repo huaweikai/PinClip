@@ -571,20 +571,18 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             serde_json::to_value(apps).map_err(|e| e.to_string())
         }
 
-        "clipboard_set_bundled_packs_dir" => {
+        #[cfg(target_os = "macos")]
+        "clipboard_note_app_deactivation" => {
             #[derive(Deserialize)]
-            struct Req {
-                bundled_packs_dir: Option<String>,
+            struct Deactivation {
+                id: String,
+                name: String,
+                change_count: i64,
             }
-            let req: Req = parse_payload(payload)?;
-            let dir = req
-                .bundled_packs_dir
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(Path::new);
-            core.clipboard.set_bundled_packs_dir(dir);
-            Ok(json!(true))
+            let event: Deactivation = parse_payload(payload)?;
+            let source = pinclip_core::clipboard::SourceApp { id: event.id, name: event.name };
+            core.clipboard.note_app_deactivation(&source, event.change_count);
+            Ok(serde_json::Value::Null)
         }
 
         "paste_stack_state" => {

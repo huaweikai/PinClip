@@ -191,7 +191,7 @@ enum L10n {
         static let clipSecretsTitle = L10nText(zh: "自动跳过疑似密钥与口令", en: "Auto-skip Suspected Secrets & API Keys")
         static let clipSecretsDesc = L10nText(zh: "跳过包含 API Key、私钥、Bearer Token 或密码键值对的文本（不影响普通邮箱与 IP）", en: "Skip text matching API keys, private keys, Bearer tokens, or secret key-value pairs (keeps normal emails and IPs)")
         static let clipImageOcrTitle = L10nText(zh: "后台索引图片文字（以文搜图）", en: "Index Clipboard Image Text (OCR Search)")
-        static let clipImageOcrDesc = L10nText(zh: "图片入库后低优先级运行本地 OCR 提取文字索引，支持按关键词或拼音直接搜出历史截图", en: "Extract text from copied images offline in the background so screenshots can be searched by text or Pinyin")
+        static let clipImageOcrDesc = L10nText(zh: "图片入库后在后台使用系统 OCR 提取文字索引，支持按关键词或拼音直接搜出历史截图", en: "Use system OCR in the background so copied images can be searched by text or Pinyin")
         static let clipIgnoredAppsSection = L10nText(zh: "忽略应用列表", en: "IGNORED APPS")
         static let clipIgnoredAppsTitle = L10nText(zh: "不记录以下应用的复制内容", en: "Exclude Apps from Clipboard History")
         static let clipIgnoredAppsDesc = L10nText(zh: "支持应用名称、Bundle ID（macOS）或可执行文件名（Windows），对文本与图片同时生效", en: "Matches app name, macOS Bundle ID, or Windows executable name for both text and images")
@@ -278,6 +278,7 @@ enum L10n {
         static let filterAll = L10nText(zh: "全部", en: "All")
         static let filterText = L10nText(zh: "文本", en: "Text")
         static let filterImage = L10nText(zh: "图片", en: "Image")
+        static let filterFile = L10nText(zh: "文件", en: "File")
         static let filterPinned = L10nText(zh: "置顶", en: "Pinned")
         static let empty = L10nText(zh: "暂无剪贴板记录", en: "No clipboard history yet")
         static let footerHint = L10nText(zh: "↵ 粘贴 · ↑↓ 选择 · Tab 分类 · ⌘P 置顶 · Esc 关闭", en: "↵ Paste · ↑↓ Select · Tab Filter · ⌘P Pin · Esc Hide")
@@ -323,6 +324,11 @@ enum L10n {
         static let fileCountUnit = L10nText(zh: "个文件", en: "files")
         static let copyFilePath = L10nText(zh: "粘贴路径", en: "Paste Path")
         static let copyFilePathTooltip = L10nText(zh: "复制 / 粘贴转义后的文件路径 (⇧↩)", en: "Copy / paste shell-escaped file path(s) (⇧↩)")
+        static let snippetNoteTitle = L10nText(zh: "编辑备注和标签", en: "Edit Note and Tags")
+        static let snippetNoteDescription = L10nText(zh: "保存备注或添加 #标签，方便搜索。", en: "Save a note or add #tags for search.")
+        static let snippetSaveNote = L10nText(zh: "保存备注", en: "Save Note")
+        static let snippetContentLoading = L10nText(zh: "正在读取全文…", en: "Loading full text…")
+        static let snippetContentUnavailable = L10nText(zh: "暂时无法读取全文，仍可保存备注。", en: "Full text is unavailable. You can still save the note.")
         static let snippetNoteLabel = L10nText(zh: "备注 / 标签", en: "Note / Tags")
         static let snippetNotePlaceholder = L10nText(zh: "可选备注与 #标签（如：发票抬头 #常用 #sql）", en: "Optional alias & #tags (e.g. Order SQL #sql #work)")
         static let snippetPlaceholderHint = L10nText(zh: "支持动态占位符：{{date}} · {{time}} · {{datetime}} · {{uuid}}", en: "Dynamic placeholders: {{date}} · {{time}} · {{datetime}} · {{uuid}}")
@@ -724,6 +730,13 @@ enum DesignTokens {
         static let glowOpacityDark: CGFloat = 0.45
     }
 
+    enum PasteStack {
+        static let width: CGFloat = 436
+        static let height: CGFloat = 76
+        static let bottomOffset: CGFloat = 32
+        static let iconSize: CGFloat = 12
+    }
+
     enum CaptureBeautify {
         struct Style {
             let gradient: [(location: CGFloat, color: NSColor)]
@@ -1115,6 +1128,9 @@ enum PinClipIcons {
     static let navAbout = "info.circle"
     static let clipboard = "clipboard"
     static let pasteStack = "list.number"
+    static let stackRecord = "record.circle.fill"
+    static let stackResume = "play.fill"
+    static let stackSkip = "forward.end.fill"
     static let translate = "character.bubble"
     static let ocrTranslate = "text.viewfinder"
     static let screenshot = "viewfinder"

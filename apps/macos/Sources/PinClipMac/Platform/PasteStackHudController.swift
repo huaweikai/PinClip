@@ -27,14 +27,14 @@ final class PasteStackHudController {
         self.snapshot = snapshot
         self.hasHotkey = hasHotkey
 
-        let size = NSSize(width: 436, height: 78)
         let screen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) })
             ?? NSScreen.main
             ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let size = NSSize(width: min(DesignTokens.PasteStack.width, visible.width), height: DesignTokens.PasteStack.height)
         let origin = NSPoint(
             x: round(visible.midX - size.width * 0.5),
-            y: round(visible.minY + 34)
+            y: round(visible.minY + DesignTokens.PasteStack.bottomOffset)
         )
 
         self.panel = NonActivatingStackPanel(contentRect: NSRect(origin: origin, size: size))
@@ -163,32 +163,33 @@ private final class PasteStackHudView: NSView {
 
         configureButton(recordButton, action: #selector(handleToggleRecording))
         recordButton.wantsLayer = true
-        recordButton.layer?.cornerRadius = 6
+        recordButton.layer?.cornerRadius = DesignTokens.Radius.control
 
         titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         countBadge.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         countBadge.alignment = .center
         countBadge.wantsLayer = true
-        countBadge.layer?.cornerRadius = 6
+        countBadge.layer?.cornerRadius = DesignTokens.Radius.control
         countBadge.translatesAutoresizingMaskIntoConstraints = false
 
         configureButton(orderButton, action: #selector(handleToggleOrder))
         orderButton.font = .systemFont(ofSize: 10.5, weight: .semibold)
         orderButton.wantsLayer = true
-        orderButton.layer?.cornerRadius = 6
+        orderButton.layer?.cornerRadius = DesignTokens.Radius.control
 
         hotkeyPill.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
         hotkeyPill.alignment = .center
         hotkeyPill.wantsLayer = true
-        hotkeyPill.layer?.cornerRadius = 5
+        hotkeyPill.layer?.cornerRadius = DesignTokens.Radius.control
         hotkeyPill.translatesAutoresizingMaskIntoConstraints = false
 
-        configureIconButton(skipButton, symbol: "forward.end.fill", action: #selector(handleSkip))
+        configureIconButton(skipButton, symbol: PinClipIcons.stackSkip, action: #selector(handleSkip))
         configureIconButton(clearButton, symbol: PinClipIcons.trash, action: #selector(handleClear))
-        configureIconButton(closeButton, symbol: "xmark", action: #selector(handleClose))
+        configureIconButton(closeButton, symbol: PinClipIcons.dismiss, action: #selector(handleClose))
 
         previewLabel.font = .systemFont(ofSize: 12)
         previewLabel.lineBreakMode = .byTruncatingTail
@@ -198,7 +199,7 @@ private final class PasteStackHudView: NSView {
         configureButton(pasteNextButton, action: #selector(handlePasteNext))
         pasteNextButton.font = .systemFont(ofSize: 11.5, weight: .semibold)
         pasteNextButton.wantsLayer = true
-        pasteNextButton.layer?.cornerRadius = 7
+        pasteNextButton.layer?.cornerRadius = DesignTokens.Radius.control
         pasteNextButton.setContentHuggingPriority(.required, for: .horizontal)
         pasteNextButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -208,13 +209,13 @@ private final class PasteStackHudView: NSView {
         ])
         topRow.orientation = .horizontal
         topRow.alignment = .centerY
-        topRow.spacing = 6
+        topRow.spacing = DesignTokens.Space.s1
         topRow.translatesAutoresizingMaskIntoConstraints = false
 
         let bottomRow = NSStackView(views: [previewLabel, pasteNextButton])
         bottomRow.orientation = .horizontal
         bottomRow.alignment = .centerY
-        bottomRow.spacing = 10
+        bottomRow.spacing = DesignTokens.Space.s2
         bottomRow.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(topRow)
@@ -226,30 +227,30 @@ private final class PasteStackHudView: NSView {
             backdrop.topAnchor.constraint(equalTo: topAnchor),
             backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            recordButton.widthAnchor.constraint(equalToConstant: 22),
-            recordButton.heightAnchor.constraint(equalToConstant: 22),
+            recordButton.widthAnchor.constraint(equalToConstant: DesignTokens.Space.s6),
+            recordButton.heightAnchor.constraint(equalToConstant: DesignTokens.Space.s6),
             countBadge.heightAnchor.constraint(equalToConstant: 18),
             countBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
             orderButton.heightAnchor.constraint(equalToConstant: 20),
             orderButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
             hotkeyPill.heightAnchor.constraint(equalToConstant: 18),
             hotkeyPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 38),
-            skipButton.widthAnchor.constraint(equalToConstant: 22),
-            skipButton.heightAnchor.constraint(equalToConstant: 22),
-            clearButton.widthAnchor.constraint(equalToConstant: 22),
-            clearButton.heightAnchor.constraint(equalToConstant: 22),
-            closeButton.widthAnchor.constraint(equalToConstant: 22),
-            closeButton.heightAnchor.constraint(equalToConstant: 22),
-            pasteNextButton.heightAnchor.constraint(equalToConstant: 24),
+            skipButton.widthAnchor.constraint(equalToConstant: DesignTokens.Space.s6),
+            skipButton.heightAnchor.constraint(equalToConstant: DesignTokens.Space.s6),
+            clearButton.widthAnchor.constraint(equalToConstant: DesignTokens.Space.s6),
+            clearButton.heightAnchor.constraint(equalToConstant: DesignTokens.Space.s6),
+            closeButton.widthAnchor.constraint(equalToConstant: DesignTokens.Space.s6),
+            closeButton.heightAnchor.constraint(equalToConstant: DesignTokens.Space.s6),
+            pasteNextButton.heightAnchor.constraint(equalToConstant: DesignTokens.Space.s6),
             pasteNextButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 82),
 
-            topRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            topRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            topRow.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            topRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DesignTokens.Space.s3),
+            topRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -DesignTokens.Space.s2),
+            topRow.topAnchor.constraint(equalTo: topAnchor, constant: DesignTokens.Space.s2),
 
-            bottomRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            bottomRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            bottomRow.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10)
+            bottomRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DesignTokens.Space.s3),
+            bottomRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -DesignTokens.Space.s3),
+            bottomRow.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -DesignTokens.Space.s2)
         ])
     }
 
@@ -265,9 +266,9 @@ private final class PasteStackHudView: NSView {
         configureButton(button, action: action)
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         button.imagePosition = .imageOnly
-        button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: DesignTokens.PasteStack.iconSize, weight: .semibold)
         button.wantsLayer = true
-        button.layer?.cornerRadius = 6
+        button.layer?.cornerRadius = DesignTokens.Radius.control
     }
 
     func applyColors() {
@@ -316,11 +317,11 @@ private final class PasteStackHudView: NSView {
         titleLabel.stringValue = locale.str(L10n.Stack.title)
         countBadge.stringValue = " \(snapshot.count) \(locale.str(L10n.Stack.itemsUnit)) "
 
-        let recSymbol = snapshot.recording ? "record.circle.fill" : "pause.circle.fill"
+        let recSymbol = snapshot.recording ? PinClipIcons.stackRecord : PinClipIcons.stackResume
         isRecording = snapshot.recording
         recordButton.image = NSImage(systemSymbolName: recSymbol, accessibilityDescription: nil)
         recordButton.imagePosition = .imageOnly
-        recordButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        recordButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: DesignTokens.PasteStack.iconSize, weight: .semibold)
         recordButton.toolTip = locale.str(snapshot.recording ? L10n.Stack.recordingTooltip : L10n.Stack.pausedTooltip)
 
         let isFifo = snapshot.order == .fifo

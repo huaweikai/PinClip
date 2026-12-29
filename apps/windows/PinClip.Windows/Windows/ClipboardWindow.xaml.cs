@@ -26,7 +26,8 @@ public partial class ClipboardWindow : Window
     private (long Id, bool AutoPaste, string? Text)? _pendingPaste;
     private readonly HashSet<long> _deletingIds = [];
     private ClipCardItem? _editCard;
-    private string? _editPrefill;
+    private int _editSession;
+    private bool _isEditTextReady;
     private Point _dragStartPoint;
     private ClipCardItem? _dragCandidate;
     private bool _dragInProgress;
@@ -195,14 +196,11 @@ public partial class ClipboardWindow : Window
         DiffPinBtn.Content = L10n.ClipboardPinText;
         DiffCopyBtn.Content = L10n.DevDiffCopy;
 
-        EditTitleText.Text = L10n.ClipboardEditTitle;
-        EditDescText.Text = L10n.ClipboardEditDesc;
+        RefreshEditLabels();
         EditNoteLabel.Text = L10n.ClipboardSnippetNoteLabel;
         EditNoteBox.ToolTip = L10n.ClipboardSnippetNotePlaceholder;
-        EditPlaceholderHintText.Text = L10n.ClipboardSnippetPlaceholderHint;
         EditHintText.Text = L10n.ClipboardEditHintWin;
         EditCancelBtn.Content = L10n.ClipboardEditCancel;
-        EditSaveSnippetBtn.Content = L10n.ClipboardSnippetSave;
         EditConfirmBtn.Content = L10n.ClipboardEditConfirm;
 
         if (IsVisible)
@@ -392,6 +390,7 @@ public partial class ClipboardWindow : Window
             new PinSegmentItem("all", L10n.ClipboardFilterAll),
             new PinSegmentItem("text", L10n.ClipboardFilterText),
             new PinSegmentItem("image", L10n.ClipboardFilterImage),
+            new PinSegmentItem("file", L10n.ClipboardFilterFile),
             new PinSegmentItem("pinned", L10n.ClipboardFilterPinned),
         ]);
         FilterSegment.SelectedKey = selected;
@@ -1114,8 +1113,16 @@ public partial class ClipboardWindow : Window
         if (card is null) return;
         ClosePreview();
         _editCard = card;
+        int session = ++_editSession;
         bool allowText = !card.IsImage && !card.IsFile;
+        EditCard.VerticalAlignment = allowText ? VerticalAlignment.Stretch : VerticalAlignment.Center;
         EditNoteBox.Text = card.Item.Note ?? string.Empty;
+        _isEditTextReady = allowText && !card.Item.ContentTruncated;
+        EditNoteBox.IsUndoEnabled = true;
+        EditTextBox.IsUndoEnabled = true;
+        EditTextBox.IsReadOnly = !_isEditTextReady;
+        EditConfirmBtn.IsEnabled = _isEditTextReady;
+        RefreshEditLabels();
         EditPlaceholderHintText.Visibility = allowText ? Visibility.Visible : Visibility.Collapsed;
         EditTextBox.Visibility = allowText ? Visibility.Visible : Visibility.Collapsed;
         EditConfirmBtn.Visibility = allowText ? Visibility.Visible : Visibility.Collapsed;
@@ -1125,7 +1132,6 @@ public partial class ClipboardWindow : Window
             card.IsMonoText ? "PinMonoFont" : "PinUiFont");
         EditTextBox.FontSize = card.IsMonoText ? 12.5 : 13.5;
         EditTextBox.Text = (!allowText || card.Item.ContentTruncated) ? string.Empty : card.Item.Content;
-        _editPrefill = EditTextBox.Text;
         EditOverlay.Visibility = Visibility.Visible;
         if (allowText)
         {
@@ -1142,23 +1148,38 @@ public partial class ClipboardWindow : Window
 
         if (allowText && card.Item.ContentTruncated)
         {
-            long id = card.Id;
-            _ = _core.GetClipboardContentAsync(id).ContinueWith(t =>
-            {
-                if (!t.IsCompletedSuccessfully) return;
-                var full = t.Result;
-                Dispatcher.BeginInvoke(() =>
-                {
-                    // Don't clobber edits the user may have already typed.
-                    if (_editCard?.Id == id && EditTextBox.Text == _editPrefill)
-                    {
-                        EditTextBox.Text = full;
-                        _editPrefill = full;
-                        EditTextBox.CaretIndex = EditTextBox.Text.Length;
-                    }
-                });
-            }, TaskScheduler.Default);
+            EditPlaceholderHintText.Text = L10n.ClipboardSnippetContentLoading;
+            _ = LoadEditContentAsync(card.Id, session);
         }
+    }
+
+    private async Task LoadEditContentAsync(long id, int session)
+    {
+        string full;
+        try { full = await _core.GetClipboardContentAsync(id); }
+        catch
+        {
+            if (_editCard is not null && _editSession == session)
+                EditPlaceholderHintText.Text = L10n.ClipboardSnippetContentUnavailable;
+            return;
+        }
+
+        if (_editCard is null || _editSession != session) return;
+        EditTextBox.Text = full;
+        EditTextBox.CaretIndex = full.Length;
+        _isEditTextReady = true;
+        EditTextBox.IsReadOnly = false;
+        EditConfirmBtn.IsEnabled = true;
+        RefreshEditLabels();
+    }
+
+    private void RefreshEditLabels()
+    {
+        bool noteOnly = _editCard is { IsImage: true } or { IsFile: true };
+        EditTitleText.Text = noteOnly ? L10n.ClipboardSnippetNoteTitle : L10n.ClipboardEditTitle;
+        EditDescText.Text = noteOnly ? L10n.ClipboardSnippetNoteDescription : L10n.ClipboardEditDesc;
+        if (_isEditTextReady) EditPlaceholderHintText.Text = L10n.ClipboardSnippetPlaceholderHint;
+        EditSaveSnippetBtn.Content = _isEditTextReady ? L10n.ClipboardSnippetSave : L10n.ClipboardSnippetSaveNote;
     }
 
     private void EditSaveSnippetBtn_Click(object sender, RoutedEventArgs e) => SaveSnippetEdit();
@@ -1167,13 +1188,13 @@ public partial class ClipboardWindow : Window
     {
         if (_editCard is null) return;
         long id = _editCard.Id;
-        bool allowText = !_editCard.IsImage && !_editCard.IsFile;
         string note = EditNoteBox.Text;
-        string? content = allowText ? EditTextBox.Text : null;
-        CloseEdit();
+        string? content = _isEditTextReady ? EditTextBox.Text : null;
         try
         {
             _core.UpdateClipboardSnippet(id, note, content);
+            CloseEdit();
+            SearchBox.Focus();
             ReloadItems();
             HudLayer.Show(L10n.ClipboardSnippetSaved, "\uE73E");
         }
@@ -1181,12 +1202,11 @@ public partial class ClipboardWindow : Window
         {
             HudLayer.Show(ex.Message, "\uE783");
         }
-        SearchBox.Focus();
     }
 
     private void ConfirmEdit()
     {
-        if (_editCard is null) return;
+        if (_editCard is null || !_isEditTextReady) return;
         string text = EditTextBox.Text;
         if (text.Length == 0) return;
         CloseEdit();
@@ -1211,8 +1231,11 @@ public partial class ClipboardWindow : Window
     {
         if (_editCard is null && EditOverlay.Visibility != Visibility.Visible) return;
         _editCard = null;
-        _editPrefill = null;
-        EditTextBox.Text = string.Empty;
+        _isEditTextReady = false;
+        EditNoteBox.IsUndoEnabled = false;
+        EditTextBox.IsUndoEnabled = false;
+        EditNoteBox.Clear();
+        EditTextBox.Clear();
         EditOverlay.Visibility = Visibility.Collapsed;
     }
 
@@ -1286,6 +1309,14 @@ public partial class ClipboardWindow : Window
                 var path = card.BestImagePath;
                 if (string.IsNullOrWhiteSpace(path)) return;
                 data.SetFileDropList(new System.Collections.Specialized.StringCollection { path });
+            }
+            else if (card.IsFile)
+            {
+                var paths = card.Item.FilePaths?.ToArray();
+                if (paths is null || paths.Length == 0) return;
+                var files = new System.Collections.Specialized.StringCollection();
+                files.AddRange(paths);
+                data.SetFileDropList(files);
             }
             else
             {
@@ -1903,7 +1934,7 @@ public partial class ClipboardWindow : Window
 
     private void CycleFilter(bool reverse = false)
     {
-        string[] order = ["all", "text", "image", "pinned"];
+        string[] order = ["all", "text", "image", "file", "pinned"];
         int idx = Array.IndexOf(order, _activeFilter);
         if (idx < 0) idx = 0;
         int nextIdx = reverse ? (idx - 1 + order.Length) % order.Length : (idx + 1) % order.Length;

@@ -23,7 +23,14 @@ final class ClipboardEditOverlayView: NSView {
     private let cancelButton = NSButton()
     private let saveSnippetButton = NSButton()
     private let confirmButton = NSButton()
-    private var prefillText: String = ""
+    private var isTextReady = false
+    private var expandedBottom: NSLayoutConstraint!
+    private var compactCenter: NSLayoutConstraint!
+    private var compactEditorHeight: NSLayoutConstraint!
+    private var noteBottomWithHint: NSLayoutConstraint!
+    private var noteBottomWithoutHint: NSLayoutConstraint!
+    private var contentHint = ""
+    private var contentUnavailableHint = ""
     private var isTextEditable: Bool = true
 
     override init(frame frameRect: NSRect) {
@@ -122,10 +129,7 @@ final class ClipboardEditOverlayView: NSView {
         textView.textContainer?.containerSize = NSSize(width: 400, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainer?.widthTracksTextView = true
         textView.onCancel = { [weak self] in self?.onCancel?() }
-        textView.onConfirm = { [weak self] in
-            guard let self else { return }
-            self.onConfirm?(self.textView.string)
-        }
+        textView.onConfirm = { [weak self] in self?.handleConfirmTap() }
         textScrollView.documentView = textView
         cardBackdrop.addSubview(textScrollView)
 
@@ -160,21 +164,33 @@ final class ClipboardEditOverlayView: NSView {
         confirmButton.translatesAutoresizingMaskIntoConstraints = false
 
         footer.addSubview(hintLabel)
-        footer.addSubview(cancelButton)
-        footer.addSubview(saveSnippetButton)
-        footer.addSubview(confirmButton)
+        let actionRow = NSStackView(views: [cancelButton, saveSnippetButton, confirmButton])
+        actionRow.spacing = DesignTokens.Space.s2
+        actionRow.translatesAutoresizingMaskIntoConstraints = false
+        footer.addSubview(actionRow)
+        hintLabel.lineBreakMode = .byTruncatingTail
+        hintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         cardBackdrop.addSubview(footer)
 
+        expandedBottom = cardBackdrop.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -DesignTokens.Space.s4)
+        compactCenter = cardBackdrop.centerYAnchor.constraint(equalTo: centerYAnchor)
+        compactEditorHeight = textScrollView.heightAnchor.constraint(equalToConstant: 0)
+        noteBottomWithHint = noteContainer.bottomAnchor.constraint(equalTo: placeholderHintLabel.bottomAnchor, constant: DesignTokens.Space.s2)
+        noteBottomWithoutHint = noteContainer.bottomAnchor.constraint(equalTo: noteField.bottomAnchor, constant: DesignTokens.Space.s2)
+
+        let preferredTop = cardBackdrop.topAnchor.constraint(equalTo: topAnchor, constant: DesignTokens.Space.s4)
+        preferredTop.priority = .defaultHigh
         NSLayoutConstraint.activate([
             scrimView.topAnchor.constraint(equalTo: topAnchor),
             scrimView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrimView.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrimView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            cardBackdrop.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            cardBackdrop.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: DesignTokens.Space.s4),
             cardBackdrop.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             cardBackdrop.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            cardBackdrop.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+            expandedBottom,
+            preferredTop,
 
             header.topAnchor.constraint(equalTo: cardBackdrop.topAnchor),
             header.leadingAnchor.constraint(equalTo: cardBackdrop.leadingAnchor),
@@ -195,13 +211,13 @@ final class ClipboardEditOverlayView: NSView {
             noteContainer.topAnchor.constraint(equalTo: headerDivider.bottomAnchor),
             noteContainer.leadingAnchor.constraint(equalTo: cardBackdrop.leadingAnchor),
             noteContainer.trailingAnchor.constraint(equalTo: cardBackdrop.trailingAnchor),
-            noteContainer.heightAnchor.constraint(equalToConstant: 56),
+            noteBottomWithHint,
 
             noteLabel.leadingAnchor.constraint(equalTo: noteContainer.leadingAnchor, constant: 14),
-            noteLabel.topAnchor.constraint(equalTo: noteContainer.topAnchor, constant: 10),
+            noteLabel.centerYAnchor.constraint(equalTo: noteField.centerYAnchor),
             noteField.leadingAnchor.constraint(equalTo: noteLabel.trailingAnchor, constant: 8),
             noteField.trailingAnchor.constraint(equalTo: noteContainer.trailingAnchor, constant: -14),
-            noteField.centerYAnchor.constraint(equalTo: noteLabel.centerYAnchor),
+            noteField.topAnchor.constraint(equalTo: noteContainer.topAnchor, constant: DesignTokens.Space.s2),
             placeholderHintLabel.leadingAnchor.constraint(equalTo: noteContainer.leadingAnchor, constant: 14),
             placeholderHintLabel.trailingAnchor.constraint(equalTo: noteContainer.trailingAnchor, constant: -14),
             placeholderHintLabel.topAnchor.constraint(equalTo: noteField.bottomAnchor, constant: 4),
@@ -228,57 +244,70 @@ final class ClipboardEditOverlayView: NSView {
 
             hintLabel.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 14),
             hintLabel.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
-            confirmButton.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -14),
-            confirmButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
-            saveSnippetButton.trailingAnchor.constraint(equalTo: confirmButton.leadingAnchor, constant: -6),
-            saveSnippetButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
-            cancelButton.trailingAnchor.constraint(equalTo: saveSnippetButton.leadingAnchor, constant: -6),
-            cancelButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
+            hintLabel.trailingAnchor.constraint(lessThanOrEqualTo: actionRow.leadingAnchor, constant: -DesignTokens.Space.s2),
+            actionRow.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -DesignTokens.Space.s3),
+            actionRow.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
         ])
     }
 
-    func present(text: String, note: String?, isCode: Bool, allowTextEdit: Bool, locale: ThemeLocaleService) {
-        prefillText = text
+    func present(text: String?, note: String?, isCode: Bool, allowTextEdit: Bool, locale: ThemeLocaleService) {
         isTextEditable = allowTextEdit
-        titleLabel.stringValue = locale.str(L10n.Clipboard.editTitle)
-        descLabel.stringValue = locale.str(L10n.Clipboard.editDesc)
+        isTextReady = allowTextEdit && text != nil
+        if allowTextEdit {
+            NSLayoutConstraint.deactivate([compactCenter, compactEditorHeight, noteBottomWithoutHint])
+            NSLayoutConstraint.activate([expandedBottom, noteBottomWithHint])
+        } else {
+            NSLayoutConstraint.deactivate([expandedBottom, noteBottomWithHint])
+            NSLayoutConstraint.activate([compactCenter, compactEditorHeight, noteBottomWithoutHint])
+        }
+        titleLabel.stringValue = locale.str(allowTextEdit ? L10n.Clipboard.editTitle : L10n.Clipboard.snippetNoteTitle)
+        descLabel.stringValue = locale.str(allowTextEdit ? L10n.Clipboard.editDesc : L10n.Clipboard.snippetNoteDescription)
         noteLabel.stringValue = locale.str(L10n.Clipboard.snippetNoteLabel)
         noteField.placeholderString = locale.str(L10n.Clipboard.snippetNotePlaceholder)
         noteField.stringValue = note ?? ""
-        placeholderHintLabel.stringValue = locale.str(L10n.Clipboard.snippetPlaceholderHint)
+        contentHint = locale.str(L10n.Clipboard.snippetPlaceholderHint)
+        contentUnavailableHint = locale.str(L10n.Clipboard.snippetContentUnavailable)
+        placeholderHintLabel.stringValue = isTextReady ? contentHint : locale.str(L10n.Clipboard.snippetContentLoading)
         placeholderHintLabel.isHidden = !allowTextEdit
         hintLabel.stringValue = allowTextEdit ? locale.str(L10n.Clipboard.editHint) : ""
         cancelButton.title = locale.str(L10n.Clipboard.editCancel)
-        saveSnippetButton.title = locale.str(L10n.Clipboard.snippetSave)
+        saveSnippetButton.title = locale.str(isTextReady ? L10n.Clipboard.snippetSave : L10n.Clipboard.snippetSaveNote)
         confirmButton.title = locale.str(L10n.Clipboard.editConfirm)
         confirmButton.isHidden = !allowTextEdit
         textScrollView.isHidden = !allowTextEdit
 
-        textView.string = text
+        confirmButton.isEnabled = isTextReady
+        textView.isEditable = isTextReady
+        textView.string = text ?? ""
         textView.font = isCode
             ? .monospacedSystemFont(ofSize: 12, weight: .regular)
             : .systemFont(ofSize: 13)
         textView.undoManager?.removeAllActions()
-        let end = (text as NSString).length
+        let end = (textView.string as NSString).length
         textView.setSelectedRange(NSRange(location: end, length: 0))
         textView.scrollRangeToVisible(NSRange(location: end, length: 0))
         DispatchQueue.main.async { [weak self] in
-            guard let self, let window = self.window else { return }
-            window.makeFirstResponder(allowTextEdit ? self.textView : self.noteField)
+            guard let self, !self.isHidden, let window = self.window else { return }
+            window.makeFirstResponder(self.isTextEditable ? self.textView : self.noteField)
         }
     }
 
-    /// Applies a late-arriving full text only when the user hasn't edited the preview yet.
-    func replaceTextIfUnedited(_ full: String) {
-        guard textView.string == prefillText else { return }
-        prefillText = full
+    func setLoadedText(_ full: String?, locale: ThemeLocaleService) {
+        guard let full else {
+            placeholderHintLabel.stringValue = contentUnavailableHint
+            return
+        }
         textView.string = full
-        let end = (full as NSString).length
-        textView.setSelectedRange(NSRange(location: end, length: 0))
+        textView.setSelectedRange(NSRange(location: (full as NSString).length, length: 0))
+        isTextReady = true
+        textView.isEditable = true
+        confirmButton.isEnabled = true
+        placeholderHintLabel.stringValue = contentHint
+        saveSnippetButton.title = locale.str(L10n.Clipboard.snippetSave)
     }
 
     func clear() {
-        prefillText = ""
+        isTextReady = false
         noteField.stringValue = ""
         textView.string = ""
         textView.undoManager?.removeAllActions()
@@ -319,10 +348,11 @@ final class ClipboardEditOverlayView: NSView {
     }
 
     @objc private func handleSaveSnippetTap() {
-        onSaveSnippet?(noteField.stringValue, isTextEditable ? textView.string : nil)
+        onSaveSnippet?(noteField.stringValue, isTextReady ? textView.string : nil)
     }
 
     @objc private func handleConfirmTap() {
+        guard isTextReady else { return }
         onConfirm?(textView.string)
     }
 }

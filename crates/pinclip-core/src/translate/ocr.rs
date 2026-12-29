@@ -371,6 +371,10 @@ pub(crate) fn recognize_privacy_image(
     .map(text_only_blocks)
 }
 
+pub(crate) fn recognize_system_bgra_text(image: PrivacyImage<'_>) -> Result<Vec<OcrBlock>, String> {
+    recognize_system_privacy_image(image).map(text_only_blocks)
+}
+
 fn recognize_system_privacy_image(image: PrivacyImage<'_>) -> Result<Vec<RawOcrBlock>, String> {
     #[cfg(target_os = "macos")]
     return trace_stage("vision_ocr", || {

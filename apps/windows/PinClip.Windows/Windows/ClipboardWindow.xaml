@@ -674,7 +674,7 @@
               Panel.ZIndex="25">
             <Border Background="#6E000000" MouseLeftButtonDown="EditBackdrop_MouseDown" />
 
-            <Border Margin="16"
+            <Border x:Name="EditCard" Margin="{StaticResource PinSpace4Thickness}"
                     CornerRadius="12"
                     Background="{DynamicResource PinSurfaceSolidBrush}"
                     BorderBrush="{DynamicResource PinBorderStrongBrush}"
@@ -704,6 +704,7 @@
                             <TextBlock x:Name="EditDescText"
                                        Text="确认后直接粘贴到当前应用，不改动历史记录"
                                        FontSize="11"
+                                       TextWrapping="Wrap"
                                        Margin="0,3,0,0"
                                        Foreground="{DynamicResource PinTextSecondaryBrush}" />
                         </StackPanel>
@@ -734,6 +735,7 @@
                             </Grid>
                             <TextBlock x:Name="EditPlaceholderHintText"
                                        FontSize="10.5"
+                                       TextWrapping="Wrap"
                                        Margin="0,5,0,0"
                                        Foreground="{DynamicResource PinTextTertiaryBrush}" />
                         </StackPanel>
@@ -754,11 +756,17 @@
                             BorderBrush="{DynamicResource PinDividerBrush}"
                             BorderThickness="0,1,0,0">
                         <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
                             <TextBlock x:Name="EditHintText"
+                                       Margin="0,0,8,0"
+                                       TextWrapping="Wrap"
                                        FontSize="11"
                                        VerticalAlignment="Center"
                                        Foreground="{DynamicResource PinTextTertiaryBrush}" />
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
                                 <Button x:Name="EditCancelBtn"
                                         Style="{StaticResource SecondaryButtonStyle}"
                                         Padding="10,4"

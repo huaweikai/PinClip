@@ -1,4 +1,5 @@
 pub mod listener;
+mod ocr_index;
 pub mod paste;
 pub mod paste_stack;
 pub mod snippet;
@@ -6,8 +7,10 @@ pub mod store;
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(target_os = "macos")]
+use std::sync::atomic::AtomicI64;
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -38,7 +41,6 @@ pub type ChangeCallback = Arc<dyn Fn() + Send + Sync>;
 type OcrIndexQueue = Arc<(Mutex<VecDeque<(i64, String)>>, Condvar)>;
 
 pub struct ClipboardManager {
-    data_dir: PathBuf,
     store: Mutex<ClipboardStore>,
     last_hash: Mutex<Option<String>>,
     suppress_until: Mutex<Option<Instant>>,
@@ -46,11 +48,14 @@ pub struct ClipboardManager {
     ignore_secrets: AtomicBool,
     index_image_ocr: AtomicBool,
     ignored_apps: RwLock<Vec<String>>,
-    bundled_packs_dir: RwLock<Option<PathBuf>>,
+    #[cfg(target_os = "macos")]
+    ignored_pasteboard_change: AtomicI64,
     ocr_queue: OcrIndexQueue,
     ocr_worker_running: AtomicBool,
     ocr_stop: Arc<AtomicBool>,
+    ocr_generation: AtomicU64,
     paste_stack: Mutex<PasteStackState>,
+    paste_stack_dispatch: Mutex<()>,
     on_changed: RwLock<Option<ChangeCallback>>,
     on_stack_changed: RwLock<Option<ChangeCallback>>,
 }
@@ -62,7 +67,6 @@ impl ClipboardManager {
         let initial_hash = store.latest_hash().unwrap_or(None);
         let normalized_ignored = normalize_ignored_rules(&settings.ignored_apps);
         Ok(Arc::new(Self {
-            data_dir: data_dir.to_path_buf(),
             store: Mutex::new(store),
             last_hash: Mutex::new(initial_hash),
             suppress_until: Mutex::new(None),
@@ -70,11 +74,14 @@ impl ClipboardManager {
             ignore_secrets: AtomicBool::new(settings.ignore_secrets),
             index_image_ocr: AtomicBool::new(settings.index_image_ocr),
             ignored_apps: RwLock::new(normalized_ignored),
-            bundled_packs_dir: RwLock::new(None),
+            #[cfg(target_os = "macos")]
+            ignored_pasteboard_change: AtomicI64::new(-1),
             ocr_queue: Arc::new((Mutex::new(VecDeque::new()), Condvar::new())),
             ocr_worker_running: AtomicBool::new(false),
             ocr_stop: Arc::new(AtomicBool::new(false)),
+            ocr_generation: AtomicU64::new(0),
             paste_stack: Mutex::new(PasteStackState::default()),
+            paste_stack_dispatch: Mutex::new(()),
             on_changed: RwLock::new(None),
             on_stack_changed: RwLock::new(None),
         }))
@@ -133,18 +140,24 @@ impl ClipboardManager {
         self.ignore_secrets() && crate::dev_tools::contains_secret_material(text)
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn note_app_deactivation(&self, source: &SourceApp, change_count: i64) {
+        if self.is_source_app_ignored(Some(source)) {
+            self.ignored_pasteboard_change.fetch_max(change_count, Ordering::SeqCst);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn is_ignored_pasteboard_change(&self, change_count: Option<i64>) -> bool {
+        change_count.is_some_and(|count| self.ignored_pasteboard_change.load(Ordering::SeqCst) == count)
+    }
+
     pub fn list_known_apps(&self) -> Result<Vec<SourceApp>, String> {
         let store = self
             .store
             .lock()
             .map_err(|_| "Clipboard store lock poisoned")?;
         store.list_known_apps(40)
-    }
-
-    pub fn set_bundled_packs_dir(&self, dir: Option<&Path>) {
-        if let Ok(mut guard) = self.bundled_packs_dir.write() {
-            *guard = dir.map(Path::to_path_buf);
-        }
     }
 
     pub fn index_image_ocr(&self) -> bool {
@@ -157,20 +170,22 @@ impl ClipboardManager {
         if !self.index_image_ocr() {
             return;
         }
-        self.ocr_stop.store(false, Ordering::SeqCst);
-        if self
-            .ocr_worker_running
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
         {
-            let weak_mgr = Arc::downgrade(self);
-            let queue_pair = self.ocr_queue.clone();
-            let stop_flag = self.ocr_stop.clone();
-            let _ = std::thread::Builder::new()
-                .name("pinclip-clip-ocr-indexer".to_string())
-                .spawn(move || {
-                    ocr_indexer_loop(weak_mgr, queue_pair, stop_flag);
-                });
+            let Ok(_queue) = self.ocr_queue.0.lock() else { return };
+            self.ocr_stop.store(false, Ordering::SeqCst);
+            if !self.ocr_worker_running.swap(true, Ordering::SeqCst) {
+                let weak_mgr = Arc::downgrade(self);
+                let queue_pair = self.ocr_queue.clone();
+                let stop_flag = self.ocr_stop.clone();
+                if std::thread::Builder::new()
+                    .name("pinclip-clip-ocr-indexer".to_string())
+                    .spawn(move || ocr_indexer_loop(weak_mgr, queue_pair, stop_flag))
+                    .is_err()
+                {
+                    self.ocr_worker_running.store(false, Ordering::SeqCst);
+                    return;
+                }
+            }
         }
 
         // Backfill recent unindexed images (newest first, capped at 25 to keep startup light)
@@ -186,12 +201,21 @@ impl ClipboardManager {
     }
 
     pub fn stop_ocr_indexer(&self) {
-        self.ocr_stop.store(true, Ordering::SeqCst);
-        let (lock, cv) = &*self.ocr_queue;
-        if let Ok(mut q) = lock.lock() {
-            q.clear();
+        if let Ok(_store) = self.store.lock() {
+            self.invalidate_ocr_jobs(true);
         }
-        cv.notify_all();
+    }
+
+    // Call under the store lock so a running scan cannot write after this invalidation.
+    fn invalidate_ocr_jobs(&self, stop: bool) {
+        if let Ok(mut queue) = self.ocr_queue.0.lock() {
+            self.ocr_generation.fetch_add(1, Ordering::SeqCst);
+            queue.clear();
+            if stop {
+                self.ocr_stop.store(true, Ordering::SeqCst);
+                self.ocr_queue.1.notify_all();
+            }
+        }
     }
 
     fn enqueue_ocr_job(&self, id: i64, image_path: String) {
@@ -200,6 +224,9 @@ impl ClipboardManager {
         }
         let (lock, cv) = &*self.ocr_queue;
         if let Ok(mut q) = lock.lock() {
+            if !self.index_image_ocr() || self.ocr_stop.load(Ordering::SeqCst) {
+                return;
+            }
             if !q.iter().any(|(existing, _)| *existing == id) {
                 if q.len() >= 64 {
                     q.pop_back();
@@ -215,26 +242,20 @@ impl ClipboardManager {
             .store(settings.ignore_concealed, Ordering::Relaxed);
         self.ignore_secrets
             .store(settings.ignore_secrets, Ordering::Relaxed);
-        let prev_ocr = self
-            .index_image_ocr
-            .swap(settings.index_image_ocr, Ordering::SeqCst);
         if let Ok(mut guard) = self.ignored_apps.write() {
             *guard = normalize_ignored_rules(&settings.ignored_apps);
         }
-        let deleted = {
-            let mut store = self
-                .store
-                .lock()
-                .map_err(|_| "Clipboard store lock poisoned")?;
-            store.set_retention(settings.max_items, settings.retention_days)?
-        };
-        if settings.index_image_ocr && !prev_ocr {
-            self.ensure_ocr_indexer();
-        } else if !settings.index_image_ocr && prev_ocr {
-            let (lock, _) = &*self.ocr_queue;
-            if let Ok(mut q) = lock.lock() {
-                q.clear();
+        let (deleted, start_indexer) = {
+            let mut store = self.store.lock().map_err(|_| "Clipboard store lock poisoned")?;
+            let deleted = store.set_retention(settings.max_items, settings.retention_days)?;
+            let prev_ocr = self.index_image_ocr.swap(settings.index_image_ocr, Ordering::SeqCst);
+            if prev_ocr && !settings.index_image_ocr {
+                self.invalidate_ocr_jobs(true);
             }
+            (deleted, settings.index_image_ocr && !prev_ocr)
+        };
+        if start_indexer {
+            self.ensure_ocr_indexer();
         }
         if deleted > 0 {
             self.notify_changed();
@@ -395,7 +416,7 @@ impl ClipboardManager {
     /// Replaces clipboard items (and translation history) with a restored database snapshot.
     /// When `images_source` is provided, `clipboard_images/` is replaced with its files.
     pub fn restore_database_from(
-        &self,
+        self: &Arc<Self>,
         source_db: &Path,
         images_source: Option<&Path>,
     ) -> Result<usize, String> {
@@ -403,6 +424,7 @@ impl ClipboardManager {
             .store
             .lock()
             .map_err(|_| "Clipboard store lock poisoned")?;
+        self.invalidate_ocr_jobs(false);
         let image_count = match images_source {
             Some(dir) => store.replace_images_from(dir)?,
             None => 0,
@@ -426,6 +448,9 @@ impl ClipboardManager {
             self.notify_stack_changed();
         }
         self.notify_changed();
+        if !self.ocr_stop.load(Ordering::SeqCst) {
+            self.ensure_ocr_indexer();
+        }
         Ok(image_count)
     }
 
@@ -587,6 +612,21 @@ impl ClipboardManager {
     /// Pops the next valid item from the Paste Stack, writes it to the OS clipboard without
     /// re-enqueuing it, and optionally fires an in-place paste into the currently focused app.
     pub fn paste_stack_paste_next(&self, auto_paste: bool) -> Result<PasteStackPasteResult, String> {
+        let _dispatch = self
+            .paste_stack_dispatch
+            .lock()
+            .map_err(|_| "Paste stack dispatch lock poisoned")?;
+        if auto_paste {
+            if !paste::check_accessibility(false) {
+                return Ok(PasteStackPasteResult {
+                    popped: false,
+                    pasted: false,
+                    needs_permission: true,
+                    snapshot: self.paste_stack_state()?,
+                });
+            }
+            paste::prepare_paste_in_place();
+        }
         let mut resolved: Option<(PasteStackEntry, ClipItem, String)> = None;
         let mut mutated = false;
 
@@ -658,20 +698,14 @@ impl ClipboardManager {
         self.notify_changed();
         self.notify_stack_changed();
 
-        let (pasted, needs_permission) = if auto_paste {
-            if paste::trigger_paste_in_place_async() {
-                (true, false)
-            } else {
-                (false, true)
-            }
-        } else {
-            (false, false)
-        };
+        if auto_paste {
+            paste::paste_in_place();
+        }
 
         Ok(PasteStackPasteResult {
             popped: true,
-            pasted,
-            needs_permission,
+            pasted: auto_paste,
+            needs_permission: false,
             snapshot,
         })
     }
@@ -786,58 +820,47 @@ fn ocr_indexer_loop(
                 };
                 q = next;
             }
-            if stop_flag.load(Ordering::Relaxed) {
-                break;
+            let Some(mgr) = weak_mgr.upgrade() else {
+                return;
+            };
+            if stop_flag.load(Ordering::SeqCst) {
+                mgr.ocr_worker_running.store(false, Ordering::SeqCst);
+                return;
             }
-            q.pop_front()
+            q.pop_front().map(|(id, path)| (id, path, mgr.ocr_generation.load(Ordering::SeqCst)))
         };
 
-        let Some((id, image_path)) = job else {
+        let Some((id, image_path, generation)) = job else {
             continue;
         };
         let Some(mgr) = weak_mgr.upgrade() else {
-            break;
+            return;
         };
-        if !mgr.index_image_ocr() || stop_flag.load(Ordering::Relaxed) {
+        let is_current = || {
+            mgr.index_image_ocr()
+                && !stop_flag.load(Ordering::SeqCst)
+                && mgr.ocr_generation.load(Ordering::SeqCst) == generation
+        };
+        if !is_current() {
             continue;
         }
 
-        let png_bytes = match std::fs::read(&image_path) {
-            Ok(bytes) if !bytes.is_empty() => bytes,
-            _ => continue,
-        };
-        let bundled = mgr.bundled_packs_dir.read().ok().and_then(|g| g.clone());
-        let data_dir = mgr.data_dir.clone();
-
-        let ocr_result = with_ocr_autoreleasepool(|| {
-            crate::translate::ocr::recognize_png_text_only_with_pack(
-                &png_bytes,
-                &data_dir,
-                bundled.as_deref(),
-            )
-        });
-
-        let extracted = match ocr_result {
-            Ok(blocks) => blocks
+        let result = with_ocr_autoreleasepool(|| ocr_index::recognize(Path::new(&image_path), is_current));
+        if let Ok(blocks) = result {
+            let extracted = blocks
                 .into_iter()
-                .map(|b| b.text.trim().to_string())
-                .filter(|s| !s.is_empty())
+                .map(|block| block.text)
                 .collect::<Vec<_>>()
-                .join(" "),
-            Err(_) => continue,
-        };
-
-        let wrote_text = mgr
-            .store
-            .lock()
-            .ok()
-            .and_then(|mut store| store.set_image_ocr_text(id, &extracted).ok())
-            .unwrap_or(false);
-        if wrote_text {
-            mgr.notify_changed();
+                .join(" ");
+            let wrote_text = mgr.store.lock().ok().is_some_and(|mut store| {
+                is_current()
+                    && store.get_unindexed_image(id).ok().flatten().is_some_and(|(_, path)| path == image_path)
+                    && store.set_image_ocr_text(id, &extracted).unwrap_or(false)
+            });
+            if wrote_text {
+                mgr.notify_changed();
+            }
         }
-
-        // Gentle pacing so backlog indexing never competes with foreground UI
         if !stop_flag.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(150));
         }
@@ -851,6 +874,10 @@ fn ocr_indexer_loop(
 fn write_clip_item_to_clipboard(item: &ClipItem, stored_hash: &str) -> Result<String, String> {
     match item.kind {
         ClipKind::Text => {
+            if !item.has_placeholders {
+                write_text_to_clipboard(&item.content)?;
+                return Ok(stored_hash.to_string());
+            }
             let resolved = snippet::expand_placeholders(&item.content);
             write_text_to_clipboard(&resolved)?;
             if resolved != item.content {
@@ -921,6 +948,19 @@ fn write_files_to_clipboard(paths: &[String]) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn write_files_to_clipboard(paths: &[String]) -> Result<(), String> {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{HINSTANCE, HWND};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, HMENU, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
+    };
+
+    struct ClipboardOwner(HWND);
+    impl Drop for ClipboardOwner {
+        fn drop(&mut self) {
+            let _ = unsafe { DestroyWindow(self.0) };
+        }
+    }
+
     const CF_HDROP: u32 = 15;
     const GMEM_MOVEABLE: u32 = 0x0002;
     const GMEM_ZEROINIT: u32 = 0x0040;
@@ -964,6 +1004,10 @@ fn write_files_to_clipboard(paths: &[String]) -> Result<(), String> {
     let total_bytes = header_size + wide.len() * std::mem::size_of::<u16>();
 
     unsafe {
+        let owner = ClipboardOwner(CreateWindowExW(
+            WINDOW_EX_STYLE(0), w!("STATIC"), PCWSTR::null(), WINDOW_STYLE(0),
+            0, 0, 0, 0, HWND_MESSAGE, HMENU::default(), HINSTANCE::default(), None,
+        ).map_err(|err| format!("Failed to create Windows clipboard owner: {err}"))?);
         let hmem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total_bytes);
         if hmem.is_null() {
             return Err("GlobalAlloc failed for CF_HDROP".to_string());
@@ -990,7 +1034,7 @@ fn write_files_to_clipboard(paths: &[String]) -> Result<(), String> {
 
         let mut opened = false;
         for attempt in 0..5 {
-            if OpenClipboard(std::ptr::null_mut()) != 0 {
+            if OpenClipboard(owner.0.0) != 0 {
                 opened = true;
                 break;
             }
@@ -1002,7 +1046,11 @@ fn write_files_to_clipboard(paths: &[String]) -> Result<(), String> {
             let _ = GlobalFree(hmem);
             return Err("Failed to open Windows clipboard".to_string());
         }
-        let _ = EmptyClipboard();
+        if EmptyClipboard() == 0 {
+            let _ = CloseClipboard();
+            let _ = GlobalFree(hmem);
+            return Err("Failed to empty Windows clipboard".to_string());
+        }
         let res = SetClipboardData(CF_HDROP, hmem);
         let _ = CloseClipboard();
         if res.is_null() {

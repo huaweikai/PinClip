@@ -28,6 +28,8 @@ final class AppCoordinator: NSObject {
     private var recordRegionController: RecordRegionController?
     private var scrollCaptureController: ScrollCaptureController?
     private var pasteStackController: PasteStackHudController?
+    private var clipboardAppObserver: NSObjectProtocol?
+    private let pasteStackQueue = DispatchQueue(label: "com.pinclip.app.paste-stack", qos: .userInitiated)
     private var pasteStackHasHotkey: Bool = false
     private var pendingScreenshot: UUID?
     private var pinControllers: [UUID: PinPanelController] = [:]
@@ -89,6 +91,15 @@ final class AppCoordinator: NSObject {
         setupMainMenu()
         setupStatusBar()
         refreshStatusMenu()
+        clipboardAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let id = app.bundleIdentifier ?? app.localizedName else { return }
+            self?.client?.noteClipboardAppDeactivation(
+                id: id, name: app.localizedName ?? id, changeCount: NSPasteboard.general.changeCount
+            )
+        }
         client.startClipboardWatcher()
         startAutoBackupScheduler()
 
@@ -129,6 +140,10 @@ final class AppCoordinator: NSObject {
     }
 
     func shutdown() {
+        if let clipboardAppObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(clipboardAppObserver)
+            self.clipboardAppObserver = nil
+        }
         pendingScreenshot = nil
         autoBackupTimer?.cancel()
         autoBackupTimer = nil
@@ -512,10 +527,14 @@ final class AppCoordinator: NSObject {
 
     private func performPasteStackNext() {
         guard let clientRef = client else { return }
-        DispatchQueue.global(qos: .userInitiated).async {
-            guard let res = try? clientRef.pasteStackPasteNext(autoPaste: true), res.popped else { return }
+        pasteStackQueue.async {
+            guard let res = try? clientRef.pasteStackPasteNext(autoPaste: true) else { return }
             DispatchQueue.main.async {
-                PinMotion.haptic(.alignment)
+                if res.needs_permission {
+                    _ = try? clientRef.getPermissions(promptAccessibility: true)
+                } else if res.pasted {
+                    PinMotion.haptic(.alignment)
+                }
             }
         }
     }

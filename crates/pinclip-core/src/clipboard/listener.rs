@@ -182,11 +182,9 @@ fn frontmost_source_app() -> Option<SourceApp> {
         if pid == std::process::id() as i32 {
             return None;
         }
-        let id = app.bundleIdentifier()?.to_string();
-        let name = app
-            .localizedName()
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| id.clone());
+        let name = app.localizedName().map(|s| s.to_string());
+        let id = app.bundleIdentifier().map(|s| s.to_string()).or_else(|| name.clone())?;
+        let name = name.unwrap_or_else(|| id.clone());
         Some(SourceApp { id, name })
     })
 }
@@ -333,12 +331,21 @@ fn read_clipboard_files() -> Option<Vec<String>> {
 }
 
 fn read_and_record(clipboard: &mut Clipboard, manager: &ClipboardManager) -> bool {
+    #[cfg(target_os = "macos")]
+    let change_count = clipboard_change_count();
+    #[cfg(target_os = "macos")]
+    let source_changed = || {
+        clipboard_change_count() != change_count || manager.is_ignored_pasteboard_change(change_count)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let source_changed = || false;
+
     if manager.ignore_concealed() && is_concealed_clipboard() {
         return false;
     }
 
     let source = frontmost_source_app();
-    if manager.is_source_app_ignored(source.as_ref()) {
+    if source_changed() || manager.is_source_app_ignored(source.as_ref()) {
         return false;
     }
 
@@ -346,7 +353,7 @@ fn read_and_record(clipboard: &mut Clipboard, manager: &ClipboardManager) -> boo
     // do not shadow real copied file entries.
     if let Some(files) = read_clipboard_files() {
         let hash = hash_files(&files);
-        if manager.is_last_hash(&hash) {
+        if source_changed() || manager.is_last_hash(&hash) {
             return false;
         }
         match manager.record_files(&files, source.as_ref()) {
@@ -364,7 +371,7 @@ fn read_and_record(clipboard: &mut Clipboard, manager: &ClipboardManager) -> boo
                 return false;
             }
             let hash = hash_text(&text);
-            if manager.is_last_hash(&hash) {
+            if source_changed() || manager.is_last_hash(&hash) {
                 return false;
             }
             match manager.record_text(&text, source.as_ref()) {
@@ -383,7 +390,7 @@ fn read_and_record(clipboard: &mut Clipboard, manager: &ClipboardManager) -> boo
             let width = img.width as u32;
             let height = img.height as u32;
             let hash = hash_image(width, height, &img.bytes);
-            if manager.is_last_hash(&hash) {
+            if source_changed() || manager.is_last_hash(&hash) {
                 return false;
             }
             match manager.record_image(width, height, &img.bytes, source.as_ref()) {

@@ -5,7 +5,6 @@ import Combine
 /// Keeps daily Clipboard + Screenshot usage completely free of SwiftUI framework residency while
 /// matching the visual polish, keyboard navigation, and Quick Look preview of the panel.
 final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
-    private static let filterTags = ["all", "text", "image", "pinned"]
 
     private weak var vm: ClipboardViewModel?
     private let locale: ThemeLocaleService
@@ -51,6 +50,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     private let previewOverlay = QuickPreviewOverlayView()
     private let editOverlay = ClipboardEditOverlayView()
     private let diffOverlay = ClipboardDiffOverlayView()
+    private var editSession = UUID()
     private var editingItemId: Int64?
 
     init(frame: NSRect, vm: ClipboardViewModel, locale: ThemeLocaleService) {
@@ -186,7 +186,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         stack.edgeInsets = NSEdgeInsets(top: 2.5, left: 2.5, bottom: 2.5, right: 2.5)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        for tag in Self.filterTags {
+        for tag in ClipboardViewModel.filterOrder {
             let btn = FilterPillButton(filterTag: tag)
             btn.target = self
             btn.action = #selector(handleFilterTap(_:))
@@ -802,9 +802,11 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         vm.closePreview()
         previewOverlay.isHidden = true
         editingItemId = row.id
+        let session = UUID()
+        editSession = session
         let allowText = !row.item.isImage && !row.item.isFile
         editOverlay.present(
-            text: allowText ? row.item.content : "",
+            text: allowText && !row.item.isContentTruncated ? row.item.content : nil,
             note: row.item.note,
             isCode: row.visualKind == .code,
             allowTextEdit: allowText,
@@ -813,18 +815,18 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         editOverlay.isHidden = false
         vm.beginEditing()
         if allowText && row.item.isContentTruncated {
-            vm.loadFullContent(for: row.item) { [weak self] full in
-                guard let self, self.editingItemId == row.id, !self.editOverlay.isHidden else { return }
-                self.editOverlay.replaceTextIfUnedited(full)
+            vm.loadFullContent(id: row.id, fallback: "", isTruncated: true) { [weak self] full in
+                guard let self, self.editSession == session, !self.editOverlay.isHidden else { return }
+                self.editOverlay.setLoadedText(full, locale: self.locale)
             }
         }
     }
 
     private func saveSnippetEdit(note: String, content: String?) {
         guard let vm, let itemId = editingItemId else { return }
+        guard vm.saveSnippet(id: itemId, note: note, content: content) else { return }
         vm.endEditing()
         hideEditOverlayIfNeeded()
-        vm.saveSnippet(id: itemId, note: note, content: content)
         focusSearchField()
     }
 
@@ -914,6 +916,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             locale.str(L10n.Clipboard.filterImage),
             dotColor: DesignTokens.ContentType.image
         )
+        filterButtons["file"]?.setTitle(locale.str(L10n.Clipboard.filterFile))
         filterButtons["pinned"]?.setTitle(locale.str(L10n.Clipboard.filterPinned))
         updateEmptyStateCopy()
 

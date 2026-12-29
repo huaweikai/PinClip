@@ -421,6 +421,12 @@ def generate_swift(
     lines.append("    }")
     lines.append("")
 
+    lines.append("    enum PasteStack {")
+    for name, value in tokens["paste_stack"].items():
+        lines.append(f"        static let {to_camel(name)}: CGFloat = {value}")
+    lines.append("    }")
+    lines.append("")
+
     beautify = tokens["capture_beautify"]
     lines.append("    enum CaptureBeautify {")
     lines.append("        struct Style {")
@@ -701,6 +707,13 @@ def generate_csharp(
     for entry in tokens["annotation_palette"]:
         lines.append(f'        {csharp_color(entry["hex"])}, // {entry["name"]}')
     lines.append("    ];")
+    lines.append("")
+
+    lines.append("    public static class PasteStack")
+    lines.append("    {")
+    for name, value in tokens["paste_stack"].items():
+        lines.append(f"        public const double {to_pascal(name)} = {value};")
+    lines.append("    }")
     lines.append("")
 
     beautify = tokens["capture_beautify"]

@@ -386,30 +386,30 @@ final class ClipboardListContainerView: NSView {
             return cell
         }
 
-        // MARK: Drag out (image file for images, plain text for text cards)
+        // The selected row can represent several native file URLs.
 
-        func tableView(_ tableView: NSTableView, pasteboardWriterForRow rowIndex: Int) -> NSPasteboardWriting? {
-            guard rowIndex >= 0 && rowIndex < rows.count else { return nil }
+        func tableView(_ tableView: NSTableView, writeRowsWith rowIndexes: IndexSet, to pasteboard: NSPasteboard) -> Bool {
+            guard let rowIndex = rowIndexes.first, rows.indices.contains(rowIndex) else { return false }
             let row = rows[rowIndex]
             if row.item.isImage {
-                guard let path = row.item.image_path, FileManager.default.fileExists(atPath: path) else { return nil }
-                return URL(fileURLWithPath: path) as NSURL
+                guard let path = row.item.image_path, FileManager.default.fileExists(atPath: path) else { return false }
+                pasteboard.clearContents()
+                return pasteboard.writeObjects([URL(fileURLWithPath: path) as NSURL])
             }
             if row.item.isFile {
-                let firstPath = row.item.file_paths?.first
-                    ?? row.item.content.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let path = firstPath, !path.isEmpty, FileManager.default.fileExists(atPath: path) {
-                    return URL(fileURLWithPath: path) as NSURL
-                }
+                let paths = row.item.file_paths ?? row.item.content.components(separatedBy: .newlines)
+                let urls = paths.filter { !$0.isEmpty }.map { URL(fileURLWithPath: $0) as NSURL }
+                guard !urls.isEmpty else { return false }
+                pasteboard.clearContents()
+                return pasteboard.writeObjects(urls)
             }
             var text = row.item.content
             if row.item.isContentTruncated, let full = actions.onRequestFullText(row.item), !full.isEmpty {
                 text = full
             }
-            guard !text.isEmpty else { return nil }
-            let pbItem = NSPasteboardItem()
-            _ = pbItem.setString(text, forType: .string)
-            return pbItem
+            guard !text.isEmpty else { return false }
+            pasteboard.clearContents()
+            return pasteboard.writeObjects([text as NSString])
         }
 
         private static func computeHeight(for row: ClipRowPresentation, contentWidth: CGFloat) -> CGFloat {

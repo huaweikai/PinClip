@@ -8,7 +8,7 @@ using PinClip.Windows.Core;
 using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
 using Cursors = System.Windows.Input.Cursors;
-using MediaColor = System.Windows.Media.Color;
+using StackTokens = PinClip.Windows.Generated.DesignTokens.PasteStack;
 using Orientation = System.Windows.Controls.Orientation;
 
 namespace PinClip.Windows.Windows;
@@ -83,10 +83,11 @@ public sealed class PasteStackWindow : Window
         ShowInTaskbar = false;
         ShowActivated = false;
         ResizeMode = ResizeMode.NoResize;
-        Width = 456;
-        SizeToContent = SizeToContent.Height;
+        var (workArea, _, _) = Win32Interop.GetMonitorInfoAtCursor(this);
+        Width = Math.Min(StackTokens.Width + DesignTokens.Space.S4 * 2, workArea.Width);
+        Height = StackTokens.Height + DesignTokens.Space.S4 * 2;
 
-        _recordBtn = MakeIconButton("\uEA3B", 13);
+        _recordBtn = MakeIconButton(PinClipIcons.StackRecord);
         _recordBtn.Click += (_, _) => _onToggleRecording();
 
         _titleText = new TextBlock
@@ -94,7 +95,8 @@ public sealed class PasteStackWindow : Window
             FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(4, 0, 6, 0)
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(DesignTokens.Space.S1, 0, DesignTokens.Space.S1, 0)
         };
         _titleText.SetResourceReference(TextBlock.ForegroundProperty, "PinTextPrimaryBrush");
 
@@ -146,27 +148,28 @@ public sealed class PasteStackWindow : Window
         };
         _hotkeyBadge.SetResourceReference(Border.BackgroundProperty, "PinKeycapBrush");
 
-        _skipBtn = MakeIconButton("\uE893", 11);
+        _skipBtn = MakeIconButton(PinClipIcons.StackSkip);
         _skipBtn.Click += (_, _) => _onSkip();
-        _clearBtn = MakeIconButton("\uE74D", 11);
+        _clearBtn = MakeIconButton(PinClipIcons.Trash);
         _clearBtn.Click += (_, _) => _onClear();
-        _closeBtn = MakeIconButton("\uE711", 11);
+        _closeBtn = MakeIconButton(PinClipIcons.Dismiss);
         _closeBtn.Click += (_, _) => _onClose();
 
-        var topGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        var topGrid = new Grid { Margin = new Thickness(0, 0, 0, DesignTokens.Space.S2) };
         topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var leftGroup = new StackPanel
+        var leftGroup = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        leftGroup.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        leftGroup.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int index = 0; index < 3; index++)
+            leftGroup.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        UIElement[] leadingControls = [_recordBtn, _titleText, _countBadge, _orderBtn, _hotkeyBadge];
+        for (int index = 0; index < leadingControls.Length; index++)
         {
-            Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        leftGroup.Children.Add(_recordBtn);
-        leftGroup.Children.Add(_titleText);
-        leftGroup.Children.Add(_countBadge);
-        leftGroup.Children.Add(_orderBtn);
-        leftGroup.Children.Add(_hotkeyBadge);
+            Grid.SetColumn(leadingControls[index], index);
+            leftGroup.Children.Add(leadingControls[index]);
+        }
         Grid.SetColumn(leftGroup, 0);
 
         var rightGroup = new StackPanel
@@ -218,20 +221,20 @@ public sealed class PasteStackWindow : Window
 
         _card = new Border
         {
-            CornerRadius = new CornerRadius(14),
+            CornerRadius = new CornerRadius(DesignTokens.Radius.Window),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10, 12, 10),
-            Margin = new Thickness(10),
+            Padding = new Thickness(DesignTokens.Space.S3, DesignTokens.Space.S2, DesignTokens.Space.S3, DesignTokens.Space.S2),
+            Margin = new Thickness(DesignTokens.Space.S4),
             Child = body
         };
         _card.SetResourceReference(Border.BackgroundProperty, "PinSurfaceSolidBrush");
         _card.SetResourceReference(Border.BorderBrushProperty, "PinBorderStrongBrush");
         _card.Effect = new System.Windows.Media.Effects.DropShadowEffect
         {
-            BlurRadius = 18,
-            ShadowDepth = 4,
-            Opacity = 0.28,
-            Color = MediaColor.FromRgb(0, 0, 0)
+            BlurRadius = DesignTokens.Shadow.FloatBlur,
+            ShadowDepth = DesignTokens.Shadow.FloatY,
+            Opacity = DesignTokens.Shadow.FloatOpacity,
+            Color = Colors.Black
         };
         _card.MouseLeftButtonDown += Card_MouseLeftButtonDown;
 
@@ -250,20 +253,19 @@ public sealed class PasteStackWindow : Window
         UpdateState(snapshot, hasHotkey);
     }
 
-    private static System.Windows.Controls.Button MakeIconButton(string glyph, double fontSize)
+    private static System.Windows.Controls.Button MakeIconButton(string glyph)
     {
         var btn = new System.Windows.Controls.Button
         {
             Content = new TextBlock
             {
                 Text = glyph,
-                FontFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-                FontSize = fontSize,
+                FontSize = StackTokens.IconSize,
                 HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             },
-            Width = 24,
-            Height = 24,
+            Width = DesignTokens.Space.S6,
+            Height = DesignTokens.Space.S6,
             Margin = new Thickness(2, 0, 0, 0),
             Padding = new Thickness(0),
             Background = System.Windows.Media.Brushes.Transparent,
@@ -272,6 +274,7 @@ public sealed class PasteStackWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         };
         btn.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "PinTextSecondaryBrush");
+        btn.SetResourceReference(System.Windows.Controls.Control.FontFamilyProperty, "PinIconFont");
         return btn;
     }
 
@@ -309,9 +312,9 @@ public sealed class PasteStackWindow : Window
 
     private void PositionAtBottomCenter()
     {
-        var work = SystemParameters.WorkArea;
+        var (work, _, _) = Win32Interop.GetMonitorInfoAtCursor(this);
         Left = Math.Round(work.Left + (work.Width - ActualWidth) * 0.5);
-        Top = Math.Round(work.Bottom - ActualHeight - 28);
+        Top = Math.Round(work.Bottom - ActualHeight - StackTokens.BottomOffset + DesignTokens.Space.S4);
     }
 
     public void RefreshLocalizedText() => UpdateState(_snapshot, _hasHotkey);
@@ -326,7 +329,7 @@ public sealed class PasteStackWindow : Window
 
         if (_recordBtn.Content is TextBlock recTb)
         {
-            recTb.Text = snapshot.Recording ? "\uEA3B" : "\uE769";
+            recTb.Text = snapshot.Recording ? PinClipIcons.StackRecord : PinClipIcons.StackResume;
         }
         _recordBtn.SetResourceReference(
             System.Windows.Controls.Control.ForegroundProperty,

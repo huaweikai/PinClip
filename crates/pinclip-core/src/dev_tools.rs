@@ -863,22 +863,22 @@ const MAX_REDACT_BYTES: usize = 200_000;
 /// triggering false positives on normal emails, IPs, URLs, or bare JWTs.
 pub fn contains_secret_material(input: &str) -> bool {
     let trimmed = input.trim();
-    if trimmed.is_empty() || input.len() > MAX_REDACT_BYTES {
+    if trimmed.is_empty() {
         return false;
     }
 
     // 1. PEM private keys (RSA / EC / OPENSSH / PKCS8 / PGP)
-    let upper = input.to_ascii_uppercase();
-    let mut pem_from = 0;
-    while let Some(rel) = upper[pem_from..].find("-----BEGIN ") {
-        let begin_pos = pem_from + rel;
-        let line = upper[begin_pos..].lines().next().unwrap_or("");
-        if line.len() <= 120
-            && (line.contains("PRIVATE KEY-----") || line.contains("PRIVATE KEY BLOCK-----"))
-        {
-            return true;
+    const PEM_BEGIN: &[u8] = b"-----BEGIN ";
+    for (index, _) in input.as_bytes().windows(PEM_BEGIN.len()).enumerate().filter(|(_, bytes)| {
+        bytes[0] == b'-' && bytes.eq_ignore_ascii_case(PEM_BEGIN)
+    }) {
+        let line = input[index..].lines().next().unwrap_or("");
+        if line.len() <= 120 {
+            let line = line.to_ascii_uppercase();
+            if line.contains("PRIVATE KEY-----") || line.contains("PRIVATE KEY BLOCK-----") {
+                return true;
+            }
         }
-        pem_from = begin_pos + "-----BEGIN ".len();
     }
 
     // 2. Known high-confidence API key / token prefixes
@@ -2460,6 +2460,8 @@ mod tests {
         assert!(!contains_secret_material("api_key=YOUR_API_KEY"));
         assert!(!contains_secret_material("password=***"));
         assert!(!contains_secret_material("token=${API_TOKEN}"));
+        let long_log = "é".repeat(MAX_REDACT_BYTES) + "\nDB_PASSWORD=synthetic-test-password";
+        assert!(contains_secret_material(&long_log));
     }
 
     #[test]

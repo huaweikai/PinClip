@@ -58,7 +58,7 @@ struct ClipboardDiffInput {
 }
 
 final class ClipboardViewModel: ObservableObject {
-    static let filterOrder = ["all", "text", "image", "pinned"]
+    static let filterOrder = ["all", "text", "image", "file", "pinned"]
 
     @Published var query: String = "" {
         didSet {
@@ -534,13 +534,15 @@ final class ClipboardViewModel: ObservableObject {
         onRequestEdit?(row)
     }
 
-    func saveSnippet(id: Int64, note: String, content: String?) {
+    func saveSnippet(id: Int64, note: String, content: String?) -> Bool {
         do {
             _ = try client.updateClipboardSnippet(id: id, note: note, content: content)
             onFeedback?(.snippetSaved)
             reloadNow()
+            return true
         } catch {
             onFeedback?(.snippetSaveFailed(error.localizedDescription))
+            return false
         }
     }
 

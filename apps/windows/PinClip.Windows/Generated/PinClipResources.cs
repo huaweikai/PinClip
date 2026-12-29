@@ -172,7 +172,7 @@ public static class L10n
     public static string SettingsClipSecretsTitle => I18n.T("自动跳过疑似密钥与口令", "Auto-skip Suspected Secrets & API Keys");
     public static string SettingsClipSecretsDesc => I18n.T("跳过包含 API Key、私钥、Bearer Token 或密码键值对的文本（不影响普通邮箱与 IP）", "Skip text matching API keys, private keys, Bearer tokens, or secret key-value pairs (keeps normal emails and IPs)");
     public static string SettingsClipImageOcrTitle => I18n.T("后台索引图片文字（以文搜图）", "Index Clipboard Image Text (OCR Search)");
-    public static string SettingsClipImageOcrDesc => I18n.T("图片入库后低优先级运行本地 OCR 提取文字索引，支持按关键词或拼音直接搜出历史截图", "Extract text from copied images offline in the background so screenshots can be searched by text or Pinyin");
+    public static string SettingsClipImageOcrDesc => I18n.T("图片入库后在后台使用系统 OCR 提取文字索引，支持按关键词或拼音直接搜出历史截图", "Use system OCR in the background so copied images can be searched by text or Pinyin");
     public static string SettingsClipIgnoredAppsSection => I18n.T("忽略应用列表", "IGNORED APPS");
     public static string SettingsClipIgnoredAppsTitle => I18n.T("不记录以下应用的复制内容", "Exclude Apps from Clipboard History");
     public static string SettingsClipIgnoredAppsDesc => I18n.T("支持应用名称、Bundle ID（macOS）或可执行文件名（Windows），对文本与图片同时生效", "Matches app name, macOS Bundle ID, or Windows executable name for both text and images");
@@ -243,6 +243,7 @@ public static class L10n
     public static string ClipboardFilterAll => I18n.T("全部", "All");
     public static string ClipboardFilterText => I18n.T("文本", "Text");
     public static string ClipboardFilterImage => I18n.T("图片", "Image");
+    public static string ClipboardFilterFile => I18n.T("文件", "File");
     public static string ClipboardFilterPinned => I18n.T("置顶", "Pinned");
     public static string ClipboardEmpty => I18n.T("暂无剪贴板记录", "No clipboard history yet");
     public static string ClipboardFooterHint => I18n.T("↵ 粘贴 · ↑↓ 选择 · Tab 分类 · ⌘P 置顶 · Esc 关闭", "↵ Paste · ↑↓ Select · Tab Filter · ⌘P Pin · Esc Hide");
@@ -288,6 +289,11 @@ public static class L10n
     public static string ClipboardFileCountUnit => I18n.T("个文件", "files");
     public static string ClipboardCopyFilePath => I18n.T("粘贴路径", "Paste Path");
     public static string ClipboardCopyFilePathTooltip => I18n.T("复制 / 粘贴转义后的文件路径 (⇧↩)", "Copy / paste shell-escaped file path(s) (⇧↩)");
+    public static string ClipboardSnippetNoteTitle => I18n.T("编辑备注和标签", "Edit Note and Tags");
+    public static string ClipboardSnippetNoteDescription => I18n.T("保存备注或添加 #标签，方便搜索。", "Save a note or add #tags for search.");
+    public static string ClipboardSnippetSaveNote => I18n.T("保存备注", "Save Note");
+    public static string ClipboardSnippetContentLoading => I18n.T("正在读取全文…", "Loading full text…");
+    public static string ClipboardSnippetContentUnavailable => I18n.T("暂时无法读取全文，仍可保存备注。", "Full text is unavailable. You can still save the note.");
     public static string ClipboardSnippetNoteLabel => I18n.T("备注 / 标签", "Note / Tags");
     public static string ClipboardSnippetNotePlaceholder => I18n.T("可选备注与 #标签（如：发票抬头 #常用 #sql）", "Optional alias & #tags (e.g. Order SQL #sql #work)");
     public static string ClipboardSnippetPlaceholderHint => I18n.T("支持动态占位符：{{date}} · {{time}} · {{datetime}} · {{uuid}}", "Dynamic placeholders: {{date}} · {{time}} · {{datetime}} · {{uuid}}");
@@ -640,6 +646,14 @@ public static class DesignTokens
         MediaColor.FromRgb(0xFF, 0xFF, 0xFF), // white
     ];
 
+    public static class PasteStack
+    {
+        public const double Width = 436;
+        public const double Height = 76;
+        public const double BottomOffset = 32;
+        public const double IconSize = 12;
+    }
+
     public static class CaptureBeautify
     {
         public sealed record Style(
@@ -955,6 +969,9 @@ public static class PinClipIcons
     public const string NavAbout = "\uE946";
     public const string Clipboard = "\uF0E3";
     public const string PasteStack = "\uE8FD";
+    public const string StackRecord = "\uEA3B";
+    public const string StackResume = "\uE768";
+    public const string StackSkip = "\uE893";
     public const string Translate = "\uE8C1";
     public const string OcrTranslate = "\uE8B4";
     public const string Screenshot = "\uF406";

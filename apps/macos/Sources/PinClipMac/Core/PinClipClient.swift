@@ -622,7 +622,6 @@ final class PinClipClient: ObservableObject {
     }
 
     func startClipboardWatcher() {
-        try? invokeVoid("clipboard_set_bundled_packs_dir", payload: Self.packsPayload([:]))
         try? withReadHandle { current in
             pinclip_start_clipboard_watcher(current)
         }
@@ -825,6 +824,12 @@ final class PinClipClient: ObservableObject {
     func clearUnpinned() throws { try invokeVoid("clipboard_clear_unpinned") }
 
     // MARK: - Paste Stack
+
+    func noteClipboardAppDeactivation(id: String, name: String, changeCount: Int) {
+        try? invokeVoid("clipboard_note_app_deactivation", payload: [
+            "id": id, "name": name, "change_count": changeCount
+        ])
+    }
 
     func pasteStackState() throws -> PasteStackSnapshot { try invoke("paste_stack_state") }
     @discardableResult

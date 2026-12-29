@@ -157,6 +157,7 @@ impl ClipboardStore {
         ensure_column(&conn, "clipboard_items", "pinyin_index", "TEXT")?;
         ensure_column(&conn, "clipboard_items", "ocr_text", "TEXT")?;
         ensure_column(&conn, "clipboard_items", "note", "TEXT")?;
+        ensure_column(&conn, "clipboard_items", "is_template", "INTEGER NOT NULL DEFAULT 0")?;
 
         let store = Self {
             conn,
@@ -371,8 +372,8 @@ impl ClipboardStore {
                 let pinyin = build_pinyin_index(&index_src);
                 self.conn
                     .execute(
-                        "UPDATE clipboard_items SET content = ?1, content_hash = ?2, note = ?3, pinyin_index = ?4, updated_at = ?5 WHERE id = ?6",
-                        params![text, new_hash, cleaned_note, pinyin, now, id],
+                        "UPDATE clipboard_items SET content = ?1, content_hash = ?2, note = ?3, pinyin_index = ?4, updated_at = ?5, is_template = ?6 WHERE id = ?7",
+                        params![text, new_hash, cleaned_note, pinyin, now, super::snippet::contains_placeholders(text), id],
                     )
                     .map_err(|e| format!("Failed to update snippet content: {e}"))?;
             } else {
@@ -671,6 +672,7 @@ impl ClipboardStore {
         let pinyin_index = if has_col("pinyin_index") { "pinyin_index" } else { "NULL" };
         let ocr_text = if has_col("ocr_text") { "ocr_text" } else { "NULL" };
         let note = if has_col("note") { "note" } else { "NULL" };
+        let is_template = if has_col("is_template") { "is_template" } else { "0" };
 
         let has_local_history: i64 = self
             .conn
@@ -694,8 +696,8 @@ impl ClipboardStore {
             .map_err(|e| e.to_string())?;
         tx.execute(
             &format!(
-                "INSERT INTO clipboard_items (id, kind, content, content_hash, pinyin_index, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text, note) \
-                 SELECT id, kind, content, content_hash, {pinyin_index}, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, {source_app}, {source_app_name}, {ocr_text}, {note} \
+                "INSERT INTO clipboard_items (id, kind, content, content_hash, pinyin_index, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text, note, is_template) \
+                 SELECT id, kind, content, content_hash, {pinyin_index}, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, {source_app}, {source_app_name}, {ocr_text}, {note}, {is_template} \
                  FROM restored.clipboard_items"
             ),
             [],
@@ -734,7 +736,7 @@ impl ClipboardStore {
         let parsed = parse_search_query(req.query.as_deref().unwrap_or(""));
 
         let mut sql = String::from(
-            "SELECT id, kind, content, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text, note
+            "SELECT id, kind, content, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text, note, is_template
              FROM clipboard_items WHERE 1=1",
         );
         let mut like_params: Vec<String> = Vec::new();
@@ -806,8 +808,7 @@ impl ClipboardStore {
             };
 
             let meta = classify_clip_content(&kind, &raw_content);
-            let has_placeholders = kind == ClipKind::Text
-                && super::snippet::contains_placeholders(&raw_content);
+            let has_placeholders = kind == ClipKind::Text && row.get::<_, bool>(14)?;
             let file_paths = if kind == ClipKind::File {
                 Some(parse_file_paths(&raw_content))
             } else {
@@ -997,7 +998,7 @@ impl ClipboardStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, kind, content, content_hash, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text, note
+                "SELECT id, kind, content, content_hash, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text, note, is_template
                  FROM clipboard_items WHERE id = ?1",
             )
             .map_err(|e| e.to_string())?;
@@ -1015,8 +1016,7 @@ impl ClipboardStore {
             let kind = ClipKind::from_str(&kind_str);
             let raw_content: String = row.get(2).map_err(|e| e.to_string())?;
             let meta = classify_clip_content(&kind, &raw_content);
-            let has_placeholders = kind == ClipKind::Text
-                && super::snippet::contains_placeholders(&raw_content);
+            let has_placeholders = kind == ClipKind::Text && row.get::<_, bool>(15).map_err(|e| e.to_string())?;
             let file_paths = if kind == ClipKind::File {
                 Some(parse_file_paths(&raw_content))
             } else {
@@ -2003,7 +2003,12 @@ mod tests {
             .unwrap();
         assert_eq!(updated.note.as_deref(), Some("查订单模板 #sql #常用"));
         assert_eq!(updated.tags, vec!["sql", "常用"]);
-        assert!(updated.has_placeholders);
+        assert!(!updated.has_placeholders);
+        assert_eq!(updated.content, "SELECT * FROM orders WHERE day = '{{date}}';");
+        let saved_template = store
+            .update_snippet(tpl_id, updated.note.as_deref(), Some(&updated.content))
+            .unwrap();
+        assert!(saved_template.has_placeholders);
 
         let tag_hits = store
             .list(&ClipQuery {
@@ -2014,6 +2019,7 @@ mod tests {
             .unwrap();
         assert_eq!(tag_hits.len(), 1);
         assert_eq!(tag_hits[0].id, tpl_id);
+        assert!(tag_hits[0].has_placeholders);
 
         let note_pinyin_hits = store
             .list(&ClipQuery {
