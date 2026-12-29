@@ -291,6 +291,14 @@ enum L10n {
         static let historyExportEmpty = L10nText(zh: "暂无可导出的翻译记录", en: "No translation records to export")
         static let historyClearUnstarred = L10nText(zh: "清空未收藏", en: "Clear Unstarred")
         static let historyConfirmKeepStarred = L10nText(zh: "仅清空未收藏的历史记录，已收藏的生词本条目会保留。", en: "Only unstarred items will be cleared; starred vocabulary entries are preserved.")
+        static let glossarySection = L10nText(zh: "自定义术语表（专有名词 / 固定译法）", en: "Custom Glossary (Fixed Terms & Do-Not-Translate)")
+        static let glossaryDesc = L10nText(zh: "翻译时自动生效：大模型插件会注入命中的术语约束，传统引擎会自动保护专有名词不被乱翻（目标词留空即保留原文）", en: "Applied automatically: matched terms are injected into LLM prompts and protected via placeholders on traditional MT engines (leave target empty to keep source verbatim)")
+        static let glossarySourcePlaceholder = L10nText(zh: "源词（如 PinClip、Prompt）", en: "Source term (e.g. PinClip, Prompt)")
+        static let glossaryTargetPlaceholder = L10nText(zh: "指定译文（留空则保留原文）", en: "Target term (empty = keep original)")
+        static let glossaryAdd = L10nText(zh: "添加术语", en: "Add Term")
+        static let glossaryEmpty = L10nText(zh: "暂无术语条目", en: "No glossary terms yet")
+        static let glossaryKeepOriginal = L10nText(zh: "保留原文", en: "Keep original")
+        static let glossarySaved = L10nText(zh: "术语表已保存", en: "Glossary saved")
     }
 
     enum Clipboard {
@@ -423,6 +431,14 @@ enum L10n {
         static let unstarredToast = L10nText(zh: "已取消收藏", en: "Removed from vocabulary")
         static let dictLabel = L10nText(zh: "词典释义", en: "Dictionary")
         static let dictCopied = L10nText(zh: "已复制释义", en: "Definition copied")
+        static let sceneStandard = L10nText(zh: "精准翻译", en: "Standard")
+        static let scenePolish = L10nText(zh: "地道润色", en: "Polish")
+        static let sceneTechDoc = L10nText(zh: "技术文档", en: "Tech Doc")
+        static let sceneExplainCode = L10nText(zh: "解释代码", en: "Explain Code")
+        static let sceneLlmHint = L10nText(zh: "此模式配合大模型插件效果最佳", en: "Works best with an LLM plugin")
+        static let compareToggle = L10nText(zh: "多引擎对照", en: "Compare")
+        static let compareTooltip = L10nText(zh: "同时对比多个已启用且已配置引擎的译文", en: "Compare results from multiple enabled engines in parallel")
+        static let compareNeedTwo = L10nText(zh: "启用并配置至少 2 个翻译引擎即可并行对照", en: "Enable & configure at least 2 engines to compare")
     }
 
     enum Editor {
@@ -1235,6 +1251,8 @@ enum PinClipIcons {
     static let speak = "speaker.wave.2"
     static let speakStop = "stop.circle.fill"
     static let export = "square.and.arrow.up"
+    static let compare = "rectangle.split.2x1"
+    static let glossary = "text.book.closed"
 }
 
 enum PinIconMotionKind: String, Equatable {

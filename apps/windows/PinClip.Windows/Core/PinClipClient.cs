@@ -259,7 +259,12 @@ public sealed class PinClipClient : IDisposable
     public string ExportTranslateHistory(string format, bool starredOnly = false) =>
         Invoke<string>("translate_history_export", new { format, starred_only = starredOnly });
 
+    public List<GlossaryEntry> ListGlossary() => Invoke<List<GlossaryEntry>>("translate_glossary_list");
+    public List<GlossaryEntry> SaveGlossary(List<GlossaryEntry> entries) =>
+        Invoke<List<GlossaryEntry>>("translate_glossary_save", new { entries });
+
     public Task<TranslateResponse> TranslateTextAsync(TranslateRequest req) => InvokeAsync<TranslateResponse>("translate_text", req);
+    public Task<MultiTranslateResponse> TranslateTextMultiAsync(MultiTranslateRequest req) => InvokeAsync<MultiTranslateResponse>("translate_text_multi", req);
     public Task<TranslateResponse> TestProviderAsync(string providerId) => InvokeAsync<TranslateResponse>("translate_test_provider", new { provider_id = providerId });
     public Task<RetranslateBlocksResult> RetranslateBlocksAsync(List<TranslatedBlock> blocks, string? providerId, string? targetLang)
         => InvokeAsync<RetranslateBlocksResult>("translate_retranslate_blocks", new { blocks, provider_id = providerId, target_lang = targetLang });

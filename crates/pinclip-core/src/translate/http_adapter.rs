@@ -11,7 +11,30 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 use tokio::task::JoinSet;
 
-use super::{BatchTranslateOutput, PluginFieldSpec, PluginFieldType, TranslateOutput};
+use super::{
+    BatchTranslateOutput, GlossaryEntry, PluginFieldSpec, PluginFieldType, TranslateExtras,
+    TranslateOutput,
+};
+
+/// Returns true when the custom HTTP plugin looks like an LLM chat/prompt endpoint
+/// (OpenAI/DeepSeek/Ollama `messages` array, Anthropic `system` prompt, or explicit
+/// `{{scene_instruction}}` template token).
+pub fn is_llm_spec(spec: &CustomHttpPluginSpec) -> bool {
+    let Some(body) = spec.request.body.as_deref() else {
+        return false;
+    };
+    body.contains("\"messages\"")
+        || body.contains("\"system\"")
+        || body.contains("scene_instruction")
+}
+
+pub fn uses_glossary_token(spec: &CustomHttpPluginSpec) -> bool {
+    spec.request
+        .body
+        .as_deref()
+        .map(|b| b.contains("glossary"))
+        .unwrap_or(false)
+}
 
 const MAX_DEBUG_LOG_ENTRIES: usize = 50;
 const MAX_DEBUG_BODY_CHARS: usize = 4096;
@@ -371,6 +394,19 @@ pub async fn translate_one(
     source_lang: Option<&str>,
     target_lang: &str,
 ) -> Result<TranslateOutput, String> {
+    let extras = TranslateExtras::default();
+    translate_one_with_extras(client, spec, config, text, source_lang, target_lang, &extras).await
+}
+
+pub async fn translate_one_with_extras(
+    client: &Client,
+    spec: &CustomHttpPluginSpec,
+    config: &HashMap<String, String>,
+    text: &str,
+    source_lang: Option<&str>,
+    target_lang: &str,
+    extras: &TranslateExtras,
+) -> Result<TranslateOutput, String> {
     for field in &spec.config_schema {
         if field.required {
             let val = effective_config_val(config, field);
@@ -426,6 +462,7 @@ pub async fn translate_one(
         text,
         mapped_source,
         mapped_target,
+        extras,
     )
     .await
     {
@@ -450,6 +487,7 @@ pub async fn translate_one(
                 text,
                 mapped_source,
                 mapped_target,
+                extras,
             )
             .await
             .map_err(|e| match e {
@@ -460,6 +498,7 @@ pub async fn translate_one(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn execute_translate_request(
     client: &Client,
     spec: &CustomHttpPluginSpec,
@@ -468,14 +507,23 @@ async fn execute_translate_request(
     text: &str,
     mapped_source: &str,
     mapped_target: &str,
+    extras: &TranslateExtras,
 ) -> Result<TranslateOutput, ExecuteError> {
-    let url = render_template_with_auth(
+    let scene_str = extras
+        .scene
+        .instruction(mapped_target)
+        .unwrap_or_default();
+    let glossary_str = format_glossary_prompt(&extras.glossary);
+
+    let url = render_template_full(
         &spec.request.url,
         text,
         mapped_source,
         mapped_target,
         effective_cfg,
         auth_token,
+        &scene_str,
+        &glossary_str,
     );
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err(ExecuteError::Fatal(format!(
@@ -490,13 +538,15 @@ async fn execute_translate_request(
     let mut rendered_headers: Vec<(String, String)> = Vec::new();
     let mut req_builder = client.request(method, &url);
     for (k, v) in &spec.request.headers {
-        let rendered = render_template_with_auth(
+        let rendered = render_template_full(
             v,
             text,
             mapped_source,
             mapped_target,
             effective_cfg,
             auth_token,
+            &scene_str,
+            &glossary_str,
         );
         if !rendered.trim().is_empty() {
             req_builder = req_builder.header(k, &rendered);
@@ -505,14 +555,17 @@ async fn execute_translate_request(
     }
 
     let rendered_body = spec.request.body.as_deref().map(|body_tpl| {
-        render_template_with_auth(
+        let base = render_template_full(
             body_tpl,
             text,
             mapped_source,
             mapped_target,
             effective_cfg,
             auth_token,
-        )
+            &scene_str,
+            &glossary_str,
+        );
+        inject_llm_extras_if_needed(body_tpl, base, &scene_str, &glossary_str)
     });
     if let Some(body) = &rendered_body {
         req_builder = req_builder.body(body.clone());
@@ -1063,6 +1116,19 @@ pub async fn translate_batch(
     source_lang: Option<&str>,
     target_lang: &str,
 ) -> Result<BatchTranslateOutput, String> {
+    let extras = TranslateExtras::default();
+    translate_batch_with_extras(client, spec, config, texts, source_lang, target_lang, &extras).await
+}
+
+pub async fn translate_batch_with_extras(
+    client: &Client,
+    spec: &CustomHttpPluginSpec,
+    config: &HashMap<String, String>,
+    texts: &[String],
+    source_lang: Option<&str>,
+    target_lang: &str,
+    extras: &TranslateExtras,
+) -> Result<BatchTranslateOutput, String> {
     if texts.is_empty() {
         return Ok(BatchTranslateOutput {
             translations: Vec::new(),
@@ -1072,7 +1138,9 @@ pub async fn translate_batch(
     }
 
     if texts.len() == 1 {
-        let one = translate_one(client, spec, config, &texts[0], source_lang, target_lang).await?;
+        let one =
+            translate_one_with_extras(client, spec, config, &texts[0], source_lang, target_lang, extras)
+                .await?;
         return Ok(BatchTranslateOutput {
             translations: vec![one.translated_text],
             detected_source_lang: one.detected_source_lang,
@@ -1085,6 +1153,7 @@ pub async fn translate_batch(
     let mut join_set = JoinSet::new();
     let spec_arc = Arc::new(spec.clone());
     let cfg_arc = Arc::new(config.clone());
+    let extras_arc = Arc::new(extras.clone());
     let sl = source_lang.map(ToString::to_string);
     let tl = target_lang.to_string();
 
@@ -1093,6 +1162,7 @@ pub async fn translate_batch(
         let sem = sem.clone();
         let spec_arc = spec_arc.clone();
         let cfg_arc = cfg_arc.clone();
+        let extras_arc = extras_arc.clone();
         let sl = sl.clone();
         let tl = tl.clone();
 
@@ -1101,8 +1171,16 @@ pub async fn translate_batch(
                 .acquire_owned()
                 .await
                 .map_err(|e| format!("并发控制异常: {e}"))?;
-            let out =
-                translate_one(&client, &spec_arc, &cfg_arc, &text, sl.as_deref(), &tl).await?;
+            let out = translate_one_with_extras(
+                &client,
+                &spec_arc,
+                &cfg_arc,
+                &text,
+                sl.as_deref(),
+                &tl,
+                &extras_arc,
+            )
+            .await?;
             Ok::<(usize, TranslateOutput), String>((idx, out))
         });
     }
@@ -1171,6 +1249,106 @@ pub fn render_template(
     render_template_with_auth(template, text, source, target, config, None)
 }
 
+fn format_glossary_prompt(entries: &[GlossaryEntry]) -> String {
+    if entries.is_empty() {
+        return String::new();
+    }
+    let pairs: Vec<String> = entries
+        .iter()
+        .take(30)
+        .map(|e| {
+            let tgt = if e.target.trim().is_empty() {
+                e.source.as_str()
+            } else {
+                e.target.trim()
+            };
+            format!("{} => {}", e.source.trim(), tgt)
+        })
+        .collect();
+    format!(
+        "Strictly follow this glossary (keep terms unchanged when target equals source): {}.",
+        pairs.join("; ")
+    )
+}
+
+/// For existing user-installed LLM templates that do not explicitly reference
+/// `{{scene_instruction}}` or `{{glossary}}`, safely injects the active scene
+/// instruction and matched glossary rules into the JSON system message.
+fn inject_llm_extras_if_needed(
+    body_tpl: &str,
+    rendered_body: String,
+    scene_instruction: &str,
+    glossary_prompt: &str,
+) -> String {
+    let need_scene = !scene_instruction.is_empty() && !body_tpl.contains("scene_instruction");
+    let need_glossary = !glossary_prompt.is_empty() && !body_tpl.contains("glossary");
+    if !need_scene && !need_glossary {
+        return rendered_body;
+    }
+
+    let Ok(mut root) = serde_json::from_str::<Value>(&rendered_body) else {
+        return rendered_body;
+    };
+
+    let mut additions: Vec<&str> = Vec::new();
+    if need_scene {
+        additions.push(scene_instruction);
+    }
+    if need_glossary {
+        additions.push(glossary_prompt);
+    }
+    let addon = additions.join("\n");
+
+    let mut injected = false;
+    if let Some(messages) = root.get_mut("messages").and_then(Value::as_array_mut) {
+        if let Some(sys_msg) = messages.iter_mut().find(|m| {
+            m.get("role")
+                .and_then(Value::as_str)
+                .map(|r| r.eq_ignore_ascii_case("system"))
+                .unwrap_or(false)
+        }) {
+            if let Some(content) = sys_msg.get("content").and_then(Value::as_str) {
+                let updated = if need_scene {
+                    // Scene instruction overrides generic translation phrasing cleanly.
+                    if need_glossary {
+                        format!("{scene_instruction}\n{glossary_prompt}")
+                    } else {
+                        scene_instruction.to_string()
+                    }
+                } else {
+                    format!("{content}\n{addon}")
+                };
+                sys_msg["content"] = Value::String(updated);
+                injected = true;
+            }
+        } else if !messages.is_empty() {
+            messages.insert(
+                0,
+                serde_json::json!({ "role": "system", "content": addon }),
+            );
+            injected = true;
+        }
+    } else if let Some(sys_str) = root.get("system").and_then(Value::as_str) {
+        let updated = if need_scene {
+            if need_glossary {
+                format!("{scene_instruction}\n{glossary_prompt}")
+            } else {
+                scene_instruction.to_string()
+            }
+        } else {
+            format!("{sys_str}\n{addon}")
+        };
+        root["system"] = Value::String(updated);
+        injected = true;
+    }
+
+    if injected {
+        serde_json::to_string(&root).unwrap_or(rendered_body)
+    } else {
+        rendered_body
+    }
+}
+
 fn render_template_with_auth(
     template: &str,
     text: &str,
@@ -1178,6 +1356,20 @@ fn render_template_with_auth(
     target: &str,
     config: &HashMap<String, String>,
     auth_token: Option<&str>,
+) -> String {
+    render_template_full(template, text, source, target, config, auth_token, "", "")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_template_full(
+    template: &str,
+    text: &str,
+    source: &str,
+    target: &str,
+    config: &HashMap<String, String>,
+    auth_token: Option<&str>,
+    scene_instruction: &str,
+    glossary_prompt: &str,
 ) -> String {
     let mut out = String::with_capacity(template.len() + text.len());
     let mut rest = template;
@@ -1190,7 +1382,16 @@ fn render_template_with_auth(
             return out;
         };
         let token = &after_open[..end];
-        if let Some(replacement) = resolve_token(token, text, source, target, config, auth_token) {
+        if let Some(replacement) = resolve_token(
+            token,
+            text,
+            source,
+            target,
+            config,
+            auth_token,
+            scene_instruction,
+            glossary_prompt,
+        ) {
             out.push_str(&replacement);
         } else {
             out.push_str("{{");
@@ -1204,6 +1405,7 @@ fn render_template_with_auth(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_token(
     token: &str,
     text: &str,
@@ -1211,6 +1413,8 @@ fn resolve_token(
     target: &str,
     config: &HashMap<String, String>,
     auth_token: Option<&str>,
+    scene_instruction: &str,
+    glossary_prompt: &str,
 ) -> Option<String> {
     match token {
         "json:text" => Some(json_quote(text)),
@@ -1220,6 +1424,10 @@ fn resolve_token(
         "source" => Some(source.to_string()),
         "json:target" => Some(json_quote(target)),
         "target" => Some(target.to_string()),
+        "scene_instruction" => Some(scene_instruction.to_string()),
+        "json:scene_instruction" => Some(json_quote(scene_instruction)),
+        "glossary" => Some(glossary_prompt.to_string()),
+        "json:glossary" => Some(json_quote(glossary_prompt)),
         "auth.token" => auth_token.map(ToString::to_string),
         "url:auth.token" => auth_token.map(url_encode_component),
         "json:auth.token" => auth_token.map(json_quote),

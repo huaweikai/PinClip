@@ -305,6 +305,34 @@ struct TranslatorPluginView: Codable, Identifiable, Equatable {
     let config_schema: [PluginFieldSpec]
     let config: [String: String]
     let custom_spec_json: String?
+    let is_llm: Bool?
+
+    var isLlm: Bool { is_llm ?? false }
+}
+
+struct GlossaryEntry: Codable, Equatable, Identifiable {
+    let source: String
+    let target: String
+
+    var id: String { source }
+}
+
+struct MultiTranslateItem: Codable, Equatable, Identifiable {
+    let provider_id: String
+    let provider_name: String
+    let translated_text: String?
+    let detected_source_lang: String?
+    let resolved_target_lang: String
+    let duration_ms: UInt64
+    let error: String?
+
+    var id: String { provider_id }
+}
+
+struct MultiTranslateResponse: Codable, Equatable {
+    let results: [MultiTranslateItem]
+    let detected_source_lang: String?
+    let resolved_target_lang: String
 }
 
 struct DictionaryPosGroup: Codable, Equatable, Identifiable {
@@ -1021,10 +1049,48 @@ final class PinClipClient: ObservableObject {
         try invoke("translate_test_provider", payload: ["provider_id": id])
     }
 
-    func translateText(_ text: String, providerId: String?, targetLang: String) throws -> TranslateResponse {
-        var payload: [String: Any] = ["text": text, "source_lang": "auto", "target_lang": targetLang]
+    func listGlossary() throws -> [GlossaryEntry] {
+        try invoke("translate_glossary_list")
+    }
+
+    @discardableResult
+    func saveGlossary(_ entries: [GlossaryEntry]) throws -> [GlossaryEntry] {
+        let raw = entries.map { ["source": $0.source, "target": $0.target] }
+        return try invoke("translate_glossary_save", payload: ["entries": raw])
+    }
+
+    func translateText(
+        _ text: String,
+        providerId: String?,
+        targetLang: String,
+        scene: String = "standard"
+    ) throws -> TranslateResponse {
+        var payload: [String: Any] = [
+            "text": text,
+            "source_lang": "auto",
+            "target_lang": targetLang,
+            "scene": scene
+        ]
         if let providerId { payload["provider_id"] = providerId }
         return try invoke("translate_text", payload: payload)
+    }
+
+    func translateTextMulti(
+        _ text: String,
+        targetLang: String,
+        scene: String = "standard",
+        providerIds: [String]? = nil
+    ) throws -> MultiTranslateResponse {
+        var payload: [String: Any] = [
+            "text": text,
+            "source_lang": "auto",
+            "target_lang": targetLang,
+            "scene": scene
+        ]
+        if let providerIds, !providerIds.isEmpty {
+            payload["provider_ids"] = providerIds
+        }
+        return try invoke("translate_text_multi", payload: payload)
     }
 
     func translateImageFile(_ pngPath: String, providerId: String?, targetLang: String) throws -> ImageTranslateFileResult {

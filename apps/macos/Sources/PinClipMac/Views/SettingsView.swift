@@ -1416,6 +1416,8 @@ struct SettingsView: View {
                 }
             }
 
+            glossaryCard
+
             if vm.pluginDebugLogEnabled || !vm.pluginDebugLogs.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -1520,6 +1522,88 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private var glossaryCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionCaption(locale.str(L10n.Settings.glossarySection))
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(locale.str(L10n.Settings.glossaryDesc))
+                        .font(.caption)
+                        .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+
+                    HStack(spacing: 8) {
+                        TextField(locale.str(L10n.Settings.glossarySourcePlaceholder), text: $vm.glossarySourceDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit { vm.addGlossaryEntry() }
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
+                        TextField(locale.str(L10n.Settings.glossaryTargetPlaceholder), text: $vm.glossaryTargetDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit { vm.addGlossaryEntry() }
+                        Button(locale.str(L10n.Settings.glossaryAdd)) {
+                            vm.addGlossaryEntry()
+                        }
+                        .controlSize(.small)
+                        .disabled(vm.glossarySourceDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+
+                    if vm.glossaryEntries.isEmpty {
+                        Text(locale.str(L10n.Settings.glossaryEmpty))
+                            .font(.system(size: 12))
+                            .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
+                    } else {
+                        SettingsFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                            ForEach(vm.glossaryEntries, id: \.source) { entry in
+                                glossaryChip(entry)
+                            }
+                        }
+                    }
+                }
+                .padding(14)
+            }
+        }
+    }
+
+    private func glossaryChip(_ entry: GlossaryEntry) -> some View {
+        let targetText = entry.target.isEmpty
+            ? locale.str(L10n.Settings.glossaryKeepOriginal)
+            : entry.target
+        return HStack(spacing: 5) {
+            Text(entry.source)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(DesignTokens.Theme.Text.primary.color)
+            Text("→")
+                .font(.system(size: 10.5))
+                .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
+            Text(targetText)
+                .font(.system(size: 11.5))
+                .foregroundColor(
+                    entry.target.isEmpty
+                        ? DesignTokens.Theme.Text.secondary.color
+                        : DesignTokens.Theme.Accent.fg.color
+                )
+            Button {
+                vm.removeGlossaryEntry(entry)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            DesignTokens.Theme.Control.track.color,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 0.75)
+        )
     }
 
     private func pluginCard(_ plugin: TranslatorPluginView) -> some View {

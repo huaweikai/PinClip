@@ -3,10 +3,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:PinClip.Windows.Controls"
         Title="PinClip Translate"
-        Width="620"
-        Height="540"
-        MinWidth="560"
-        MinHeight="420"
+        Width="660"
+        Height="560"
+        MinWidth="600"
+        MinHeight="440"
         WindowStartupLocation="CenterScreen"
         Style="{StaticResource PinClipChromeWindowStyle}"
         PreviewKeyDown="Window_PreviewKeyDown"
@@ -57,18 +57,33 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <ComboBox x:Name="ProviderCombo"
                       Grid.Column="0"
-                      MinWidth="136"
+                      MinWidth="130"
                       Margin="0,0,8,0"
                       SelectionChanged="ProviderCombo_SelectionChanged" />
 
+            <ToggleButton x:Name="CompareToggleBtn"
+                          Grid.Column="1"
+                          Style="{StaticResource FluentToggleButtonStyle}"
+                          Padding="8,5"
+                          Margin="0,0,8,0"
+                          VerticalAlignment="Center"
+                          Checked="CompareToggleBtn_Changed"
+                          Unchecked="CompareToggleBtn_Changed">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE8A9;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,5,0" />
+                    <TextBlock x:Name="CompareToggleLabel" Text="多引擎对照" FontSize="11.5" VerticalAlignment="Center" />
+                </StackPanel>
+            </ToggleButton>
+
             <!-- Auto-Detect Source Badge -> Target Language Picker -->
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                 <Border x:Name="SourceDetectBadge"
                         CornerRadius="6"
                         Background="{DynamicResource PinKeycapBrush}"
@@ -103,7 +118,7 @@
             </StackPanel>
 
             <Button x:Name="RetranslateBtn"
-                    Grid.Column="3"
+                    Grid.Column="4"
                     Style="{StaticResource PrimaryButtonStyle}"
                     Padding="14,6"
                     Click="RetranslateBtn_Click">
@@ -117,12 +132,23 @@
         <!-- Text Translation Mode -->
         <Grid x:Name="TextModePanel" Grid.Row="2" Margin="16,0,16,16">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="2*" />
                 <RowDefinition Height="10" />
                 <RowDefinition Height="3*" />
             </Grid.RowDefinitions>
 
-            <Border Grid.Row="0"
+            <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
+                <controls:PinSegmented x:Name="SceneSegment" VerticalAlignment="Center" />
+                <TextBlock x:Name="SceneLlmHintText"
+                           Visibility="Collapsed"
+                           FontSize="11"
+                           VerticalAlignment="Center"
+                           Margin="10,0,0,0"
+                           Foreground="{DynamicResource PinWarningBrush}" />
+            </StackPanel>
+
+            <Border Grid.Row="1"
                     CornerRadius="11"
                     Background="{DynamicResource PinCardBrush}"
                     BorderBrush="{DynamicResource PinBorderBrush}"
@@ -164,7 +190,8 @@
                 </DockPanel>
             </Border>
 
-            <Border Grid.Row="2"
+            <Border x:Name="SingleResultCard"
+                    Grid.Row="3"
                     CornerRadius="11"
                     Background="{DynamicResource PinCardBrush}"
                     BorderBrush="{DynamicResource PinBorderBrush}"
@@ -300,6 +327,13 @@
                     </Grid>
                 </DockPanel>
             </Border>
+
+            <ScrollViewer x:Name="CompareResultsScroll"
+                          Grid.Row="3"
+                          Visibility="Collapsed"
+                          VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="CompareResultsPanel" />
+            </ScrollViewer>
         </Grid>
 
         <!-- Image Translation Mode -->

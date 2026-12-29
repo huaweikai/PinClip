@@ -38,6 +38,7 @@ public partial class SettingsWindow : Window
     private bool _backupUiLoading;
     private List<string> _ignoredApps = [];
     private List<KnownAppItem> _knownApps = [];
+    private List<GlossaryEntry> _glossaryEntries = [];
     private const int HistoryListLimit = 200;
     private readonly System.Windows.Threading.DispatcherTimer _historySearchDebounce;
     private bool _suppressHistorySearchEvents;
@@ -282,6 +283,12 @@ public partial class SettingsWindow : Window
         PluginDebugLogClearBtn.Content = L10n.SettingsPluginDebugLogClear;
         ReloadPluginsLabel.Text = L10n.CommonReload;
         OpenPluginsDirLabel.Text = L10n.CommonFolder;
+        GlossaryTitle.Text = L10n.SettingsGlossarySection;
+        GlossaryDesc.Text = L10n.SettingsGlossaryDesc;
+        GlossarySourceBox.ToolTip = L10n.SettingsGlossarySourcePlaceholder;
+        GlossaryTargetBox.ToolTip = L10n.SettingsGlossaryTargetPlaceholder;
+        GlossaryAddBtn.Content = L10n.SettingsGlossaryAdd;
+        GlossaryEmptyText.Text = L10n.SettingsGlossaryEmpty;
         CustomPluginTitle.Text = L10n.SettingsSectionInstallPlugin;
         InstallPluginBtn.Content = L10n.SettingsPluginInstall;
 
@@ -351,6 +358,7 @@ public partial class SettingsWindow : Window
 
         PopulateCombos(_core.GetAppSettings());
         RenderPlugins(_core.ListTranslatorPlugins());
+        RefreshGlossaryUi();
         RefreshPluginDebugLogs();
         RefreshHistory();
         if (_previewHistoryItem is { } previewItem)
@@ -1506,6 +1514,130 @@ public partial class SettingsWindow : Window
             BackupRunBtn.IsEnabled = true;
             BackupRestoreBtn.IsEnabled = true;
         }
+    }
+
+    // MARK: - Translation Glossary
+
+    private void RefreshGlossaryUi()
+    {
+        if (GlossaryChipsPanel is null) return;
+        try
+        {
+            _glossaryEntries = _core.ListGlossary();
+        }
+        catch
+        {
+            _glossaryEntries = [];
+        }
+        GlossaryChipsPanel.Children.Clear();
+        GlossaryEmptyText.Visibility = _glossaryEntries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        foreach (var entry in _glossaryEntries)
+        {
+            var captured = entry;
+            var chip = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 4, 6, 4),
+                Margin = new Thickness(0, 0, 6, 6),
+            };
+            chip.SetResourceReference(Border.BackgroundProperty, "PinKeycapBrush");
+            chip.SetResourceReference(Border.BorderBrushProperty, "PinBorderBrush");
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var srcText = new TextBlock
+            {
+                Text = captured.Source,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            srcText.SetResourceReference(TextBlock.ForegroundProperty, "PinTextPrimaryBrush");
+            row.Children.Add(srcText);
+
+            var arrow = new TextBlock
+            {
+                Text = " → ",
+                FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            arrow.SetResourceReference(TextBlock.ForegroundProperty, "PinTextTertiaryBrush");
+            row.Children.Add(arrow);
+
+            bool keepOriginal = string.IsNullOrWhiteSpace(captured.Target);
+            var tgtText = new TextBlock
+            {
+                Text = keepOriginal ? L10n.SettingsGlossaryKeepOriginal : captured.Target,
+                FontSize = 11.5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0),
+            };
+            tgtText.SetResourceReference(TextBlock.ForegroundProperty, keepOriginal ? "PinTextSecondaryBrush" : "PinAccentBrush");
+            row.Children.Add(tgtText);
+
+            var removeBtn = new System.Windows.Controls.Button
+            {
+                Style = (Style)FindResource("GhostIconButtonStyle"),
+                Width = 18,
+                Height = 18,
+                Padding = new Thickness(0),
+                Content = new TextBlock
+                {
+                    Text = "\uE711",
+                    FontFamily = (System.Windows.Media.FontFamily)FindResource("PinIconFont"),
+                    FontSize = 9.5,
+                }
+            };
+            removeBtn.Click += (_, _) => RemoveGlossaryEntry(captured);
+            row.Children.Add(removeBtn);
+
+            chip.Child = row;
+            GlossaryChipsPanel.Children.Add(chip);
+        }
+    }
+
+    private void GlossaryAddBtn_Click(object sender, RoutedEventArgs e) => AddGlossaryEntryFromInput();
+
+    private void GlossaryInput_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            AddGlossaryEntryFromInput();
+        }
+    }
+
+    private void AddGlossaryEntryFromInput()
+    {
+        string src = (GlossarySourceBox.Text ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(src)) return;
+        string tgt = (GlossaryTargetBox.Text ?? string.Empty).Trim();
+        var next = _glossaryEntries
+            .Where(g => !string.Equals(g.Source, src, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        next.Insert(0, new GlossaryEntry { Source = src, Target = tgt });
+        try
+        {
+            _glossaryEntries = _core.SaveGlossary(next);
+            GlossarySourceBox.Text = string.Empty;
+            GlossaryTargetBox.Text = string.Empty;
+            RefreshGlossaryUi();
+            ShowStatus(L10n.SettingsGlossarySaved);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private void RemoveGlossaryEntry(GlossaryEntry entry)
+    {
+        var next = _glossaryEntries.Where(g => g.Source != entry.Source).ToList();
+        try
+        {
+            _glossaryEntries = _core.SaveGlossary(next);
+            RefreshGlossaryUi();
+            ShowStatus(L10n.SettingsGlossarySaved);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
     }
 
     // MARK: - Translation History

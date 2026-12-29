@@ -21,7 +21,7 @@ public partial class TranslateWindow : Window
         public override string ToString() => LabelProvider();
     }
 
-    private sealed record ProviderOption(string Id, string Label)
+    private sealed record ProviderOption(string Id, string Label, bool Configured, bool IsLlm)
     {
         public override string ToString() => Label;
     }
@@ -57,7 +57,13 @@ public partial class TranslateWindow : Window
     private Func<string>? _statusNoticeProvider;
     private bool _isBusy;
     private string _activeImageView = "overlay";
+    private string _activeScene = "standard";
+    private bool _compareMode;
+    private bool _canCompare;
     private bool _suppressSegmentEvents;
+    private bool _suppressSceneEvents;
+    private bool _suppressCompareEvents;
+    private List<TranslatorPluginView> _enabledPlugins = [];
     private readonly WindowAnimator _animator;
     private readonly SpeechService _speech = new();
     private DispatcherTimer? _autoCloseAfterCopyTimer;
@@ -77,6 +83,17 @@ public partial class TranslateWindow : Window
             if (_suppressSegmentEvents) return;
             _activeImageView = key;
             if (IsLoaded) UpdateImageViewVisibility();
+        };
+
+        SceneSegment.SelectionChanged += key =>
+        {
+            if (_suppressSceneEvents) return;
+            _activeScene = key;
+            UpdateSceneHintUi();
+            if (IsLoaded && !_isImageMode && !string.IsNullOrWhiteSpace(SourceTextBox.Text))
+            {
+                _ = RunTextTranslationAsync();
+            }
         };
 
         PopulateTargetLanguages();
@@ -122,6 +139,17 @@ public partial class TranslateWindow : Window
         ResultHeading.Text = L10n.TranslateResultLabel;
         NamingLabel.Text = L10n.TranslateNamingLabel;
         ClearSourceBtn.Content = L10n.TranslateClear;
+        CompareToggleLabel.Text = L10n.TranslateCompareToggle;
+        SceneLlmHintText.Text = L10n.TranslateSceneLlmHint;
+        _suppressSceneEvents = true;
+        SceneSegment.SetItems([
+            new PinSegmentItem("standard", L10n.TranslateSceneStandard),
+            new PinSegmentItem("polish", L10n.TranslateScenePolish),
+            new PinSegmentItem("tech_doc", L10n.TranslateSceneTechDoc),
+            new PinSegmentItem("explain_code", L10n.TranslateSceneExplainCode),
+        ]);
+        SceneSegment.SelectedKey = _activeScene;
+        _suppressSceneEvents = false;
         SpeakSourceBtn.ToolTip = L10n.TranslateSpeakSource;
         SpeakResultBtn.ToolTip = L10n.TranslateSpeakResult;
         UpdateStarButtonUi();
@@ -175,13 +203,22 @@ public partial class TranslateWindow : Window
         {
             plugins = _core.ListTranslatorPlugins();
         }
+        _enabledPlugins = plugins;
+        _canCompare = plugins.Count(p => p.Configured) >= 2;
+        if (!_canCompare && _compareMode)
+        {
+            _compareMode = false;
+            _suppressCompareEvents = true;
+            CompareToggleBtn.IsChecked = false;
+            _suppressCompareEvents = false;
+        }
 
         int selectIdx = 0;
         for (int i = 0; i < plugins.Count; i++)
         {
             var p = plugins[i];
             var badge = p.IsDefault ? " ★" : string.Empty;
-            ProviderCombo.Items.Add(new ProviderOption(p.Id, $"{p.Name}{badge}"));
+            ProviderCombo.Items.Add(new ProviderOption(p.Id, $"{p.Name}{badge}", p.Configured, p.IsLlm));
             if (prevId is not null && p.Id == prevId) selectIdx = i;
             else if (prevId is null && p.IsDefault) selectIdx = i;
         }
@@ -191,6 +228,49 @@ public partial class TranslateWindow : Window
             ProviderCombo.SelectedIndex = selectIdx;
         }
         _suppressSelectionEvents = false;
+        UpdateCompareControlState();
+        UpdateSceneHintUi();
+    }
+
+    private void UpdateCompareControlState()
+    {
+        if (CompareToggleBtn is null) return;
+        CompareToggleBtn.Visibility = _isImageMode ? Visibility.Collapsed : Visibility.Visible;
+        CompareToggleBtn.IsEnabled = _canCompare;
+        CompareToggleBtn.ToolTip = _canCompare ? L10n.TranslateCompareTooltip : L10n.TranslateCompareNeedTwo;
+        ProviderCombo.IsEnabled = _isImageMode || !_compareMode;
+        SingleResultCard.Visibility = (!_isImageMode && _compareMode && _canCompare) ? Visibility.Collapsed : Visibility.Visible;
+        CompareResultsScroll.Visibility = (!_isImageMode && _compareMode && _canCompare) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateSceneHintUi()
+    {
+        if (SceneLlmHintText is null) return;
+        bool show = false;
+        if (_activeScene != "standard" && !_isImageMode)
+        {
+            if (_compareMode && _canCompare)
+            {
+                show = !_enabledPlugins.Where(p => p.Configured).Take(3).Any(p => p.IsLlm);
+            }
+            else if (ProviderCombo.SelectedItem is ProviderOption opt)
+            {
+                show = !opt.IsLlm;
+            }
+        }
+        SceneLlmHintText.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void CompareToggleBtn_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressCompareEvents) return;
+        _compareMode = CompareToggleBtn.IsChecked == true && _canCompare;
+        UpdateCompareControlState();
+        UpdateSceneHintUi();
+        if (IsLoaded && !_isImageMode && !string.IsNullOrWhiteSpace(SourceTextBox.Text))
+        {
+            _ = RunTextTranslationAsync();
+        }
     }
 
     private void ResetTranslationMeta()
@@ -256,6 +336,7 @@ public partial class TranslateWindow : Window
         _isImageMode = true;
         TextModePanel.Visibility = Visibility.Collapsed;
         ImageModePanel.Visibility = Visibility.Visible;
+        UpdateCompareControlState();
         ClearError();
         ResetTranslationMeta();
 
@@ -287,6 +368,8 @@ public partial class TranslateWindow : Window
         _isImageMode = false;
         TextModePanel.Visibility = Visibility.Visible;
         ImageModePanel.Visibility = Visibility.Collapsed;
+        UpdateCompareControlState();
+        UpdateSceneHintUi();
     }
 
     private void ShowAndActivate()
@@ -321,18 +404,24 @@ public partial class TranslateWindow : Window
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(_lastProviderId))
-        {
-            StatusLabel.Text = string.Empty;
-            return;
-        }
-
         string srcName = string.IsNullOrWhiteSpace(_detectedSourceLang)
             ? L10n.TranslateSourceAuto
             : LocalizedLangName(_detectedSourceLang);
         string tgtName = string.IsNullOrWhiteSpace(_resolvedTargetLang)
             ? SelectedTargetLang
             : LocalizedLangName(_resolvedTargetLang);
+
+        if (!_isImageMode && _compareMode && CompareResultsPanel.Children.Count > 0)
+        {
+            StatusLabel.Text = $"{L10n.TranslateCompareToggle} ({CompareResultsPanel.Children.Count})  ·  {srcName} → {tgtName}";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_lastProviderId))
+        {
+            StatusLabel.Text = string.Empty;
+            return;
+        }
 
         string providerDisplay = string.IsNullOrWhiteSpace(_fallbackFromProviderId)
             ? ProviderDisplayName(_lastProviderId)
@@ -388,6 +477,41 @@ public partial class TranslateWindow : Window
         UpdateStarButtonUi();
         ClearDictionaryUi();
         ClearNamingChips();
+        CompareResultsPanel.Children.Clear();
+        bool useCompare = _compareMode && _canCompare;
+        UpdateCompareControlState();
+        if (useCompare)
+        {
+            StatusLabel.Text = L10n.TranslateLoadingText;
+            try
+            {
+                var multi = await _core.TranslateTextMultiAsync(new MultiTranslateRequest
+                {
+                    Text = text,
+                    SourceLang = "auto",
+                    TargetLang = SelectedTargetLang,
+                    Scene = _activeScene,
+                });
+                if (jobId != _activeJobId) return;
+                _isBusy = false;
+                _lastProviderId = null;
+                _fallbackFromProviderId = null;
+                _detectedSourceLang = multi.DetectedSourceLang;
+                _resolvedTargetLang = multi.ResolvedTargetLang;
+                ResultTextBox.Text = multi.Results.FirstOrDefault(r => !string.IsNullOrEmpty(r.TranslatedText))?.TranslatedText ?? string.Empty;
+                RenderCompareCards(multi.Results);
+                UpdateDetectionAndStatusUi();
+            }
+            catch (Exception ex)
+            {
+                if (jobId != _activeJobId) return;
+                _isBusy = false;
+                StatusLabel.Text = string.Empty;
+                ShowError(ex.Message);
+            }
+            return;
+        }
+
         ResultTextBox.Visibility = Visibility.Collapsed;
         ResultSkeletonPanel.Visibility = Visibility.Visible;
         StatusLabel.Text = L10n.TranslateLoadingText;
@@ -399,7 +523,8 @@ public partial class TranslateWindow : Window
                 Text = text,
                 SourceLang = "auto",
                 TargetLang = SelectedTargetLang,
-                ProviderId = SelectedProviderId
+                ProviderId = SelectedProviderId,
+                Scene = _activeScene,
             });
 
             if (jobId != _activeJobId) return;
@@ -697,6 +822,7 @@ public partial class TranslateWindow : Window
     private void ProviderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_suppressSelectionEvents || !IsLoaded) return;
+        UpdateSceneHintUi();
         TriggerCurrentTranslation();
     }
 
@@ -863,6 +989,163 @@ public partial class TranslateWindow : Window
         }
 
         DictBarBorder.Visibility = Visibility.Visible;
+    }
+
+    private void RenderCompareCards(List<MultiTranslateItem> items)
+    {
+        CompareResultsPanel.Children.Clear();
+        var secondaryStyle = TryFindResource("SecondaryButtonStyle") as Style;
+        var seamlessStyle = TryFindResource("SeamlessTextBoxStyle") as Style;
+        var monoFont = TryFindResource("PinMonoFont") as System.Windows.Media.FontFamily;
+        var iconFont = TryFindResource("PinIconFont") as System.Windows.Media.FontFamily;
+
+        foreach (var item in items)
+        {
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 9, 12, 10),
+                Margin = new Thickness(0, 0, 0, 8),
+            };
+            card.SetResourceReference(Border.BackgroundProperty, "PinCardBrush");
+            card.SetResourceReference(Border.BorderBrushProperty, "PinBorderBrush");
+
+            var stack = new StackPanel();
+            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+
+            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var nameBlock = new TextBlock
+            {
+                Text = item.ProviderName,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            nameBlock.SetResourceReference(TextBlock.ForegroundProperty, "PinTextPrimaryBrush");
+            left.Children.Add(nameBlock);
+
+            var msBadge = new Border
+            {
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(5, 1, 5, 1),
+                Margin = new Thickness(7, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = $"{item.DurationMs}ms",
+                    FontSize = 10.5,
+                    FontFamily = monoFont ?? FontFamily,
+                }
+            };
+            msBadge.SetResourceReference(Border.BackgroundProperty, "PinKeycapBrush");
+            ((TextBlock)msBadge.Child).SetResourceReference(TextBlock.ForegroundProperty, "PinTextSecondaryBrush");
+            left.Children.Add(msBadge);
+
+            if (!string.IsNullOrEmpty(item.TranslatedText))
+            {
+                var capturedText = item.TranslatedText!;
+                var capturedLang = item.ResolvedTargetLang;
+                var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+                DockPanel.SetDock(btns, Dock.Right);
+
+                var speakBtn = new System.Windows.Controls.Button
+                {
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Margin = new Thickness(0, 0, 5, 0),
+                    ToolTip = L10n.TranslateSpeakResult,
+                    Content = new TextBlock { Text = PinClipIcons.Speak, FontFamily = iconFont ?? FontFamily, FontSize = 11 }
+                };
+                if (secondaryStyle is not null) speakBtn.Style = secondaryStyle;
+                speakBtn.Click += (_, _) => _speech.ToggleSpeak(capturedText, capturedLang, SpeechService.Target.Result);
+                btns.Children.Add(speakBtn);
+
+                var pinBtn = new System.Windows.Controls.Button
+                {
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Margin = new Thickness(0, 0, 5, 0),
+                    ToolTip = L10n.TranslatePinTooltip,
+                    Content = new TextBlock { Text = PinClipIcons.Pin, FontFamily = iconFont ?? FontFamily, FontSize = 11 }
+                };
+                if (secondaryStyle is not null) pinBtn.Style = secondaryStyle;
+                pinBtn.Click += (_, _) =>
+                {
+                    bool isCode = capturedText.Contains('\n') && (capturedText.Contains('{') || capturedText.Contains("func "));
+                    PinTextRequested?.Invoke(capturedText, isCode);
+                    HudLayer.Show(L10n.TranslatePinnedToast, "\uE718");
+                };
+                btns.Children.Add(pinBtn);
+
+                var replaceBtn = new System.Windows.Controls.Button
+                {
+                    Content = L10n.TranslateReplaceOriginal,
+                    ToolTip = L10n.TranslateReplaceTooltipWin,
+                    FontSize = 11,
+                    Padding = new Thickness(7, 2, 7, 2),
+                    Margin = new Thickness(0, 0, 5, 0),
+                };
+                if (secondaryStyle is not null) replaceBtn.Style = secondaryStyle;
+                replaceBtn.Click += (_, _) =>
+                {
+                    _speech.Stop();
+                    CancelAutoCloseAfterCopy();
+                    Close();
+                    _ = Task.Run(() => { try { _core.CopyClipboardText(capturedText, autoPaste: true); } catch { } });
+                };
+                btns.Children.Add(replaceBtn);
+
+                var copyBtn = new System.Windows.Controls.Button
+                {
+                    Content = L10n.CommonCopy,
+                    FontSize = 11,
+                    Padding = new Thickness(7, 2, 7, 2),
+                };
+                if (secondaryStyle is not null) copyBtn.Style = secondaryStyle;
+                copyBtn.Click += (_, _) =>
+                {
+                    try
+                    {
+                        System.Windows.Clipboard.SetText(capturedText);
+                        HudLayer.Show(L10n.TranslateCopiedSingle, "\uE73E");
+                        ScheduleAutoCloseAfterCopy();
+                    }
+                    catch { }
+                };
+                btns.Children.Add(copyBtn);
+
+                header.Children.Add(btns);
+            }
+
+            header.Children.Add(left);
+            stack.Children.Add(header);
+
+            if (!string.IsNullOrEmpty(item.Error))
+            {
+                var errBlock = new TextBlock
+                {
+                    Text = item.Error,
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                };
+                errBlock.SetResourceReference(TextBlock.ForegroundProperty, "PinDangerBrush");
+                stack.Children.Add(errBlock);
+            }
+            else if (!string.IsNullOrEmpty(item.TranslatedText))
+            {
+                var body = new System.Windows.Controls.TextBox
+                {
+                    Text = item.TranslatedText,
+                    IsReadOnly = true,
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 13.5,
+                };
+                if (seamlessStyle is not null) body.Style = seamlessStyle;
+                stack.Children.Add(body);
+            }
+
+            card.Child = stack;
+            CompareResultsPanel.Children.Add(card);
+        }
     }
 
     private void PinResultBtn_Click(object sender, RoutedEventArgs e)

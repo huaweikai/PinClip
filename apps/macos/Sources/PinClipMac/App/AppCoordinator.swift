@@ -1837,7 +1837,7 @@ private final class TranslatePanelController: NSObject, NSWindowDelegate {
         onClose: @escaping () -> Void
     ) {
         self.viewModel = TranslateViewModel(client: client)
-        self.panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 480))
+        self.panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 500))
         self.animator = WindowAnimator(window: self.panel)
         self.onClose = onClose
         super.init()

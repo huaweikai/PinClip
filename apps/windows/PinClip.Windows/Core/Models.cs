@@ -375,6 +375,18 @@ public sealed class TranslatorPluginView
 
     [JsonPropertyName("custom_spec_json")]
     public string? CustomSpecJson { get; set; }
+
+    [JsonPropertyName("is_llm")]
+    public bool IsLlm { get; set; }
+}
+
+public sealed class GlossaryEntry
+{
+    [JsonPropertyName("source")]
+    public string Source { get; set; } = string.Empty;
+
+    [JsonPropertyName("target")]
+    public string Target { get; set; } = string.Empty;
 }
 
 public sealed class TranslateRequest
@@ -390,6 +402,63 @@ public sealed class TranslateRequest
 
     [JsonPropertyName("provider_id")]
     public string? ProviderId { get; set; }
+
+    [JsonPropertyName("scene")]
+    public string Scene { get; set; } = "standard";
+}
+
+public sealed class MultiTranslateRequest
+{
+    [JsonPropertyName("text")]
+    public string Text { get; set; } = string.Empty;
+
+    [JsonPropertyName("source_lang")]
+    public string? SourceLang { get; set; }
+
+    [JsonPropertyName("target_lang")]
+    public string? TargetLang { get; set; }
+
+    [JsonPropertyName("scene")]
+    public string Scene { get; set; } = "standard";
+
+    [JsonPropertyName("provider_ids")]
+    public List<string>? ProviderIds { get; set; }
+}
+
+public sealed class MultiTranslateItem
+{
+    [JsonPropertyName("provider_id")]
+    public string ProviderId { get; set; } = string.Empty;
+
+    [JsonPropertyName("provider_name")]
+    public string ProviderName { get; set; } = string.Empty;
+
+    [JsonPropertyName("translated_text")]
+    public string? TranslatedText { get; set; }
+
+    [JsonPropertyName("detected_source_lang")]
+    public string? DetectedSourceLang { get; set; }
+
+    [JsonPropertyName("resolved_target_lang")]
+    public string ResolvedTargetLang { get; set; } = string.Empty;
+
+    [JsonPropertyName("duration_ms")]
+    public ulong DurationMs { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+}
+
+public sealed class MultiTranslateResponse
+{
+    [JsonPropertyName("results")]
+    public List<MultiTranslateItem> Results { get; set; } = [];
+
+    [JsonPropertyName("detected_source_lang")]
+    public string? DetectedSourceLang { get; set; }
+
+    [JsonPropertyName("resolved_target_lang")]
+    public string ResolvedTargetLang { get; set; } = string.Empty;
 }
 
 public sealed class DictionaryPosGroup

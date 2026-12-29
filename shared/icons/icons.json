@@ -70,5 +70,7 @@
   "star_filled": { "macos": "star.fill", "windows": "\uE735" },
   "speak": { "macos": "speaker.wave.2", "windows": "\uE767" },
   "speak_stop": { "macos": "stop.circle.fill", "windows": "\uE71A" },
-  "export": { "macos": "square.and.arrow.up", "windows": "\uEDE1" }
+  "export": { "macos": "square.and.arrow.up", "windows": "\uEDE1" },
+  "compare": { "macos": "rectangle.split.2x1", "windows": "\uE8A9" },
+  "glossary": { "macos": "text.book.closed", "windows": "\uE82D" }
 }

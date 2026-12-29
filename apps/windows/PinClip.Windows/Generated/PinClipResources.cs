@@ -678,6 +678,22 @@ public static class L10n
     public static string SettingsHistoryExportEmpty => I18n.T("暂无可导出的翻译记录", "No translation records to export");
     public static string SettingsHistoryClearUnstarred => I18n.T("清空未收藏", "Clear Unstarred");
     public static string SettingsHistoryConfirmKeepStarred => I18n.T("仅清空未收藏的历史记录，已收藏的生词本条目会保留。", "Only unstarred items will be cleared; starred vocabulary entries are preserved.");
+    public static string TranslateSceneStandard => I18n.T("精准翻译", "Standard");
+    public static string TranslateScenePolish => I18n.T("地道润色", "Polish");
+    public static string TranslateSceneTechDoc => I18n.T("技术文档", "Tech Doc");
+    public static string TranslateSceneExplainCode => I18n.T("解释代码", "Explain Code");
+    public static string TranslateSceneLlmHint => I18n.T("此模式配合大模型插件效果最佳", "Works best with an LLM plugin");
+    public static string TranslateCompareToggle => I18n.T("多引擎对照", "Compare");
+    public static string TranslateCompareTooltip => I18n.T("同时对比多个已启用且已配置引擎的译文", "Compare results from multiple enabled engines in parallel");
+    public static string TranslateCompareNeedTwo => I18n.T("启用并配置至少 2 个翻译引擎即可并行对照", "Enable & configure at least 2 engines to compare");
+    public static string SettingsGlossarySection => I18n.T("自定义术语表（专有名词 / 固定译法）", "Custom Glossary (Fixed Terms & Do-Not-Translate)");
+    public static string SettingsGlossaryDesc => I18n.T("翻译时自动生效：大模型插件会注入命中的术语约束，传统引擎会自动保护专有名词不被乱翻（目标词留空即保留原文）", "Applied automatically: matched terms are injected into LLM prompts and protected via placeholders on traditional MT engines (leave target empty to keep source verbatim)");
+    public static string SettingsGlossarySourcePlaceholder => I18n.T("源词（如 PinClip、Prompt）", "Source term (e.g. PinClip, Prompt)");
+    public static string SettingsGlossaryTargetPlaceholder => I18n.T("指定译文（留空则保留原文）", "Target term (empty = keep original)");
+    public static string SettingsGlossaryAdd => I18n.T("添加术语", "Add Term");
+    public static string SettingsGlossaryEmpty => I18n.T("暂无术语条目", "No glossary terms yet");
+    public static string SettingsGlossaryKeepOriginal => I18n.T("保留原文", "Keep original");
+    public static string SettingsGlossarySaved => I18n.T("术语表已保存", "Glossary saved");
 }
 
 public static class DesignTokens
@@ -1076,6 +1092,8 @@ public static class PinClipIcons
     public const string Speak = "\uE767";
     public const string SpeakStop = "\uE71A";
     public const string Export = "\uEDE1";
+    public const string Compare = "\uE8A9";
+    public const string Glossary = "\uE82D";
 }
 
 public enum PinIconMotionKind

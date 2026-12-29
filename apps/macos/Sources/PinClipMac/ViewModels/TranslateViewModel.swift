@@ -6,6 +6,9 @@ final class TranslateViewModel: ObservableObject {
     @Published private(set) var translatedText: String = ""
     @Published var targetLang: String = "auto"
     @Published var selectedProviderId: String?
+    @Published var scene: String = "standard"
+    @Published var compareMode: Bool = false
+    @Published private(set) var multiResults: [MultiTranslateItem] = []
     @Published private(set) var plugins: [TranslatorPluginView] = []
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var detectedSourceLang: String?
@@ -61,9 +64,26 @@ final class TranslateViewModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
     }
 
+    var canCompare: Bool {
+        plugins.filter { $0.configured }.count >= 2
+    }
+
+    var showLlmSceneHint: Bool {
+        guard scene != "standard" else { return false }
+        if compareMode {
+            let active = plugins.filter { $0.configured }.prefix(3)
+            return !active.contains(where: { $0.isLlm })
+        }
+        guard let selected = plugins.first(where: { $0.id == selectedProviderId }) else { return false }
+        return !selected.isLlm
+    }
+
     func refreshPlugins() {
         let enabled = (try? client.listPlugins().filter { $0.enabled }) ?? []
         plugins = enabled
+        if !canCompare && compareMode {
+            compareMode = false
+        }
         if let current = selectedProviderId, enabled.contains(where: { $0.id == current }) {
             return
         }
@@ -80,6 +100,7 @@ final class TranslateViewModel: ObservableObject {
         errorMessage = nil
         sourceText = text
         translatedText = ""
+        multiResults = []
         identifierVariants = []
         dictionary = nil
         currentHistoryId = nil
@@ -101,8 +122,10 @@ final class TranslateViewModel: ObservableObject {
         if isOwnedTempFile {
             ownedTempImagePath = path
         }
+        compareMode = false
         sourceText = ""
         translatedText = ""
+        multiResults = []
         identifierVariants = []
         dictionary = nil
         currentHistoryId = nil
@@ -146,11 +169,41 @@ final class TranslateViewModel: ObservableObject {
         noticeL10n = nil
         let provider = selectedProviderId
         let target = targetLang
+        let activeScene = scene
+        let useCompare = compareMode && canCompare
         let clientRef = client
 
+        if useCompare {
+            multiResults = []
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                do {
+                    let res = try clientRef.translateTextMulti(text, targetLang: target, scene: activeScene)
+                    DispatchQueue.main.async {
+                        guard let self, self.requestGeneration == gen else { return }
+                        self.isLoading = false
+                        self.multiResults = res.results
+                        self.translatedText = res.results.first(where: { $0.translated_text != nil })?.translated_text ?? ""
+                        self.resultRevision &+= 1
+                        self.lastProviderId = nil
+                        self.detectedSourceLang = res.detected_source_lang
+                        self.resolvedTargetLang = res.resolved_target_lang
+                    }
+                } catch {
+                    DispatchQueue.main.async {
+                        guard let self, self.requestGeneration == gen else { return }
+                        self.isLoading = false
+                        self.errorMessage = error.localizedDescription
+                        self.errorCounter &+= 1
+                    }
+                }
+            }
+            return
+        }
+
+        multiResults = []
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
-                let res = try clientRef.translateText(text, providerId: provider, targetLang: target)
+                let res = try clientRef.translateText(text, providerId: provider, targetLang: target, scene: activeScene)
                 let variants = clientRef.devIdentifierCases(res.translated_text)
                 DispatchQueue.main.async {
                     guard let self, self.requestGeneration == gen else { return }
@@ -266,9 +319,13 @@ final class TranslateViewModel: ObservableObject {
     }
 
     func copyTranslatedText() {
-        guard !translatedText.isEmpty else { return }
+        copySpecificText(translatedText)
+    }
+
+    func copySpecificText(_ text: String) {
+        guard !text.isEmpty else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(translatedText, forType: .string)
+        NSPasteboard.general.setString(text, forType: .string)
         noticeL10n = L10n.Translate.copiedSingle
         showHud(L10n.Translate.copiedSingle)
         scheduleAutoClose()
@@ -277,10 +334,11 @@ final class TranslateViewModel: ObservableObject {
     /// Dismisses the translate window and pastes the translated text directly back over
     /// the previously focused application's selection.
     func replaceOriginalWithTranslated() {
-        let text = translatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? ""
-            : translatedText
-        guard !text.isEmpty else { return }
+        replaceOriginalWith(translatedText)
+    }
+
+    func replaceOriginalWith(_ text: String) {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         speech.stop()
         cancelAutoClose()
         PinMotion.haptic(.levelChange)
@@ -293,6 +351,20 @@ final class TranslateViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    func pinSpecificText(_ text: String) {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        cancelAutoClose()
+        PinMotion.haptic(.alignment)
+        let isCode = text.contains("\n") && (text.contains("{") || text.contains("func ") || text.contains("const ") || text.contains("def "))
+        onPinText?(text, isCode)
+        noticeL10n = L10n.Translate.pinnedToast
+        showHud(L10n.Translate.pinnedToast)
+    }
+
+    func toggleSpeakSpecificResult(_ text: String, lang: String?) {
+        speech.toggleSpeak(text, languageCode: lang ?? resolvedTargetLang ?? targetLang, target: .result)
     }
 
     func toggleStarCurrent() {

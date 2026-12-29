@@ -17,7 +17,9 @@ use pinclip_core::privacy;
 use pinclip_core::privacy_scan::{PrivacyImage, PrivacyScan};
 use pinclip_core::recorder;
 use pinclip_core::scroll_stitch::MIN_CAPTURE_DIM;
-use pinclip_core::translate::{ocr, TranslateRequest, TranslatedBlock};
+use pinclip_core::translate::{
+    ocr, GlossaryEntry, MultiTranslateRequest, TranslateRequest, TranslatedBlock,
+};
 use pinclip_core::{default_data_dir, PinClipCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -925,9 +927,34 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             Ok(json!(content))
         }
 
+        "translate_glossary_list" => {
+            serde_json::to_value(core.translate.list_glossary()).map_err(|e| e.to_string())
+        }
+
+        "translate_glossary_save" => {
+            #[derive(Deserialize)]
+            struct Req {
+                entries: Vec<GlossaryEntry>,
+            }
+            let req: Req = parse_payload(payload)?;
+            let saved = core.translate.save_glossary(req.entries)?;
+            serde_json::to_value(saved).map_err(|e| e.to_string())
+        }
+
         "translate_text" => {
             let req: TranslateRequest = parse_payload(payload)?;
             let res = core.runtime()?.block_on(core.translate.translate(req));
+            if core.translate.is_plugin_debug_logging() {
+                handle.emit_event("translate:debug-log-changed");
+            }
+            let resp = res?;
+            handle.emit_event("translate:history-changed");
+            serde_json::to_value(resp).map_err(|e| e.to_string())
+        }
+
+        "translate_text_multi" => {
+            let req: MultiTranslateRequest = parse_payload(payload)?;
+            let res = core.runtime()?.block_on(core.translate.translate_multi(req));
             if core.translate.is_plugin_debug_logging() {
                 handle.emit_event("translate:debug-log-changed");
             }

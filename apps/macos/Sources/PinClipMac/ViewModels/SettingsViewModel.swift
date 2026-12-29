@@ -86,6 +86,9 @@ final class SettingsViewModel: ObservableObject {
     @Published private(set) var pluginDebugLogEnabled: Bool = false
     @Published private(set) var pluginDebugLogs: [PluginDebugLogEntry] = []
     @Published var customPluginJson: String = PluginTemplates.presets.first?.specJson ?? ""
+    @Published private(set) var glossaryEntries: [GlossaryEntry] = []
+    @Published var glossarySourceDraft: String = ""
+    @Published var glossaryTargetDraft: String = ""
     @Published private(set) var translateHistory: [TranslateHistoryItem] = []
     @Published private(set) var hasAnyTranslateHistory: Bool = false
     @Published var historyFilter: String = "all" {
@@ -175,6 +178,7 @@ final class SettingsViewModel: ObservableObject {
             shortcuts = sc
         }
         syncPlugins((try? client.listPlugins()) ?? [])
+        glossaryEntries = (try? client.listGlossary()) ?? []
         refreshPluginDebugLogs()
         permissions = (try? client.getPermissions()) ?? permissions
         refreshPacks()
@@ -742,6 +746,34 @@ final class SettingsViewModel: ObservableObject {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         showSuccess(locale.str(L10n.Settings.pluginDebugLogCopied))
+    }
+
+    func addGlossaryEntry() {
+        let src = glossarySourceDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !src.isEmpty else { return }
+        let tgt = glossaryTargetDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        var next = glossaryEntries.filter {
+            $0.source.caseInsensitiveCompare(src) != .orderedSame
+        }
+        next.insert(GlossaryEntry(source: src, target: tgt), at: 0)
+        do {
+            glossaryEntries = try client.saveGlossary(next)
+            glossarySourceDraft = ""
+            glossaryTargetDraft = ""
+            showSuccess(locale.str(L10n.Settings.glossarySaved))
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func removeGlossaryEntry(_ entry: GlossaryEntry) {
+        let next = glossaryEntries.filter { $0.source != entry.source }
+        do {
+            glossaryEntries = try client.saveGlossary(next)
+            showSuccess(locale.str(L10n.Settings.glossarySaved))
+        } catch {
+            showError(error.localizedDescription)
+        }
     }
 
     // MARK: - Translation History

@@ -691,5 +691,22 @@
   "settings_history_exported": "Translation history exported",
   "settings_history_export_empty": "No translation records to export",
   "settings_history_clear_unstarred": "Clear Unstarred",
-  "settings_history_confirm_keep_starred": "Only unstarred items will be cleared; starred vocabulary entries are preserved."
+  "settings_history_confirm_keep_starred": "Only unstarred items will be cleared; starred vocabulary entries are preserved.",
+
+  "translate_scene_standard": "Standard",
+  "translate_scene_polish": "Polish",
+  "translate_scene_tech_doc": "Tech Doc",
+  "translate_scene_explain_code": "Explain Code",
+  "translate_scene_llm_hint": "Works best with an LLM plugin",
+  "translate_compare_toggle": "Compare",
+  "translate_compare_tooltip": "Compare results from multiple enabled engines in parallel",
+  "translate_compare_need_two": "Enable & configure at least 2 engines to compare",
+  "settings_glossary_section": "Custom Glossary (Fixed Terms & Do-Not-Translate)",
+  "settings_glossary_desc": "Applied automatically: matched terms are injected into LLM prompts and protected via placeholders on traditional MT engines (leave target empty to keep source verbatim)",
+  "settings_glossary_source_placeholder": "Source term (e.g. PinClip, Prompt)",
+  "settings_glossary_target_placeholder": "Target term (empty = keep original)",
+  "settings_glossary_add": "Add Term",
+  "settings_glossary_empty": "No glossary terms yet",
+  "settings_glossary_keep_original": "Keep original",
+  "settings_glossary_saved": "Glossary saved"
 }

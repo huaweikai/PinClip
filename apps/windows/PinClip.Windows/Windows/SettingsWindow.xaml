@@ -535,6 +535,47 @@
 
                     <StackPanel x:Name="PluginsListPanel" />
 
+                    <!-- Custom Glossary Card -->
+                    <Border Style="{StaticResource SettingsCardStyle}" Margin="0,12,0,0">
+                        <StackPanel>
+                            <TextBlock x:Name="GlossaryTitle" Text="自定义术语表" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                            <TextBlock x:Name="GlossaryDesc" Text="" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,10" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="GlossarySourceBox"
+                                         Grid.Column="0"
+                                         Style="{StaticResource ModernTextBoxStyle}"
+                                         KeyDown="GlossaryInput_KeyDown" />
+                                <TextBlock Grid.Column="1"
+                                           Text="→"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"
+                                           Margin="8,0"
+                                           Foreground="{DynamicResource PinTextTertiaryBrush}" />
+                                <TextBox x:Name="GlossaryTargetBox"
+                                         Grid.Column="2"
+                                         Style="{StaticResource ModernTextBoxStyle}"
+                                         KeyDown="GlossaryInput_KeyDown" />
+                                <Button x:Name="GlossaryAddBtn"
+                                        Grid.Column="3"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Margin="8,0,0,0"
+                                        Content="添加术语"
+                                        Click="GlossaryAddBtn_Click" />
+                            </Grid>
+                            <TextBlock x:Name="GlossaryEmptyText"
+                                       Text="暂无术语条目"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource PinTextTertiaryBrush}" />
+                            <WrapPanel x:Name="GlossaryChipsPanel" Orientation="Horizontal" />
+                        </StackPanel>
+                    </Border>
+
                     <!-- Plugin Request Debug Log Card -->
                     <Border x:Name="PluginDebugLogCard" Style="{StaticResource SettingsCardStyle}" Margin="0,12,0,0" Visibility="Collapsed">
                         <StackPanel>

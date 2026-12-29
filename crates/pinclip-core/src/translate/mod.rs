@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 use reqwest::Client;
@@ -72,6 +72,9 @@ pub struct TranslatorPluginView {
     pub config: HashMap<String, String>,
     /// Raw JSON spec for user-installed custom plugins so users can inspect/edit them.
     pub custom_spec_json: Option<String>,
+    /// True when the plugin uses an LLM chat/prompt body (supports Scene Modes natively).
+    #[serde(default)]
+    pub is_llm: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +106,46 @@ struct LegacyTranslateSettings {
     volcengine: VolcengineConfig,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TranslateScene {
+    #[default]
+    Standard,
+    Polish,
+    TechDoc,
+    ExplainCode,
+}
+
+impl TranslateScene {
+    pub fn instruction(self, target_lang: &str) -> Option<String> {
+        match self {
+            TranslateScene::Standard => None,
+            TranslateScene::Polish => Some(format!(
+                "Rewrite and polish the text into natural, idiomatic {target_lang} while preserving the original meaning. Output only the polished result without commentary."
+            )),
+            TranslateScene::TechDoc => Some(format!(
+                "Translate into precise software engineering / technical documentation {target_lang}. Preserve code identifiers, CLI flags, API names, file paths, and Markdown formatting verbatim. Output only the translation."
+            )),
+            TranslateScene::ExplainCode => Some(format!(
+                "Explain concisely in {target_lang} what the given code, command, regex, or technical snippet does, including its key logic and any notable caveats."
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GlossaryEntry {
+    pub source: String,
+    #[serde(default)]
+    pub target: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TranslateExtras {
+    pub scene: TranslateScene,
+    pub glossary: Vec<GlossaryEntry>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PluginStateFile {
     default_target_lang: String,
@@ -110,6 +153,8 @@ struct PluginStateFile {
     order: Vec<String>,
     enabled: HashMap<String, bool>,
     configs: HashMap<String, HashMap<String, String>>,
+    #[serde(default)]
+    glossary: Vec<GlossaryEntry>,
 }
 
 impl Default for PluginStateFile {
@@ -122,6 +167,7 @@ impl Default for PluginStateFile {
             order: vec!["google-free".to_string(), "volcengine".to_string()],
             enabled,
             configs: HashMap::new(),
+            glossary: Vec::new(),
         }
     }
 }
@@ -137,6 +183,38 @@ pub struct TranslateRequest {
     /// Defaults to `true`; `test_provider` explicitly sets `false`.
     #[serde(default)]
     pub allow_fallback: Option<bool>,
+    #[serde(default)]
+    pub scene: TranslateScene,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MultiTranslateRequest {
+    pub text: String,
+    pub source_lang: Option<String>,
+    pub target_lang: Option<String>,
+    #[serde(default)]
+    pub scene: TranslateScene,
+    #[serde(default)]
+    pub provider_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MultiTranslateItem {
+    pub provider_id: String,
+    pub provider_name: String,
+    pub translated_text: Option<String>,
+    pub detected_source_lang: Option<String>,
+    pub resolved_target_lang: String,
+    pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MultiTranslateResponse {
+    pub results: Vec<MultiTranslateItem>,
+    pub detected_source_lang: Option<String>,
+    pub resolved_target_lang: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -432,6 +510,7 @@ impl TranslateManager {
                     config_schema: meta.config_schema,
                     config: cfg_map,
                     custom_spec_json: None,
+                    is_llm: false,
                 });
             } else if let Some(spec) = reg.custom_plugins.get(id) {
                 let configured = is_schema_configured(&spec.config_schema, &cfg_map);
@@ -442,6 +521,7 @@ impl TranslateManager {
                     false
                 };
                 let custom_spec_json = serde_json::to_string_pretty(spec).ok();
+                let is_llm = http_adapter::is_llm_spec(spec);
                 views.push(TranslatorPluginView {
                     id: spec.id.clone(),
                     name: spec.name.clone(),
@@ -460,6 +540,7 @@ impl TranslateManager {
                     config_schema: spec.config_schema.clone(),
                     config: cfg_map,
                     custom_spec_json,
+                    is_llm,
                 });
             }
         }
@@ -621,6 +702,47 @@ impl TranslateManager {
         Ok(self.list_plugins())
     }
 
+    pub fn list_glossary(&self) -> Vec<GlossaryEntry> {
+        self.registry
+            .read()
+            .map(|r| r.state.glossary.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn save_glossary(&self, entries: Vec<GlossaryEntry>) -> Result<Vec<GlossaryEntry>, String> {
+        let mut cleaned: Vec<GlossaryEntry> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        for item in entries {
+            let source = item.source.trim().to_string();
+            if source.is_empty() {
+                continue;
+            }
+            let target = item.target.trim().to_string();
+            let dedup_key = if source.is_ascii() {
+                source.to_ascii_lowercase()
+            } else {
+                source.clone()
+            };
+            if seen.contains(&dedup_key) {
+                continue;
+            }
+            seen.push(dedup_key);
+            cleaned.push(GlossaryEntry { source, target });
+            if cleaned.len() >= 500 {
+                break;
+            }
+        }
+        {
+            let mut reg = self
+                .registry
+                .write()
+                .map_err(|_| "Plugin registry lock poisoned")?;
+            reg.state.glossary = cleaned.clone();
+        }
+        self.persist_current_state()?;
+        Ok(cleaned)
+    }
+
     fn persist_current_state(&self) -> Result<(), String> {
         let state = self
             .registry
@@ -668,6 +790,11 @@ impl TranslateManager {
             .unwrap_or_else(|| self.get_default_target_lang());
         let texts = vec![text.to_string()];
         let allow_fallback = req.allow_fallback.unwrap_or(true);
+        let matched_glossary = matched_glossary_entries(text, &self.list_glossary());
+        let extras = TranslateExtras {
+            scene: req.scene,
+            glossary: matched_glossary,
+        };
         let (batch, resolved_target, actual_provider, fallback_from) = self
             .dispatch_with_fallback(
                 &primary_provider,
@@ -676,6 +803,7 @@ impl TranslateManager {
                 &raw_target,
                 text,
                 allow_fallback,
+                &extras,
             )
             .await?;
 
@@ -705,6 +833,141 @@ impl TranslateManager {
             dictionary,
             history_id,
             history_starred,
+        })
+    }
+
+    /// Translates `req.text` concurrently across up to 3 enabled & configured engines
+    /// in priority order for side-by-side comparison.
+    pub async fn translate_multi(
+        self: &Arc<Self>,
+        req: MultiTranslateRequest,
+    ) -> Result<MultiTranslateResponse, String> {
+        let text = req.text.trim().to_string();
+        if text.is_empty() {
+            return Err("请输入待翻译内容".to_string());
+        }
+
+        let plugins = self.list_plugins();
+        let chosen: Vec<(String, String)> = if let Some(ids) = req.provider_ids.filter(|v| !v.is_empty()) {
+            ids.into_iter()
+                .filter_map(|id| {
+                    plugins
+                        .iter()
+                        .find(|p| p.id == id)
+                        .map(|p| (p.id.clone(), p.name.clone()))
+                })
+                .take(3)
+                .collect()
+        } else {
+            plugins
+                .iter()
+                .filter(|p| p.enabled && p.configured)
+                .take(3)
+                .map(|p| (p.id.clone(), p.name.clone()))
+                .collect()
+        };
+
+        if chosen.is_empty() {
+            return Err("当前没有可用的已配置翻译引擎，请前往「设置 → 翻译插件」启用并配置".to_string());
+        }
+
+        let raw_target = req
+            .target_lang
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| self.get_default_target_lang());
+        let fallback_resolved_target = resolve_target_lang(&raw_target, &text);
+        let matched_glossary = matched_glossary_entries(&text, &self.list_glossary());
+        let extras = Arc::new(TranslateExtras {
+            scene: req.scene,
+            glossary: matched_glossary,
+        });
+        let source_lang = req.source_lang.clone();
+
+        let mut join_set = tokio::task::JoinSet::new();
+        for (idx, (provider_id, provider_name)) in chosen.into_iter().enumerate() {
+            let mgr = Arc::clone(self);
+            let text_clone = text.clone();
+            let raw_target_clone = raw_target.clone();
+            let fallback_tgt = fallback_resolved_target.clone();
+            let src_clone = source_lang.clone();
+            let extras_clone = Arc::clone(&extras);
+
+            join_set.spawn(async move {
+                let started = Instant::now();
+                let texts = vec![text_clone.clone()];
+                let res = mgr
+                    .dispatch_with_auto_flip(
+                        &provider_id,
+                        &texts,
+                        src_clone.as_deref(),
+                        &raw_target_clone,
+                        &text_clone,
+                        &extras_clone,
+                    )
+                    .await;
+                let duration_ms = started.elapsed().as_millis() as u64;
+                let item = match res {
+                    Ok((batch, resolved_target)) => MultiTranslateItem {
+                        provider_id,
+                        provider_name,
+                        translated_text: batch.translations.into_iter().next(),
+                        detected_source_lang: batch
+                            .detected_source_lang
+                            .or_else(|| detect_local_lang(&text_clone).map(str::to_string)),
+                        resolved_target_lang: resolved_target,
+                        duration_ms,
+                        error: None,
+                    },
+                    Err(err) => MultiTranslateItem {
+                        provider_id,
+                        provider_name,
+                        translated_text: None,
+                        detected_source_lang: None,
+                        resolved_target_lang: fallback_tgt,
+                        duration_ms,
+                        error: Some(err),
+                    },
+                };
+                (idx, item)
+            });
+        }
+
+        let mut indexed: Vec<(usize, MultiTranslateItem)> = Vec::new();
+        while let Some(joined) = join_set.join_next().await {
+            if let Ok(pair) = joined {
+                indexed.push(pair);
+            }
+        }
+        indexed.sort_by_key(|(idx, _)| *idx);
+        let results: Vec<MultiTranslateItem> = indexed.into_iter().map(|(_, item)| item).collect();
+
+        let detected_source_lang = results
+            .iter()
+            .find_map(|r| r.detected_source_lang.clone())
+            .or_else(|| detect_local_lang(&text).map(str::to_string));
+        let resolved_target_lang = results
+            .iter()
+            .find(|r| r.translated_text.is_some())
+            .map(|r| r.resolved_target_lang.clone())
+            .unwrap_or(fallback_resolved_target);
+
+        // Best-effort history recording for the top successful engine.
+        if let Some(first_ok) = results.iter().find(|r| r.translated_text.is_some()) {
+            if let Some(trans) = first_ok.translated_text.as_deref() {
+                let _ = self.history.record_now(
+                    &text,
+                    trans,
+                    detected_source_lang.as_deref(),
+                    &first_ok.resolved_target_lang,
+                    &first_ok.provider_id,
+                );
+            }
+        }
+
+        Ok(MultiTranslateResponse {
+            results,
+            detected_source_lang,
+            resolved_target_lang,
         })
     }
 
@@ -795,6 +1058,10 @@ impl TranslateManager {
             .collect::<Vec<_>>()
             .join(" ");
         let texts: Vec<String> = ocr_blocks.iter().map(|b| b.text.clone()).collect();
+        let extras = TranslateExtras {
+            scene: TranslateScene::Standard,
+            glossary: matched_glossary_entries(&joined_sample, &self.list_glossary()),
+        };
         let (batch, resolved_target, actual_provider, fallback_from) = self
             .dispatch_with_fallback(
                 &resolved_provider,
@@ -803,6 +1070,7 @@ impl TranslateManager {
                 &raw_target,
                 &joined_sample,
                 true,
+                &extras,
             )
             .await?;
 
@@ -864,6 +1132,10 @@ impl TranslateManager {
             .collect::<Vec<_>>()
             .join(" ");
         let texts: Vec<String> = blocks.iter().map(|b| b.original.clone()).collect();
+        let extras = TranslateExtras {
+            scene: TranslateScene::Standard,
+            glossary: matched_glossary_entries(&joined_sample, &self.list_glossary()),
+        };
 
         let (batch, resolved_target, actual_provider, fallback_from) = self
             .dispatch_with_fallback(
@@ -873,6 +1145,7 @@ impl TranslateManager {
                 &raw_target,
                 &joined_sample,
                 true,
+                &extras,
             )
             .await?;
 
@@ -905,6 +1178,7 @@ impl TranslateManager {
             target_lang: Some("zh-CN".to_string()),
             provider_id: Some(provider_id.to_string()),
             allow_fallback: Some(false),
+            scene: TranslateScene::Standard,
         })
         .await
     }
@@ -928,6 +1202,7 @@ impl TranslateManager {
             .collect()
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn dispatch_with_fallback(
         &self,
         primary_id: &str,
@@ -936,9 +1211,10 @@ impl TranslateManager {
         raw_target: &str,
         sample_text: &str,
         allow_fallback: bool,
+        extras: &TranslateExtras,
     ) -> Result<(BatchTranslateOutput, String, String, Option<String>), String> {
         match self
-            .dispatch_with_auto_flip(primary_id, texts, source_lang, raw_target, sample_text)
+            .dispatch_with_auto_flip(primary_id, texts, source_lang, raw_target, sample_text, extras)
             .await
         {
             Ok((batch, resolved_target)) => {
@@ -961,6 +1237,7 @@ impl TranslateManager {
                             source_lang,
                             raw_target,
                             sample_text,
+                            extras,
                         )
                         .await
                     {
@@ -992,16 +1269,31 @@ impl TranslateManager {
         source_lang: Option<&str>,
         raw_target: &str,
         sample_text: &str,
+        extras: &TranslateExtras,
     ) -> Result<(BatchTranslateOutput, String), String> {
-        let mut resolved_target = resolve_target_lang(raw_target, sample_text);
+        let mut resolved_target = if extras.scene == TranslateScene::ExplainCode {
+            // In Explain Code mode, default auto target to Chinese when the input is ASCII code.
+            if raw_target.trim() == "auto" || raw_target.trim().is_empty() {
+                "zh-CN".to_string()
+            } else {
+                raw_target.trim().to_string()
+            }
+        } else {
+            resolve_target_lang(raw_target, sample_text)
+        };
         let effective_source = match source_lang {
             Some(s) if !s.trim().is_empty() => Some(s),
             _ => Some("auto"),
         };
 
         let mut batch = self
-            .dispatch_batch(provider_id, texts, effective_source, &resolved_target)
+            .dispatch_batch(provider_id, texts, effective_source, &resolved_target, extras)
             .await?;
+
+        // Do not auto-flip in Polish or Explain Code modes (same-language polish is intentional!).
+        if matches!(extras.scene, TranslateScene::Polish | TranslateScene::ExplainCode) {
+            return Ok((batch, resolved_target));
+        }
 
         // If the engine's detected source language (or unchanged output fallback) matches the
         // resolved target (e.g. user selected English while translating English text), auto-flip
@@ -1020,7 +1312,7 @@ impl TranslateManager {
             if !same_language(&flipped, &resolved_target) {
                 let first_detected = batch.detected_source_lang.clone();
                 let mut retried = self
-                    .dispatch_batch(provider_id, texts, effective_source, &flipped)
+                    .dispatch_batch(provider_id, texts, effective_source, &flipped, extras)
                     .await?;
                 if retried.detected_source_lang.is_none() {
                     retried.detected_source_lang = first_detected;
@@ -1039,6 +1331,7 @@ impl TranslateManager {
         texts: &[String],
         source_lang: Option<&str>,
         target_lang: &str,
+        extras: &TranslateExtras,
     ) -> Result<BatchTranslateOutput, String> {
         let (cfg_map, custom_spec) = {
             let reg = self
@@ -1057,9 +1350,28 @@ impl TranslateManager {
 
         let client = self.http_client()?;
 
-        match provider_id {
+        let use_placeholder_glossary = !extras.glossary.is_empty()
+            && match provider_id {
+                "google-free" | "volcengine" => true,
+                _ => custom_spec
+                    .as_ref()
+                    .map(|s| !http_adapter::is_llm_spec(s) && !http_adapter::uses_glossary_token(s))
+                    .unwrap_or(false),
+            };
+
+        let (effective_texts, placeholder_maps): (Vec<String>, Vec<Vec<(String, String)>>) =
+            if use_placeholder_glossary {
+                texts
+                    .iter()
+                    .map(|t| protect_glossary_terms(t, &extras.glossary))
+                    .unzip()
+            } else {
+                (texts.to_vec(), Vec::new())
+            };
+
+        let mut out = match provider_id {
             "google-free" => {
-                google::translate_batch(client, texts, source_lang, target_lang).await
+                google::translate_batch(client, &effective_texts, source_lang, target_lang).await?
             }
             "volcengine" => {
                 let volc_cfg = VolcengineConfig {
@@ -1082,26 +1394,37 @@ impl TranslateManager {
                 volcengine::translate_batch(
                     client,
                     &volc_cfg,
-                    texts,
+                    &effective_texts,
                     source_lang,
                     target_lang,
                 )
-                .await
+                .await?
             }
             _ => {
                 let spec = custom_spec
                     .ok_or_else(|| format!("未找到翻译插件: {provider_id}"))?;
-                http_adapter::translate_batch(
+                http_adapter::translate_batch_with_extras(
                     client,
                     &spec,
                     &cfg_map,
-                    texts,
+                    &effective_texts,
                     source_lang,
                     target_lang,
+                    extras,
                 )
-                .await
+                .await?
+            }
+        };
+
+        if use_placeholder_glossary {
+            for (translated, map) in out.translations.iter_mut().zip(placeholder_maps.iter()) {
+                if !map.is_empty() {
+                    *translated = restore_glossary_terms(translated, map);
+                }
             }
         }
+
+        Ok(out)
     }
 
     /// Lazily initializes the HTTP/TLS client on first translation call so cold startup
@@ -1483,6 +1806,133 @@ pub fn resolve_target_lang(requested: &str, sample_text: &str) -> String {
     }
 }
 
+/// Returns glossary entries whose `source` actually appears in `text` (longest first).
+pub fn matched_glossary_entries(text: &str, entries: &[GlossaryEntry]) -> Vec<GlossaryEntry> {
+    if text.is_empty() || entries.is_empty() {
+        return Vec::new();
+    }
+    let mut sorted: Vec<GlossaryEntry> = entries
+        .iter()
+        .filter(|e| !e.source.trim().is_empty())
+        .cloned()
+        .collect();
+    sorted.sort_by_key(|e| std::cmp::Reverse(e.source.chars().count()));
+    sorted
+        .into_iter()
+        .filter(|entry| find_glossary_match(text, &entry.source).is_some())
+        .collect()
+}
+
+fn find_glossary_match(haystack: &str, needle: &str) -> Option<(usize, usize)> {
+    if needle.is_empty() {
+        return None;
+    }
+    let ascii_word = needle
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == ' ');
+    if ascii_word {
+        let lower_hay = haystack.to_ascii_lowercase();
+        let lower_needle = needle.to_ascii_lowercase();
+        let mut search_from = 0usize;
+        while let Some(rel) = lower_hay[search_from..].find(&lower_needle) {
+            let start = search_from + rel;
+            let end = start + lower_needle.len();
+            let left_ok = haystack[..start]
+                .chars()
+                .next_back()
+                .map(|c| !c.is_ascii_alphanumeric())
+                .unwrap_or(true);
+            let right_ok = haystack[end..]
+                .chars()
+                .next()
+                .map(|c| !c.is_ascii_alphanumeric())
+                .unwrap_or(true);
+            if left_ok && right_ok {
+                return Some((start, end));
+            }
+            search_from = start + 1;
+            while search_from < lower_hay.len() && !lower_hay.is_char_boundary(search_from) {
+                search_from += 1;
+            }
+        }
+        None
+    } else {
+        haystack.find(needle).map(|start| (start, start + needle.len()))
+    }
+}
+
+/// Replaces matched glossary terms with machine-translation-safe tokens (`PCG9001`, etc.)
+/// so traditional MT engines preserve product names or fixed translations verbatim.
+pub fn protect_glossary_terms(
+    text: &str,
+    entries: &[GlossaryEntry],
+) -> (String, Vec<(String, String)>) {
+    let mut result = text.to_string();
+    let mut mappings: Vec<(String, String)> = Vec::new();
+    let mut counter = 1usize;
+
+    for entry in entries {
+        let replacement = if entry.target.trim().is_empty() {
+            entry.source.clone()
+        } else {
+            entry.target.trim().to_string()
+        };
+        let mut token = format!("PCG{:04}", 9000 + counter);
+        let lower_result = result.to_ascii_lowercase();
+        while lower_result.contains(&token.to_ascii_lowercase()) {
+            counter += 1;
+            token = format!("PCG{:04}", 9000 + counter);
+        }
+
+        let mut replaced_any = false;
+        let mut rebuilt = String::with_capacity(result.len());
+        let mut cursor = 0usize;
+        while cursor < result.len() {
+            if let Some((rel_start, rel_end)) = find_glossary_match(&result[cursor..], &entry.source) {
+                rebuilt.push_str(&result[cursor..cursor + rel_start]);
+                rebuilt.push_str(&token);
+                cursor += rel_end;
+                replaced_any = true;
+            } else {
+                rebuilt.push_str(&result[cursor..]);
+                break;
+            }
+        }
+        if replaced_any {
+            result = rebuilt;
+            mappings.push((token, replacement));
+            counter += 1;
+        }
+    }
+
+    (result, mappings)
+}
+
+/// Restores glossary placeholder tokens (case-insensitively) back to their target terms.
+pub fn restore_glossary_terms(text: &str, mappings: &[(String, String)]) -> String {
+    let mut out = text.to_string();
+    for (token, replacement) in mappings {
+        let lower_token = token.to_ascii_lowercase();
+        let mut rebuilt = String::with_capacity(out.len());
+        let mut cursor = 0usize;
+        let lower_out = out.to_ascii_lowercase();
+        while cursor < out.len() {
+            if let Some(rel) = lower_out[cursor..].find(&lower_token) {
+                let start = cursor + rel;
+                let end = start + token.len();
+                rebuilt.push_str(&out[cursor..start]);
+                rebuilt.push_str(replacement);
+                cursor = end;
+            } else {
+                rebuilt.push_str(&out[cursor..]);
+                break;
+            }
+        }
+        out = rebuilt;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1632,6 +2082,55 @@ mod tests {
         // Disabled backup should be skipped
         mgr.set_plugin_enabled("working-backup", false).unwrap();
         assert!(mgr.fallback_candidates("broken-primary").is_empty());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn glossary_protects_restores_and_persists() {
+        let dir = std::env::temp_dir().join(format!(
+            "pinclip_glossary_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mgr = TranslateManager::new(&dir).unwrap();
+        let saved = mgr
+            .save_glossary(vec![
+                GlossaryEntry {
+                    source: "PinClip".to_string(),
+                    target: "".to_string(),
+                },
+                GlossaryEntry {
+                    source: "Prompt".to_string(),
+                    target: "提示词".to_string(),
+                },
+                GlossaryEntry {
+                    source: "go".to_string(),
+                    target: "Go语言".to_string(),
+                },
+            ])
+            .unwrap();
+        assert_eq!(saved.len(), 3);
+        assert_eq!(mgr.list_glossary().len(), 3);
+
+        // Word-boundary check: "good" must NOT match "go", while "PinClip" and "prompt" match.
+        let src = "PinClip has a good prompt editor";
+        let matched = matched_glossary_entries(src, &saved);
+        assert_eq!(matched.len(), 2);
+
+        let (protected, map) = protect_glossary_terms(src, &matched);
+        assert!(!protected.contains("PinClip"));
+        assert!(!protected.to_ascii_lowercase().contains("prompt"));
+        assert!(protected.contains("good"));
+
+        // Simulate MT engine lowercasing placeholder tokens.
+        let simulated_mt = protected.replace("PCG", "pcg");
+        let restored = restore_glossary_terms(&simulated_mt, &map);
+        assert!(restored.contains("PinClip"));
+        assert!(restored.contains("提示词"));
+        assert!(restored.contains("good"));
 
         let _ = fs::remove_dir_all(dir);
     }

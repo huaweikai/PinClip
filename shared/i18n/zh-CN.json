@@ -691,5 +691,22 @@
   "settings_history_exported": "已导出翻译记录",
   "settings_history_export_empty": "暂无可导出的翻译记录",
   "settings_history_clear_unstarred": "清空未收藏",
-  "settings_history_confirm_keep_starred": "仅清空未收藏的历史记录，已收藏的生词本条目会保留。"
+  "settings_history_confirm_keep_starred": "仅清空未收藏的历史记录，已收藏的生词本条目会保留。",
+
+  "translate_scene_standard": "精准翻译",
+  "translate_scene_polish": "地道润色",
+  "translate_scene_tech_doc": "技术文档",
+  "translate_scene_explain_code": "解释代码",
+  "translate_scene_llm_hint": "此模式配合大模型插件效果最佳",
+  "translate_compare_toggle": "多引擎对照",
+  "translate_compare_tooltip": "同时对比多个已启用且已配置引擎的译文",
+  "translate_compare_need_two": "启用并配置至少 2 个翻译引擎即可并行对照",
+  "settings_glossary_section": "自定义术语表（专有名词 / 固定译法）",
+  "settings_glossary_desc": "翻译时自动生效：大模型插件会注入命中的术语约束，传统引擎会自动保护专有名词不被乱翻（目标词留空即保留原文）",
+  "settings_glossary_source_placeholder": "源词（如 PinClip、Prompt）",
+  "settings_glossary_target_placeholder": "指定译文（留空则保留原文）",
+  "settings_glossary_add": "添加术语",
+  "settings_glossary_empty": "暂无术语条目",
+  "settings_glossary_keep_original": "保留原文",
+  "settings_glossary_saved": "术语表已保存"
 }

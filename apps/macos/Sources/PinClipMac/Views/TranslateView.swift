@@ -24,6 +24,15 @@ struct TranslateView: View {
         ]
     }
 
+    private var sceneOptions: [PinSegmentedOption<String>] {
+        [
+            PinSegmentedOption(value: "standard", title: locale.str(L10n.Translate.sceneStandard)),
+            PinSegmentedOption(value: "polish", title: locale.str(L10n.Translate.scenePolish)),
+            PinSegmentedOption(value: "tech_doc", title: locale.str(L10n.Translate.sceneTechDoc)),
+            PinSegmentedOption(value: "explain_code", title: locale.str(L10n.Translate.sceneExplainCode))
+        ]
+    }
+
     var body: some View {
         ZStack {
             VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
@@ -50,7 +59,7 @@ struct TranslateView: View {
             }
         }
         .animation(PinMotion.resolved(DesignTokens.Motion.Spring.bouncy), value: vm.hudL10n?.en)
-        .frame(minWidth: 580, minHeight: 460)
+        .frame(minWidth: 620, minHeight: 480)
         .onChange(of: vm.errorCounter) { _ in
             guard PinMotion.allowsTransform else { return }
             withAnimation(.easeOut(duration: DesignTokens.Motion.Duration.instant * 3)) {
@@ -73,11 +82,57 @@ struct TranslateView: View {
                 }
             }
             .labelsHidden()
-            .frame(width: 145)
+            .frame(width: 135)
+            .disabled(vm.compareMode && vm.imagePath == nil)
+            .opacity((vm.compareMode && vm.imagePath == nil) ? 0.5 : 1)
             .onChange(of: vm.selectedProviderId) { _ in
                 if vm.imageResult != nil || !vm.translatedText.isEmpty {
                     vm.runPrimaryAction()
                 }
+            }
+
+            if vm.imagePath == nil {
+                Button {
+                    guard vm.canCompare else { return }
+                    vm.compareMode.toggle()
+                    if !vm.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        vm.translateCurrentText()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: PinClipIcons.compare)
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(locale.str(L10n.Translate.compareToggle))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(
+                        vm.compareMode
+                            ? DesignTokens.Theme.Accent.fg.color
+                            : DesignTokens.Theme.Text.secondary.color
+                    )
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(
+                        vm.compareMode
+                            ? DesignTokens.Theme.Accent.soft.color
+                            : DesignTokens.Theme.Control.track.color,
+                        in: RoundedRectangle(cornerRadius: DesignTokens.Radius.control - 2, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DesignTokens.Radius.control - 2, style: .continuous)
+                            .stroke(
+                                vm.compareMode
+                                    ? DesignTokens.Theme.Accent.fg.color.opacity(0.45)
+                                    : DesignTokens.Theme.Border.hairline.color,
+                                lineWidth: 0.75
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!vm.canCompare)
+                .opacity(vm.canCompare ? 1 : 0.45)
+                .help(locale.str(vm.canCompare ? L10n.Translate.compareTooltip : L10n.Translate.compareNeedTwo))
             }
 
             // Auto-detect source badge -> Target language picker
@@ -191,13 +246,16 @@ struct TranslateView: View {
         if let notice = vm.noticeL10n {
             return locale.str(notice)
         }
-        guard let provider = vm.lastProviderId else {
-            return ""
-        }
         let src = vm.detectedSourceLang.map { TranslateViewModel.localizedLangName($0, locale: locale) }
             ?? locale.str(L10n.Translate.sourceAuto)
         let tgt = vm.resolvedTargetLang.map { TranslateViewModel.localizedLangName($0, locale: locale) }
             ?? vm.targetLang
+        if vm.compareMode && !vm.multiResults.isEmpty {
+            return "\(locale.str(L10n.Translate.compareToggle)) (\(vm.multiResults.count)) · \(src) → \(tgt)"
+        }
+        guard let provider = vm.lastProviderId else {
+            return ""
+        }
         let providerLabel: String
         if let from = vm.fallbackFromProviderId {
             let fromName = vm.providerDisplayName(from)
@@ -215,7 +273,31 @@ struct TranslateView: View {
     // MARK: - Text Mode
 
     private var textModeView: some View {
-        VStack(spacing: DesignTokens.Space.s3) {
+        VStack(spacing: DesignTokens.Space.s2) {
+            // Scene Mode pill bar
+            HStack(spacing: 8) {
+                PinSegmentedControl(
+                    options: sceneOptions,
+                    selection: $vm.scene,
+                    compact: true,
+                    onSelect: { _ in
+                        if !vm.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            vm.translateCurrentText()
+                        }
+                    }
+                )
+                .fixedSize()
+
+                if vm.showLlmSceneHint {
+                    Text(locale.str(L10n.Translate.sceneLlmHint))
+                        .font(.system(size: 11))
+                        .foregroundColor(DesignTokens.Theme.Status.warning.color)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 0)
+            }
+
             ZStack(alignment: .topTrailing) {
                 TextEditor(text: $vm.sourceText)
                     .font(.system(size: 14))
@@ -230,7 +312,7 @@ struct TranslateView: View {
                         RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
                             .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 0.75)
                     )
-                    .frame(minHeight: 112)
+                    .frame(minHeight: 96, maxHeight: vm.compareMode ? 120 : 180)
 
                 if !vm.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let isSpeakingSrc = speech.activeTarget == .source
@@ -256,6 +338,137 @@ struct TranslateView: View {
                 }
             }
 
+            if vm.compareMode && vm.canCompare {
+                compareResultsView
+            } else {
+                singleResultCard
+            }
+        }
+    }
+
+    private var compareResultsView: some View {
+        Group {
+            if vm.isLoading {
+                VStack(alignment: .leading, spacing: 8) {
+                    PinSkeletonView(lineCount: 3)
+                    Spacer(minLength: 0)
+                }
+                .padding(DesignTokens.Space.s3)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    DesignTokens.Theme.Card.rest.color,
+                    in: RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
+                        .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 0.75)
+                )
+            } else {
+                ScrollView {
+                    VStack(spacing: DesignTokens.Space.s2) {
+                        ForEach(vm.multiResults) { item in
+                            compareCard(item)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func compareCard(_ item: MultiTranslateItem) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(item.provider_name)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(DesignTokens.Theme.Text.primary.color)
+                Text("\(item.duration_ms)ms")
+                    .font(DesignTokens.TypeScale.mono.swiftUIFont)
+                    .foregroundColor(DesignTokens.Theme.Text.tertiary.color)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(
+                        DesignTokens.Theme.Control.track.color,
+                        in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    )
+                Spacer()
+
+                if let text = item.translated_text, !text.isEmpty {
+                    Button {
+                        vm.toggleSpeakSpecificResult(text, lang: item.resolved_target_lang)
+                    } label: {
+                        Image(systemName: PinClipIcons.speak)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                            .frame(width: 22, height: 20)
+                            .background(DesignTokens.Theme.Control.track.color, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help(locale.str(L10n.Translate.speakResult))
+
+                    Button {
+                        vm.pinSpecificText(text)
+                    } label: {
+                        Image(systemName: PinClipIcons.pin)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                            .frame(width: 22, height: 20)
+                            .background(DesignTokens.Theme.Control.track.color, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help(locale.str(L10n.Translate.pinTooltip))
+
+                    Button {
+                        vm.replaceOriginalWith(text)
+                    } label: {
+                        Text(locale.str(L10n.Translate.replaceOriginal))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(DesignTokens.Theme.Accent.fg.color)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(DesignTokens.Theme.Accent.soft.color, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help(locale.str(L10n.Translate.replaceTooltipMac))
+
+                    Button {
+                        vm.copySpecificText(text)
+                    } label: {
+                        Text(locale.str(L10n.Common.copy))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(DesignTokens.Theme.Text.secondary.color)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(DesignTokens.Theme.Control.track.color, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if let err = item.error {
+                Text(err)
+                    .font(DesignTokens.TypeScale.caption.swiftUIFont)
+                    .foregroundColor(DesignTokens.Theme.Status.danger.color)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let text = item.translated_text {
+                Text(text)
+                    .font(.system(size: 13.5))
+                    .foregroundColor(DesignTokens.Theme.Text.primary.color)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(DesignTokens.Space.s3)
+        .background(
+            DesignTokens.Theme.Card.rest.color,
+            in: RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
+                .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 0.75)
+        )
+    }
+
+    private var singleResultCard: some View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text(locale.str(L10n.Translate.resultLabel))
@@ -509,7 +722,6 @@ struct TranslateView: View {
                 RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
                     .stroke(DesignTokens.Theme.Border.hairline.color, lineWidth: 0.75)
             )
-        }
     }
 
     // MARK: - Image Mode
