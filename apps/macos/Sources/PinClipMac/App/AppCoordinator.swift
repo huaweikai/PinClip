@@ -1209,7 +1209,7 @@ final class AppCoordinator: NSObject {
             return false
         }
         pinControllers[id] = pin
-        pin.show()
+        pin.start(hidden: arePinsHidden)
         refreshStatusMenu()
         return true
     }
@@ -1280,7 +1280,7 @@ final class AppCoordinator: NSObject {
             }
         )
         textPinControllers[id] = controller
-        controller.show()
+        controller.start(hidden: arePinsHidden)
         refreshStatusMenu()
     }
 
@@ -1921,8 +1921,8 @@ private final class PinPanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    func show() {
-        panel.makeKeyAndOrderFront(nil)
+    func start(hidden: Bool) {
+        if !hidden { panel.makeKeyAndOrderFront(nil) }
         viewModel.isFocused = panel.isKeyWindow
         installKeyMonitor()
     }

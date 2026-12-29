@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import SwiftUI
 
 /// High-performance AppKit CoreGraphics annotation canvas:
@@ -18,6 +19,14 @@ struct AnnotationCanvasView: NSViewRepresentable {
 }
 
 final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
+    private struct AnnotationDrag {
+        let id: Int
+        let original: AnnotationItem
+        let bounds: CGRect
+        let anchor: CGPoint
+        let handle: AnnotationResizeHandle?
+    }
+
     private let vm: EditorViewModel
     var textPlaceholder: String
     private var lastRevision: Int = -1
@@ -26,6 +35,9 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
     private var dragStartImgPt: CGPoint?
     private var dragPointsImg: [CGPoint] = []
     private var activePreviewItem: AnnotationItem?
+    private var selectedAnnotationID: Int?
+    private var annotationDrag: AnnotationDrag?
+    private var transformedPreview: AnnotationItem?
 
     private weak var inlineTextField: NSTextField?
     private var inlineTextImgOrigin: CGPoint?
@@ -40,7 +52,11 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
         self.textPlaceholder = textPlaceholder
         super.init(frame: .zero)
         wantsLayer = true
-        vm.commitPendingTextEdit = { [weak self] in self?.commitInlineTextIfNeeded() }
+        vm.commitPendingCanvasEdit = { [weak self] in
+            self?.finishAnnotationDrag(commit: true)
+            self?.finishDrawing()
+            self?.commitInlineTextIfNeeded()
+        }
     }
 
     @available(*, unavailable)
@@ -86,7 +102,7 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
         ctx.restoreGState()
 
         // Draw ONLY the active in-progress stroke on top in scaled image-pixel space
-        if let active = activePreviewItem {
+        if let active = transformedPreview ?? activePreviewItem {
             ctx.saveGState()
             ctx.clip(to: imgRect)
             ctx.translateBy(x: imgRect.minX, y: imgRect.minY)
@@ -96,6 +112,10 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
             )
             vm.drawAnnotation(active, in: ctx)
             ctx.restoreGState()
+        }
+
+        if !ocrActive, let selected = selectedAnnotationInView(imgRect: imgRect), editingTextTarget == nil {
+            drawSelection(selected, in: ctx)
         }
     }
 
@@ -109,13 +129,34 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
         let imgRect = currentImageRect
         guard imgRect.contains(viewPt) else { return }
 
+        window?.makeFirstResponder(self)
         let imgPt = viewToImagePoint(viewPt, imgRect: imgRect)
+        let textHit = vm.hitTextAnnotation(at: imgPt)
 
-        // Double-clicking an existing text annotation opens it for in-place editing
-        if event.clickCount == 2, let hit = vm.hitTextAnnotation(at: imgPt) {
+        if event.clickCount == 2, let hit = textHit {
+            selectedAnnotationID = hit.id
             beginEditingTextAnnotation(hit, imgRect: imgRect)
             return
         }
+
+        if let id = selectedAnnotationID, let bounds = selectedAnnotationInView(imgRect: imgRect) {
+            if let handle = AnnotationGeometry.hitHandle(at: viewPt, in: bounds, radius: DesignTokens.Space.s2) {
+                beginAnnotationDrag(id: id, anchor: imgPt, handle: handle)
+                return
+            }
+            if textHit == nil && bounds.contains(viewPt) {
+                beginAnnotationDrag(id: id, anchor: imgPt, handle: nil)
+                return
+            }
+        }
+
+        let tolerance = DesignTokens.Space.s1 * CGFloat(vm.imageWidth) / imgRect.width
+        if let id = textHit?.id ?? vm.hitAnnotation(at: imgPt, tolerance: tolerance) {
+            beginAnnotationDrag(id: id, anchor: imgPt, handle: nil)
+            return
+        }
+        selectedAnnotationID = nil
+        needsDisplay = true
 
         if vm.activeTool == .text {
             beginInlineTextInput(atViewPoint: viewPt, imagePoint: imgPt, imgRect: imgRect)
@@ -125,7 +166,7 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
         if vm.activeTool == .step {
             let scaleToImg = CGFloat(vm.imageWidth) / max(imgRect.width, 1)
             let diameter = max(24, vm.activeStrokeWidth * 7.2) * scaleToImg
-            vm.commit(.step(imgPt, vm.nextStepNumber, vm.activeColor, diameter))
+            selectedAnnotationID = vm.commit(.step(imgPt, vm.nextStepNumber, vm.activeColor, diameter))
             return
         }
 
@@ -135,15 +176,20 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard !ocrActive, let start = dragStartImgPt else { return }
+        guard !ocrActive else { return }
         let viewPt = convert(event.locationInWindow, from: nil)
         let imgRect = currentImageRect
+        let scaleToImg = CGFloat(vm.imageWidth) / max(imgRect.width, 1)
+        if annotationDrag != nil {
+            updateAnnotationDrag(to: viewToImagePoint(viewPt, imgRect: imgRect), scaleToImg: scaleToImg)
+            return
+        }
+        guard let start = dragStartImgPt else { return }
         let clampedViewPt = CGPoint(
             x: min(max(viewPt.x, imgRect.minX), imgRect.maxX),
             y: min(max(viewPt.y, imgRect.minY), imgRect.maxY)
         )
         let imgPt = viewToImagePoint(clampedViewPt, imgRect: imgRect)
-        let scaleToImg = CGFloat(vm.imageWidth) / max(imgRect.width, 1)
         let pixelStroke = vm.activeStrokeWidth * scaleToImg
 
         let shiftHeld = event.modifierFlags.contains(.shift)
@@ -159,11 +205,13 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
             activePreviewItem = .rect(rect, vm.activeColor, pixelStroke)
 
         case .ellipse:
-            let rect = Self.constrainedRect(from: start, to: imgPt, square: shiftHeld)
+            let rect = AnnotationGeometry.constrainedEllipseRect(from: start, to: imgPt, in: imageBounds, circle: shiftHeld)
             activePreviewItem = .ellipse(rect, vm.activeColor, pixelStroke)
 
         case .line:
-            let end = shiftHeld ? Self.snappedAnglePoint(from: start, to: imgPt) : imgPt
+            let end = shiftHeld
+                ? AnnotationGeometry.snappedLineEnd(from: start, to: viewToImagePoint(viewPt, imgRect: imgRect), in: imageBounds)
+                : imgPt
             activePreviewItem = .line(start, end, vm.activeColor, pixelStroke)
 
         case .arrow:
@@ -205,12 +253,135 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
 
     override func mouseUp(with event: NSEvent) {
         guard !ocrActive else { return }
+        finishAnnotationDrag(commit: true)
+        finishDrawing()
+    }
+
+    private func finishDrawing() {
+        guard dragStartImgPt != nil else { return }
         if let item = activePreviewItem {
-            vm.commit(item)
+            selectedAnnotationID = vm.commit(item)
         }
         dragStartImgPt = nil
         dragPointsImg.removeAll()
         activePreviewItem = nil
+        needsDisplay = true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard !ocrActive, inlineTextField == nil, let id = selectedAnnotationID,
+              let item = vm.annotation(id: id), modifiers.subtracting(.shift).isEmpty else {
+            super.keyDown(with: event)
+            return
+        }
+
+        let step = (modifiers.contains(.shift) ? 10.0 : 1.0) * CGFloat(vm.imageWidth) / max(currentImageRect.width, 1)
+        let offset: CGPoint
+        switch Int(event.keyCode) {
+        case kVK_Escape:
+            finishAnnotationDrag(commit: false)
+            selectedAnnotationID = nil
+            needsDisplay = true
+            return
+        case kVK_Delete, kVK_ForwardDelete:
+            finishAnnotationDrag(commit: false)
+            vm.removeAnnotation(id: id)
+            selectedAnnotationID = nil
+            needsDisplay = true
+            return
+        case kVK_LeftArrow: offset = CGPoint(x: -step, y: 0)
+        case kVK_RightArrow: offset = CGPoint(x: step, y: 0)
+        case kVK_UpArrow: offset = CGPoint(x: 0, y: -step)
+        case kVK_DownArrow: offset = CGPoint(x: 0, y: step)
+        default:
+            super.keyDown(with: event)
+            return
+        }
+        finishAnnotationDrag(commit: false)
+        let source = AnnotationGeometry.annotationBounds(for: item)
+        let target = AnnotationGeometry.moveBounds(source, by: offset, in: imageBounds)
+        if source != target {
+            vm.replaceAnnotation(id: id, with: AnnotationGeometry.transformedAnnotation(item, from: source, to: target, limit: imageBounds))
+        }
+    }
+
+    private var imageBounds: CGRect {
+        CGRect(x: 0, y: 0, width: vm.imageWidth, height: vm.imageHeight)
+    }
+
+    private func selectedAnnotationInView(imgRect: CGRect) -> CGRect? {
+        guard let id = selectedAnnotationID, let item = transformedPreview ?? vm.annotation(id: id) else { return nil }
+        let scale = imgRect.width / CGFloat(vm.imageWidth)
+        let bounds = AnnotationGeometry.annotationBounds(for: item)
+        return CGRect(
+            x: imgRect.minX + bounds.minX * scale, y: imgRect.minY + bounds.minY * scale,
+            width: bounds.width * scale, height: bounds.height * scale
+        )
+    }
+
+    private func drawSelection(_ rect: CGRect, in ctx: CGContext) {
+        let accent = DesignTokens.Theme.Capture.active.dark.cgColor
+        let radius = DesignTokens.Space.s1
+        ctx.saveGState()
+        ctx.setStrokeColor(accent)
+        ctx.setLineDash(phase: 0, lengths: [DesignTokens.Space.s1, DesignTokens.Space.s1])
+        ctx.stroke(rect.insetBy(dx: -radius, dy: -radius))
+        ctx.setLineDash(phase: 0, lengths: [])
+        ctx.setFillColor(DesignTokens.Theme.Text.onAccent.dark.cgColor)
+        for handle in AnnotationResizeHandle.allCases {
+            let center = AnnotationGeometry.handlePoint(for: handle, in: rect)
+            let dot = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+            ctx.fillEllipse(in: dot)
+            ctx.strokeEllipse(in: dot)
+        }
+        ctx.restoreGState()
+    }
+
+    private func beginAnnotationDrag(id: Int, anchor: CGPoint, handle: AnnotationResizeHandle?) {
+        guard let item = vm.annotation(id: id) else { return }
+        selectedAnnotationID = id
+        annotationDrag = AnnotationDrag(
+            id: id, original: item, bounds: AnnotationGeometry.annotationBounds(for: item), anchor: anchor, handle: handle
+        )
+        needsDisplay = true
+    }
+
+    private func updateAnnotationDrag(to point: CGPoint, scaleToImg: CGFloat) {
+        guard let drag = annotationDrag else { return }
+        let delta = CGPoint(x: point.x - drag.anchor.x, y: point.y - drag.anchor.y)
+        if transformedPreview == nil && hypot(delta.x, delta.y) < DesignTokens.Space.s1 * scaleToImg { return }
+        let target: CGRect
+        if let handle = drag.handle {
+            target = AnnotationGeometry.applyAnnotationResize(
+                initial: drag.bounds, handle: handle, delta: delta, limit: imageBounds,
+                minimumSize: DesignTokens.Space.s4 * scaleToImg
+            )
+        } else {
+            target = AnnotationGeometry.moveBounds(drag.bounds, by: delta, in: imageBounds)
+        }
+        if target == drag.bounds || delta == .zero {
+            if transformedPreview != nil {
+                transformedPreview = nil
+                vm.setEditingHiddenIndex(nil)
+                needsDisplay = true
+            }
+            return
+        }
+        if transformedPreview == nil { vm.beginAnnotationPreview(id: drag.id) }
+        transformedPreview = AnnotationGeometry.transformedAnnotation(drag.original, from: drag.bounds, to: target, limit: imageBounds)
+        needsDisplay = true
+    }
+
+    private func finishAnnotationDrag(commit: Bool) {
+        guard let drag = annotationDrag else { return }
+        let preview = transformedPreview
+        annotationDrag = nil
+        transformedPreview = nil
+        if let preview {
+            if commit { vm.replaceAnnotation(id: drag.id, with: preview) }
+            else { vm.setEditingHiddenIndex(nil) }
+        }
         needsDisplay = true
     }
 
@@ -253,7 +424,7 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
     }
 
     private func beginEditingTextAnnotation(
-        _ hit: (index: Int, origin: CGPoint, text: String, color: NSColor, fontSize: CGFloat),
+        _ hit: (id: Int, index: Int, origin: CGPoint, text: String, color: NSColor, fontSize: CGFloat),
         imgRect: CGRect
     ) {
         let scaleFromImg = imgRect.width / max(CGFloat(vm.imageWidth), 1)
@@ -311,7 +482,7 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
         if let target {
             vm.updateTextAnnotation(at: target.index, newText: text, color: target.color)
         } else if !text.isEmpty {
-            vm.commit(.text(origin, text, vm.activeColor, pixelFontSize))
+            selectedAnnotationID = vm.commit(.text(origin, text, vm.activeColor, pixelFontSize))
         }
     }
 
@@ -327,33 +498,6 @@ final class AnnotationCanvasNSView: NSView, NSTextFieldDelegate {
         if hadEditing {
             vm.setEditingHiddenIndex(nil)
         }
-    }
-
-    private static func constrainedRect(from start: CGPoint, to end: CGPoint, square: Bool) -> CGRect {
-        var dx = end.x - start.x
-        var dy = end.y - start.y
-        if square {
-            let side = max(abs(dx), abs(dy))
-            dx = dx < 0 ? -side : side
-            dy = dy < 0 ? -side : side
-        }
-        let target = CGPoint(x: start.x + dx, y: start.y + dy)
-        return CGRect(
-            x: min(start.x, target.x),
-            y: min(start.y, target.y),
-            width: abs(target.x - start.x),
-            height: abs(target.y - start.y)
-        )
-    }
-
-    private static func snappedAnglePoint(from start: CGPoint, to end: CGPoint) -> CGPoint {
-        let dx = end.x - start.x
-        let dy = end.y - start.y
-        let len = hypot(dx, dy)
-        guard len > 1 else { return end }
-        let angle = atan2(dy, dx)
-        let snapped = (angle / (.pi / 4)).rounded() * (.pi / 4)
-        return CGPoint(x: start.x + cos(snapped) * len, y: start.y + sin(snapped) * len)
     }
 
     private func viewToImagePoint(_ pt: CGPoint, imgRect: CGRect) -> CGPoint {

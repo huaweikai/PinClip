@@ -42,6 +42,10 @@
 
         <!-- Image + Annotation Stage with Centered Bottom Floating Toolbar (L2 capsule, §4.4) -->
         <Grid Grid.Row="1" Margin="14,2,14,10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
             <Border x:Name="StageBorder"
                     CornerRadius="{StaticResource PinRadiusCard}"
                     Background="{DynamicResource PinSidebarBrush}"
@@ -50,21 +54,27 @@
                     ClipToBounds="True"
                     SizeChanged="StageBorder_SizeChanged">
                 <Viewbox x:Name="StageViewbox" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Grid x:Name="ExportContainer" ClipToBounds="True">
-                        <Image x:Name="BaseImage" Stretch="Fill" />
-                        <Canvas x:Name="AnnotationCanvas"
-                                Background="Transparent"
-                                MouseLeftButtonDown="AnnotationCanvas_MouseLeftButtonDown"
-                                MouseMove="AnnotationCanvas_MouseMove"
-                                MouseLeftButtonUp="AnnotationCanvas_MouseLeftButtonUp" />
-                        <Canvas x:Name="OcrCanvas" Visibility="Collapsed" />
-                        <controls:PinScanBeam x:Name="OcrScanBeam" Panel.ZIndex="8" />
+                    <Grid>
+                        <Grid x:Name="ExportContainer" ClipToBounds="True">
+                            <Image x:Name="BaseImage" Stretch="Fill" />
+                            <Canvas x:Name="AnnotationCanvas"
+                                    Focusable="True"
+                                    Background="Transparent"
+                                    MouseLeftButtonDown="AnnotationCanvas_MouseLeftButtonDown"
+                                    MouseMove="AnnotationCanvas_MouseMove"
+                                    MouseLeftButtonUp="AnnotationCanvas_MouseLeftButtonUp"
+                                    LostMouseCapture="AnnotationCanvas_LostMouseCapture" />
+                            <Canvas x:Name="OcrCanvas" Visibility="Collapsed" />
+                            <controls:PinScanBeam x:Name="OcrScanBeam" Panel.ZIndex="8" />
+                        </Grid>
+                        <Canvas x:Name="SelectionCanvas" IsHitTestVisible="False" />
                     </Grid>
                 </Viewbox>
             </Border>
 
             <!-- Floating Capsule Annotation Toolbar (D6: bottom centered L2 capsule) -->
             <Border x:Name="FloatingToolbar"
+                    Grid.Row="1"
                     Style="{StaticResource PinFloatingToolbarStyle}"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Bottom"
@@ -74,7 +84,7 @@
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.18" Color="#000000" />
                 </Border.Effect>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <controls:PinSegmented x:Name="ToolSegment" VerticalAlignment="Center" />
 
                     <Border Width="1" Height="18" Background="{DynamicResource PinDividerBrush}" Margin="8,0" />
@@ -98,13 +108,13 @@
                             <TextBlock Text="OCR" FontSize="11.5" VerticalAlignment="Center" />
                         </StackPanel>
                     </ToggleButton>
-                </StackPanel>
+                </WrapPanel>
             </Border>
         </Grid>
 
         <!-- Bottom Action Bar -->
         <Grid Grid.Row="2" Margin="14,0,14,14">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="TranslateBtn" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="TranslateBtn_Click">
                     <StackPanel Orientation="Horizontal">
                         <controls:PinVectorIcon IconName="translate" IconSize="13.5" Margin="0,0,6,0" />
@@ -129,7 +139,7 @@
                         <TextBlock x:Name="CopyBtnLabel" Text="复制并完成" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
-            </StackPanel>
+            </WrapPanel>
         </Grid>
 
         <controls:PinHUD x:Name="HudLayer"

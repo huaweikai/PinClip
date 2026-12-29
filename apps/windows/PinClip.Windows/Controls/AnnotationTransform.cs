@@ -1,9 +1,23 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
 namespace PinClip.Windows.Controls;
+
+internal enum AnnotationResizeHandle
+{
+    None,
+    TopLeft,
+    Top,
+    TopRight,
+    Right,
+    BottomRight,
+    Bottom,
+    BottomLeft,
+    Left
+}
 
 /// <summary>
 /// Geometry helpers for editable screenshot annotations: bounds, state snapshots and affine transforms.
@@ -11,6 +25,198 @@ namespace PinClip.Windows.Controls;
 /// </summary>
 internal static class AnnotationTransform
 {
+    public static readonly AnnotationResizeHandle[] AnnotationHandleKinds =
+    [
+        AnnotationResizeHandle.TopLeft,
+        AnnotationResizeHandle.Top,
+        AnnotationResizeHandle.TopRight,
+        AnnotationResizeHandle.Right,
+        AnnotationResizeHandle.BottomRight,
+        AnnotationResizeHandle.Bottom,
+        AnnotationResizeHandle.BottomLeft,
+        AnnotationResizeHandle.Left
+    ];
+
+    public static Point AnnotationHandlePoint(Rect rect, AnnotationResizeHandle handle) => handle switch
+    {
+        AnnotationResizeHandle.TopLeft => new Point(rect.Left, rect.Top),
+        AnnotationResizeHandle.Top => new Point(rect.Left + rect.Width / 2, rect.Top),
+        AnnotationResizeHandle.TopRight => new Point(rect.Right, rect.Top),
+        AnnotationResizeHandle.Right => new Point(rect.Right, rect.Top + rect.Height / 2),
+        AnnotationResizeHandle.BottomRight => new Point(rect.Right, rect.Bottom),
+        AnnotationResizeHandle.Bottom => new Point(rect.Left + rect.Width / 2, rect.Bottom),
+        AnnotationResizeHandle.BottomLeft => new Point(rect.Left, rect.Bottom),
+        AnnotationResizeHandle.Left => new Point(rect.Left, rect.Top + rect.Height / 2),
+        _ => new Point(rect.Left, rect.Top),
+    };
+
+    public static Cursor CursorForResizeHandle(AnnotationResizeHandle handle) => handle switch
+    {
+        AnnotationResizeHandle.TopLeft or AnnotationResizeHandle.BottomRight => Cursors.SizeNWSE,
+        AnnotationResizeHandle.TopRight or AnnotationResizeHandle.BottomLeft => Cursors.SizeNESW,
+        AnnotationResizeHandle.Top or AnnotationResizeHandle.Bottom => Cursors.SizeNS,
+        AnnotationResizeHandle.Left or AnnotationResizeHandle.Right => Cursors.SizeWE,
+        _ => Cursors.Cross,
+    };
+
+    public static Rect ClampRectInto(Rect rect, Rect bounds)
+    {
+        double w = Math.Min(rect.Width, bounds.Width);
+        double h = Math.Min(rect.Height, bounds.Height);
+        double x = Math.Clamp(rect.X, bounds.Left, Math.Max(bounds.Left, bounds.Right - w));
+        double y = Math.Clamp(rect.Y, bounds.Top, Math.Max(bounds.Top, bounds.Bottom - h));
+        return new Rect(x, y, w, h);
+    }
+
+    public static Rect MoveBounds(Rect rect, Vector delta, Rect limit)
+    {
+        static double Position(double origin, double distance, double low, double high) =>
+            Math.Clamp(origin + distance, Math.Min(origin, Math.Min(low, high)), Math.Max(origin, Math.Max(low, high)));
+
+        return new Rect(
+            Position(rect.Left, delta.X, limit.Left, limit.Right - rect.Width),
+            Position(rect.Top, delta.Y, limit.Top, limit.Bottom - rect.Height),
+            rect.Width, rect.Height);
+    }
+
+    public static Rect ResizeAnnotationBounds(Rect initial, AnnotationResizeHandle handle, Vector delta, Rect limit,
+        double minimumSize = PinClip.Windows.Generated.DesignTokens.Space.S4)
+    {
+        double minX = initial.Left;
+        double minY = initial.Top;
+        double maxX = initial.Right;
+        double maxY = initial.Bottom;
+
+        switch (handle)
+        {
+            case AnnotationResizeHandle.TopLeft: minX += delta.X; minY += delta.Y; break;
+            case AnnotationResizeHandle.Top: minY += delta.Y; break;
+            case AnnotationResizeHandle.TopRight: maxX += delta.X; minY += delta.Y; break;
+            case AnnotationResizeHandle.Right: maxX += delta.X; break;
+            case AnnotationResizeHandle.BottomRight: maxX += delta.X; maxY += delta.Y; break;
+            case AnnotationResizeHandle.Bottom: maxY += delta.Y; break;
+            case AnnotationResizeHandle.BottomLeft: minX += delta.X; maxY += delta.Y; break;
+            case AnnotationResizeHandle.Left: minX += delta.X; break;
+        }
+
+        double left = Math.Clamp(Math.Min(minX, maxX), limit.Left, limit.Right);
+        double right = Math.Clamp(Math.Max(minX, maxX), limit.Left, limit.Right);
+        double top = Math.Clamp(Math.Min(minY, maxY), limit.Top, limit.Bottom);
+        double bottom = Math.Clamp(Math.Max(minY, maxY), limit.Top, limit.Bottom);
+        double minSize = Math.Min(minimumSize, Math.Min(limit.Width, limit.Height));
+
+        if (right - left < minSize && handle is not (AnnotationResizeHandle.Top or AnnotationResizeHandle.Bottom))
+        {
+            if (handle is AnnotationResizeHandle.Left or AnnotationResizeHandle.TopLeft or AnnotationResizeHandle.BottomLeft)
+                left = Math.Max(limit.Left, right - minSize);
+            else
+                right = Math.Min(limit.Right, left + minSize);
+        }
+        if (bottom - top < minSize && handle is not (AnnotationResizeHandle.Left or AnnotationResizeHandle.Right))
+        {
+            if (handle is AnnotationResizeHandle.Top or AnnotationResizeHandle.TopLeft or AnnotationResizeHandle.TopRight)
+                top = Math.Max(limit.Top, bottom - minSize);
+            else
+                bottom = Math.Min(limit.Bottom, top + minSize);
+        }
+
+        return new Rect(left, top, Math.Max(1, right - left), Math.Max(1, bottom - top));
+    }
+
+    public static Rect MakeConstrainedRect(Point start, Point end, bool square, Rect limit)
+    {
+        double dx = end.X - start.X;
+        double dy = end.Y - start.Y;
+        if (square)
+        {
+            double maxSideX = dx < 0 ? (start.X - limit.Left) : (limit.Right - start.X);
+            double maxSideY = dy < 0 ? (start.Y - limit.Top) : (limit.Bottom - start.Y);
+            double side = Math.Min(Math.Max(Math.Abs(dx), Math.Abs(dy)), Math.Max(0, Math.Min(maxSideX, maxSideY)));
+            dx = dx < 0 ? -side : side;
+            dy = dy < 0 ? -side : side;
+        }
+        var target = new Point(
+            Math.Clamp(start.X + dx, limit.Left, limit.Right),
+            Math.Clamp(start.Y + dy, limit.Top, limit.Bottom));
+        return new Rect(start, target);
+    }
+
+    public static Point SnapLineAngle(Point start, Point end, Rect limit)
+    {
+        var delta = end - start;
+        if (delta.Length == 0) return start;
+        double angle = Math.Round(Math.Atan2(delta.Y, delta.X) / (Math.PI / 4.0), MidpointRounding.AwayFromZero) * (Math.PI / 4.0);
+        double x = Math.Round(Math.Cos(angle));
+        double y = Math.Round(Math.Sin(angle));
+        double maxX = x > 0 ? limit.Right - start.X : x < 0 ? start.X - limit.Left : double.PositiveInfinity;
+        double maxY = y > 0 ? limit.Bottom - start.Y : y < 0 ? start.Y - limit.Top : double.PositiveInfinity;
+        // Shorten along the snapped direction so hitting a boundary cannot change the angle.
+        double distance = Math.Max(0, Math.Min(delta.Length / Math.Sqrt(x * x + y * y), Math.Min(maxX, maxY)));
+        return new Point(start.X + x * distance, start.Y + y * distance);
+    }
+
+    private static readonly DoubleCollection AnnotationDashArray = CreateDashArray();
+
+    private static DoubleCollection CreateDashArray()
+    {
+        var array = new DoubleCollection { 4, 3 };
+        array.Freeze();
+        return array;
+    }
+
+    public static void DrawAdorner(Canvas canvas, Rect bounds)
+    {
+        if (canvas.Children.Count == 0)
+        {
+            var selectionOutline = new Rectangle
+            {
+                StrokeThickness = 1.2,
+                StrokeDashArray = AnnotationDashArray,
+                RadiusX = 3,
+                RadiusY = 3,
+            };
+            selectionOutline.SetResourceReference(Shape.StrokeProperty, "PinCaptureActiveBrush");
+            canvas.Children.Add(selectionOutline);
+            foreach (var _ in AnnotationHandleKinds)
+            {
+                var handle = new Rectangle
+                {
+                    Width = 8,
+                    Height = 8,
+                    Fill = System.Windows.Media.Brushes.White,
+                    StrokeThickness = 1.4,
+                    RadiusX = 1.5,
+                    RadiusY = 1.5,
+                };
+                handle.SetResourceReference(Shape.StrokeProperty, "PinCaptureActiveBrush");
+                canvas.Children.Add(handle);
+            }
+        }
+
+        var outline = (Rectangle)canvas.Children[0];
+        outline.Width = bounds.Width + 8;
+        outline.Height = bounds.Height + 8;
+        Canvas.SetLeft(outline, bounds.X - 4);
+        Canvas.SetTop(outline, bounds.Y - 4);
+        for (int i = 0; i < AnnotationHandleKinds.Length; i++)
+        {
+            var center = AnnotationHandlePoint(bounds, AnnotationHandleKinds[i]);
+            var dot = canvas.Children[i + 1];
+            Canvas.SetLeft(dot, center.X - 4);
+            Canvas.SetTop(dot, center.Y - 4);
+        }
+    }
+
+    public static AnnotationResizeHandle HitTestHandle(Rect bounds, Point point, double radius)
+    {
+        foreach (var handle in AnnotationHandleKinds)
+        {
+            var center = AnnotationHandlePoint(bounds, handle);
+            if (Math.Abs(point.X - center.X) <= radius && Math.Abs(point.Y - center.Y) <= radius) return handle;
+        }
+        return AnnotationResizeHandle.None;
+    }
+
     internal sealed class Snapshot
     {
         internal UIElement Element { get; init; } = null!;
@@ -178,6 +384,18 @@ internal static class AnnotationTransform
             default:
                 return null;
         }
+    }
+
+    public static void Restore(Snapshot snapshot)
+    {
+        if (snapshot.Element is TextBlock text)
+        {
+            text.FontSize = snapshot.FontSize;
+            Canvas.SetLeft(text, snapshot.Bounds.X);
+            Canvas.SetTop(text, snapshot.Bounds.Y);
+            return;
+        }
+        ApplyTransform(snapshot, snapshot.Bounds, snapshot.Bounds);
     }
 
     public static bool ApplyTransform(Snapshot snapshot, Rect target, Rect limit)

@@ -19,6 +19,15 @@ enum BeautifyPreset: String, CaseIterable {
         }
     }
 
+    var style: DesignTokens.CaptureBeautify.Style {
+        switch self {
+        case .aurora: return DesignTokens.CaptureBeautify.aurora
+        case .auroraDark: return DesignTokens.CaptureBeautify.auroraDark
+        case .minimalLight: return DesignTokens.CaptureBeautify.minimalLight
+        case .transparent: return DesignTokens.CaptureBeautify.transparent
+        }
+    }
+
     func next() -> BeautifyPreset {
         let all = Self.allCases
         guard let idx = all.firstIndex(of: self) else { return .aurora }
@@ -129,10 +138,15 @@ enum AnnotationRenderer {
         guard srcW >= 4, srcH >= 4 else { return nil }
 
         let scale = max(1.0, backingScale)
-        let pad = round(min(max(min(srcW, srcH) * 0.065, 24 * scale), 64 * scale))
+        let metrics = DesignTokens.CaptureBeautify.self
+        let style = preset.style
+        let pad = round(min(
+            max(min(srcW, srcH) * metrics.paddingFraction, metrics.minimumPadding * scale),
+            metrics.maximumPadding * scale
+        ))
         let outW = Int(srcW + pad * 2)
         let outH = Int(srcH + pad * 2)
-        let cornerRadius = round(12 * scale)
+        let cornerRadius = round(metrics.cornerRadius * scale)
 
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
@@ -146,63 +160,36 @@ enum AnnotationRenderer {
         ) else { return nil }
 
         let fullRect = CGRect(x: 0, y: 0, width: outW, height: outH)
-        switch preset {
-        case .aurora:
-            let c1 = DesignTokens.Aurora.start.cgColor(isDark: false)
-            let c2 = DesignTokens.Aurora.mid.cgColor(isDark: false)
-            let c3 = DesignTokens.Aurora.end.cgColor(isDark: false)
-            if let grad = CGGradient(colorsSpace: colorSpace, colors: [c1, c2, c3] as CFArray, locations: [0.0, 0.52, 1.0]) {
-                ctx.drawLinearGradient(
-                    grad,
-                    start: CGPoint(x: 0, y: CGFloat(outH)),
-                    end: CGPoint(x: CGFloat(outW), y: 0),
-                    options: []
-                )
-            }
-            ctx.setFillColor(NSColor.white.withAlphaComponent(0.74).cgColor)
+        ctx.clear(fullRect)
+        if !style.gradient.isEmpty,
+           let gradient = CGGradient(
+               colorsSpace: colorSpace,
+               colors: style.gradient.map { $0.color.cgColor } as CFArray,
+               locations: style.gradient.map { $0.location }
+           ) {
+            ctx.drawLinearGradient(
+                gradient,
+                start: CGPoint(x: 0, y: CGFloat(outH)),
+                end: CGPoint(x: CGFloat(outW), y: 0),
+                options: []
+            )
+        }
+        if style.veil.alphaComponent > 0 {
+            ctx.setFillColor(style.veil.cgColor)
             ctx.fill(fullRect)
-
-        case .auroraDark:
-            let d1 = NSColor(srgbRed: 0.059, green: 0.090, blue: 0.165, alpha: 1.0).cgColor
-            let d2 = NSColor(srgbRed: 0.118, green: 0.106, blue: 0.294, alpha: 1.0).cgColor
-            let d3 = NSColor(srgbRed: 0.192, green: 0.180, blue: 0.506, alpha: 1.0).cgColor
-            if let grad = CGGradient(colorsSpace: colorSpace, colors: [d1, d2, d3] as CFArray, locations: [0.0, 0.55, 1.0]) {
-                ctx.drawLinearGradient(
-                    grad,
-                    start: CGPoint(x: 0, y: CGFloat(outH)),
-                    end: CGPoint(x: CGFloat(outW), y: 0),
-                    options: []
-                )
-            }
-
-        case .minimalLight:
-            let m1 = NSColor(srgbRed: 0.973, green: 0.980, blue: 0.988, alpha: 1.0).cgColor
-            let m2 = NSColor(srgbRed: 0.929, green: 0.945, blue: 0.965, alpha: 1.0).cgColor
-            if let grad = CGGradient(colorsSpace: colorSpace, colors: [m1, m2] as CFArray, locations: [0.0, 1.0]) {
-                ctx.drawLinearGradient(
-                    grad,
-                    start: CGPoint(x: 0, y: CGFloat(outH)),
-                    end: CGPoint(x: CGFloat(outW), y: 0),
-                    options: []
-                )
-            }
-
-        case .transparent:
-            ctx.clear(fullRect)
         }
 
         let imgRect = CGRect(x: pad, y: pad, width: srcW, height: srcH)
         let cardPath = CGPath(roundedRect: imgRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
 
         // Elevated soft drop shadow
-        let shadowAlpha: CGFloat = preset == .auroraDark ? 0.48 : 0.26
         ctx.saveGState()
         ctx.setShadow(
-            offset: CGSize(width: 0, height: -8 * scale),
-            blur: 22 * scale,
-            color: NSColor.black.withAlphaComponent(shadowAlpha).cgColor
+            offset: CGSize(width: 0, height: -metrics.shadowOffset * scale),
+            blur: metrics.shadowBlur * scale,
+            color: style.shadow.cgColor
         )
-        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.setFillColor(metrics.cardFill.cgColor)
         ctx.addPath(cardPath)
         ctx.fillPath()
         ctx.restoreGState()
@@ -215,15 +202,9 @@ enum AnnotationRenderer {
         ctx.restoreGState()
 
         // Crisp hairline inner highlight border
-        let borderColor: CGColor = switch preset {
-        case .auroraDark: NSColor.white.withAlphaComponent(0.24).cgColor
-        case .minimalLight: NSColor.black.withAlphaComponent(0.08).cgColor
-        case .transparent: NSColor.white.withAlphaComponent(0.38).cgColor
-        case .aurora: NSColor.white.withAlphaComponent(0.65).cgColor
-        }
         ctx.saveGState()
-        ctx.setStrokeColor(borderColor)
-        ctx.setLineWidth(1.0 * scale)
+        ctx.setStrokeColor(style.border.cgColor)
+        ctx.setLineWidth(metrics.borderWidth * scale)
         ctx.addPath(cardPath)
         ctx.strokePath()
         ctx.restoreGState()

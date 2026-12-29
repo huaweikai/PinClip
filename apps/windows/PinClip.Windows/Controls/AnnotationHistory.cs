@@ -25,12 +25,7 @@ internal sealed class AnnotationHistory(UIElementCollection children)
     {
         if (text.Length == 0)
         {
-            int index = children.IndexOf(element);
-            if (index < 0) return;
-            children.RemoveAt(index);
-            Record(new Change(element,
-                () => children.Insert(Math.Min(index, children.Count), element),
-                () => children.Remove(element)));
+            Remove(element);
             return;
         }
 
@@ -46,6 +41,24 @@ internal sealed class AnnotationHistory(UIElementCollection children)
 
         SetText(text, foreground);
         Record(new Change(element, () => SetText(before, beforeColor), () => SetText(text, foreground)));
+    }
+
+    public void Remove(UIElement element)
+    {
+        int index = children.IndexOf(element);
+        if (index < 0) return;
+        children.RemoveAt(index);
+        Record(new Change(element,
+            () => children.Insert(Math.Min(index, children.Count), element),
+            () => children.Remove(element)));
+    }
+
+    public void RecordTransform(AnnotationTransform.Snapshot before, Rect target, Rect limit)
+    {
+        if (target == before.Bounds) return;
+        Record(new Change(before.Element,
+            () => AnnotationTransform.Restore(before),
+            () => AnnotationTransform.ApplyTransform(before, target, limit)));
     }
 
     public UIElement? Undo()

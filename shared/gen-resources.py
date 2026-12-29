@@ -177,6 +177,14 @@ def xaml_color(hex_str: str) -> str:
     return f"#{a:02X}{r:02X}{g:02X}{b:02X}"
 
 
+def beautify_gradient(preset: dict[str, Any], tokens: dict[str, Any]) -> list[tuple[float, str]]:
+    aurora = tokens["brand"]["aurora"]
+    return [
+        (location, aurora[color.split(".", 1)[1]]["light"] if color.startswith("aurora.") else color)
+        for location, color in preset["gradient"]
+    ]
+
+
 def swift_weight(weight: str) -> str:
     mapping = {
         "regular": ".regular",
@@ -257,6 +265,18 @@ def validate_tokens(tokens: dict[str, Any]) -> list[str]:
             parse_hex(hex_val)
         except ValueError as exc:
             errors.append(f"content_types.{name}: {exc}")
+
+    beautify = tokens["capture_beautify"]
+    for name, style in beautify["presets"].items():
+        try:
+            stops = beautify_gradient(style, tokens)
+            locations = [location for location, _ in stops]
+            if locations and (locations != sorted(set(locations)) or locations[0] != 0 or locations[-1] != 1):
+                errors.append(f"capture_beautify.{name}: gradient stops must increase from 0 to 1")
+            for color in [style["veil"], style["border"], style["shadow"], *(color for _, color in stops)]:
+                parse_hex(color)
+        except (KeyError, ValueError) as exc:
+            errors.append(f"capture_beautify.{name}: {exc}")
 
     return errors
 
@@ -398,6 +418,31 @@ def generate_swift(
         lines.append("        )")
     lines.append(f"        static let glowOpacityLight: CGFloat = {float(glow_opacity['light']):.2f}")
     lines.append(f"        static let glowOpacityDark: CGFloat = {float(glow_opacity['dark']):.2f}")
+    lines.append("    }")
+    lines.append("")
+
+    beautify = tokens["capture_beautify"]
+    lines.append("    enum CaptureBeautify {")
+    lines.append("        struct Style {")
+    lines.append("            let gradient: [(location: CGFloat, color: NSColor)]")
+    for field in ("veil", "border", "shadow"):
+        lines.append(f"            let {field}: NSColor")
+    lines.append("        }")
+    lines.append("")
+    for name, value in beautify["metrics"].items():
+        kind = "Int" if name == "shadow_layers" else "CGFloat"
+        lines.append(f"        static let {to_camel(name)}: {kind} = {value}")
+    lines.append(f'        static let cardFill = {swift_nscolor(beautify["card_fill"])}')
+    for name, style in beautify["presets"].items():
+        lines.append(f"        static let {to_camel(name)} = Style(")
+        lines.append("            gradient: [")
+        for location, color in beautify_gradient(style, tokens):
+            lines.append(f"                ({location}, {swift_nscolor(color)}),")
+        lines.append("            ],")
+        lines.append(f'            veil: {swift_nscolor(style["veil"])},')
+        lines.append(f'            border: {swift_nscolor(style["border"])},')
+        lines.append(f'            shadow: {swift_nscolor(style["shadow"])}')
+        lines.append("        )")
     lines.append("    }")
     lines.append("")
 
@@ -656,6 +701,26 @@ def generate_csharp(
     for entry in tokens["annotation_palette"]:
         lines.append(f'        {csharp_color(entry["hex"])}, // {entry["name"]}')
     lines.append("    ];")
+    lines.append("")
+
+    beautify = tokens["capture_beautify"]
+    lines.append("    public static class CaptureBeautify")
+    lines.append("    {")
+    lines.append("        public sealed record Style(")
+    lines.append("            (double Location, MediaColor Color)[] Gradient, MediaColor Veil, MediaColor Border, MediaColor Shadow);")
+    lines.append("")
+    for name, value in beautify["metrics"].items():
+        kind = "int" if name == "shadow_layers" else "double"
+        lines.append(f"        public const {kind} {to_pascal(name)} = {value};")
+    lines.append(f'        public static readonly MediaColor CardFill = {csharp_color(beautify["card_fill"])};')
+    for name, style in beautify["presets"].items():
+        lines.append(f"        public static readonly Style {to_pascal(name)} = new(")
+        lines.append("            [")
+        for location, color in beautify_gradient(style, tokens):
+            lines.append(f"                ({location}, {csharp_color(color)}),")
+        lines.append("            ],")
+        lines.append(f'            {csharp_color(style["veil"])}, {csharp_color(style["border"])}, {csharp_color(style["shadow"])});')
+    lines.append("    }")
     lines.append("")
 
     for mode_key, prop_name in [("dark", "DarkBrushes"), ("light", "LightBrushes")]:

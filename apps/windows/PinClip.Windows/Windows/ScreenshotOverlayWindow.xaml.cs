@@ -11,6 +11,7 @@ using PinClip.Windows.Controls;
 using PinClip.Windows.Core;
 using PinClip.Windows.Generated;
 using PinClip.Windows.Platform;
+using BeautifyTokens = PinClip.Windows.Generated.DesignTokens.CaptureBeautify;
 using Cursors = System.Windows.Input.Cursors;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using MediaColor = System.Windows.Media.Color;
@@ -18,6 +19,8 @@ using MouseEventArgs = System.Windows.Input.MouseEventArgs;
 using Path = System.Windows.Shapes.Path;
 using Point = System.Windows.Point;
 using Rectangle = System.Windows.Shapes.Rectangle;
+
+using ResizeHandle = PinClip.Windows.Controls.AnnotationResizeHandle;
 
 namespace PinClip.Windows.Windows;
 
@@ -35,19 +38,6 @@ public partial class ScreenshotOverlayWindow : Window
         ResizingAnnotation
     }
 
-    private enum ResizeHandle
-    {
-        None,
-        TopLeft,
-        Top,
-        TopRight,
-        Right,
-        BottomRight,
-        Bottom,
-        BottomLeft,
-        Left
-    }
-
     private const int LoupeCols = 11;
     private const int LoupeRows = 9;
     private static readonly (string Label, double Width)[] StrokePresets =
@@ -58,8 +48,6 @@ public partial class ScreenshotOverlayWindow : Window
     ];
 
     private static readonly SolidColorBrush ActiveToolBgBrush = CreateFrozenBrush(MediaColor.FromArgb(0x66, 0x3B, 0x82, 0xF6));
-    private static readonly SolidColorBrush AnnotationAccentBrush = CreateFrozenBrush(MediaColor.FromRgb(0x3B, 0x82, 0xF6));
-    private static readonly DoubleCollection AnnotationDashArray = CreateFrozenDashArray();
     private readonly SolidColorBrush _magnifierSwatchBrush = new(MediaColor.FromRgb(0, 0, 0));
 
     private static SolidColorBrush CreateFrozenBrush(MediaColor c)
@@ -67,13 +55,6 @@ public partial class ScreenshotOverlayWindow : Window
         var b = new SolidColorBrush(c);
         b.Freeze();
         return b;
-    }
-
-    private static DoubleCollection CreateFrozenDashArray()
-    {
-        var d = new DoubleCollection { 4, 3 };
-        d.Freeze();
-        return d;
     }
 
     private readonly PinClipClient _core;
@@ -893,63 +874,35 @@ public partial class ScreenshotOverlayWindow : Window
         return ResizeHandle.None;
     }
 
-    private static readonly ResizeHandle[] AnnotationHandleKinds =
-    [
-        ResizeHandle.TopLeft,
-        ResizeHandle.Top,
-        ResizeHandle.TopRight,
-        ResizeHandle.Right,
-        ResizeHandle.BottomRight,
-        ResizeHandle.Bottom,
-        ResizeHandle.BottomLeft,
-        ResizeHandle.Left
-    ];
-
-    private static Point AnnotationHandlePoint(Rect rect, ResizeHandle handle) => handle switch
-    {
-        ResizeHandle.TopLeft => new Point(rect.Left, rect.Top),
-        ResizeHandle.Top => new Point(rect.Left + rect.Width / 2, rect.Top),
-        ResizeHandle.TopRight => new Point(rect.Right, rect.Top),
-        ResizeHandle.Right => new Point(rect.Right, rect.Top + rect.Height / 2),
-        ResizeHandle.BottomRight => new Point(rect.Right, rect.Bottom),
-        ResizeHandle.Bottom => new Point(rect.Left + rect.Width / 2, rect.Bottom),
-        ResizeHandle.BottomLeft => new Point(rect.Left, rect.Bottom),
-        ResizeHandle.Left => new Point(rect.Left, rect.Top + rect.Height / 2),
-        _ => new Point(rect.Left, rect.Top),
-    };
-
-    private static Cursor CursorForResizeHandle(ResizeHandle handle) => handle switch
-    {
-        ResizeHandle.TopLeft or ResizeHandle.BottomRight => Cursors.SizeNWSE,
-        ResizeHandle.TopRight or ResizeHandle.BottomLeft => Cursors.SizeNESW,
-        ResizeHandle.Top or ResizeHandle.Bottom => Cursors.SizeNS,
-        ResizeHandle.Left or ResizeHandle.Right => Cursors.SizeWE,
-        _ => Cursors.Cross,
-    };
-
     private ResizeHandle HitTestAnnotationHandle(Point pt)
     {
         if (_selectedAnnotation is null) return ResizeHandle.None;
         if (AnnotationTransform.GetBounds(_selectedAnnotation) is not { } bounds) return ResizeHandle.None;
-        const double hitRadius = 8.0;
-        foreach (var kind in AnnotationHandleKinds)
-        {
-            var hp = AnnotationHandlePoint(bounds, kind);
-            if (Math.Abs(pt.X - hp.X) <= hitRadius && Math.Abs(pt.Y - hp.Y) <= hitRadius) return kind;
-        }
-        return ResizeHandle.None;
+        return AnnotationTransform.HitTestHandle(bounds, pt, DesignTokens.Space.S2);
     }
 
-    private UIElement? HitTestAnnotationAt(Point pt)
+    private UIElement? HitTestAnnotationAt(Point pt, bool forTextEditing = false)
     {
+        // Visible privacy masks participate in text hit testing in the same order as the preview.
+        UIElement? hit = null;
+        int hitZ = int.MinValue;
         for (int i = AnnotationCanvas.Children.Count - 1; i >= 0; i--)
         {
             var child = AnnotationCanvas.Children[i];
-            if (ReferenceEquals(child, _spotlightVeilPath)) continue;
-            if (_hidesPrivacyMasksInPreview && child is Canvas { Tag: "privacy" }) continue;
-            if (AnnotationTransform.GetBounds(child) is { } bounds && bounds.Contains(pt)) return child;
+            if (ReferenceEquals(child, _spotlightVeilPath) || child.Visibility != Visibility.Visible) continue;
+            bool isPrivacyMask = child is Canvas { Tag: "privacy" };
+            if (_hidesPrivacyMasksInPreview && isPrivacyMask) continue;
+            if (forTextEditing && child is not TextBlock && !isPrivacyMask) continue;
+            int z = Panel.GetZIndex(child);
+            if (z <= hitZ || AnnotationTransform.GetBounds(child) is not { } bounds) continue;
+            if (forTextEditing && child is TextBlock) bounds.Inflate(4, 4);
+            if (bounds.Contains(pt))
+            {
+                hit = child;
+                hitZ = z;
+            }
         }
-        return null;
+        return hit;
     }
 
     private void SetSelectedAnnotation(UIElement? element)
@@ -970,51 +923,19 @@ public partial class ScreenshotOverlayWindow : Window
 
     private void UpdateAnnotationAdorner()
     {
-        AnnotationHandleCanvas.Children.Clear();
         if (_selectedAnnotation is null || !AnnotationCanvas.Children.Contains(_selectedAnnotation)
             || _phase is not (OverlayPhase.Selected or OverlayPhase.MovingAnnotation or OverlayPhase.ResizingAnnotation))
         {
+            AnnotationHandleCanvas.Children.Clear();
             return;
         }
         if (AnnotationTransform.GetBounds(_selectedAnnotation) is not { } bounds || bounds.Width < 1 || bounds.Height < 1)
         {
+            AnnotationHandleCanvas.Children.Clear();
             return;
         }
 
-        var outline = new Rectangle
-        {
-            Width = bounds.Width + 8,
-            Height = bounds.Height + 8,
-            Stroke = AnnotationAccentBrush,
-            StrokeThickness = 1.2,
-            StrokeDashArray = AnnotationDashArray,
-            Fill = System.Windows.Media.Brushes.Transparent,
-            RadiusX = 3,
-            RadiusY = 3,
-            IsHitTestVisible = false,
-        };
-        Canvas.SetLeft(outline, bounds.X - 4);
-        Canvas.SetTop(outline, bounds.Y - 4);
-        AnnotationHandleCanvas.Children.Add(outline);
-
-        foreach (var kind in AnnotationHandleKinds)
-        {
-            var hp = AnnotationHandlePoint(bounds, kind);
-            var dot = new Rectangle
-            {
-                Width = 8,
-                Height = 8,
-                Fill = System.Windows.Media.Brushes.White,
-                Stroke = AnnotationAccentBrush,
-                StrokeThickness = 1.4,
-                RadiusX = 1.5,
-                RadiusY = 1.5,
-                IsHitTestVisible = false,
-            };
-            Canvas.SetLeft(dot, hp.X - 4);
-            Canvas.SetTop(dot, hp.Y - 4);
-            AnnotationHandleCanvas.Children.Add(dot);
-        }
+        AnnotationTransform.DrawAdorner(AnnotationHandleCanvas, bounds);
     }
 
     private void BeginMovingAnnotation(Point pt)
@@ -1050,13 +971,13 @@ public partial class ScreenshotOverlayWindow : Window
         var delta = pt - _annotationDragAnchor;
         var bounds = _annotationDragSnapshot.Bounds;
         var moved = new Rect(bounds.X + delta.X, bounds.Y + delta.Y, bounds.Width, bounds.Height);
-        ApplyAnnotationBounds(_annotationDragSnapshot, ClampRectInto(moved, _selectionRect));
+        ApplyAnnotationBounds(_annotationDragSnapshot, AnnotationTransform.ClampRectInto(moved, _selectionRect));
     }
 
     private void UpdateResizingAnnotation(Point pt)
     {
         if (_annotationDragSnapshot is null) return;
-        var target = ResizeAnnotationBounds(_annotationDragSnapshot.Bounds, _annotationHandle, pt - _annotationDragAnchor);
+        var target = AnnotationTransform.ResizeAnnotationBounds(_annotationDragSnapshot.Bounds, _annotationHandle, pt - _annotationDragAnchor, _selectionRect);
         ApplyAnnotationBounds(_annotationDragSnapshot, target);
     }
 
@@ -1067,58 +988,6 @@ public partial class ScreenshotOverlayWindow : Window
         UpdateAnnotationAdorner();
     }
 
-    private static Rect ClampRectInto(Rect rect, Rect bounds)
-    {
-        double w = Math.Min(rect.Width, bounds.Width);
-        double h = Math.Min(rect.Height, bounds.Height);
-        double x = Math.Clamp(rect.X, bounds.Left, Math.Max(bounds.Left, bounds.Right - w));
-        double y = Math.Clamp(rect.Y, bounds.Top, Math.Max(bounds.Top, bounds.Bottom - h));
-        return new Rect(x, y, w, h);
-    }
-
-    private Rect ResizeAnnotationBounds(Rect initial, ResizeHandle handle, Vector delta)
-    {
-        double minX = initial.Left;
-        double minY = initial.Top;
-        double maxX = initial.Right;
-        double maxY = initial.Bottom;
-
-        switch (handle)
-        {
-            case ResizeHandle.TopLeft: minX += delta.X; minY += delta.Y; break;
-            case ResizeHandle.Top: minY += delta.Y; break;
-            case ResizeHandle.TopRight: maxX += delta.X; minY += delta.Y; break;
-            case ResizeHandle.Right: maxX += delta.X; break;
-            case ResizeHandle.BottomRight: maxX += delta.X; maxY += delta.Y; break;
-            case ResizeHandle.Bottom: maxY += delta.Y; break;
-            case ResizeHandle.BottomLeft: minX += delta.X; maxY += delta.Y; break;
-            case ResizeHandle.Left: minX += delta.X; break;
-        }
-
-        double left = Math.Clamp(Math.Min(minX, maxX), _selectionRect.Left, _selectionRect.Right);
-        double right = Math.Clamp(Math.Max(minX, maxX), _selectionRect.Left, _selectionRect.Right);
-        double top = Math.Clamp(Math.Min(minY, maxY), _selectionRect.Top, _selectionRect.Bottom);
-        double bottom = Math.Clamp(Math.Max(minY, maxY), _selectionRect.Top, _selectionRect.Bottom);
-        double minSize = Math.Min(16, Math.Min(_selectionRect.Width, _selectionRect.Height));
-
-        if (right - left < minSize)
-        {
-            if (handle is ResizeHandle.Left or ResizeHandle.TopLeft or ResizeHandle.BottomLeft)
-                left = Math.Max(_selectionRect.Left, right - minSize);
-            else
-                right = Math.Min(_selectionRect.Right, left + minSize);
-        }
-        if (bottom - top < minSize)
-        {
-            if (handle is ResizeHandle.Top or ResizeHandle.TopLeft or ResizeHandle.TopRight)
-                top = Math.Max(_selectionRect.Top, bottom - minSize);
-            else
-                bottom = Math.Min(_selectionRect.Bottom, top + minSize);
-        }
-
-        return new Rect(left, top, Math.Max(1, right - left), Math.Max(1, bottom - top));
-    }
-
     private void NudgeSelectedAnnotation(Vector delta)
     {
         if (_selectedAnnotation is null) return;
@@ -1126,7 +995,7 @@ public partial class ScreenshotOverlayWindow : Window
         var snapshot = AnnotationTransform.Capture(_selectedAnnotation, bounds);
         if (snapshot is null) return;
         var moved = new Rect(bounds.X + delta.X, bounds.Y + delta.Y, bounds.Width, bounds.Height);
-        ApplyAnnotationBounds(snapshot, ClampRectInto(moved, _selectionRect));
+        ApplyAnnotationBounds(snapshot, AnnotationTransform.ClampRectInto(moved, _selectionRect));
     }
 
     private void DeleteSelectedAnnotation()
@@ -1153,14 +1022,14 @@ public partial class ScreenshotOverlayWindow : Window
             var annotationHandle = HitTestAnnotationHandle(pt);
             if (annotationHandle != ResizeHandle.None)
             {
-                CanvasHitLayer.Cursor = CursorForResizeHandle(annotationHandle);
+                CanvasHitLayer.Cursor = AnnotationTransform.CursorForResizeHandle(annotationHandle);
                 return;
             }
 
             var handle = HitTestResizeHandle(pt, _selectionRect);
             if (handle != ResizeHandle.None)
             {
-                CanvasHitLayer.Cursor = CursorForResizeHandle(handle);
+                CanvasHitLayer.Cursor = AnnotationTransform.CursorForResizeHandle(handle);
                 return;
             }
 
@@ -1236,10 +1105,15 @@ public partial class ScreenshotOverlayWindow : Window
 
             if (_selectionRect.Contains(pt))
             {
-                // Double-clicking an existing text annotation re-opens it for in-place editing
-                if (e.ClickCount == 2 && HitTestTextAnnotationAt(pt) is { } existingText)
+                // The first click selects text without starting the active drawing tool.
+                if (HitTestAnnotationAt(pt, forTextEditing: true) is TextBlock existingText)
                 {
-                    BeginEditingTextAnnotation(existingText);
+                    if (e.ClickCount == 2) BeginEditingTextAnnotation(existingText);
+                    else
+                    {
+                        SetSelectedAnnotation(existingText);
+                        BeginMovingAnnotation(pt);
+                    }
                     return;
                 }
 
@@ -1311,7 +1185,7 @@ public partial class ScreenshotOverlayWindow : Window
         {
             var clamped = ClampToBounds(pt);
             bool shiftHeld = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
-            _rulerEnd = shiftHeld ? SnapLineAngle(rStart, clamped, new Rect(0, 0, Math.Max(1, ActualWidth), Math.Max(1, ActualHeight))) : clamped;
+            _rulerEnd = shiftHeld ? AnnotationTransform.SnapLineAngle(rStart, pt, new Rect(0, 0, Math.Max(1, ActualWidth), Math.Max(1, ActualHeight))) : clamped;
             RenderOverlayState();
             return;
         }
@@ -1359,7 +1233,7 @@ public partial class ScreenshotOverlayWindow : Window
                 break;
 
             case OverlayPhase.DrawingAnnotation:
-                UpdateDrawingAnnotation(ClampToSelection(pt));
+                UpdateDrawingAnnotation(pt);
                 break;
 
             case OverlayPhase.MovingAnnotation:
@@ -1661,9 +1535,10 @@ public partial class ScreenshotOverlayWindow : Window
         }
     }
 
-    private void UpdateDrawingAnnotation(Point pt)
+    private void UpdateDrawingAnnotation(Point pointer)
     {
         if (_activeElement is null) return;
+        var pt = ClampToSelection(pointer);
         bool shiftHeld = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         switch (_activeTool)
         {
@@ -1676,7 +1551,7 @@ public partial class ScreenshotOverlayWindow : Window
                 break;
 
             case "ellipse" when _activeElement is Ellipse ellipse:
-                var er = MakeConstrainedRect(_dragAnchor, pt, shiftHeld, _selectionRect);
+                var er = AnnotationTransform.MakeConstrainedRect(_dragAnchor, pt, shiftHeld, _selectionRect);
                 Canvas.SetLeft(ellipse, er.X);
                 Canvas.SetTop(ellipse, er.Y);
                 ellipse.Width = er.Width;
@@ -1684,7 +1559,7 @@ public partial class ScreenshotOverlayWindow : Window
                 break;
 
             case "line" when _activeElement is Line line:
-                var endPt = shiftHeld ? SnapLineAngle(_dragAnchor, pt, _selectionRect) : pt;
+                var endPt = shiftHeld ? AnnotationTransform.SnapLineAngle(_dragAnchor, pointer, _selectionRect) : pt;
                 line.X2 = endPt.X;
                 line.Y2 = endPt.Y;
                 break;
@@ -1834,52 +1709,6 @@ public partial class ScreenshotOverlayWindow : Window
             return $"hsl({(int)Math.Round(h * 360.0) % 360}, {(int)Math.Round(s * 100.0)}%, {(int)Math.Round(l * 100.0)}%)";
         }
         return $"#{r:X2}{g:X2}{b:X2}";
-    }
-
-    private static Rect MakeConstrainedRect(Point start, Point end, bool square, Rect limit)
-    {
-        double dx = end.X - start.X;
-        double dy = end.Y - start.Y;
-        if (square)
-        {
-            double maxSideX = dx < 0 ? (start.X - limit.Left) : (limit.Right - start.X);
-            double maxSideY = dy < 0 ? (start.Y - limit.Top) : (limit.Bottom - start.Y);
-            double side = Math.Min(Math.Max(Math.Abs(dx), Math.Abs(dy)), Math.Max(0, Math.Min(maxSideX, maxSideY)));
-            dx = dx < 0 ? -side : side;
-            dy = dy < 0 ? -side : side;
-        }
-        var target = new Point(
-            Math.Clamp(start.X + dx, limit.Left, limit.Right),
-            Math.Clamp(start.Y + dy, limit.Top, limit.Bottom));
-        return MakeNormalizedRect(start, target);
-    }
-
-    private static Point SnapLineAngle(Point start, Point end, Rect limit)
-    {
-        double dx = end.X - start.X;
-        double dy = end.Y - start.Y;
-        double len = Math.Sqrt(dx * dx + dy * dy);
-        if (len < 1) return end;
-        double angle = Math.Atan2(dy, dx);
-        double snapped = Math.Round(angle / (Math.PI / 4.0)) * (Math.PI / 4.0);
-        return new Point(
-            Math.Clamp(start.X + Math.Cos(snapped) * len, limit.Left, limit.Right),
-            Math.Clamp(start.Y + Math.Sin(snapped) * len, limit.Top, limit.Bottom));
-    }
-
-    private TextBlock? HitTestTextAnnotationAt(Point pt)
-    {
-        for (int i = AnnotationCanvas.Children.Count - 1; i >= 0; i--)
-        {
-            if (AnnotationCanvas.Children[i] is not TextBlock tb) continue;
-            if (tb.Visibility != Visibility.Visible) continue;
-            if (AnnotationTransform.GetBounds(tb) is { } b)
-            {
-                b.Inflate(4, 4);
-                if (b.Contains(pt)) return tb;
-            }
-        }
-        return null;
     }
 
     private void BeginEditingTextAnnotation(TextBlock existing)
@@ -2183,94 +2012,51 @@ public partial class ScreenshotOverlayWindow : Window
 
     private static BitmapSource ApplyBeautifyFrame(BitmapSource source, BeautifyPreset preset)
     {
+        var style = preset switch
+        {
+            BeautifyPreset.AuroraDark => BeautifyTokens.AuroraDark,
+            BeautifyPreset.MinimalLight => BeautifyTokens.MinimalLight,
+            BeautifyPreset.Transparent => BeautifyTokens.Transparent,
+            _ => BeautifyTokens.Aurora,
+        };
         int srcW = source.PixelWidth;
         int srcH = source.PixelHeight;
-        int pad = (int)Math.Round(Math.Clamp(Math.Min(srcW, srcH) * 0.065, 24.0, 64.0));
+        int pad = (int)Math.Round(Math.Clamp(Math.Min(srcW, srcH) * BeautifyTokens.PaddingFraction,
+            BeautifyTokens.MinimumPadding, BeautifyTokens.MaximumPadding));
         int outW = srcW + pad * 2;
         int outH = srcH + pad * 2;
-        double radius = 14.0;
+        double radius = BeautifyTokens.CornerRadius;
 
         var dv = new DrawingVisual();
         using (var dc = dv.RenderOpen())
         {
-            var fullRect = new Rect(0, 0, outW, outH);
-            switch (preset)
+            var full = new Rect(0, 0, outW, outH);
+            if (style.Gradient.Length > 0)
             {
-                case BeautifyPreset.Aurora:
-                    var bgGrad = new LinearGradientBrush(
-                        new GradientStopCollection
-                        {
-                            new(MediaColor.FromRgb(0x29, 0x73, 0xFC), 0.0),
-                            new(MediaColor.FromRgb(0x4F, 0x66, 0xF2), 0.52),
-                            new(MediaColor.FromRgb(0x8B, 0x5C, 0xF6), 1.0)
-                        },
-                        new Point(0, 0),
-                        new Point(1, 1));
-                    dc.DrawRectangle(bgGrad, null, fullRect);
-                    dc.DrawRectangle(new SolidColorBrush(MediaColor.FromArgb(0xBD, 0xFF, 0xFF, 0xFF)), null, fullRect);
-                    break;
-
-                case BeautifyPreset.AuroraDark:
-                    var darkGrad = new LinearGradientBrush(
-                        new GradientStopCollection
-                        {
-                            new(MediaColor.FromRgb(0x0F, 0x17, 0x2A), 0.0),
-                            new(MediaColor.FromRgb(0x1E, 0x1B, 0x4B), 0.55),
-                            new(MediaColor.FromRgb(0x31, 0x2E, 0x81), 1.0)
-                        },
-                        new Point(0, 0),
-                        new Point(1, 1));
-                    dc.DrawRectangle(darkGrad, null, fullRect);
-                    break;
-
-                case BeautifyPreset.MinimalLight:
-                    var minGrad = new LinearGradientBrush(
-                        new GradientStopCollection
-                        {
-                            new(MediaColor.FromRgb(0xF8, 0xFA, 0xFC), 0.0),
-                            new(MediaColor.FromRgb(0xED, 0xF1, 0xF6), 1.0)
-                        },
-                        new Point(0, 0),
-                        new Point(1, 1));
-                    dc.DrawRectangle(minGrad, null, fullRect);
-                    break;
-
-                case BeautifyPreset.Transparent:
-                    break;
+                var stops = new GradientStopCollection();
+                foreach (var (location, color) in style.Gradient) stops.Add(new GradientStop(color, location));
+                var gradient = new LinearGradientBrush(stops, new Point(0, 0), new Point(1, 1));
+                dc.DrawRectangle(gradient, null, full);
             }
+            if (style.Veil.A > 0) dc.DrawRectangle(new SolidColorBrush(style.Veil), null, full);
 
             var imgRect = new Rect(pad, pad, srcW, srcH);
-            // Soft layered shadow under rounded screenshot card
-            int shadowBase = preset == BeautifyPreset.AuroraDark ? 42 : 22;
-            for (int i = 3; i >= 1; i--)
+            for (int layer = BeautifyTokens.ShadowLayers; layer >= 1; layer--)
             {
-                var shadowRect = new Rect(pad - i * 2, pad + i * 3, srcW + i * 4, srcH + i * 4);
-                dc.DrawRoundedRectangle(
-                    new SolidColorBrush(MediaColor.FromArgb((byte)(shadowBase / i), 0x00, 0x00, 0x00)),
-                    null,
-                    shadowRect,
-                    radius + i * 2,
-                    radius + i * 2);
+                double spread = layer * BeautifyTokens.ShadowSpread;
+                double offset = layer * BeautifyTokens.ShadowOffset / BeautifyTokens.ShadowLayers;
+                var shadowRect = new Rect(pad - spread, pad + offset, srcW + spread * 2, srcH + spread * 2);
+                var shadowColor = style.Shadow;
+                shadowColor.A = (byte)(shadowColor.A / (BeautifyTokens.ShadowLayers * layer));
+                dc.DrawRoundedRectangle(new SolidColorBrush(shadowColor), null, shadowRect, radius + spread, radius + spread);
             }
-
-            var clip = new RectangleGeometry(imgRect, radius, radius);
-            dc.PushClip(clip);
+            dc.DrawRoundedRectangle(new SolidColorBrush(BeautifyTokens.CardFill), null, imgRect, radius, radius);
+            dc.PushClip(new RectangleGeometry(imgRect, radius, radius));
             dc.DrawImage(source, imgRect);
             dc.Pop();
-
-            MediaColor borderColor = preset switch
-            {
-                BeautifyPreset.AuroraDark => MediaColor.FromArgb(0x3D, 0xFF, 0xFF, 0xFF),
-                BeautifyPreset.MinimalLight => MediaColor.FromArgb(0x14, 0x00, 0x00, 0x00),
-                BeautifyPreset.Transparent => MediaColor.FromArgb(0x61, 0xFF, 0xFF, 0xFF),
-                _ => MediaColor.FromArgb(0xA6, 0xFF, 0xFF, 0xFF)
-            };
-            dc.DrawRoundedRectangle(
-                null,
-                new System.Windows.Media.Pen(new SolidColorBrush(borderColor), 1.2),
-                imgRect,
-                radius,
-                radius);
+            dc.DrawRoundedRectangle(null,
+                new System.Windows.Media.Pen(new SolidColorBrush(style.Border), BeautifyTokens.BorderWidth),
+                imgRect, radius, radius);
         }
 
         var rtb = new RenderTargetBitmap(outW, outH, 96, 96, PixelFormats.Pbgra32);
@@ -3122,9 +2908,9 @@ public partial class ScreenshotOverlayWindow : Window
         if (e.Key == Key.C && mods == ModifierKeys.None && _phase is OverlayPhase.Hovering or OverlayPhase.DraggingNew or OverlayPhase.ResizingSelection)
         {
             e.Handled = true;
-            if (_phase == OverlayPhase.Hovering && _isRulerMode && _rulerStart is { } rStart && _rulerEnd is { } rEnd
-                && Math.Sqrt(Math.Pow(rEnd.X - rStart.X, 2) + Math.Pow(rEnd.Y - rStart.Y, 2)) >= 1)
+            if (_phase == OverlayPhase.Hovering && _isRulerMode)
             {
+                if (_rulerStart is not { } rStart || _rulerEnd is not { } rEnd || (rEnd - rStart).Length < 1) return;
                 var readout = FormatRulerReadout(rStart, rEnd);
                 Close();
                 MeasurementCopied?.Invoke(readout.CopyValue);

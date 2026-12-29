@@ -64,9 +64,9 @@ final class EditorViewModel: ObservableObject {
 
     private(set) var committedComposite: CGImage?
     private var mosaicCGImage: CGImage?
-    private var committedItems = AnnotationHistory()
+    private let committedItems = AnnotationHistory()
     private var editingHiddenIndex: Int?
-    var commitPendingTextEdit: (() -> Void)?
+    var commitPendingCanvasEdit: (() -> Void)?
     private var cachedOcrBlocks: [OcrBlock]?
     private let ownsSourceTempFile: Bool
     private let client: PinClipClient
@@ -135,12 +135,50 @@ final class EditorViewModel: ObservableObject {
         } + 1
     }
 
-    func commit(_ item: AnnotationItem) {
+    @discardableResult
+    func commit(_ item: AnnotationItem) -> Int {
         committedItems.append(item)
+        rebuildOffscreenComposite()
+        return committedItems.id(at: committedItems.endIndex - 1)
+    }
+
+    func annotation(id: Int) -> AnnotationItem? {
+        committedItems.index(forID: id).map { committedItems[$0] }
+    }
+
+    func hitAnnotation(at point: CGPoint, tolerance: CGFloat) -> Int? {
+        var highlighterID: Int?
+        for index in committedItems.indices.reversed() {
+            let item = committedItems[index]
+            guard AnnotationGeometry.hits(item, at: point, tolerance: tolerance) else { continue }
+            let id = committedItems.id(at: index)
+            if case .highlighter = item {
+                highlighterID = highlighterID ?? id
+            } else {
+                return id
+            }
+        }
+        return highlighterID
+    }
+
+    func beginAnnotationPreview(id: Int) {
+        setEditingHiddenIndex(committedItems.index(forID: id))
+    }
+
+    func replaceAnnotation(id: Int, with item: AnnotationItem) {
+        guard let index = committedItems.index(forID: id) else { return }
+        editingHiddenIndex = nil
+        committedItems.replace(at: index, with: item)
         rebuildOffscreenComposite()
     }
 
-    func hitTextAnnotation(at imgPt: CGPoint) -> (index: Int, origin: CGPoint, text: String, color: NSColor, fontSize: CGFloat)? {
+    func removeAnnotation(id: Int) {
+        guard let index = committedItems.index(forID: id) else { return }
+        committedItems.remove(at: index)
+        rebuildOffscreenComposite()
+    }
+
+    func hitTextAnnotation(at imgPt: CGPoint) -> (id: Int, index: Int, origin: CGPoint, text: String, color: NSColor, fontSize: CGFloat)? {
         for index in stride(from: committedItems.count - 1, through: 0, by: -1) {
             if case .text(let origin, let string, let color, let fontSize) = committedItems[index] {
                 let attrs: [NSAttributedString.Key: Any] = [
@@ -150,7 +188,7 @@ final class EditorViewModel: ObservableObject {
                 let rect = CGRect(x: origin.x, y: origin.y, width: max(12, size.width), height: max(12, size.height))
                     .insetBy(dx: -6, dy: -6)
                 if rect.contains(imgPt) {
-                    return (index, origin, string, color, fontSize)
+                    return (committedItems.id(at: index), index, origin, string, color, fontSize)
                 }
             }
         }
@@ -171,21 +209,21 @@ final class EditorViewModel: ObservableObject {
     }
 
     func undo() {
-        commitPendingTextEdit?()
+        commitPendingCanvasEdit?()
         guard committedItems.undo() else { return }
         rebuildOffscreenComposite()
     }
 
     func redo() {
-        commitPendingTextEdit?()
+        commitPendingCanvasEdit?()
         guard committedItems.redo() else { return }
         rebuildOffscreenComposite()
     }
 
     func resetAnnotations() {
-        commitPendingTextEdit?()
+        commitPendingCanvasEdit?()
         editingHiddenIndex = nil
-        committedItems = AnnotationHistory()
+        committedItems.clear()
         committedComposite = nil
         syncUndoRedoFlags()
     }
@@ -279,6 +317,7 @@ final class EditorViewModel: ObservableObject {
     // MARK: - OCR & Export Actions
 
     func toggleOcr() {
+        commitPendingCanvasEdit?()
         if isOcrActive {
             isOcrActive = false
             return
@@ -386,7 +425,7 @@ final class EditorViewModel: ObservableObject {
     }
 
     private func exportFlattenedTempPNG(alwaysCreateFreshCopy: Bool = false) -> (path: String, isTemp: Bool)? {
-        commitPendingTextEdit?()
+        commitPendingCanvasEdit?()
         if committedItems.isEmpty && !alwaysCreateFreshCopy {
             return (sourcePngPath, false)
         }

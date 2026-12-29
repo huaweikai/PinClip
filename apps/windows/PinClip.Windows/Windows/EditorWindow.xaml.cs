@@ -17,6 +17,7 @@ using MouseEventArgs = System.Windows.Input.MouseEventArgs;
 using Path = System.Windows.Shapes.Path;
 using Point = System.Windows.Point;
 using Rectangle = System.Windows.Shapes.Rectangle;
+using ResizeHandle = PinClip.Windows.Controls.AnnotationResizeHandle;
 
 namespace PinClip.Windows.Windows;
 
@@ -38,6 +39,11 @@ public partial class EditorWindow : Window
 
     private readonly AnnotationHistory _annotationHistory;
     private Action? _commitTextInput;
+    private System.Windows.Controls.TextBox? _inlineTextBox;
+    private UIElement? _selectedAnnotation;
+    private AnnotationTransform.Snapshot? _annotationDrag;
+    private Rect? _dragTarget;
+    private ResizeHandle _dragHandle;
     private bool _isDrawing;
     private Point _startPoint;
     private UIElement? _activeElement;
@@ -92,8 +98,11 @@ public partial class EditorWindow : Window
         RefreshLocalizedText();
 
         double scaleGuess = width > 1600 || height > 1000 ? 2.0 : 1.0;
-        Width = Math.Clamp(width / scaleGuess + 120, 1000, 1280);
-        Height = Math.Clamp(height / scaleGuess + 180, 560, 880);
+        var (workArea, _, _) = Win32Interop.GetMonitorInfoAtCursor(this);
+        MinWidth = Math.Min(MinWidth, workArea.Width);
+        MinHeight = Math.Min(MinHeight, workArea.Height);
+        Width = Math.Min(workArea.Width, Math.Clamp(width / scaleGuess + 120, 1000, 1280));
+        Height = Math.Min(workArea.Height, Math.Clamp(height / scaleGuess + 180, 560, 880));
         StatusText.Text = $"{width} × {height} px";
     }
 
@@ -129,7 +138,11 @@ public partial class EditorWindow : Window
         _sourceBitmap = null;
         BaseImage.Source = null;
         _commitTextInput = null;
+        _inlineTextBox = null;
+        _annotationDrag = null;
+        _selectedAnnotation = null;
         AnnotationCanvas.Children.Clear();
+        SelectionCanvas.Children.Clear();
         _annotationHistory.Clear();
         if (_ownsSourceFile)
         {
@@ -220,8 +233,9 @@ public partial class EditorWindow : Window
     private void LayoutStage()
     {
         if (_imageWidth == 0 || _imageHeight == 0 || !IsLoaded) return;
-        double availW = Math.Max(120, StageBorder.ActualWidth - 24);
-        double availH = Math.Max(100, StageBorder.ActualHeight - 72);
+        double availW = StageBorder.ActualWidth - DesignTokens.Space.S6;
+        double availH = StageBorder.ActualHeight - DesignTokens.Space.S6;
+        if (availW <= 0 || availH <= 0) return;
         double scale = Math.Min(availW / _imageWidth, availH / _imageHeight);
         scale = Math.Min(scale, 1.5);
 
@@ -238,24 +252,41 @@ public partial class EditorWindow : Window
 
     private void AnnotationCanvas_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (OcrToggleBtn.IsChecked == true) return;
+        if (OcrToggleBtn.IsChecked == true || _inlineTextBox?.IsMouseOver == true) return;
+        _commitTextInput?.Invoke();
+        AnnotationCanvas.Focus();
 
         _startPoint = e.GetPosition(AnnotationCanvas);
-        if (e.ClickCount == 2 && HitTestTextBlock(_startPoint) is { } existingText)
+        var existingText = HitTestTextBlock(_startPoint);
+        if (e.ClickCount == 2 && existingText is not null)
         {
             double lx = Canvas.GetLeft(existingText);
             double ly = Canvas.GetTop(existingText);
+            _selectedAnnotation = existingText;
             PlaceTextInput(new Point(double.IsNaN(lx) ? 0 : lx, double.IsNaN(ly) ? 0 : ly), existingText);
             return;
         }
+
+        if (_selectedAnnotation is { } selected && AnnotationTransform.GetBounds(selected) is { } selectedBounds)
+        {
+            var handle = AnnotationTransform.HitTestHandle(selectedBounds, _startPoint, DesignTokens.Space.S2 * CanvasUnitsPerDip);
+            if (handle != ResizeHandle.None && BeginAnnotationDrag(selected, handle)) return;
+            if (existingText is null && selectedBounds.Contains(_startPoint) && BeginAnnotationDrag(selected, ResizeHandle.None)) return;
+        }
+
+        var existing = existingText ?? HitTestAnnotation(_startPoint);
+        if (existing is not null && BeginAnnotationDrag(existing, ResizeHandle.None)) return;
+
+        _selectedAnnotation = null;
+        UpdateSelectionAdorner();
         if (_activeTool == "text")
         {
             PlaceTextInput(_startPoint);
             return;
         }
 
+        if (!AnnotationCanvas.CaptureMouse()) return;
         _isDrawing = true;
-        AnnotationCanvas.CaptureMouse();
         var brush = new SolidColorBrush(_activeColor);
 
         switch (_activeTool)
@@ -350,7 +381,7 @@ public partial class EditorWindow : Window
                 break;
 
             case "mosaic":
-                var group = new Canvas { IsHitTestVisible = false };
+                var group = new Canvas { Tag = "mosaic", IsHitTestVisible = false };
                 AnnotationCanvas.Children.Add(group);
                 _activeMosaicGroup = group;
                 _activeElement = group;
@@ -361,8 +392,15 @@ public partial class EditorWindow : Window
 
     private void AnnotationCanvas_MouseMove(object sender, MouseEventArgs e)
     {
+        var pointer = e.GetPosition(AnnotationCanvas);
+        if (_annotationDrag is not null)
+        {
+            UpdateAnnotationDrag(pointer);
+            return;
+        }
         if (!_isDrawing || _activeElement is null) return;
-        var pt = e.GetPosition(AnnotationCanvas);
+        var bounds = ImageBounds;
+        var pt = new Point(Math.Clamp(pointer.X, bounds.Left, bounds.Right), Math.Clamp(pointer.Y, bounds.Top, bounds.Bottom));
         bool shiftHeld = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
 
         switch (_activeTool)
@@ -377,41 +415,21 @@ public partial class EditorWindow : Window
                 break;
 
             case "ellipse" when _activeElement is Ellipse ellipse:
-                double dx = pt.X - _startPoint.X;
-                double dy = pt.Y - _startPoint.Y;
-                if (shiftHeld)
-                {
-                    double side = Math.Max(Math.Abs(dx), Math.Abs(dy));
-                    dx = dx < 0 ? -side : side;
-                    dy = dy < 0 ? -side : side;
-                }
-                double ex = Math.Min(_startPoint.X, _startPoint.X + dx);
-                double ey = Math.Min(_startPoint.Y, _startPoint.Y + dy);
-                Canvas.SetLeft(ellipse, ex);
-                Canvas.SetTop(ellipse, ey);
-                ellipse.Width = Math.Abs(dx);
-                ellipse.Height = Math.Abs(dy);
+                var ellipseBounds = AnnotationTransform.MakeConstrainedRect(_startPoint, pt, shiftHeld, bounds);
+                Canvas.SetLeft(ellipse, ellipseBounds.X);
+                Canvas.SetTop(ellipse, ellipseBounds.Y);
+                ellipse.Width = ellipseBounds.Width;
+                ellipse.Height = ellipseBounds.Height;
                 break;
 
             case "line" when _activeElement is Line line:
-                var endPt = pt;
-                if (shiftHeld)
-                {
-                    double ldx = pt.X - _startPoint.X;
-                    double ldy = pt.Y - _startPoint.Y;
-                    double len = Math.Sqrt(ldx * ldx + ldy * ldy);
-                    if (len >= 1)
-                    {
-                        double snapped = Math.Round(Math.Atan2(ldy, ldx) / (Math.PI / 4.0)) * (Math.PI / 4.0);
-                        endPt = new Point(_startPoint.X + Math.Cos(snapped) * len, _startPoint.Y + Math.Sin(snapped) * len);
-                    }
-                }
+                var endPt = shiftHeld ? AnnotationTransform.SnapLineAngle(_startPoint, pointer, bounds) : pt;
                 line.X2 = endPt.X;
                 line.Y2 = endPt.Y;
                 break;
 
             case "arrow" when _activeElement is Path path:
-                path.Data = BuildArrowGeometry(_startPoint, pt, _strokeSize * 3.4);
+                path.Data = AnnotationTransform.BuildArrowGeometry(_startPoint, pt, _strokeSize * 3.4);
                 break;
 
             case "pen" when _activePolyline is not null:
@@ -427,17 +445,137 @@ public partial class EditorWindow : Window
 
     private void AnnotationCanvas_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (_annotationDrag is not null)
+        {
+            FinishAnnotationDrag(commit: true);
+            return;
+        }
+        FinishDrawing(commit: true);
+    }
+
+    private void FinishDrawing(bool commit)
+    {
         if (!_isDrawing) return;
         _isDrawing = false;
         AnnotationCanvas.ReleaseMouseCapture();
 
-        if (_activeElement is not null)
+        if (_activeElement is { } element)
         {
-            _annotationHistory.RecordAddition(_activeElement);
+            bool hasInk = element switch
+            {
+                Rectangle rect => rect.Width > 0 && rect.Height > 0,
+                Ellipse ellipse => ellipse.Width > 0 && ellipse.Height > 0,
+                Line line => line.X1 != line.X2 || line.Y1 != line.Y2,
+                Path path => path.Data is not null,
+                Polyline stroke => stroke.Points.Count > 1,
+                Canvas mosaic => mosaic.Children.Count > 0,
+                _ => false,
+            };
+            if (commit && hasInk)
+            {
+                _annotationHistory.RecordAddition(element);
+                _selectedAnnotation = element;
+                UpdateSelectionAdorner();
+            }
+            else
+            {
+                AnnotationCanvas.Children.Remove(element);
+            }
         }
         _activeElement = null;
         _activePolyline = null;
         _activeMosaicGroup = null;
+    }
+
+    private Rect ImageBounds => new(0, 0, AnnotationCanvas.Width, AnnotationCanvas.Height);
+    private double CanvasUnitsPerDip => AnnotationCanvas.Width / Math.Max(1, StageViewbox.ActualWidth);
+
+    private UIElement? HitTestAnnotation(Point point)
+    {
+        double tolerance = DesignTokens.Space.S1 * CanvasUnitsPerDip;
+        foreach (var element in AnnotationCanvas.Children.Cast<UIElement>().Reverse().OrderByDescending(Panel.GetZIndex))
+        {
+            if (element.Visibility != Visibility.Visible || AnnotationTransform.GetBounds(element) is not { } bounds) continue;
+            bounds.Inflate(tolerance, tolerance);
+            if (!bounds.Contains(point)) continue;
+
+            if (element is Shape shape)
+            {
+                var pen = new System.Windows.Media.Pen(System.Windows.Media.Brushes.Black, shape.StrokeThickness + tolerance * 2);
+                if (!shape.RenderedGeometry.StrokeContains(pen, AnnotationCanvas.TranslatePoint(point, shape))) continue;
+            }
+            return element;
+        }
+        return null;
+    }
+
+    private bool BeginAnnotationDrag(UIElement element, ResizeHandle handle)
+    {
+        if (AnnotationTransform.GetBounds(element) is not { } bounds ||
+            AnnotationTransform.Capture(element, bounds) is not { } snapshot) return false;
+
+        _selectedAnnotation = element;
+        if (AnnotationCanvas.CaptureMouse())
+        {
+            _annotationDrag = snapshot;
+            _dragHandle = handle;
+            _dragTarget = null;
+        }
+        UpdateSelectionAdorner();
+        return true;
+    }
+
+    private void UpdateAnnotationDrag(Point point)
+    {
+        if (_annotationDrag is not { } drag) return;
+        var delta = point - _startPoint;
+        if (_dragTarget is null && delta.Length < DesignTokens.Space.S1 * CanvasUnitsPerDip) return;
+        var limit = ImageBounds;
+        var target = _dragHandle == ResizeHandle.None
+            ? AnnotationTransform.MoveBounds(drag.Bounds, delta, limit)
+            : AnnotationTransform.ResizeAnnotationBounds(drag.Bounds, _dragHandle, delta, limit, DesignTokens.Space.S4 * CanvasUnitsPerDip);
+        if (delta.Length == 0 || target == drag.Bounds)
+        {
+            AnnotationTransform.Restore(drag);
+            _dragTarget = null;
+        }
+        else if (AnnotationTransform.ApplyTransform(drag, target, limit))
+        {
+            _dragTarget = target;
+        }
+        UpdateSelectionAdorner();
+    }
+
+    private void FinishAnnotationDrag(bool commit)
+    {
+        if (_annotationDrag is not { } drag) return;
+        _annotationDrag = null;
+        if (commit && _dragTarget is { } target) _annotationHistory.RecordTransform(drag, target, ImageBounds);
+        if (!commit && _dragTarget is not null) AnnotationTransform.Restore(drag);
+        _dragTarget = null;
+        AnnotationCanvas.ReleaseMouseCapture();
+        UpdateSelectionAdorner();
+    }
+
+    private void AnnotationCanvas_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, AnnotationCanvas)) return;
+        FinishAnnotationDrag(commit: false);
+        FinishDrawing(commit: false);
+    }
+
+    private void UpdateSelectionAdorner()
+    {
+        if (_selectedAnnotation is { } selected && !AnnotationCanvas.Children.Contains(selected)) _selectedAnnotation = null;
+        if (OcrToggleBtn.IsChecked != true && _commitTextInput is null && _selectedAnnotation is { } element &&
+            AnnotationTransform.GetBounds(element) is { } bounds)
+        {
+            AnnotationTransform.DrawAdorner(SelectionCanvas, bounds);
+        }
+        else
+        {
+            SelectionCanvas.Children.Clear();
+        }
     }
 
     private TextBlock? HitTestTextBlock(Point pt)
@@ -482,6 +620,7 @@ public partial class EditorWindow : Window
             if (finished || _commitTextInput is null) return;
             finished = true;
             _commitTextInput = null;
+            _inlineTextBox = null;
             AnnotationCanvas.Children.Remove(tb);
             if (editingExisting is not null)
             {
@@ -490,6 +629,7 @@ public partial class EditorWindow : Window
                 {
                     _annotationHistory.EditText(editingExisting, tb.Text.Trim(), tb.Foreground);
                 }
+                UpdateSelectionAdorner();
                 return;
             }
             if (!commit) return;
@@ -508,6 +648,8 @@ public partial class EditorWindow : Window
             Canvas.SetTop(label, pos.Y);
             AnnotationCanvas.Children.Add(label);
             _annotationHistory.RecordAddition(label);
+            _selectedAnnotation = label;
+            UpdateSelectionAdorner();
         }
 
         tb.PreviewKeyDown += (_, ke) =>
@@ -516,21 +658,25 @@ public partial class EditorWindow : Window
             {
                 ke.Handled = true;
                 Finish(commit: true);
+                AnnotationCanvas.Focus();
             }
             else if (ke.Key == Key.Escape)
             {
                 ke.Handled = true;
                 Finish(commit: false);
+                AnnotationCanvas.Focus();
             }
         };
         tb.LostFocus += (_, _) => Finish(commit: true);
 
         Canvas.SetLeft(tb, pos.X);
         Canvas.SetTop(tb, pos.Y);
+        _inlineTextBox = tb;
         _commitTextInput = () => Finish(commit: true);
         AnnotationCanvas.Children.Add(tb);
         tb.Focus();
         if (editingExisting is not null) tb.SelectAll();
+        UpdateSelectionAdorner();
     }
 
     private void StampMosaicAt(Point pt)
@@ -556,55 +702,42 @@ public partial class EditorWindow : Window
         _activeMosaicGroup.Children.Add(cell);
     }
 
-    private static Geometry BuildArrowGeometry(Point start, Point end, double headLen)
-    {
-        var group = new GeometryGroup();
-        group.Children.Add(new LineGeometry(start, end));
-
-        var dx = end.X - start.X;
-        var dy = end.Y - start.Y;
-        var len = Math.Sqrt(dx * dx + dy * dy);
-        if (len < 4) return group;
-
-        double angle = Math.Atan2(dy, dx);
-        double wing = Math.PI / 7.0;
-        var p1 = new Point(end.X - headLen * Math.Cos(angle - wing), end.Y - headLen * Math.Sin(angle - wing));
-        var p2 = new Point(end.X - headLen * Math.Cos(angle + wing), end.Y - headLen * Math.Sin(angle + wing));
-
-        var fig = new PathFigure { StartPoint = end, IsClosed = true, IsFilled = true };
-        fig.Segments.Add(new LineSegment(p1, true));
-        fig.Segments.Add(new LineSegment(p2, true));
-        group.Children.Add(new PathGeometry([fig]));
-        return group;
-    }
-
     private void UndoBtn_Click(object sender, RoutedEventArgs e)
     {
-        _commitTextInput?.Invoke();
+        CommitPendingCanvasEdit();
         if (_annotationHistory.Undo() is null)
         {
             PinMotion.Shake(UndoBtn, 4.0);
         }
+        UpdateSelectionAdorner();
     }
 
     private void RedoBtn_Click(object sender, RoutedEventArgs e)
     {
-        _commitTextInput?.Invoke();
+        CommitPendingCanvasEdit();
         if (_annotationHistory.Redo() is null)
         {
             PinMotion.Shake(RedoBtn, 4.0);
         }
+        UpdateSelectionAdorner();
     }
 
     private void ResetBtn_Click(object sender, RoutedEventArgs e)
     {
+        FinishAnnotationDrag(commit: false);
+        FinishDrawing(commit: false);
         _commitTextInput = null;
+        _inlineTextBox = null;
+        _selectedAnnotation = null;
         AnnotationCanvas.Children.Clear();
         _annotationHistory.Clear();
+        UpdateSelectionAdorner();
     }
 
     private async void OcrToggleBtn_Changed(object sender, RoutedEventArgs e)
     {
+        CommitPendingCanvasEdit();
+        UpdateSelectionAdorner();
         if (OcrToggleBtn.IsChecked == true)
         {
             StatusText.Text = L10n.EditorOcrRunning;
@@ -654,9 +787,16 @@ public partial class EditorWindow : Window
         }
     }
 
+    private void CommitPendingCanvasEdit()
+    {
+        FinishAnnotationDrag(commit: true);
+        FinishDrawing(commit: true);
+        _commitTextInput?.Invoke();
+    }
+
     private (string Path, bool IsNewlyCreated) ExportAnnotatedPngToTemp()
     {
-        _commitTextInput?.Invoke();
+        CommitPendingCanvasEdit();
         if (AnnotationCanvas.Children.Count == 0)
         {
             return (_sourcePngPath, false);
@@ -790,6 +930,11 @@ public partial class EditorWindow : Window
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (Keyboard.FocusedElement is System.Windows.Controls.TextBox) return;
+        if (AnnotationCanvas.IsKeyboardFocusWithin && OcrToggleBtn.IsChecked != true && HandleAnnotationKey(e.Key, Keyboard.Modifiers))
+        {
+            e.Handled = true;
+            return;
+        }
 
         if (e.Key == Key.Escape)
         {
@@ -846,5 +991,48 @@ public partial class EditorWindow : Window
             e.Handled = true;
             RedoBtn_Click(sender, e);
         }
+    }
+
+    private bool HandleAnnotationKey(Key key, ModifierKeys modifiers)
+    {
+        if (_selectedAnnotation is not { } element || (modifiers & ~ModifierKeys.Shift) != ModifierKeys.None) return false;
+        switch (key)
+        {
+            case Key.Escape:
+                FinishAnnotationDrag(commit: false);
+                _selectedAnnotation = null;
+                break;
+            case Key.Back:
+            case Key.Delete:
+                FinishAnnotationDrag(commit: false);
+                _annotationHistory.Remove(element);
+                _selectedAnnotation = null;
+                break;
+            case Key.Left:
+            case Key.Right:
+            case Key.Up:
+            case Key.Down:
+                FinishAnnotationDrag(commit: false);
+                if (AnnotationTransform.GetBounds(element) is not { } bounds ||
+                    AnnotationTransform.Capture(element, bounds) is not { } snapshot) return false;
+                double step = (modifiers == ModifierKeys.Shift ? 10 : 1) * CanvasUnitsPerDip;
+                var offset = key switch
+                {
+                    Key.Left => new Vector(-step, 0),
+                    Key.Right => new Vector(step, 0),
+                    Key.Up => new Vector(0, -step),
+                    _ => new Vector(0, step),
+                };
+                var target = AnnotationTransform.MoveBounds(bounds, offset, ImageBounds);
+                if (target != bounds && AnnotationTransform.ApplyTransform(snapshot, target, ImageBounds))
+                {
+                    _annotationHistory.RecordTransform(snapshot, target, ImageBounds);
+                }
+                break;
+            default:
+                return false;
+        }
+        UpdateSelectionAdorner();
+        return true;
     }
 }

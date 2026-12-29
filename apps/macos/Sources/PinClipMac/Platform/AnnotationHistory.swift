@@ -16,10 +16,12 @@ final class AnnotationHistory: RandomAccessCollection {
         case add(Entry)
         case remove(Entry)
         case editText(Entry, before: String, beforeColor: NSColor, after: String, afterColor: NSColor)
+        case replace(Entry, before: AnnotationItem, after: AnnotationItem)
 
         var entry: Entry {
             switch self {
-            case .add(let entry), .remove(let entry), .editText(let entry, _, _, _, _): return entry
+            case .add(let entry), .remove(let entry), .editText(let entry, _, _, _, _), .replace(let entry, _, _):
+                return entry
             }
         }
     }
@@ -51,6 +53,13 @@ final class AnnotationHistory: RandomAccessCollection {
     var canRedo: Bool { !redoStack.isEmpty }
     var redoItems: [AnnotationItem] { redoStack.map { $0.entry.item } }
 
+    func clear() {
+        entries.removeAll()
+        cachedItems = nil
+        undoStack.removeAll()
+        redoStack.removeAll()
+    }
+
     func id(at index: Int) -> Int { entries[index].id }
     func index(forID id: Int) -> Int? { entries.firstIndex { $0.id == id } }
 
@@ -65,12 +74,22 @@ final class AnnotationHistory: RandomAccessCollection {
         let entry = entries[index]
         guard case .text(let origin, let before, let beforeColor, let size) = entry.item else { return }
         if text.isEmpty {
-            entries.remove(at: index)
-            record(.remove(entry))
+            remove(at: index)
         } else if text != before || color != beforeColor {
             entry.item = .text(origin, text, color, size)
             record(.editText(entry, before: before, beforeColor: beforeColor, after: text, afterColor: color))
         }
+    }
+
+    func remove(at index: Int) {
+        record(.remove(entries.remove(at: index)))
+    }
+
+    func replace(at index: Int, with item: AnnotationItem) {
+        let entry = entries[index]
+        let before = entry.item
+        entry.item = item
+        record(.replace(entry, before: before, after: item))
     }
 
     func undo() -> Bool {
@@ -130,6 +149,8 @@ final class AnnotationHistory: RandomAccessCollection {
             if case .text(let origin, _, _, let size) = entry.item {
                 entry.item = .text(origin, undoing ? before : after, undoing ? beforeColor : afterColor, size)
             }
+        case .replace(let entry, let before, let after):
+            entry.item = undoing ? before : after
         }
     }
 }

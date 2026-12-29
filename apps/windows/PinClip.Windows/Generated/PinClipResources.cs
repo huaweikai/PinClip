@@ -596,6 +596,47 @@ public static class DesignTokens
         MediaColor.FromRgb(0xFF, 0xFF, 0xFF), // white
     ];
 
+    public static class CaptureBeautify
+    {
+        public sealed record Style(
+            (double Location, MediaColor Color)[] Gradient, MediaColor Veil, MediaColor Border, MediaColor Shadow);
+
+        public const double PaddingFraction = 0.065;
+        public const double MinimumPadding = 24;
+        public const double MaximumPadding = 64;
+        public const double CornerRadius = 12;
+        public const double BorderWidth = 1;
+        public const double ShadowOffset = 8;
+        public const double ShadowBlur = 22;
+        public const double ShadowSpread = 2;
+        public const int ShadowLayers = 3;
+        public static readonly MediaColor CardFill = MediaColor.FromRgb(0xFF, 0xFF, 0xFF);
+        public static readonly Style Aurora = new(
+            [
+                (0, MediaColor.FromRgb(0x29, 0x73, 0xFC)),
+                (0.52, MediaColor.FromRgb(0x4F, 0x66, 0xF2)),
+                (1, MediaColor.FromRgb(0x8B, 0x5C, 0xF6)),
+            ],
+            MediaColor.FromArgb(0xBD, 0xFF, 0xFF, 0xFF), MediaColor.FromArgb(0xA6, 0xFF, 0xFF, 0xFF), MediaColor.FromArgb(0x42, 0x00, 0x00, 0x00));
+        public static readonly Style AuroraDark = new(
+            [
+                (0, MediaColor.FromRgb(0x0F, 0x17, 0x2A)),
+                (0.55, MediaColor.FromRgb(0x1E, 0x1B, 0x4B)),
+                (1, MediaColor.FromRgb(0x31, 0x2E, 0x81)),
+            ],
+            MediaColor.FromArgb(0x00, 0x00, 0x00, 0x00), MediaColor.FromArgb(0x3D, 0xFF, 0xFF, 0xFF), MediaColor.FromArgb(0x7A, 0x00, 0x00, 0x00));
+        public static readonly Style MinimalLight = new(
+            [
+                (0, MediaColor.FromRgb(0xF8, 0xFA, 0xFC)),
+                (1, MediaColor.FromRgb(0xED, 0xF1, 0xF6)),
+            ],
+            MediaColor.FromArgb(0x00, 0x00, 0x00, 0x00), MediaColor.FromArgb(0x14, 0x00, 0x00, 0x00), MediaColor.FromArgb(0x42, 0x00, 0x00, 0x00));
+        public static readonly Style Transparent = new(
+            [
+            ],
+            MediaColor.FromArgb(0x00, 0x00, 0x00, 0x00), MediaColor.FromArgb(0x61, 0xFF, 0xFF, 0xFF), MediaColor.FromArgb(0x42, 0x00, 0x00, 0x00));
+    }
+
     public static readonly (string Key, MediaColor Color)[] DarkBrushes =
     [
         ("PinWindowBackdropTint", MediaColor.FromArgb(0x28, 0x10, 0x12, 0x16)),

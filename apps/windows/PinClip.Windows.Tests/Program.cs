@@ -7,6 +7,7 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using PinClip.Windows.Controls;
 using PinClip.Windows.Core;
 using PinClip.Windows.Platform;
 using PinClip.Windows.Windows;
@@ -55,9 +56,42 @@ static class Program
 
     static async Task TestAsync(PinClipClient core, string tempDir)
     {
+        CheckEditableAnnotationGeometry();
         CheckPrivacyMaskCopyAndExport();
         await RunClipboardTestsAsync(core);
         await RunScrollCaptureUiTestsAsync(core, tempDir);
+    }
+
+    static void CheckEditableAnnotationGeometry()
+    {
+        var limit = new Rect(0, 0, 100, 100);
+        Check(AnnotationTransform.SnapLineAngle(new Point(95, 10), new Point(100, 20), limit) == new Point(100, 15),
+            "Snapped line lost its diagonal at the right edge");
+        Check(AnnotationTransform.SnapLineAngle(new Point(5, 10), new Point(0, 20), limit) == new Point(0, 15),
+            "Snapped line lost its diagonal at the left edge");
+        Check(AnnotationTransform.SnapLineAngle(new Point(95, 10), new Point(115, 30), limit) == new Point(100, 15),
+            "Snapped line changed direction with the pointer beyond the right edge");
+        Check(AnnotationTransform.SnapLineAngle(new Point(5, 10), new Point(-15, 30), limit) == new Point(0, 15),
+            "Snapped line changed direction with the pointer beyond the left edge");
+
+        var canvas = new Canvas();
+        var history = new AnnotationHistory(canvas.Children);
+        var line = new System.Windows.Shapes.Line { X1 = 20, X2 = 50, Y1 = 30, Y2 = 30 };
+        canvas.Children.Add(line);
+        history.RecordAddition(line);
+        var bounds = AnnotationTransform.GetBounds(line)!.Value;
+        var snapshot = AnnotationTransform.Capture(line, bounds)!;
+        var wider = AnnotationTransform.ResizeAnnotationBounds(bounds, AnnotationResizeHandle.Right, new Vector(15, 0), limit);
+        AnnotationTransform.ApplyTransform(snapshot, wider, limit);
+        Check(line.Y1 == 30 && line.Y2 == 30 && line.X2 > 50, "Horizontal resize moved a horizontal line vertically");
+        double widerEnd = line.X2;
+        history.RecordTransform(snapshot, wider, limit);
+        history.Remove(line);
+        Check(canvas.Children.Count == 0, "Annotation was not deleted");
+        history.Undo();
+        Check(canvas.Children.Contains(line) && line.X2 == widerEnd, "Undo did not restore the resized line");
+        history.Undo();
+        Check(line.X2 == 50, "Undo did not restore the original width");
     }
 
     static void CheckPrivacyMaskCopyAndExport()

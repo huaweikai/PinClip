@@ -677,6 +677,62 @@ enum DesignTokens {
         static let glowOpacityDark: CGFloat = 0.45
     }
 
+    enum CaptureBeautify {
+        struct Style {
+            let gradient: [(location: CGFloat, color: NSColor)]
+            let veil: NSColor
+            let border: NSColor
+            let shadow: NSColor
+        }
+
+        static let paddingFraction: CGFloat = 0.065
+        static let minimumPadding: CGFloat = 24
+        static let maximumPadding: CGFloat = 64
+        static let cornerRadius: CGFloat = 12
+        static let borderWidth: CGFloat = 1
+        static let shadowOffset: CGFloat = 8
+        static let shadowBlur: CGFloat = 22
+        static let shadowSpread: CGFloat = 2
+        static let shadowLayers: Int = 3
+        static let cardFill = NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 1.0000)
+        static let aurora = Style(
+            gradient: [
+                (0, NSColor(srgbRed: 0.1608, green: 0.4510, blue: 0.9882, alpha: 1.0000)),
+                (0.52, NSColor(srgbRed: 0.3098, green: 0.4000, blue: 0.9490, alpha: 1.0000)),
+                (1, NSColor(srgbRed: 0.5451, green: 0.3608, blue: 0.9647, alpha: 1.0000)),
+            ],
+            veil: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.7412),
+            border: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.6510),
+            shadow: NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 0.2588)
+        )
+        static let auroraDark = Style(
+            gradient: [
+                (0, NSColor(srgbRed: 0.0588, green: 0.0902, blue: 0.1647, alpha: 1.0000)),
+                (0.55, NSColor(srgbRed: 0.1176, green: 0.1059, blue: 0.2941, alpha: 1.0000)),
+                (1, NSColor(srgbRed: 0.1922, green: 0.1804, blue: 0.5059, alpha: 1.0000)),
+            ],
+            veil: NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 0.0000),
+            border: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.2392),
+            shadow: NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 0.4784)
+        )
+        static let minimalLight = Style(
+            gradient: [
+                (0, NSColor(srgbRed: 0.9725, green: 0.9804, blue: 0.9882, alpha: 1.0000)),
+                (1, NSColor(srgbRed: 0.9294, green: 0.9451, blue: 0.9647, alpha: 1.0000)),
+            ],
+            veil: NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 0.0000),
+            border: NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 0.0784),
+            shadow: NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 0.2588)
+        )
+        static let transparent = Style(
+            gradient: [
+            ],
+            veil: NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 0.0000),
+            border: NSColor(srgbRed: 1.0000, green: 1.0000, blue: 1.0000, alpha: 0.3804),
+            shadow: NSColor(srgbRed: 0.0000, green: 0.0000, blue: 0.0000, alpha: 0.2588)
+        )
+    }
+
     enum Theme {
         enum Surface {
             static let base = ThemeColor(

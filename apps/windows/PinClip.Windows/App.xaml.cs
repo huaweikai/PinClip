@@ -876,8 +876,11 @@ public partial class App : System.Windows.Application
             ScheduleMemoryTrim();
         };
         _pinWindows.Add(pin);
-        pin.Show();
-        pin.Activate();
+        if (!_pinsHidden)
+        {
+            pin.Show();
+            pin.Activate();
+        }
         RefreshTrayMenu();
     }
 
@@ -894,8 +897,11 @@ public partial class App : System.Windows.Application
             ScheduleMemoryTrim();
         };
         _textPinWindows.Add(pin);
-        pin.Show();
-        pin.Activate();
+        if (!_pinsHidden)
+        {
+            pin.Show();
+            pin.Activate();
+        }
         RefreshTrayMenu();
     }
 

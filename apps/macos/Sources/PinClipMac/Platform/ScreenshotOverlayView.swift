@@ -77,9 +77,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         case drawingAnnotation(rect: CGRect, tool: AnnotationTool, startPt: CGPoint, points: [CGPoint])
     }
 
-    private enum ResizeHandle: CaseIterable {
-        case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
-    }
+    private typealias ResizeHandle = AnnotationResizeHandle
 
     private enum AnnotationDragMode {
         case moving
@@ -132,7 +130,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     private var activeTool: AnnotationTool? = nil
     private var activeColorIndex: Int = 0
     private var activeStrokeIndex: Int = 1
-    private var committedAnnotations = AnnotationHistory()
+    private let committedAnnotations = AnnotationHistory()
     private var activePreviewAnnotation: AnnotationItem?
     private var selectedAnnotationIndex: Int?
     private var annotationDrag: AnnotationDragState?
@@ -944,7 +942,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             if case .selected = phase {
                 let handlesPath = CGMutablePath()
                 for handle in ResizeHandle.allCases {
-                    let pt = handlePoint(for: handle, in: rect)
+                    let pt = AnnotationGeometry.handlePoint(for: handle, in: rect)
                     handlesPath.addEllipse(in: CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8))
                 }
                 handlesLayer.path = handlesPath
@@ -960,13 +958,13 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
            selIndex < committedAnnotations.count,
            editingTextAnnotationID != committedAnnotations.id(at: selIndex),
            validCutout != nil {
-            let selBounds = annotationBounds(for: committedAnnotations[selIndex])
+            let selBounds = AnnotationGeometry.annotationBounds(for: committedAnnotations[selIndex])
             let outline = CGMutablePath()
             outline.addRect(selBounds.insetBy(dx: -4, dy: -4))
             annotationOutlineLayer.path = outline
             let dots = CGMutablePath()
             for handle in ResizeHandle.allCases {
-                let hp = handlePoint(for: handle, in: selBounds)
+                let hp = AnnotationGeometry.handlePoint(for: handle, in: selBounds)
                 dots.addRect(CGRect(x: hp.x - 3.5, y: hp.y - 3.5, width: 7, height: 7))
             }
             annotationHandleLayer.path = dots
@@ -1202,9 +1200,14 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
             }
 
             if rect.contains(pt) {
-                // Double-clicking an existing text annotation opens it for in-place re-editing
-                if event.clickCount == 2, let textIdx = hitTextAnnotationIndex(at: pt) {
-                    beginEditingTextAnnotation(at: textIdx, in: rect)
+                // The first click selects text without starting the active drawing tool.
+                if let textIdx = hitTextAnnotationIndex(at: pt) {
+                    if event.clickCount == 2 {
+                        beginEditingTextAnnotation(at: textIdx, in: rect)
+                    } else {
+                        selectedAnnotationIndex = textIdx
+                        beginAnnotationDrag(mode: .moving, at: pt)
+                    }
                     return
                 }
 
@@ -1271,14 +1274,15 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        let pt = clampedPoint(convert(event.locationInWindow, from: nil))
+        let pointer = convert(event.locationInWindow, from: nil)
+        let pt = clampedPoint(pointer)
         cursorPt = pt
 
         switch phase {
         case .hovering:
             if isRulerMode && isDraggingRuler, let start = rulerStartPt {
                 let target = event.modifierFlags.contains(.shift)
-                    ? Self.snappedLineEnd(from: start, to: pt, in: bounds)
+                    ? AnnotationGeometry.snappedLineEnd(from: start, to: pointer, in: bounds)
                     : pt
                 rulerEndPt = target
                 refreshOverlayLayers()
@@ -1323,11 +1327,11 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 activePreviewAnnotation = .rect(r, activeColor, stroke)
 
             case .ellipse:
-                let r = Self.constrainedEllipseRect(from: startPt, to: clamped, in: rect, circle: shiftHeld)
+                let r = AnnotationGeometry.constrainedEllipseRect(from: startPt, to: clamped, in: rect, circle: shiftHeld)
                 activePreviewAnnotation = .ellipse(r, activeColor, stroke)
 
             case .line:
-                let endPt = shiftHeld ? Self.snappedLineEnd(from: startPt, to: clamped, in: rect) : clamped
+                let endPt = shiftHeld ? AnnotationGeometry.snappedLineEnd(from: startPt, to: pointer, in: rect) : clamped
                 activePreviewAnnotation = .line(startPt, endPt, activeColor, stroke)
 
             case .arrow:
@@ -1439,7 +1443,7 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
                 setActiveTool(nil)
             } else {
                 // Next right-click resets selection back to hover
-                committedAnnotations = AnnotationHistory()
+                committedAnnotations.clear()
                 hidesPrivacyMasksInPreview = false
                 selectedAnnotationIndex = nil
                 annotationDrag = nil
@@ -1562,7 +1566,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         // Color picker / Ruler measurement copy in hovering, Copy in selected
         case kVK_ANSI_C where mods.isEmpty:
             if case .hovering = phase {
-                if isRulerMode, let start = rulerStartPt, let end = rulerEndPt, hypot(end.x - start.x, end.y - start.y) >= 1 {
+                if isRulerMode {
+                    guard let start = rulerStartPt, let end = rulerEndPt,
+                          hypot(end.x - start.x, end.y - start.y) >= 1 else { return }
                     let readout = formatRulerReadout(from: start, to: end)
                     onAction(.copyMeasurement(readout.copyValue))
                 } else {
@@ -1818,15 +1824,9 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
     }
 
     private func hitTextAnnotationIndex(at pt: CGPoint) -> Int? {
-        guard !committedAnnotations.isEmpty else { return nil }
-        for index in stride(from: committedAnnotations.count - 1, through: 0, by: -1) {
-            let item = committedAnnotations[index]
-            guard case .text = item else { continue }
-            if annotationBounds(for: item).insetBy(dx: -4, dy: -4).contains(pt) {
-                return index
-            }
-        }
-        return nil
+        guard let index = hitAnnotationIndex(at: pt, forTextEditing: true),
+              case .text = committedAnnotations[index] else { return nil }
+        return index
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -2146,27 +2146,8 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         )
     }
 
-    private func handlePoint(for handle: ResizeHandle, in rect: CGRect) -> CGPoint {
-        switch handle {
-        case .topLeft: return CGPoint(x: rect.minX, y: rect.minY)
-        case .top: return CGPoint(x: rect.midX, y: rect.minY)
-        case .topRight: return CGPoint(x: rect.maxX, y: rect.minY)
-        case .right: return CGPoint(x: rect.maxX, y: rect.midY)
-        case .bottomRight: return CGPoint(x: rect.maxX, y: rect.maxY)
-        case .bottom: return CGPoint(x: rect.midX, y: rect.maxY)
-        case .bottomLeft: return CGPoint(x: rect.minX, y: rect.maxY)
-        case .left: return CGPoint(x: rect.minX, y: rect.midY)
-        }
-    }
-
     private func hitResizeHandle(at pt: CGPoint, in rect: CGRect) -> ResizeHandle? {
-        for handle in ResizeHandle.allCases {
-            let hp = handlePoint(for: handle, in: rect)
-            if hypot(pt.x - hp.x, pt.y - hp.y) <= 8 {
-                return handle
-            }
-        }
-        return nil
+        AnnotationGeometry.hitHandle(at: pt, in: rect, radius: DesignTokens.Space.s2)
     }
 
     private func applyResize(rect: CGRect, handle: ResizeHandle, delta: CGPoint) -> CGRect {
@@ -2567,38 +2548,50 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
 
     // MARK: - Annotation Editing (Select / Move / Resize)
 
-    private func hitAnnotationIndex(at pt: CGPoint) -> Int? {
-        guard !committedAnnotations.isEmpty else { return nil }
-        for index in stride(from: committedAnnotations.count - 1, through: 0, by: -1) {
+    private func hitAnnotationIndex(at pt: CGPoint, forTextEditing: Bool = false) -> Int? {
+        // Match the renderer's stacking order so a visible privacy mask can cover text.
+        var hit: Int?
+        var hitPriority = Int.min
+        for index in committedAnnotations.indices.reversed() {
             let annotation = committedAnnotations[index]
-            if isAnnotationVisibleInPreview(annotation), annotationBounds(for: annotation).contains(pt) {
-                return index
+            guard isAnnotationVisibleInPreview(annotation) else { continue }
+            let priority: Int
+            var padding: CGFloat = 0
+            switch annotation {
+            case .redaction(_, solid: true): priority = 1
+            case .redaction: priority = 0
+            case .text:
+                priority = 0
+                if forTextEditing { padding = 4 }
+            case .spotlight where !forTextEditing: priority = -2
+            case .highlighter where !forTextEditing: priority = -1
+            case _ where !forTextEditing: priority = 0
+            default: continue
+            }
+            if priority > hitPriority,
+               AnnotationGeometry.annotationBounds(for: annotation).insetBy(dx: -padding, dy: -padding).contains(pt) {
+                hit = index
+                hitPriority = priority
             }
         }
-        return nil
+        return hit
     }
 
     private func hitAnnotationHandle(at pt: CGPoint) -> ResizeHandle? {
         guard let index = selectedAnnotationIndex, index < committedAnnotations.count else { return nil }
-        let rect = annotationBounds(for: committedAnnotations[index])
-        for handle in ResizeHandle.allCases {
-            let hp = handlePoint(for: handle, in: rect)
-            if hypot(pt.x - hp.x, pt.y - hp.y) <= 8 {
-                return handle
-            }
-        }
-        return nil
+        let rect = AnnotationGeometry.annotationBounds(for: committedAnnotations[index])
+        return AnnotationGeometry.hitHandle(at: pt, in: rect, radius: DesignTokens.Space.s2)
     }
 
     private func isPointInsideSelectedAnnotation(_ pt: CGPoint) -> Bool {
         guard let index = selectedAnnotationIndex, index < committedAnnotations.count else { return false }
-        return annotationBounds(for: committedAnnotations[index]).contains(pt)
+        return AnnotationGeometry.annotationBounds(for: committedAnnotations[index]).contains(pt)
     }
 
     private func beginAnnotationDrag(mode: AnnotationDragMode, at pt: CGPoint) {
         guard let index = selectedAnnotationIndex, index < committedAnnotations.count else { return }
         let item = committedAnnotations[index]
-        let bounds = annotationBounds(for: item)
+        let bounds = AnnotationGeometry.annotationBounds(for: item)
         annotationDrag = AnnotationDragState(index: index, initial: item, initialBounds: bounds, startPt: pt, mode: mode)
         refreshOverlayLayers()
     }
@@ -2611,247 +2604,17 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
         switch drag.mode {
         case .moving:
             let moved = drag.initialBounds.offsetBy(dx: dx, dy: dy)
-            target = clampRectInside(moved, in: selectionRect)
+            target = AnnotationGeometry.clampRectInside(moved, in: selectionRect)
         case .resizing(let handle):
-            target = applyAnnotationResize(
+            target = AnnotationGeometry.applyAnnotationResize(
                 initial: drag.initialBounds,
                 handle: handle,
                 delta: CGPoint(x: dx, y: dy),
                 limit: selectionRect
             )
         }
-        committedAnnotations[drag.index] = transformedAnnotation(drag.initial, from: drag.initialBounds, to: target, limit: selectionRect)
+        committedAnnotations[drag.index] = AnnotationGeometry.transformedAnnotation(drag.initial, from: drag.initialBounds, to: target, limit: selectionRect)
         refreshOverlayLayers()
-    }
-
-    private func clampRectInside(_ rect: CGRect, in limit: CGRect) -> CGRect {
-        let w = min(rect.width, limit.width)
-        let h = min(rect.height, limit.height)
-        let x = min(max(rect.minX, limit.minX), max(limit.minX, limit.maxX - w))
-        let y = min(max(rect.minY, limit.minY), max(limit.minY, limit.maxY - h))
-        return CGRect(x: x, y: y, width: w, height: h)
-    }
-
-    private func applyAnnotationResize(initial: CGRect, handle: ResizeHandle, delta: CGPoint, limit: CGRect) -> CGRect {
-        var minX = initial.minX
-        var maxX = initial.maxX
-        var minY = initial.minY
-        var maxY = initial.maxY
-
-        switch handle {
-        case .topLeft: minX += delta.x; minY += delta.y
-        case .top: minY += delta.y
-        case .topRight: maxX += delta.x; minY += delta.y
-        case .right: maxX += delta.x
-        case .bottomRight: maxX += delta.x; maxY += delta.y
-        case .bottom: maxY += delta.y
-        case .bottomLeft: minX += delta.x; maxY += delta.y
-        case .left: minX += delta.x
-        }
-
-        var left = min(max(min(minX, maxX), limit.minX), limit.maxX)
-        var right = min(max(max(minX, maxX), limit.minX), limit.maxX)
-        var top = min(max(min(minY, maxY), limit.minY), limit.maxY)
-        var bottom = min(max(max(minY, maxY), limit.minY), limit.maxY)
-        let minSize = min(16, min(limit.width, limit.height))
-
-        if right - left < minSize {
-            if handle == .left || handle == .topLeft || handle == .bottomLeft {
-                left = max(limit.minX, right - minSize)
-            } else {
-                right = min(limit.maxX, left + minSize)
-            }
-        }
-        if bottom - top < minSize {
-            if handle == .top || handle == .topLeft || handle == .topRight {
-                top = max(limit.minY, bottom - minSize)
-            } else {
-                bottom = min(limit.maxY, top + minSize)
-            }
-        }
-
-        return CGRect(x: left, y: top, width: max(1, right - left), height: max(1, bottom - top))
-    }
-
-    private func annotationBounds(for item: AnnotationItem) -> CGRect {
-        switch item {
-        case .rect(let rect, _, let lineWidth):
-            return rect.standardized.insetBy(dx: -lineWidth * 0.5, dy: -lineWidth * 0.5)
-        case .ellipse(let rect, _, let lineWidth):
-            return rect.standardized.insetBy(dx: -lineWidth * 0.5, dy: -lineWidth * 0.5)
-        case .line(let start, let end, _, let lineWidth):
-            let box = CGRect(
-                x: min(start.x, end.x),
-                y: min(start.y, end.y),
-                width: abs(end.x - start.x),
-                height: abs(end.y - start.y)
-            )
-            let pad = max(6, lineWidth * 1.5)
-            return box.insetBy(dx: -pad, dy: -pad)
-        case .arrow(let start, let end, _, let lineWidth):
-            let box = CGRect(
-                x: min(start.x, end.x),
-                y: min(start.y, end.y),
-                width: abs(end.x - start.x),
-                height: abs(end.y - start.y)
-            )
-            let pad = max(8, lineWidth * 2.4)
-            return box.insetBy(dx: -pad, dy: -pad)
-        case .pen(let points, _, let lineWidth):
-            return boundsOfPoints(points, padding: max(2, lineWidth * 0.5)) ?? .zero
-        case .highlighter(let points, _, let lineWidth):
-            return boundsOfPoints(points, padding: max(4, lineWidth * 0.5)) ?? .zero
-        case .mosaic(let points, let brushWidth):
-            return boundsOfPoints(points, padding: max(2, brushWidth * 0.5)) ?? .zero
-        case .text(let origin, let string, _, let fontSize):
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold)
-            ]
-            let size = (string as NSString).size(withAttributes: attrs)
-            return CGRect(x: origin.x, y: origin.y, width: max(1, size.width), height: max(1, size.height))
-        case .step(let center, _, _, let diameter):
-            let radius = max(10, diameter / 2)
-            return CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-        case .spotlight(let rect):
-            return rect.standardized
-        case .redaction(let rect, _):
-            return rect.standardized
-        }
-    }
-
-    private func boundsOfPoints(_ points: [CGPoint], padding: CGFloat) -> CGRect? {
-        guard let first = points.first else { return nil }
-        var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
-        for p in points.dropFirst() {
-            minX = min(minX, p.x)
-            maxX = max(maxX, p.x)
-            minY = min(minY, p.y)
-            maxY = max(maxY, p.y)
-        }
-        return CGRect(
-            x: minX - padding,
-            y: minY - padding,
-            width: max(2, maxX - minX + padding * 2),
-            height: max(2, maxY - minY + padding * 2)
-        )
-    }
-
-    private func mapPoint(_ point: CGPoint, from source: CGRect, to target: CGRect) -> CGPoint {
-        let sx = target.width / max(0.001, source.width)
-        let sy = target.height / max(0.001, source.height)
-        return CGPoint(
-            x: target.minX + (point.x - source.minX) * sx,
-            y: target.minY + (point.y - source.minY) * sy
-        )
-    }
-
-    private func mapRect(_ rect: CGRect, from source: CGRect, to target: CGRect) -> CGRect {
-        let sx = target.width / max(0.001, source.width)
-        let sy = target.height / max(0.001, source.height)
-        let standardized = rect.standardized
-        return CGRect(
-            x: target.minX + (standardized.minX - source.minX) * sx,
-            y: target.minY + (standardized.minY - source.minY) * sy,
-            width: standardized.width * sx,
-            height: standardized.height * sy
-        )
-    }
-
-    private func resolveUniformScale(sx: CGFloat, sy: CGFloat) -> CGFloat {
-        let xChanged = abs(sx - 1.0) > 1e-4
-        let yChanged = abs(sy - 1.0) > 1e-4
-        if xChanged && !yChanged { return sx }
-        if yChanged && !xChanged { return sy }
-        return min(sx, sy)
-    }
-
-    private func transformedAnnotation(_ item: AnnotationItem, from source: CGRect, to target: CGRect, limit: CGRect) -> AnnotationItem {
-        let sx = target.width / max(0.001, source.width)
-        let sy = target.height / max(0.001, source.height)
-        let scale = resolveUniformScale(sx: sx, sy: sy)
-        switch item {
-        case .rect(let rect, let color, let lineWidth):
-            return .rect(mapRect(rect, from: source, to: target), color, lineWidth)
-        case .ellipse(let rect, let color, let lineWidth):
-            return .ellipse(mapRect(rect, from: source, to: target), color, lineWidth)
-        case .line(let start, let end, let color, let lineWidth):
-            return .line(
-                mapPoint(start, from: source, to: target),
-                mapPoint(end, from: source, to: target),
-                color,
-                lineWidth
-            )
-        case .arrow(let start, let end, let color, let lineWidth):
-            return .arrow(
-                mapPoint(start, from: source, to: target),
-                mapPoint(end, from: source, to: target),
-                color,
-                lineWidth
-            )
-        case .pen(let points, let color, let lineWidth):
-            return .pen(points.map { mapPoint($0, from: source, to: target) }, color, lineWidth)
-        case .highlighter(let points, let color, let lineWidth):
-            return .highlighter(points.map { mapPoint($0, from: source, to: target) }, color, max(4, lineWidth * scale))
-        case .mosaic(let points, let brushWidth):
-            return .mosaic(points.map { mapPoint($0, from: source, to: target) }, max(4, brushWidth * scale))
-        case .text(let origin, let string, let color, let fontSize):
-            let newFontSize = min(max(fontSize * scale, 8), 160)
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: newFontSize, weight: .semibold)
-            ]
-            let measured = (string as NSString).size(withAttributes: attrs)
-            let mapped = mapPoint(origin, from: source, to: target)
-            let clampedX = min(max(mapped.x, limit.minX), max(limit.minX, limit.maxX - measured.width))
-            let clampedY = min(max(mapped.y, limit.minY), max(limit.minY, limit.maxY - measured.height))
-            return .text(CGPoint(x: clampedX, y: clampedY), string, color, newFontSize)
-        case .step(let center, let number, let color, let diameter):
-            let maxDiameter = max(16, min(limit.width, limit.height))
-            let newDiameter = min(max(diameter * scale, 16), maxDiameter)
-            let r = newDiameter / 2
-            let mapped = mapPoint(center, from: source, to: target)
-            let clampedX = min(max(mapped.x, limit.minX + r), max(limit.minX + r, limit.maxX - r))
-            let clampedY = min(max(mapped.y, limit.minY + r), max(limit.minY + r, limit.maxY - r))
-            return .step(CGPoint(x: clampedX, y: clampedY), number, color, newDiameter)
-        case .spotlight(let rect):
-            return .spotlight(mapRect(rect, from: source, to: target))
-        case .redaction(let rect, let solid):
-            return .redaction(mapRect(rect, from: source, to: target), solid: solid)
-        }
-    }
-
-    private static func constrainedEllipseRect(from start: CGPoint, to end: CGPoint, in limit: CGRect, circle: Bool) -> CGRect {
-        var dx = end.x - start.x
-        var dy = end.y - start.y
-        if circle {
-            let maxSideX = dx < 0 ? (start.x - limit.minX) : (limit.maxX - start.x)
-            let maxSideY = dy < 0 ? (start.y - limit.minY) : (limit.maxY - start.y)
-            let side = min(max(abs(dx), abs(dy)), max(0, min(maxSideX, maxSideY)))
-            dx = dx < 0 ? -side : side
-            dy = dy < 0 ? -side : side
-        }
-        let target = CGPoint(
-            x: min(max(limit.minX, start.x + dx), limit.maxX),
-            y: min(max(limit.minY, start.y + dy), limit.maxY)
-        )
-        return CGRect(
-            x: min(start.x, target.x),
-            y: min(start.y, target.y),
-            width: abs(target.x - start.x),
-            height: abs(target.y - start.y)
-        )
-    }
-
-    private static func snappedLineEnd(from start: CGPoint, to end: CGPoint, in limit: CGRect) -> CGPoint {
-        let dx = end.x - start.x
-        let dy = end.y - start.y
-        let len = hypot(dx, dy)
-        guard len > 1 else { return end }
-        let angle = atan2(dy, dx)
-        let snapped = (angle / (.pi / 4)).rounded() * (.pi / 4)
-        return CGPoint(
-            x: min(max(limit.minX, start.x + cos(snapped) * len), limit.maxX),
-            y: min(max(limit.minY, start.y + sin(snapped) * len), limit.maxY)
-        )
     }
 
     private func deleteSelectedAnnotation() {
@@ -2868,10 +2631,10 @@ final class ScreenshotOverlayNSView: NSView, NSTextFieldDelegate {
               let index = selectedAnnotationIndex,
               index < committedAnnotations.count else { return }
         let item = committedAnnotations[index]
-        let bounds = annotationBounds(for: item)
+        let bounds = AnnotationGeometry.annotationBounds(for: item)
         let moved = bounds.offsetBy(dx: dx, dy: dy)
-        let target = clampRectInside(moved, in: selectionRect)
-        committedAnnotations[index] = transformedAnnotation(item, from: bounds, to: target, limit: selectionRect)
+        let target = AnnotationGeometry.clampRectInside(moved, in: selectionRect)
+        committedAnnotations[index] = AnnotationGeometry.transformedAnnotation(item, from: bounds, to: target, limit: selectionRect)
         refreshOverlayLayers()
     }
 

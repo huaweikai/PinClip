@@ -79,8 +79,8 @@ final class TextPinPanelController: NSObject, NSWindowDelegate {
         removeKeyMonitor()
     }
 
-    func show() {
-        panel.makeKeyAndOrderFront(nil)
+    func start(hidden: Bool) {
+        if !hidden { panel.makeKeyAndOrderFront(nil) }
         installKeyMonitor()
     }
 
