@@ -858,6 +858,204 @@ fn try_inspect_base64_decode(
 
 const MAX_REDACT_BYTES: usize = 200_000;
 
+/// High-precision check used by clipboard auto-skip (`ignore_secrets`) to detect
+/// private keys, API keys, Bearer tokens, and secret key-value assignments without
+/// triggering false positives on normal emails, IPs, URLs, or bare JWTs.
+pub fn contains_secret_material(input: &str) -> bool {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || input.len() > MAX_REDACT_BYTES {
+        return false;
+    }
+
+    // 1. PEM private keys (RSA / EC / OPENSSH / PKCS8 / PGP)
+    let upper = input.to_ascii_uppercase();
+    let mut pem_from = 0;
+    while let Some(rel) = upper[pem_from..].find("-----BEGIN ") {
+        let begin_pos = pem_from + rel;
+        let line = upper[begin_pos..].lines().next().unwrap_or("");
+        if line.len() <= 120
+            && (line.contains("PRIVATE KEY-----") || line.contains("PRIVATE KEY BLOCK-----"))
+        {
+            return true;
+        }
+        pem_from = begin_pos + "-----BEGIN ".len();
+    }
+
+    // 2. Known high-confidence API key / token prefixes
+    const SECRET_PREFIXES: &[(&str, usize)] = &[
+        ("sk-proj-", 12),
+        ("sk-ant-", 12),
+        ("sk_live_", 12),
+        ("rk_live_", 12),
+        ("whsec_", 12),
+        ("sk-", 16),
+        ("github_pat_", 16),
+        ("ghp_", 16),
+        ("gho_", 16),
+        ("ghu_", 16),
+        ("ghs_", 16),
+        ("ghr_", 16),
+        ("glpat-", 12),
+        ("xoxb-", 12),
+        ("xoxp-", 12),
+        ("AKIA", 12),
+        ("ASIA", 12),
+        ("AIza", 16),
+        ("hf_", 16),
+        ("npm_", 16),
+        ("pypi-", 16),
+    ];
+    let bytes = input.as_bytes();
+    for &(prefix, min_tail) in SECRET_PREFIXES {
+        let p_len = prefix.len();
+        let mut search_from = 0;
+        while let Some(rel) = input[search_from..].find(prefix) {
+            let i = search_from + rel;
+            let boundary_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            if boundary_ok {
+                let mut end = i + p_len;
+                while end < bytes.len() && is_token_char(bytes[end]) {
+                    end += 1;
+                }
+                if end - (i + p_len) >= min_tail && !is_placeholder_secret(&input[i + p_len..end]) {
+                    return true;
+                }
+            }
+            search_from = i + p_len;
+        }
+    }
+
+    // 3. Bearer <token> (length >= 12)
+    let lower = input.to_ascii_lowercase();
+    let mut search_from = 0;
+    while let Some(rel) = lower[search_from..].find("bearer ") {
+        let i = search_from + rel;
+        let boundary_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        let tok_start = i + 7;
+        if boundary_ok && tok_start < bytes.len() {
+            let mut end = tok_start;
+            while end < bytes.len() && is_token_char(bytes[end]) {
+                end += 1;
+            }
+            if end - tok_start >= 12 && !is_placeholder_secret(&input[tok_start..end]) {
+                return true;
+            }
+        }
+        search_from = tok_start;
+    }
+
+    // 4. Sensitive key=value / "key": "value" pairs with non-placeholder values (>= 6 chars)
+    const SKIP_SECRET_KEYS: &[&str] = &[
+        "password",
+        "passwd",
+        "secret",
+        "api_key",
+        "apikey",
+        "access_token",
+        "refresh_token",
+        "auth_token",
+        "client_secret",
+        "private_key",
+        "session_id",
+        "token",
+    ];
+    let mut i = 0;
+    while i < bytes.len() {
+        let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        if prev_ok {
+            for &key in SKIP_SECRET_KEYS {
+                if lower[i..].starts_with(key) {
+                    let mut p = i + key.len();
+                    if p < bytes.len() && (bytes[p] == b'"' || bytes[p] == b'\'') {
+                        p += 1;
+                    }
+                    while p < bytes.len() && bytes[p] == b' ' {
+                        p += 1;
+                    }
+                    if p < bytes.len() && (bytes[p] == b'=' || bytes[p] == b':') {
+                        p += 1;
+                        while p < bytes.len() && bytes[p] == b' ' {
+                            p += 1;
+                        }
+                        let val = if p < bytes.len() && (bytes[p] == b'"' || bytes[p] == b'\'') {
+                            let quote = bytes[p];
+                            let val_start = p + 1;
+                            let mut val_end = val_start;
+                            while val_end < bytes.len()
+                                && bytes[val_end] != quote
+                                && bytes[val_end] != b'\n'
+                                && bytes[val_end] != b'\r'
+                            {
+                                val_end += 1;
+                            }
+                            &input[val_start..val_end]
+                        } else {
+                            let val_start = p;
+                            let mut val_end = val_start;
+                            while val_end < bytes.len()
+                                && !bytes[val_end].is_ascii_whitespace()
+                                && !matches!(bytes[val_end], b'&' | b';' | b',' | b'}' | b']' | b'"' | b'\'')
+                            {
+                                val_end += 1;
+                            }
+                            &input[val_start..val_end]
+                        };
+                        if val.len() >= 6 && !is_placeholder_secret(val) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        i += ch.len_utf8();
+    }
+
+    false
+}
+
+fn is_placeholder_secret(val: &str) -> bool {
+    let v = val.trim();
+    if v.is_empty() {
+        return true;
+    }
+    if v.chars().all(|c| c == '*' || c == 'x' || c == 'X' || c == '.') {
+        return true;
+    }
+    if (v.starts_with('<') && v.ends_with('>'))
+        || v.starts_with("${")
+        || v.starts_with("{{")
+        || (v.starts_with('$')
+            && v.len() > 1
+            && v[1..]
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'))
+    {
+        return true;
+    }
+    let lower = v.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "changeme"
+            | "placeholder"
+            | "example"
+            | "redacted"
+            | "undefined"
+            | "null"
+            | "none"
+            | "true"
+            | "false"
+            | "empty"
+            | "secret"
+            | "password"
+            | "your_api_key"
+            | "your-api-key"
+            | "your_token"
+            | "your-token"
+    ) || lower.starts_with("your_")
+        || lower.starts_with("your-")
+}
+
 /// Redacts common developer secrets (Bearer tokens, API keys, JWTs, password/token kv pairs,
 /// emails, and non-loopback IPv4 addresses) without requiring regex dependencies.
 pub fn redact_secrets(input: &str) -> Option<String> {
@@ -2235,6 +2433,33 @@ mod tests {
         assert!(redacted.contains("127.0.0.1"));
         assert!(!redacted.contains("mysecret999"));
         assert!(!redacted.contains("abcdef1234567890"));
+    }
+
+    #[test]
+    fn contains_secret_material_detects_keys_without_false_positives() {
+        assert!(contains_secret_material("sk-1234567890abcdef1234"));
+        assert!(contains_secret_material("ghp_1234567890abcdef123456"));
+        assert!(contains_secret_material("Authorization: Bearer abcdef1234567890"));
+        assert!(contains_secret_material("DB_PASSWORD=super_secret_pw"));
+        assert!(contains_secret_material(
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nabc123\n-----END OPENSSH PRIVATE KEY-----"
+        ));
+        assert!(contains_secret_material(
+            "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nxyz\n-----END PRIVATE KEY-----"
+        ));
+
+        // Multibyte UTF-8 right after -----BEGIN must never panic
+        assert!(!contains_secret_material(
+            "-----BEGIN 这是一段非常长的中文说明文本用于验证多字节字符截断边界绝对不会触发崩溃问题"
+        ));
+
+        // Non-secrets / placeholders should NOT be dropped
+        assert!(!contains_secret_material("dev@example.com"));
+        assert!(!contains_secret_material("10.20.30.40"));
+        assert!(!contains_secret_material("https://example.com/docs/api"));
+        assert!(!contains_secret_material("api_key=YOUR_API_KEY"));
+        assert!(!contains_secret_material("password=***"));
+        assert!(!contains_secret_material("token=${API_TOKEN}"));
     }
 
     #[test]

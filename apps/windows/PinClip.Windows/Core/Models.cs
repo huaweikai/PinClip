@@ -7,11 +7,26 @@ public sealed class ClipboardSettings
     [JsonPropertyName("ignore_concealed")]
     public bool IgnoreConcealed { get; set; } = true;
 
+    [JsonPropertyName("ignore_secrets")]
+    public bool IgnoreSecrets { get; set; }
+
+    [JsonPropertyName("ignored_apps")]
+    public List<string> IgnoredApps { get; set; } = [];
+
     [JsonPropertyName("max_items")]
     public uint MaxItems { get; set; } = 500;
 
     [JsonPropertyName("retention_days")]
     public uint RetentionDays { get; set; } = 30;
+}
+
+public sealed class KnownAppItem
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
 }
 
 public sealed class AppSettingsSnapshot

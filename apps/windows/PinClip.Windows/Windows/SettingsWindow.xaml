@@ -350,6 +350,60 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{DynamicResource PinAccentSoftBrush}" Margin="0,0,12,0" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE8D7;" FontFamily="{StaticResource PinIconFont}" FontSize="15" Foreground="{DynamicResource PinAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock x:Name="SecretsTitle" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                <TextBlock x:Name="SecretsDesc" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                            </StackPanel>
+                            <CheckBox x:Name="IgnoreSecretsCheck" Grid.Column="2" Style="{StaticResource FluentToggleSwitchStyle}" VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{DynamicResource PinDangerSoftBrush}" Margin="0,0,12,0" VerticalAlignment="Top">
+                                    <TextBlock Text="&#xECE4;" FontFamily="{StaticResource PinIconFont}" FontSize="15" Foreground="{DynamicResource PinDangerBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock x:Name="IgnoredAppsTitle" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource PinTextPrimaryBrush}" />
+                                    <TextBlock x:Name="IgnoredAppsDesc" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,12,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="IgnoredAppInputBox" Grid.Column="0" Style="{StaticResource ModernTextBoxStyle}" Margin="0,0,8,0" KeyDown="IgnoredAppInputBox_KeyDown" />
+                                <Button x:Name="AddIgnoredAppBtn" Grid.Column="1" Style="{StaticResource SecondaryButtonStyle}" Click="AddIgnoredAppBtn_Click" />
+                            </Grid>
+
+                            <TextBlock x:Name="IgnoredAppsEmptyText" FontSize="12" Margin="0,10,0,0" Foreground="{DynamicResource PinTextSecondaryBrush}" Visibility="Visible" />
+                            <WrapPanel x:Name="IgnoredAppsWrap" Margin="0,10,0,0" Visibility="Collapsed" />
+
+                            <StackPanel x:Name="KnownAppsSection" Margin="0,12,0,0" Visibility="Collapsed">
+                                <Border Height="1" Background="{DynamicResource PinBorderDividerBrush}" Margin="0,0,0,10" />
+                                <TextBlock x:Name="KnownAppsHintText" FontSize="11.5" Margin="0,0,0,8" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                                <WrapPanel x:Name="KnownAppsWrap" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingsCardStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{DynamicResource PinAccentSoftBrush}" Margin="0,0,12,0" VerticalAlignment="Center">
                                 <TextBlock Text="&#xE8FD;" FontFamily="{StaticResource PinIconFont}" FontSize="15" Foreground="{DynamicResource PinAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">

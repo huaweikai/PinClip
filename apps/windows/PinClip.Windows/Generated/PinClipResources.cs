@@ -167,6 +167,15 @@ public static class L10n
     public static string SettingsSectionClipboard => I18n.T("隐私与存储上限", "PRIVACY & RETENTION");
     public static string SettingsClipConcealedTitle => I18n.T("自动忽略密码管理器内容", "Ignore Password Managers");
     public static string SettingsClipConcealedDesc => I18n.T("跳过 1Password、Bitwarden、钥匙串等隐私剪贴板标记", "Skip concealed clipboard items written by password managers");
+    public static string SettingsClipSecretsTitle => I18n.T("自动跳过疑似密钥与口令", "Auto-skip Suspected Secrets & API Keys");
+    public static string SettingsClipSecretsDesc => I18n.T("跳过包含 API Key、私钥、Bearer Token 或密码键值对的文本（不影响普通邮箱与 IP）", "Skip text matching API keys, private keys, Bearer tokens, or secret key-value pairs (keeps normal emails and IPs)");
+    public static string SettingsClipIgnoredAppsSection => I18n.T("忽略应用列表", "IGNORED APPS");
+    public static string SettingsClipIgnoredAppsTitle => I18n.T("不记录以下应用的复制内容", "Exclude Apps from Clipboard History");
+    public static string SettingsClipIgnoredAppsDesc => I18n.T("支持应用名称、Bundle ID（macOS）或可执行文件名（Windows），对文本与图片同时生效", "Matches app name, macOS Bundle ID, or Windows executable name for both text and images");
+    public static string SettingsClipIgnoredAppsPlaceholder => I18n.T("输入应用名 / Bundle ID / 进程名（如 Terminal、mstsc.exe）", "Enter app name, Bundle ID, or exe (e.g. Terminal, mstsc.exe)");
+    public static string SettingsClipIgnoredAppsAdd => I18n.T("添加", "Add");
+    public static string SettingsClipIgnoredAppsEmpty => I18n.T("暂未添加忽略应用", "No ignored apps added yet");
+    public static string SettingsClipIgnoredAppsRecent => I18n.T("从最近复制过的应用中一键勾选：", "Quick-pick from recent source apps:");
     public static string SettingsClipMaxTitle => I18n.T("最大未置顶条数（0 = 不限）", "Max Unpinned Items (0 = Unlimited)");
     public static string SettingsClipMaxDesc => I18n.T("超出上限自动清理最旧未置顶记录，置顶记录始终豁免", "Oldest unpinned items are pruned automatically; pinned items stay");
     public static string SettingsClipDaysTitle => I18n.T("保留天数（0 = 永久）", "Retention Days (0 = Forever)");

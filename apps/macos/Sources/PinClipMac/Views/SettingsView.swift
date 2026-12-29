@@ -553,10 +553,23 @@ struct SettingsView: View {
                     IconSettingsRow(
                         icon: "lock.shield.fill",
                         iconTint: .green,
-                        title: locale.t("自动忽略密码管理器内容", "Ignore Password Managers"),
-                        subtitle: locale.t("跳过 1Password、Bitwarden、钥匙串等 Concealed / Transient 剪贴板标记", "Skip concealed clipboard items written by password managers")
+                        title: locale.str(L10n.Settings.clipConcealedTitle),
+                        subtitle: locale.str(L10n.Settings.clipConcealedDesc)
                     ) {
                         Toggle("", isOn: $vm.ignoreConcealed)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                    }
+
+                    Divider().padding(.leading, 56)
+
+                    IconSettingsRow(
+                        icon: "key.slash.fill",
+                        iconTint: .purple,
+                        title: locale.str(L10n.Settings.clipSecretsTitle),
+                        subtitle: locale.str(L10n.Settings.clipSecretsDesc)
+                    ) {
+                        Toggle("", isOn: $vm.ignoreSecrets)
                             .labelsHidden()
                             .toggleStyle(.switch)
                     }
@@ -597,18 +610,144 @@ struct SettingsView: View {
                 }
             }
 
+            VStack(alignment: .leading, spacing: 8) {
+                SectionCaption(locale.str(L10n.Settings.clipIgnoredAppsSection))
+                SettingsCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .center, spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color.red.opacity(0.14))
+                                    .frame(width: 30, height: 30)
+                                Image(systemName: "app.badge.checkmark")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.red)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(locale.str(L10n.Settings.clipIgnoredAppsTitle))
+                                    .font(.system(size: 13.5, weight: .medium))
+                                Text(locale.str(L10n.Settings.clipIgnoredAppsDesc))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            TextField(
+                                locale.str(L10n.Settings.clipIgnoredAppsPlaceholder),
+                                text: $vm.ignoredAppDraft
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit {
+                                vm.addIgnoredAppFromDraft()
+                            }
+
+                            Button(locale.str(L10n.Settings.clipIgnoredAppsAdd)) {
+                                vm.addIgnoredAppFromDraft()
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(vm.ignoredAppDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+
+                        if vm.ignoredApps.isEmpty {
+                            Text(locale.str(L10n.Settings.clipIgnoredAppsEmpty))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 2)
+                        } else {
+                            SettingsFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                                ForEach(vm.ignoredApps, id: \.self) { entry in
+                                    HStack(spacing: 5) {
+                                        Text(vm.displayLabel(forIgnoredApp: entry))
+                                            .font(.system(size: 12, weight: .medium))
+                                            .lineLimit(1)
+                                        Button {
+                                            vm.removeIgnoredApp(entry)
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(
+                                        Capsule()
+                                            .fill(DesignTokens.Theme.Status.dangerSoft.color)
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(DesignTokens.Theme.Status.danger.color.opacity(0.28), lineWidth: 1)
+                                    )
+                                }
+                            }
+                        }
+
+                        if !vm.knownApps.isEmpty {
+                            Divider()
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(locale.str(L10n.Settings.clipIgnoredAppsRecent))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+
+                                SettingsFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                                    ForEach(vm.knownApps, id: \.id) { app in
+                                        knownAppChip(app)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 13)
+                }
+            }
+
             HStack(spacing: 10) {
-                Button(locale.t("保存策略", "Save Policy")) {
+                Button(locale.str(L10n.Settings.clipSave)) {
                     vm.saveClipboardPolicy()
                 }
                 .buttonStyle(.borderedProminent)
 
-                Button(locale.t("立即清空未置顶记录", "Clear Unpinned Now"), role: .destructive) {
+                Button(locale.str(L10n.Settings.clipClear), role: .destructive) {
                     vm.clearUnpinnedClipboard()
                 }
                 .buttonStyle(.bordered)
             }
         }
+    }
+
+    @ViewBuilder
+    private func knownAppChip(_ app: KnownAppItem) -> some View {
+        let selected = vm.isKnownAppIgnored(app)
+        Button {
+            vm.toggleKnownAppIgnored(app)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "plus.circle")
+                    .font(.system(size: 11))
+                Text(app.name)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .foregroundStyle(selected ? DesignTokens.Theme.Status.danger.color : DesignTokens.Theme.Text.secondary.color)
+            .background(
+                Capsule()
+                    .fill(selected ? DesignTokens.Theme.Status.dangerSoft.color : DesignTokens.Theme.Card.rest.color)
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        selected ? DesignTokens.Theme.Status.danger.color.opacity(0.35) : DesignTokens.Theme.Border.hairline.color,
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .help(app.id)
     }
 
     // MARK: - Section 3: Shortcuts
@@ -2277,5 +2416,47 @@ private final class AuroraFlowingBackdropNSView: NSView {
 
         auroraLayer.add(startAnim, forKey: "aurora.flow.start")
         auroraLayer.add(endAnim, forKey: "aurora.flow.end")
+    }
+}
+
+private struct SettingsFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 6
+    var verticalSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? 480
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            x += size.width + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: maxWidth, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
+        }
     }
 }

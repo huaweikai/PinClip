@@ -202,6 +202,7 @@ public sealed class PinClipClient : IDisposable
 
     public List<ClipItem> ListClipboard(ClipQuery query) => Invoke<List<ClipItem>>("clipboard_list", query);
     public Task<List<ClipItem>> ListClipboardAsync(ClipQuery query) => InvokeAsync<List<ClipItem>>("clipboard_list", query);
+    public List<KnownAppItem> ListKnownClipboardApps() => Invoke<List<KnownAppItem>>("clipboard_list_known_apps");
     public Task<string> GetClipboardContentAsync(long id) => InvokeAsync<string>("clipboard_get_content", new { id });
     public void CaptureFrontmostApp() => InvokeVoid("clipboard_capture_frontmost");
     public void RestorePreviousApp() => InvokeVoid("clipboard_restore_previous");

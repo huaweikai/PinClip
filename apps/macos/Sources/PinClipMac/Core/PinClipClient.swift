@@ -4,8 +4,38 @@ import CPinClipFFI
 
 struct ClipboardSettings: Codable, Equatable {
     var ignore_concealed: Bool
+    var ignore_secrets: Bool
+    var ignored_apps: [String]
     var max_items: UInt32
     var retention_days: UInt32
+
+    init(
+        ignore_concealed: Bool = true,
+        ignore_secrets: Bool = false,
+        ignored_apps: [String] = [],
+        max_items: UInt32 = 500,
+        retention_days: UInt32 = 30
+    ) {
+        self.ignore_concealed = ignore_concealed
+        self.ignore_secrets = ignore_secrets
+        self.ignored_apps = ignored_apps
+        self.max_items = max_items
+        self.retention_days = retention_days
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ignore_concealed = try c.decodeIfPresent(Bool.self, forKey: .ignore_concealed) ?? true
+        ignore_secrets = try c.decodeIfPresent(Bool.self, forKey: .ignore_secrets) ?? false
+        ignored_apps = try c.decodeIfPresent([String].self, forKey: .ignored_apps) ?? []
+        max_items = try c.decodeIfPresent(UInt32.self, forKey: .max_items) ?? 500
+        retention_days = try c.decodeIfPresent(UInt32.self, forKey: .retention_days) ?? 30
+    }
+}
+
+struct KnownAppItem: Codable, Equatable, Identifiable {
+    let id: String
+    let name: String
 }
 
 struct AppSettingsSnapshot: Codable, Equatable {
@@ -626,6 +656,8 @@ final class PinClipClient: ObservableObject {
     func saveClipboardSettings(_ settings: ClipboardSettings) throws -> ClipboardSettings {
         try invoke("save_clipboard_settings", payload: [
             "ignore_concealed": settings.ignore_concealed,
+            "ignore_secrets": settings.ignore_secrets,
+            "ignored_apps": settings.ignored_apps,
             "max_items": settings.max_items,
             "retention_days": settings.retention_days
         ])
@@ -707,6 +739,10 @@ final class PinClipClient: ObservableObject {
             "include_thumbnail_data_url": false,
             "summary_only": summaryOnly
         ])
+    }
+
+    func listKnownClipboardApps() throws -> [KnownAppItem] {
+        try invoke("clipboard_list_known_apps")
     }
 
     func getClipboardContent(id: Int64) throws -> String {

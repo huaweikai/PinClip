@@ -29,6 +29,12 @@ pub struct ClipboardSettings {
     /// Skip passwords / concealed clipboard items from password managers (1Password, Bitwarden, Keychain, etc.).
     #[serde(default = "default_true")]
     pub ignore_concealed: bool,
+    /// Skip clipboard text matching high-confidence secret patterns (API keys, private keys, Bearer tokens, secret KV pairs).
+    #[serde(default)]
+    pub ignore_secrets: bool,
+    /// App names, bundle IDs (macOS), or executable names/paths (Windows) whose copies are never recorded.
+    #[serde(default)]
+    pub ignored_apps: Vec<String>,
     /// Maximum unpinned items to retain (0 = unlimited).
     #[serde(default = "default_max_items")]
     pub max_items: u32,
@@ -41,6 +47,8 @@ impl Default for ClipboardSettings {
     fn default() -> Self {
         Self {
             ignore_concealed: true,
+            ignore_secrets: false,
+            ignored_apps: Vec::new(),
             max_items: default_max_items(),
             retention_days: default_retention_days(),
         }
@@ -109,6 +117,7 @@ impl AppSettingsManager {
         if !is_supported_motion_level(&settings.motion_level) {
             settings.motion_level = "full".to_string();
         }
+        settings.clipboard.ignored_apps = sanitize_ignored_apps(settings.clipboard.ignored_apps);
 
         Ok(Arc::new(Self {
             config_path,
@@ -192,6 +201,7 @@ impl AppSettingsManager {
     ) -> Result<ClipboardSettings, String> {
         clipboard.max_items = clipboard.max_items.min(50_000);
         clipboard.retention_days = clipboard.retention_days.min(3650);
+        clipboard.ignored_apps = sanitize_ignored_apps(clipboard.ignored_apps);
         let mut next = self.get_all();
         next.clipboard = clipboard.clone();
         self.persist(next)?;
@@ -213,6 +223,7 @@ impl AppSettingsManager {
         if !is_supported_motion_level(&settings.motion_level) {
             settings.motion_level = "full".to_string();
         }
+        settings.clipboard.ignored_apps = sanitize_ignored_apps(settings.clipboard.ignored_apps);
         if let Ok(mut guard) = self.settings.write() {
             *guard = settings.clone();
         }
@@ -229,6 +240,25 @@ impl AppSettingsManager {
         }
         Ok(())
     }
+}
+
+pub fn sanitize_ignored_apps(apps: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for raw in apps {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let key = trimmed.to_ascii_lowercase();
+        if seen.insert(key) {
+            out.push(trimmed.to_string());
+            if out.len() >= 200 {
+                break;
+            }
+        }
+    }
+    out
 }
 
 fn is_supported_language(lang: &str) -> bool {
@@ -353,5 +383,22 @@ mod tests {
         assert_eq!(normalize_motion_level("simplified").unwrap(), "simplified");
         assert_eq!(normalize_motion_level("off").unwrap(), "off");
         assert!(normalize_motion_level("warp").is_err());
+    }
+
+    #[test]
+    fn sanitizes_ignored_apps_and_deserializes_legacy_clipboard_settings() {
+        let legacy: ClipboardSettings =
+            serde_json::from_str(r#"{"ignore_concealed":true,"max_items":200,"retention_days":7}"#)
+                .unwrap();
+        assert!(!legacy.ignore_secrets);
+        assert!(legacy.ignored_apps.is_empty());
+
+        let cleaned = sanitize_ignored_apps(vec![
+            "  com.apple.Terminal ".to_string(),
+            "".to_string(),
+            "COM.APPLE.TERMINAL".to_string(),
+            "WeChat".to_string(),
+        ]);
+        assert_eq!(cleaned, vec!["com.apple.Terminal", "WeChat"]);
     }
 }

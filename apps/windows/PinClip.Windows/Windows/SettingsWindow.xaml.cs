@@ -36,6 +36,8 @@ public partial class SettingsWindow : Window
     private List<PackStatus> _packs = [];
     private bool _packsBusy;
     private bool _backupUiLoading;
+    private List<string> _ignoredApps = [];
+    private List<KnownAppItem> _knownApps = [];
     private const int HistoryListLimit = 200;
     private readonly System.Windows.Threading.DispatcherTimer _historySearchDebounce;
     private bool _suppressHistorySearchEvents;
@@ -231,6 +233,14 @@ public partial class SettingsWindow : Window
         ClipboardHeading.Text = L10n.SettingsHeadingClipboard;
         ConcealedTitle.Text = L10n.SettingsClipConcealedTitle;
         ConcealedDesc.Text = L10n.SettingsClipConcealedDesc;
+        SecretsTitle.Text = L10n.SettingsClipSecretsTitle;
+        SecretsDesc.Text = L10n.SettingsClipSecretsDesc;
+        IgnoredAppsTitle.Text = L10n.SettingsClipIgnoredAppsTitle;
+        IgnoredAppsDesc.Text = L10n.SettingsClipIgnoredAppsDesc;
+        IgnoredAppInputBox.ToolTip = L10n.SettingsClipIgnoredAppsPlaceholder;
+        AddIgnoredAppBtn.Content = L10n.SettingsClipIgnoredAppsAdd;
+        IgnoredAppsEmptyText.Text = L10n.SettingsClipIgnoredAppsEmpty;
+        KnownAppsHintText.Text = L10n.SettingsClipIgnoredAppsRecent;
         MaxItemsTitle.Text = L10n.SettingsClipMaxTitle;
         MaxItemsDesc.Text = L10n.SettingsClipMaxDesc;
         RetentionTitle.Text = L10n.SettingsClipDaysTitle;
@@ -331,8 +341,11 @@ public partial class SettingsWindow : Window
         PopulateCombos(appSettings);
 
         IgnoreConcealedCheck.IsChecked = appSettings.Clipboard.IgnoreConcealed;
+        IgnoreSecretsCheck.IsChecked = appSettings.Clipboard.IgnoreSecrets;
+        _ignoredApps = appSettings.Clipboard.IgnoredApps?.ToList() ?? [];
         MaxItemsBox.Text = appSettings.Clipboard.MaxItems.ToString();
         RetentionDaysBox.Text = appSettings.Clipboard.RetentionDays.ToString();
+        RefreshKnownAppsAndChips();
 
         ApplyShortcutsToUi(_core.GetShortcuts());
         RenderPlugins(_core.ListTranslatorPlugins());
@@ -405,6 +418,10 @@ public partial class SettingsWindow : Window
         TabBackup.Visibility = tag == "backup" ? Visibility.Visible : Visibility.Collapsed;
         TabAbout.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
 
+        if (tag == "clipboard")
+        {
+            RefreshKnownAppsAndChips();
+        }
         if (tag == "history")
         {
             RefreshHistory();
@@ -486,8 +503,162 @@ public partial class SettingsWindow : Window
         catch (Exception ex) { ShowError(ex.Message); }
     }
 
+    private void RefreshKnownAppsAndChips()
+    {
+        try
+        {
+            _knownApps = _core.ListKnownClipboardApps();
+        }
+        catch
+        {
+            _knownApps = [];
+        }
+        RenderIgnoredAppsUi();
+    }
+
+    private bool IsKnownAppIgnored(KnownAppItem app)
+    {
+        string fileName = System.IO.Path.GetFileName(app.Id);
+        string fileStem = System.IO.Path.GetFileNameWithoutExtension(app.Id);
+        return _ignoredApps.Any(rule =>
+            string.Equals(rule, app.Id, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(rule, app.Name, StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrEmpty(fileName) && string.Equals(rule, fileName, StringComparison.OrdinalIgnoreCase))
+            || (!string.IsNullOrEmpty(fileStem) && string.Equals(rule, fileStem, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private void AddIgnoredApp(string raw)
+    {
+        string trimmed = raw.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return;
+        if (!_ignoredApps.Any(r => string.Equals(r, trimmed, StringComparison.OrdinalIgnoreCase)))
+        {
+            _ignoredApps.Add(trimmed);
+        }
+        IgnoredAppInputBox.Text = string.Empty;
+        RenderIgnoredAppsUi();
+    }
+
+    private void ToggleKnownAppIgnored(KnownAppItem app)
+    {
+        if (IsKnownAppIgnored(app))
+        {
+            string fileName = System.IO.Path.GetFileName(app.Id);
+            string fileStem = System.IO.Path.GetFileNameWithoutExtension(app.Id);
+            _ignoredApps.RemoveAll(rule =>
+                string.Equals(rule, app.Id, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(rule, app.Name, StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrEmpty(fileName) && string.Equals(rule, fileName, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrEmpty(fileStem) && string.Equals(rule, fileStem, StringComparison.OrdinalIgnoreCase)));
+        }
+        else
+        {
+            string exeName = System.IO.Path.GetFileName(app.Id);
+            string preferred = !string.IsNullOrEmpty(exeName) ? exeName : (!string.IsNullOrEmpty(app.Name) ? app.Name : app.Id);
+            if (!string.IsNullOrEmpty(preferred))
+            {
+                _ignoredApps.Add(preferred);
+            }
+        }
+        RenderIgnoredAppsUi();
+    }
+
+    private void RenderIgnoredAppsUi()
+    {
+        IgnoredAppsWrap.Children.Clear();
+        IgnoredAppsEmptyText.Visibility = _ignoredApps.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        IgnoredAppsWrap.Visibility = _ignoredApps.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        foreach (var entry in _ignoredApps)
+        {
+            string captured = entry;
+            var chip = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(9, 4, 7, 4),
+                Margin = new Thickness(0, 0, 6, 6),
+                BorderThickness = new Thickness(1),
+            };
+            chip.SetResourceReference(Border.BackgroundProperty, "PinDangerSoftBrush");
+            chip.SetResourceReference(Border.BorderBrushProperty, "PinDangerBrush");
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var label = new TextBlock
+            {
+                Text = captured,
+                FontSize = 12,
+                FontWeight = FontWeights.Medium,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0),
+            };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "PinTextPrimaryBrush");
+
+            var removeBtn = new System.Windows.Controls.Button
+            {
+                Content = "×",
+                FontSize = 12.5,
+                FontWeight = FontWeights.Bold,
+                Padding = new Thickness(2, 0, 2, 0),
+                Background = System.Windows.Media.Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            removeBtn.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "PinTextSecondaryBrush");
+            removeBtn.Click += (_, _) =>
+            {
+                _ignoredApps.RemoveAll(r => string.Equals(r, captured, StringComparison.OrdinalIgnoreCase));
+                RenderIgnoredAppsUi();
+            };
+
+            row.Children.Add(label);
+            row.Children.Add(removeBtn);
+            chip.Child = row;
+            IgnoredAppsWrap.Children.Add(chip);
+        }
+
+        KnownAppsWrap.Children.Clear();
+        KnownAppsSection.Visibility = _knownApps.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var app in _knownApps)
+        {
+            var captured = app;
+            bool selected = IsKnownAppIgnored(captured);
+            var btn = new System.Windows.Controls.Button
+            {
+                Content = selected ? $"✓ {captured.Name}" : $"+ {captured.Name}",
+                ToolTip = captured.Id,
+                FontSize = 11.5,
+                Padding = new Thickness(9, 4, 9, 4),
+                Margin = new Thickness(0, 0, 6, 6),
+                BorderThickness = new Thickness(1),
+                Cursor = System.Windows.Input.Cursors.Hand,
+            };
+            btn.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, selected ? "PinDangerSoftBrush" : "PinCardRestBrush");
+            btn.SetResourceReference(System.Windows.Controls.Control.BorderBrushProperty, selected ? "PinDangerBrush" : "PinBorderBrush");
+            btn.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, selected ? "PinDangerBrush" : "PinTextSecondaryBrush");
+            btn.Click += (_, _) => ToggleKnownAppIgnored(captured);
+            KnownAppsWrap.Children.Add(btn);
+        }
+    }
+
+    private void AddIgnoredAppBtn_Click(object sender, RoutedEventArgs e)
+        => AddIgnoredApp(IgnoredAppInputBox.Text);
+
+    private void IgnoredAppInputBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            AddIgnoredApp(IgnoredAppInputBox.Text);
+        }
+    }
+
     private void SaveClipboardBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (!string.IsNullOrWhiteSpace(IgnoredAppInputBox.Text))
+        {
+            AddIgnoredApp(IgnoredAppInputBox.Text);
+        }
         if (!uint.TryParse(MaxItemsBox.Text.Trim(), out var maxItems)
             || !uint.TryParse(RetentionDaysBox.Text.Trim(), out var retentionDays))
         {
@@ -500,11 +671,17 @@ public partial class SettingsWindow : Window
             var saved = _core.SaveClipboardSettings(new ClipboardSettings
             {
                 IgnoreConcealed = IgnoreConcealedCheck.IsChecked == true,
+                IgnoreSecrets = IgnoreSecretsCheck.IsChecked == true,
+                IgnoredApps = _ignoredApps.ToList(),
                 MaxItems = maxItems,
                 RetentionDays = retentionDays
             });
+            IgnoreConcealedCheck.IsChecked = saved.IgnoreConcealed;
+            IgnoreSecretsCheck.IsChecked = saved.IgnoreSecrets;
+            _ignoredApps = saved.IgnoredApps?.ToList() ?? [];
             MaxItemsBox.Text = saved.MaxItems.ToString();
             RetentionDaysBox.Text = saved.RetentionDays.ToString();
+            RenderIgnoredAppsUi();
             ShowStatus(L10n.SettingsStatusClipboardSaved);
         }
         catch (Exception ex) { ShowError(ex.Message); }

@@ -29,6 +29,8 @@ pub struct ClipboardManager {
     last_hash: Mutex<Option<String>>,
     suppress_until: Mutex<Option<Instant>>,
     ignore_concealed: AtomicBool,
+    ignore_secrets: AtomicBool,
+    ignored_apps: RwLock<Vec<String>>,
     on_changed: RwLock<Option<ChangeCallback>>,
 }
 
@@ -37,11 +39,14 @@ impl ClipboardManager {
         let mut store = ClipboardStore::open(data_dir)?;
         let _ = store.set_retention(settings.max_items, settings.retention_days);
         let initial_hash = store.latest_hash().unwrap_or(None);
+        let normalized_ignored = normalize_ignored_rules(&settings.ignored_apps);
         Ok(Arc::new(Self {
             store: Mutex::new(store),
             last_hash: Mutex::new(initial_hash),
             suppress_until: Mutex::new(None),
             ignore_concealed: AtomicBool::new(settings.ignore_concealed),
+            ignore_secrets: AtomicBool::new(settings.ignore_secrets),
+            ignored_apps: RwLock::new(normalized_ignored),
             on_changed: RwLock::new(None),
         }))
     }
@@ -64,9 +69,43 @@ impl ClipboardManager {
         self.ignore_concealed.load(Ordering::Relaxed)
     }
 
+    pub fn ignore_secrets(&self) -> bool {
+        self.ignore_secrets.load(Ordering::Relaxed)
+    }
+
+    pub fn is_source_app_ignored(&self, source: Option<&SourceApp>) -> bool {
+        let Some(src) = source else {
+            return false;
+        };
+        let Ok(rules) = self.ignored_apps.read() else {
+            return false;
+        };
+        if rules.is_empty() {
+            return false;
+        }
+        matches_ignored_app(src, &rules)
+    }
+
+    pub fn should_ignore_text(&self, text: &str) -> bool {
+        self.ignore_secrets() && crate::dev_tools::contains_secret_material(text)
+    }
+
+    pub fn list_known_apps(&self) -> Result<Vec<SourceApp>, String> {
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| "Clipboard store lock poisoned")?;
+        store.list_known_apps(40)
+    }
+
     pub fn apply_settings(&self, settings: &ClipboardSettings) -> Result<usize, String> {
         self.ignore_concealed
             .store(settings.ignore_concealed, Ordering::Relaxed);
+        self.ignore_secrets
+            .store(settings.ignore_secrets, Ordering::Relaxed);
+        if let Ok(mut guard) = self.ignored_apps.write() {
+            *guard = normalize_ignored_rules(&settings.ignored_apps);
+        }
         let deleted = {
             let mut store = self
                 .store
@@ -327,6 +366,31 @@ fn write_text_to_clipboard(text: &str) -> Result<(), String> {
     Err(last_err)
 }
 
+fn normalize_ignored_rules(apps: &[String]) -> Vec<String> {
+    apps.iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn matches_ignored_app(source: &SourceApp, rules_lower: &[String]) -> bool {
+    let id_lower = source.id.trim().to_ascii_lowercase();
+    let name_lower = source.name.trim().to_ascii_lowercase();
+    // Extract Windows/Unix executable file name and stem (e.g. `mstsc.exe` / `mstsc`)
+    let file_name_lower = id_lower
+        .rsplit(['\\', '/'])
+        .next()
+        .filter(|s| !s.is_empty() && *s != id_lower.as_str());
+    let file_stem_lower = file_name_lower.and_then(|f| f.strip_suffix(".exe"));
+
+    rules_lower.iter().any(|rule| {
+        (!id_lower.is_empty() && rule == &id_lower)
+            || (!name_lower.is_empty() && rule == &name_lower)
+            || file_name_lower.is_some_and(|f| rule == f)
+            || file_stem_lower.is_some_and(|s| rule == s)
+    })
+}
+
 fn complete_paste(auto_paste: bool) -> PasteResult {
     if auto_paste {
         if paste::trigger_paste_async() {
@@ -344,5 +408,51 @@ fn complete_paste(auto_paste: bool) -> PasteResult {
     PasteResult {
         pasted: false,
         needs_permission: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_ignored_apps_across_macos_and_windows_identities() {
+        let rules = normalize_ignored_rules(&[
+            "com.apple.Terminal".to_string(),
+            "WeChat".to_string(),
+            "mstsc.exe".to_string(),
+            "WindowsTerminal".to_string(),
+        ]);
+
+        let mac_term = SourceApp {
+            id: "com.apple.Terminal".to_string(),
+            name: "Terminal".to_string(),
+        };
+        assert!(matches_ignored_app(&mac_term, &rules));
+
+        let mac_wechat = SourceApp {
+            id: "com.tencent.xinWeChat".to_string(),
+            name: "WeChat".to_string(),
+        };
+        assert!(matches_ignored_app(&mac_wechat, &rules));
+
+        let win_rdp = SourceApp {
+            id: r"C:\Windows\System32\mstsc.exe".to_string(),
+            name: "mstsc".to_string(),
+        };
+        assert!(matches_ignored_app(&win_rdp, &rules));
+
+        let win_term = SourceApp {
+            id: r"C:\Program Files\WindowsApps\WindowsTerminal.exe".to_string(),
+            name: "WindowsTerminal".to_string(),
+        };
+        assert!(matches_ignored_app(&win_term, &rules));
+
+        // Partial substring must NOT match unrelated apps
+        let safari = SourceApp {
+            id: "com.apple.Safari".to_string(),
+            name: "Safari".to_string(),
+        };
+        assert!(!matches_ignored_app(&safari, &rules));
     }
 }

@@ -562,6 +562,11 @@ fn dispatch(handle: &PinClipHandle, action: &str, payload: Value) -> Result<Valu
             serde_json::to_value(items).map_err(|e| e.to_string())
         }
 
+        "clipboard_list_known_apps" => {
+            let apps = core.clipboard.list_known_apps()?;
+            serde_json::to_value(apps).map_err(|e| e.to_string())
+        }
+
         "clipboard_get_content" => {
             #[derive(Deserialize)]
             struct Req {

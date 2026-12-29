@@ -567,7 +567,8 @@ impl PinClipCore {
         if extracted.has_app_settings {
             fs::copy(&settings_src, self.data_dir.join("app_settings.json"))
                 .map_err(|e| format!("Failed to restore settings: {e}"))?;
-            self.settings.reload_from_disk()?;
+            let reloaded = self.settings.reload_from_disk()?;
+            let _ = self.clipboard.apply_settings(&reloaded.clipboard);
             result.restored_settings = true;
         }
         if extracted.has_shortcuts {

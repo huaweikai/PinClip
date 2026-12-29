@@ -249,13 +249,20 @@ fn read_and_record(clipboard: &mut Clipboard, manager: &ClipboardManager) -> boo
         return false;
     }
 
+    let source = frontmost_source_app();
+    if manager.is_source_app_ignored(source.as_ref()) {
+        return false;
+    }
+
     if let Ok(text) = clipboard.get_text() {
         if !text.is_empty() {
+            if manager.should_ignore_text(&text) {
+                return false;
+            }
             let hash = hash_text(&text);
             if manager.is_last_hash(&hash) {
                 return false;
             }
-            let source = frontmost_source_app();
             match manager.record_text(&text, source.as_ref()) {
                 Ok(changed) => return changed,
                 Err(err) => {
@@ -275,7 +282,6 @@ fn read_and_record(clipboard: &mut Clipboard, manager: &ClipboardManager) -> boo
             if manager.is_last_hash(&hash) {
                 return false;
             }
-            let source = frontmost_source_app();
             match manager.record_image(width, height, &img.bytes, source.as_ref()) {
                 Ok(changed) => return changed,
                 Err(err) => {

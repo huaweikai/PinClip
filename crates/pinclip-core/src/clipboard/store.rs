@@ -71,7 +71,7 @@ pub struct ClipItem {
 }
 
 /// Identity of the application that put an item on the system clipboard.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceApp {
     /// Bundle identifier on macOS, executable path on Windows.
     pub id: String,
@@ -695,6 +695,37 @@ impl ClipboardStore {
         }
 
         Ok(items)
+    }
+
+    /// Returns distinct source apps observed in clipboard history, ordered by most recent use.
+    pub fn list_known_apps(&self, limit: usize) -> Result<Vec<SourceApp>, String> {
+        let cap = limit.clamp(1, 200) as i64;
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT source_app, COALESCE(NULLIF(TRIM(source_app_name), ''), source_app) AS display_name, MAX(updated_at) AS last_seen
+                 FROM clipboard_items
+                 WHERE source_app IS NOT NULL AND TRIM(source_app) != ''
+                 GROUP BY source_app
+                 ORDER BY last_seen DESC
+                 LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt.query(params![cap]).map_err(|e| e.to_string())?;
+        let mut seen = std::collections::HashSet::new();
+        let mut apps = Vec::new();
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let id: String = row.get(0).map_err(|e| e.to_string())?;
+            let name: String = row.get(1).map_err(|e| e.to_string())?;
+            let key = id.trim().to_ascii_lowercase();
+            if !key.is_empty() && seen.insert(key) {
+                apps.push(SourceApp {
+                    id: id.trim().to_string(),
+                    name: name.trim().to_string(),
+                });
+            }
+        }
+        Ok(apps)
     }
 
     pub fn get_by_id(&self, id: i64) -> Result<Option<(ClipItem, String)>, String> {
@@ -1523,6 +1554,11 @@ mod tests {
         // app: matches display name or identifier, case-insensitive
         assert_eq!(q("app:chrome").len(), 3);
         assert_eq!(q("app:CODE.EXE").len(), 2);
+
+        let known = store.list_known_apps(20).unwrap();
+        assert_eq!(known.len(), 2);
+        assert!(known.iter().any(|a| a.id == chrome.id && a.name == chrome.name));
+        assert!(known.iter().any(|a| a.id == editor.id && a.name == editor.name));
 
         // Combined keyword + app token + type token
         let combo = q("hello app:code");

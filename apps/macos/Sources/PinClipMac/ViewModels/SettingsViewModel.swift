@@ -41,6 +41,9 @@ final class SettingsViewModel: ObservableObject {
             if selectedSection != .shortcuts {
                 stopRecordingShortcut()
             }
+            if selectedSection == .clipboard, selectedSection != oldValue {
+                refreshKnownApps()
+            }
             if selectedSection == .history, selectedSection != oldValue {
                 loadTranslateHistory()
             }
@@ -57,6 +60,10 @@ final class SettingsViewModel: ObservableObject {
     @Published var privacyRedactAvatars: Bool = true
     @Published var launchAtLogin: Bool = false
     @Published var ignoreConcealed: Bool = true
+    @Published var ignoreSecrets: Bool = false
+    @Published var ignoredApps: [String] = []
+    @Published var ignoredAppDraft: String = ""
+    @Published private(set) var knownApps: [KnownAppItem] = []
     @Published var maxItems: Int = 500
     @Published var retentionDays: Int = 30
     @Published var shortcuts = ShortcutConfig(
@@ -148,9 +155,12 @@ final class SettingsViewModel: ObservableObject {
             pinFocusGlow = snapshot.resolvedPinFocusGlow
             privacyRedactAvatars = snapshot.resolvedPrivacyRedactAvatars
             ignoreConcealed = snapshot.clipboard.ignore_concealed
+            ignoreSecrets = snapshot.clipboard.ignore_secrets
+            ignoredApps = snapshot.clipboard.ignored_apps
             maxItems = Int(snapshot.clipboard.max_items)
             retentionDays = Int(snapshot.clipboard.retention_days)
         }
+        refreshKnownApps()
         if let sc = try? client.getShortcuts() {
             shortcuts = sc
         }
@@ -299,17 +309,71 @@ final class SettingsViewModel: ObservableObject {
 
     // MARK: - Clipboard Policy
 
+    func refreshKnownApps() {
+        knownApps = (try? client.listKnownClipboardApps()) ?? []
+    }
+
+    func addIgnoredAppFromDraft() {
+        let trimmed = ignoredAppDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if !ignoredApps.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            ignoredApps.append(trimmed)
+        }
+        ignoredAppDraft = ""
+    }
+
+    func removeIgnoredApp(_ entry: String) {
+        ignoredApps.removeAll { $0.caseInsensitiveCompare(entry) == .orderedSame }
+    }
+
+    func isKnownAppIgnored(_ app: KnownAppItem) -> Bool {
+        ignoredApps.contains { rule in
+            rule.caseInsensitiveCompare(app.id) == .orderedSame
+                || rule.caseInsensitiveCompare(app.name) == .orderedSame
+        }
+    }
+
+    func toggleKnownAppIgnored(_ app: KnownAppItem) {
+        if isKnownAppIgnored(app) {
+            ignoredApps.removeAll { rule in
+                rule.caseInsensitiveCompare(app.id) == .orderedSame
+                    || rule.caseInsensitiveCompare(app.name) == .orderedSame
+            }
+        } else {
+            let value = app.id.isEmpty ? app.name : app.id
+            if !value.isEmpty {
+                ignoredApps.append(value)
+            }
+        }
+    }
+
+    func displayLabel(forIgnoredApp rule: String) -> String {
+        if let match = knownApps.first(where: { $0.id.caseInsensitiveCompare(rule) == .orderedSame }),
+           !match.name.isEmpty,
+           match.name.caseInsensitiveCompare(rule) != .orderedSame {
+            return "\(match.name) (\(rule))"
+        }
+        return rule
+    }
+
     func saveClipboardPolicy() {
+        if !ignoredAppDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            addIgnoredAppFromDraft()
+        }
         do {
             let saved = try client.saveClipboardSettings(ClipboardSettings(
                 ignore_concealed: ignoreConcealed,
+                ignore_secrets: ignoreSecrets,
+                ignored_apps: ignoredApps,
                 max_items: UInt32(max(0, maxItems)),
                 retention_days: UInt32(max(0, retentionDays))
             ))
             ignoreConcealed = saved.ignore_concealed
+            ignoreSecrets = saved.ignore_secrets
+            ignoredApps = saved.ignored_apps
             maxItems = Int(saved.max_items)
             retentionDays = Int(saved.retention_days)
-            showSuccess("剪贴板策略已保存")
+            showSuccess(locale.str(L10n.Settings.statusClipboardSaved))
         } catch {
             showError(error.localizedDescription)
         }
