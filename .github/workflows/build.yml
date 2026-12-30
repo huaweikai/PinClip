@@ -93,11 +93,13 @@ jobs:
           echo "identity=${RESOLVED_ID}" >> "$GITHUB_OUTPUT"
           rm -f "$CERT_PATH"
 
-      - name: Build Universal macOS .app & .dmg
+      - name: Build Universal macOS .app & .dmg (Full & Lite)
         env:
           APP_VERSION: ${{ steps.ver.outputs.version }}
           CODESIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
-        run: ./apps/macos/build-macos.sh --universal --dmg
+        run: |
+          ./apps/macos/build-macos.sh --universal --dmg
+          ./apps/macos/build-macos.sh --universal --lite --dmg
 
       - name: Cleanup temporary signing keychain
         if: always()

@@ -2031,7 +2031,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinclip-core"
-version = "0.4.0"
+version = "1.0.0"
 dependencies = [
  "aes-gcm",
  "arboard",
@@ -2064,7 +2064,7 @@ dependencies = [
 
 [[package]]
 name = "pinclip-ffi"
-version = "0.4.0"
+version = "1.0.0"
 dependencies = [
  "image",
  "pinclip-core",
@@ -2074,14 +2074,14 @@ dependencies = [
 
 [[package]]
 name = "pinclip-pack-worker"
-version = "0.4.0"
+version = "1.0.0"
 dependencies = [
  "pinclip-core",
 ]
 
 [[package]]
 name = "pinclip-recorder"
-version = "0.4.0"
+version = "1.0.0"
 dependencies = [
  "cc",
  "gif",
