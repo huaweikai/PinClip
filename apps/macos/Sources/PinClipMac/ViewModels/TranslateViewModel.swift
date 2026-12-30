@@ -58,9 +58,12 @@ final class TranslateViewModel: ObservableObject {
     }
 
     func cancelActiveStream() {
+        let hadActiveStream = activeStreamJobId != nil || isStreaming
         activeStreamJobId = nil
         isStreaming = false
-        client.cancelTranslateStream()
+        if hadActiveStream {
+            client.cancelTranslateStream()
+        }
     }
 
     private func showHud(_ entry: L10nText) {
