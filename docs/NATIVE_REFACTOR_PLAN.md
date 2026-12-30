@@ -1,6 +1,6 @@
 # PinClip 架构评审与任务单
 
-对应 [原生客户端架构提案](NATIVE_ARCHITECTURE.md)，基线为 `9c19aca`。**macOS 第 1 步已在工作区完成源码迁移，待 macOS 验收。** Windows 窗口调度和 Rust 模块拆分已完成，剪贴板查询已在合成数据库上复测。
+对应 [原生客户端架构提案](NATIVE_ARCHITECTURE.md)，基线为 `9c19aca`。**macOS 窗口所有权与目录归位、Windows 窗口调度和 Rust 模块拆分均已完成，剪贴板查询已在合成数据库上复测。**
 
 ## 1. 评审先看这三件事
 
@@ -26,7 +26,7 @@
 | 3 · 逐项接入后 | macOS 集成 | 收拢启动、动作路由、核心事件和退出顺序。协调截图与编辑负责人迁移共用的 `Annotation/` 和 `ImageText/`，更新 [项目全景](PROJECT_OVERVIEW.md) | 根对象不再操作窗口集合、裁图、编辑草稿或临时路径。退出后无新任务和热键注册 |
 | 4 · 独立提交 | 各平台与核心负责人 | 只选有测量依据的性能问题。Windows 入口拆分、Rust 翻译模块拆分、设置和遮罩视图拆分各自另开任务 | 提交同环境前后数据、行为回归测试以及可独立回退的改动 |
 
-第 1 步的六个控制器已迁入 `Features/` 下的目标路径。逐段比对基线后确认，源码差异仅涉及文件导入和控制器类的模块内可见性。当前在 Windows 工作区完成了静态检查，macOS Debug、Release、Swift 测试及窗口开关验证待补。
+第 1～3 步已在 macOS 完成并验证：六个窗口控制器与七个功能 Coordinator（Clipboard / PasteStack / Capture / Pins / Editor / Translate / Settings）、应用服务（AppMenuController、DebugBootstrap、AutoBackupScheduler、MemoryTrimScheduler、TransientHUDPresenter）以及对应 `Features/`、`Annotation/`、`ImageText/` 目录均已落位；`AppCoordinator.swift` 已收拢为装配、热键/事件分发和确定性退出顺序（阻止退出时重注册热键与迟到划词弹窗）。macOS Debug 编译、`swift test`（30/30）及 `otool -L` 静态链接检查均通过，Release 通用包与交互手测待补。
 
 **先约定的三个接口**
 
@@ -55,9 +55,9 @@
 | --- | --- | --- |
 | 没开窗口 | [监听线程](../crates/pinclip-core/src/clipboard/listener.rs) 启动时尝试读一次，此后每 350 毫秒查序号，未变化直接跳过。[图片索引](../crates/pinclip-core/src/settings.rs) 默认关闭 | 记录 CPU 时间、唤醒次数和线程数。保留复制捕获延迟基线 |
 | 没用翻译与首次使用后 | [核心](../crates/pinclip-core/src/lib.rs) 按需创建两条 Tokio 工作线程。[翻译管理器](../crates/pinclip-core/src/translate/mod.rs) 启动时就读取插件配置、打开翻译历史库，HTTP 客户端按需创建 | 把冷启动与首次异步调用后的空闲分开。记录插件数量和能力包，确认空闲占用是否趋于稳定 |
-| macOS 后台连续复制 | [协调器](../apps/macos/Sources/PinClipMac/App/AppCoordinator.swift) 对不可见面板的变化延后约 1 秒合并，在主线程清缓存、收缩 SQLite、请求堆回收。事件不带内容类型 | 统计实际执行次数和主线程耗时。分别测普通文本与大图，评估减少回收或移到后台的效果 |
+| macOS 后台连续复制 | [剪贴板协调器](../apps/macos/Sources/PinClipMac/Features/Clipboard/ClipboardCoordinator.swift) 与 [回收调度器](../apps/macos/Sources/PinClipMac/App/MemoryTrimScheduler.swift) 对不可见面板的变化延后约 1 秒合并，在主线程清缓存、收缩 SQLite、请求堆回收。事件不带内容类型 | 统计实际执行次数和主线程耗时。分别测普通文本与大图，评估减少回收或移到后台的效果 |
 | 带来源、视觉类型的搜索 | [SQLite 查询](../crates/pinclip-core/src/clipboard/store.rs) 按时间顺序逐行筛选，命中后才构造返回对象并计入上限 | 用合成数据复测高、低和零命中路径。稀疏条件仍可能扫描大量候选 |
-| macOS 首次开设置或翻译 | [设置模型](../apps/macos/Sources/PinClipMac/ViewModels/SettingsViewModel.swift) 初始化与窗口首次显示均调用 `loadAll()`。[朗读服务](../apps/macos/Sources/PinClipMac/Platform/SpeechService.swift) 初始化时就创建合成器 | 查首次打开的重复调用和未使用朗读时的开销，分别验证去重和延迟初始化 |
+| macOS 首次开设置或翻译 | [设置模型](../apps/macos/Sources/PinClipMac/Features/Settings/SettingsViewModel.swift) 初始化与窗口首次显示均调用 `loadAll()`。[朗读服务](../apps/macos/Sources/PinClipMac/Platform/SpeechService.swift) 初始化时就创建合成器 | 查首次打开的重复调用和未使用朗读时的开销，分别验证去重和延迟初始化 |
 | Windows 隐藏面板 | [剪贴板窗口](../apps/windows/PinClip.Windows/Windows/ClipboardWindow.xaml.cs) 在隐藏后约 1.2 秒触发 [两次阻塞式 GC 与工作集裁剪](../apps/windows/PinClip.Windows/Platform/Win32Interop.cs)，120 秒后清理闲置缓存。普通隐藏和截图前立即隐藏共用清理调度 | 测两条路径的快速重开延迟及私有字节 |
 
 ### 统一复测方法

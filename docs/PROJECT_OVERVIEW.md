@@ -47,12 +47,13 @@ PinClip/
 │   ├── Package.swift                     # SwiftPM 配置（macOS 13.0+，链接 Vendor/libpinclip_ffi.a）
 │   ├── dev-macos.sh / build-macos.sh     # 增量调试 / 通用二进制 + .dmg 发布构建
 │   └── Sources/PinClipMac/
-│       ├── App/                          # AppCoordinator（窗口所有权、事件路由、菜单栏、热键）
-│       ├── Core/                         # PinClipClient（FFI 封装与事件桥）、模型、缩略图缓存、插件模板
-│       ├── ViewModels/                   # Clipboard / Translate / Settings / Editor / Pin
-│       ├── Views/                        # SwiftUI 视图（SettingsView / TranslateView / ...）
+│       ├── App/                          # AppCoordinator（装配、事件路由、启停）、AppMenuController、调度器与 DebugBootstrap
+│       ├── Features/                     # Clipboard（含 PasteStack）、Capture（含 Overlay/Recording/Scroll）、Pins、Editor、Translate、Settings
+│       ├── Annotation/                   # 截图与编辑器共用的标注画布、几何、历史与渲染
+│       ├── ImageText/                    # 共用的 OCR 选字层与 ImageGeometry
+│       ├── Core/                         # PinClipClient（FFI 封装与事件桥）、插件模板
 │       ├── DesignSystem/                 # Theme / Motion / Components（PinHUD / PinSegmented / PinSkeleton ...）
-│       ├── Platform/                     # FloatingPanel、HotKeyManager、ThemeLocaleService 等 AppKit 桥
+│       ├── Platform/                     # FloatingPanel、HotKeyManager、ThemeLocaleService、TransientHUDPresenter 等 AppKit 桥
 │       └── Generated/PinClipResources.swift
 ├── apps/windows/
 │   ├── dev-windows.ps1 / build-windows.ps1 / installer.iss
