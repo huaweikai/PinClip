@@ -34,8 +34,10 @@ const MAX_PAYLOAD_BYTES: usize = 256 * 1024 * 1024;
 const WORKER_IDLE_EXIT_SECS: u64 = 60;
 const WORKER_SELF_IDLE_EXIT_SECS: u64 = 90;
 
+// NOTE: Keep `WorkerRequest` and `WorkerResponse` externally tagged (never `#[serde(tag = ...)]`).
+// `pinclip-core` enables `serde_json`'s `arbitrary_precision` feature, which breaks `f64`
+// deserialization inside internally-tagged enums (`invalid type: map, expected f64`).
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
 enum WorkerRequest {
     Ping,
     OcrRgba {
@@ -60,7 +62,6 @@ enum WorkerRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
 enum WorkerResponse {
     Pong { pid: u32 },
     OcrLines { lines: Option<Vec<OnnxOcrLine>> },
@@ -599,8 +600,32 @@ pub fn run_worker_stdio_loop() -> Result<(), String> {
     }
 
     let stdin = io::stdin();
-    let stdout = io::stdout();
     let mut reader = BufReader::new(stdin.lock());
+    #[cfg(unix)]
+    let mut writer = {
+        use std::os::unix::io::FromRawFd;
+        extern "C" {
+            fn dup(fd: i32) -> i32;
+            fn dup2(oldfd: i32, newfd: i32) -> i32;
+        }
+        // Detach the binary protocol stream from fd 1 and redirect fd 1 -> fd 2 (stderr)
+        // so any stray C/C++ stdout log from ONNX Runtime never corrupts framed responses.
+        let proto_fd = unsafe {
+            let duplicated = dup(1);
+            if duplicated >= 0 {
+                let _ = dup2(2, 1);
+            }
+            duplicated
+        };
+        if proto_fd >= 0 {
+            BufWriter::new(unsafe { std::fs::File::from_raw_fd(proto_fd) })
+        } else {
+            return Err("无法分离能力包进程通信通道".to_string());
+        }
+    };
+    #[cfg(not(unix))]
+    let stdout = io::stdout();
+    #[cfg(not(unix))]
     let mut writer = BufWriter::new(stdout.lock());
 
     // Parent closing stdin or exiting yields Ok(None) -> exit immediately so OS reclaims all memory.
@@ -748,5 +773,91 @@ mod tests {
             WORKER_BIN_NAME.to_ascii_lowercase().contains("pinclip"),
             "worker process name must contain pinclip: {WORKER_BIN_NAME}"
         );
+    }
+
+    #[test]
+    fn float_bearing_requests_and_responses_roundtrip_with_arbitrary_precision() {
+        let ner_req = WorkerRequest::PrivacyNer {
+            blocks: vec![OcrBlock {
+                text: "张三 13800138000".to_string(),
+                x: 0.125,
+                y: 0.25,
+                width: 0.5,
+                height: 0.0625,
+                bg_color: "#ffffff".to_string(),
+                text_color: "#000000".to_string(),
+                spans: vec![crate::translate::ocr::OcrSpan {
+                    start: 0,
+                    end: 6,
+                    x: 0.125,
+                    y: 0.25,
+                    width: 0.2,
+                    height: 0.0625,
+                }],
+            }],
+            data_dir: "/tmp/pinclip".to_string(),
+            bundled_packs_dir: None,
+        };
+        let mut wire = Vec::new();
+        write_frame(&mut wire, &ner_req, &[]).expect("write ner req");
+        let (decoded_req, _) = read_frame::<_, WorkerRequest>(&mut io::Cursor::new(wire))
+            .expect("read ner req")
+            .expect("some ner req");
+        match decoded_req {
+            WorkerRequest::PrivacyNer { blocks, .. } => {
+                assert_eq!(blocks.len(), 1);
+                assert!((blocks[0].x - 0.125).abs() < 1e-12);
+                assert_eq!(blocks[0].spans.len(), 1);
+            }
+            other => panic!("unexpected req: {other:?}"),
+        }
+
+        let ocr_resp = WorkerResponse::OcrLines {
+            lines: Some(vec![OnnxOcrLine {
+                spans: vec![],
+                text: "Hello".to_string(),
+                x: 0.1,
+                y: 0.2,
+                width: 0.3,
+                height: 0.05,
+            }]),
+        };
+        let mut wire = Vec::new();
+        write_frame(&mut wire, &ocr_resp, &[]).expect("write ocr resp");
+        let (decoded_resp, _) = read_frame::<_, WorkerResponse>(&mut io::Cursor::new(wire))
+            .expect("read ocr resp")
+            .expect("some ocr resp");
+        match decoded_resp {
+            WorkerResponse::OcrLines { lines: Some(lines) } => {
+                assert_eq!(lines.len(), 1);
+                assert_eq!(lines[0].text, "Hello");
+                assert!((lines[0].x - 0.1).abs() < 1e-12);
+            }
+            other => panic!("unexpected resp: {other:?}"),
+        }
+
+        let face_resp = WorkerResponse::FaceResult {
+            regions: Some(vec![PrivacyRegion {
+                x: 0.2,
+                y: 0.3,
+                width: 0.15,
+                height: 0.2,
+                kind: crate::privacy::PrivacyKind::Avatar,
+            }]),
+        };
+        let mut wire = Vec::new();
+        write_frame(&mut wire, &face_resp, &[]).expect("write face resp");
+        let (decoded_face, _) = read_frame::<_, WorkerResponse>(&mut io::Cursor::new(wire))
+            .expect("read face resp")
+            .expect("some face resp");
+        match decoded_face {
+            WorkerResponse::FaceResult {
+                regions: Some(regions),
+            } => {
+                assert_eq!(regions.len(), 1);
+                assert!((regions[0].x - 0.2).abs() < 1e-12);
+            }
+            other => panic!("unexpected face resp: {other:?}"),
+        }
     }
 }
