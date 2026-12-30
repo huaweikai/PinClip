@@ -6,6 +6,7 @@ export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 MODE="universal" # universal | host
+LITE_MODE=0
 CREATE_DMG=0
 if [[ -z "${APP_VERSION:-}" ]]; then
     if [[ ! -f "$ROOT_DIR/VERSION" ]]; then
@@ -27,11 +28,13 @@ for arg in "$@"; do
     case "$arg" in
         --universal) MODE="universal" ;;
         --host) MODE="host" ;;
+        --lite) LITE_MODE=1 ;;
         --dmg) CREATE_DMG=1 ;;
         -h|--help)
-            echo "Usage: $0 [--universal | --host] [--dmg]"
+            echo "Usage: $0 [--universal | --host] [--lite] [--dmg]"
             echo "  --universal  Build Universal Binary (arm64 + x86_64) [default]"
             echo "  --host       Build for current host architecture only"
+            echo "  --lite       Skip bundled capability packs (privacy-ner & ocr-ppocr) for a ~15 MB .app"
             echo "  --dmg        Also create a compressed .dmg image"
             exit 0
             ;;
@@ -55,21 +58,25 @@ RECORDER_HELPER="$ROOT_DIR/target/release/pinclip-recorder-universal"
 
 mkdir -p "$VENDOR_DIR" "$DIST_DIR"
 
-if ! command -v python3 >/dev/null 2>&1; then
-    echo "Error: python3 is required to build capability packs" >&2
-    exit 1
+if [[ "$LITE_MODE" -eq 0 ]]; then
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "Error: python3 is required to build capability packs (pass --lite to skip)" >&2
+        exit 1
+    fi
+    echo "==> Preparing capability packs (privacy-ner & ocr-ppocr, macos-universal)..."
+    python3 "$ROOT_DIR/scripts/prepare_privacy_pack.py" \
+        --platform macos-universal \
+        --out "$PRIVACY_PACK_OUT" \
+        --zip "$PRIVACY_PACK_ZIP" \
+        --cache "$ROOT_DIR/target/privacy-pack/cache"
+    python3 "$ROOT_DIR/scripts/prepare_ocr_pack.py" \
+        --platform macos-universal \
+        --out "$OCR_PACK_OUT" \
+        --zip "$OCR_PACK_ZIP" \
+        --cache "$ROOT_DIR/target/privacy-pack/cache"
+else
+    echo "==> Skipping bundled capability packs (--lite mode)..."
 fi
-echo "==> Preparing capability packs (privacy-ner & ocr-ppocr, macos-universal)..."
-python3 "$ROOT_DIR/scripts/prepare_privacy_pack.py" \
-    --platform macos-universal \
-    --out "$PRIVACY_PACK_OUT" \
-    --zip "$PRIVACY_PACK_ZIP" \
-    --cache "$ROOT_DIR/target/privacy-pack/cache"
-python3 "$ROOT_DIR/scripts/prepare_ocr_pack.py" \
-    --platform macos-universal \
-    --out "$OCR_PACK_OUT" \
-    --zip "$OCR_PACK_ZIP" \
-    --cache "$ROOT_DIR/target/privacy-pack/cache"
 
 if command -v python3 >/dev/null 2>&1 && [[ -f "$ROOT_DIR/shared/gen-resources.py" ]]; then
     python3 "$ROOT_DIR/shared/gen-resources.py"
@@ -148,9 +155,11 @@ echo "==> [4/4] Assembling PinClip.app bundle..."
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
-mkdir -p "$APP_BUNDLE/Contents/Resources/Packs"
-cp -R "$PRIVACY_PACK_OUT" "$APP_BUNDLE/Contents/Resources/Packs/privacy-ner"
-cp -R "$OCR_PACK_OUT" "$APP_BUNDLE/Contents/Resources/Packs/ocr-ppocr"
+if [[ "$LITE_MODE" -eq 0 ]]; then
+    mkdir -p "$APP_BUNDLE/Contents/Resources/Packs"
+    cp -R "$PRIVACY_PACK_OUT" "$APP_BUNDLE/Contents/Resources/Packs/privacy-ner"
+    cp -R "$OCR_PACK_OUT" "$APP_BUNDLE/Contents/Resources/Packs/ocr-ppocr"
+fi
 
 cp "$BUILT_BIN" "$APP_BUNDLE/Contents/MacOS/PinClip"
 chmod +x "$APP_BUNDLE/Contents/MacOS/PinClip"
@@ -209,22 +218,26 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 EOF
 
 echo "==> Signing PinClip.app with identity: $CODESIGN_IDENTITY"
-for PACK_DIR in "$APP_BUNDLE/Contents/Resources/Packs"/*; do
-    [[ -d "$PACK_DIR" ]] || continue
-    PACK_DYLIB="$PACK_DIR/lib/libonnxruntime.dylib"
-    if [[ -f "$PACK_DYLIB" ]]; then
-        codesign --force --sign "$CODESIGN_IDENTITY" "$PACK_DYLIB"
-        # Signing rewrites Mach-O LC_CODE_SIGNATURE and changes dylib size/sha256;
-        # refresh manifest.json BEFORE sealing the outer app bundle (without --deep).
-        python3 "$ROOT_DIR/scripts/prepare_privacy_pack.py" --refresh-manifest "$PACK_DIR"
-    fi
-done
+if [[ "$LITE_MODE" -eq 0 ]]; then
+    for PACK_DIR in "$APP_BUNDLE/Contents/Resources/Packs"/*; do
+        [[ -d "$PACK_DIR" ]] || continue
+        PACK_DYLIB="$PACK_DIR/lib/libonnxruntime.dylib"
+        if [[ -f "$PACK_DYLIB" ]]; then
+            codesign --force --sign "$CODESIGN_IDENTITY" "$PACK_DYLIB"
+            # Signing rewrites Mach-O LC_CODE_SIGNATURE and changes dylib size/sha256;
+            # refresh manifest.json BEFORE sealing the outer app bundle (without --deep).
+            python3 "$ROOT_DIR/scripts/prepare_privacy_pack.py" --refresh-manifest "$PACK_DIR"
+        fi
+    done
+fi
 codesign --force --sign "$CODESIGN_IDENTITY" "$APP_BUNDLE/Contents/MacOS/pinclip-recorder"
 codesign --force --sign "$CODESIGN_IDENTITY" "$APP_BUNDLE"
-for PACK_DIR in "$APP_BUNDLE/Contents/Resources/Packs"/*; do
-    [[ -d "$PACK_DIR" ]] || continue
-    python3 "$ROOT_DIR/scripts/prepare_privacy_pack.py" --verify-manifest "$PACK_DIR"
-done
+if [[ "$LITE_MODE" -eq 0 ]]; then
+    for PACK_DIR in "$APP_BUNDLE/Contents/Resources/Packs"/*; do
+        [[ -d "$PACK_DIR" ]] || continue
+        python3 "$ROOT_DIR/scripts/prepare_privacy_pack.py" --verify-manifest "$PACK_DIR"
+    done
+fi
 
 echo ""
 echo "==> Verification:"
@@ -247,7 +260,11 @@ done
 du -sh "$APP_BUNDLE"
 
 if [[ "$CREATE_DMG" -eq 1 ]]; then
-    DMG_NAME="PinClip-${APP_VERSION}-macos-${MODE}.dmg"
+    LITE_SUFFIX=""
+    if [[ "$LITE_MODE" -eq 1 ]]; then
+        LITE_SUFFIX="-lite"
+    fi
+    DMG_NAME="PinClip-${APP_VERSION}-macos-${MODE}${LITE_SUFFIX}.dmg"
     DMG_PATH="$DIST_DIR/$DMG_NAME"
     STAGE_DIR="$(mktemp -d)"
     trap 'rm -rf "$STAGE_DIR"' EXIT

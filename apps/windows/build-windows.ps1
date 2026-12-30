@@ -1,6 +1,8 @@
 param(
     [string]$Version = "",
+    [switch]$Lite,
     [switch]$FrameworkDependent,
+    [switch]$NoPacks,
     [switch]$IncludeLite,
     [switch]$SkipRust,
     [switch]$Zip,
@@ -51,9 +53,12 @@ function Invoke-Python {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
+$IsLite = $Lite -or $FrameworkDependent
+$SkipPacks = $IsLite -or $NoPacks
+
 $Csproj = Join-Path $PSScriptRoot "PinClip.Windows\PinClip.Windows.csproj"
 $DistDir = Join-Path $PSScriptRoot "dist"
-$StageSuffix = if ($FrameworkDependent) { "-lite" } else { "" }
+$StageSuffix = if ($IsLite) { "-lite" } else { "" }
 $StageDir = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64$StageSuffix"
 $FfiDll = Join-Path $RootDir "target\release\pinclip_ffi.dll"
 $RecorderExe = Join-Path $RootDir "target\release\pinclip-recorder.exe"
@@ -102,7 +107,7 @@ if ($RunningDist.Count -gt 0) {
     Start-Sleep -Milliseconds 300
 }
 
-if (-not $FrameworkDependent) {
+if (-not $SkipPacks) {
     Write-Host "==> [1b/4] Preparing capability packs (privacy-ner & ocr-ppocr, windows-x64)..." -ForegroundColor Cyan
     $PreparePack = Join-Path $RootDir "scripts\prepare_privacy_pack.py"
     if (-not (Test-Path $PreparePack)) { throw "Missing privacy pack builder: $PreparePack" }
@@ -122,6 +127,8 @@ if (-not $FrameworkDependent) {
         "--zip", $OcrPackZip,
         "--cache", (Join-Path $RootDir "target\privacy-pack\cache")
     )
+} else {
+    Write-Host "==> [1b/4] Skipping bundled capability packs (-Lite / -NoPacks)..." -ForegroundColor Cyan
 }
 
 function Invoke-PinClipPublish {
@@ -166,11 +173,11 @@ function Invoke-PinClipPublish {
 
 # 3. Publish primary PinClip.Windows build (Release, win-x64)
 Write-Host "==> [2/4] Primary Windows build..." -ForegroundColor Cyan
-$PrimarySelfContained = -not $FrameworkDependent
+$PrimarySelfContained = -not $IsLite
 Invoke-PinClipPublish -OutDir $StageDir -SelfContainedFlag $PrimarySelfContained
 $PublishedExe = Join-Path $StageDir "PinClip.exe"
 
-if (-not $FrameworkDependent) {
+if (-not $SkipPacks) {
     $PrivacyStage = Join-Path $StageDir "packs\privacy-ner"
     if (Test-Path $PrivacyStage) { Remove-Item -Path $PrivacyStage -Recurse -Force }
     New-Item -ItemType Directory -Path $PrivacyStage -Force | Out-Null
@@ -187,7 +194,7 @@ if (-not $FrameworkDependent) {
 Write-Host "==> [3/4] Published files in ${StageDir}:" -ForegroundColor Green
 Get-ChildItem -Path $StageDir | Select-Object Name, @{Name="SizeMB"; Expression={[Math]::Round($_.Length / 1MB, 2)}} | Format-Table -AutoSize
 
-if ($FrameworkDependent) {
+if ($IsLite) {
     $LiteExeOut = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64-lite.exe"
     Copy-Item -Path $PublishedExe -Destination $LiteExeOut -Force
     $LiteSize = [Math]::Round((Get-Item $LiteExeOut).Length / 1MB, 2)
@@ -195,7 +202,7 @@ if ($FrameworkDependent) {
 }
 
 # Optional additional lightweight framework-dependent single-file build
-if ($IncludeLite -and -not $FrameworkDependent) {
+if ($IncludeLite -and -not $IsLite) {
     $LiteStageDir = Join-Path $DistDir "PinClip-$CleanVersion-windows-x64-lite"
     Write-Host "==> [3b] Building lightweight framework-dependent single-file EXE (requires .NET 10 Desktop Runtime)..." -ForegroundColor Cyan
     Invoke-PinClipPublish -OutDir $LiteStageDir -SelfContainedFlag $false
