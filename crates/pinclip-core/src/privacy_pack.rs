@@ -67,7 +67,6 @@ fn validate_dir(dir: &Path, _manifest: &PackManifest) -> Result<(), String> {
 }
 
 fn on_before_change() {
-    crate::pack_worker::shutdown_worker();
     crate::privacy_ner::unload_engine();
     crate::privacy_face_onnx::unload_engine();
 }

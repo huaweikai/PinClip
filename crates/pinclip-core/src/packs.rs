@@ -510,6 +510,7 @@ pub fn install_from_zip(
         return Err(err);
     }
 
+    let _worker_guard = crate::pack_worker::begin_pack_change();
     (spec.on_before_change)();
 
     let had_existing = target.exists();
@@ -538,6 +539,7 @@ pub fn install_from_zip(
 
 pub fn remove_user_pack(data_dir: &Path, pack_id: &str) -> Result<(), String> {
     let spec = find_spec(pack_id).ok_or_else(|| format!("未知能力包: {pack_id}"))?;
+    let _worker_guard = crate::pack_worker::begin_pack_change();
     (spec.on_before_change)();
     let target = user_pack_dir(data_dir, pack_id);
     if target.exists() {

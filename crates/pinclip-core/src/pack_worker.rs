@@ -268,28 +268,48 @@ impl WorkerManager {
                             .unwrap_or(false);
                         if !has_proc {
                             mgr.reaper_running.store(false, Ordering::SeqCst);
-                            return;
-                        }
-                        let elapsed = mgr
-                            .last_used
-                            .lock()
-                            .map(|t| t.elapsed())
-                            .unwrap_or_default();
-                        let ttl = Duration::from_secs(WORKER_IDLE_EXIT_SECS);
-                        if elapsed >= ttl {
-                            mgr.shutdown_graceful_if_idle(ttl);
-                            let still_alive = mgr
+                            let respawned = mgr
                                 .proc_lock
                                 .lock()
                                 .map(|g| g.is_some())
                                 .unwrap_or(false);
-                            if !still_alive {
-                                mgr.reaper_running.store(false, Ordering::SeqCst);
+                            if respawned && !mgr.reaper_running.swap(true, Ordering::SeqCst) {
+                                Duration::from_secs(5)
+                            } else {
                                 return;
                             }
-                            Duration::from_secs(5)
                         } else {
-                            (ttl - elapsed).min(Duration::from_secs(10))
+                            let elapsed = mgr
+                                .last_used
+                                .lock()
+                                .map(|t| t.elapsed())
+                                .unwrap_or_default();
+                            let ttl = Duration::from_secs(WORKER_IDLE_EXIT_SECS);
+                            if elapsed >= ttl {
+                                mgr.shutdown_graceful_if_idle(ttl);
+                                let still_alive = mgr
+                                    .proc_lock
+                                    .lock()
+                                    .map(|g| g.is_some())
+                                    .unwrap_or(false);
+                                if !still_alive {
+                                    mgr.reaper_running.store(false, Ordering::SeqCst);
+                                    let respawned = mgr
+                                        .proc_lock
+                                        .lock()
+                                        .map(|g| g.is_some())
+                                        .unwrap_or(false);
+                                    if respawned && !mgr.reaper_running.swap(true, Ordering::SeqCst) {
+                                        Duration::from_secs(5)
+                                    } else {
+                                        return;
+                                    }
+                                } else {
+                                    Duration::from_secs(5)
+                                }
+                            } else {
+                                (ttl - elapsed).min(Duration::from_secs(10))
+                            }
                         }
                     };
                     std::thread::sleep(sleep_dur);
@@ -323,7 +343,13 @@ impl WorkerManager {
     /// Immediately shuts down and reaps any active `PinClip-PackWorker` child process.
     /// Safe to invoke concurrently with an in-flight request (e.g. during pack install/upgrade
     /// or app exit): killing the child breaks the pipe and unblocks any pending read cleanly.
-    fn shutdown_now(&self) {
+    fn shutdown_now(&'static self) {
+        let _guard = self.begin_pack_change();
+    }
+
+    /// Terminates and reaps any active worker, then holds `rpc_lock` until the returned guard
+    /// drops so no concurrent request can respawn a worker while pack files are mid-rename.
+    fn begin_pack_change(&'static self) -> PackChangeGuard {
         self.generation.fetch_add(1, Ordering::SeqCst);
 
         // Step 1: terminate running child without holding `rpc_lock` so blocked reads unblock.
@@ -333,13 +359,15 @@ impl WorkerManager {
             }
         }
 
-        // Step 2: drop connection pipes under `rpc_lock`, then reap child under `proc_lock`.
-        if let Ok(mut conn_guard) = self.rpc_lock.lock() {
-            if let Some(conn) = conn_guard.take() {
+        // Step 2: acquire `rpc_lock`, drop pipes, reap child, and keep `rpc_lock` held across swap.
+        let conn_guard = self.rpc_lock.lock().ok().map(|mut guard| {
+            if let Some(conn) = guard.take() {
                 drop(conn);
             }
             self.reap_child_locked(true);
-        }
+            guard
+        });
+        PackChangeGuard { _guard: conn_guard }
     }
 
     fn reap_child_locked(&self, force_kill: bool) {
@@ -460,8 +488,19 @@ impl WorkerManager {
     }
 }
 
+/// RAII guard returned by `begin_pack_change()`: guarantees no `PinClip-PackWorker`
+/// process is running or can be spawned until the pack directory swap/removal finishes.
+pub(crate) struct PackChangeGuard {
+    _guard: Option<std::sync::MutexGuard<'static, Option<WorkerConn>>>,
+}
+
+/// Shuts down and reaps any active worker and blocks respawns until the returned guard drops.
+pub(crate) fn begin_pack_change() -> PackChangeGuard {
+    manager().begin_pack_change()
+}
+
 /// Immediately stops and reaps the `PinClip-PackWorker` child process.
-/// Called before replacing/removing capability packs and on app shutdown.
+/// Called on app shutdown and tests.
 pub fn shutdown_worker() {
     manager().shutdown_now();
 }
