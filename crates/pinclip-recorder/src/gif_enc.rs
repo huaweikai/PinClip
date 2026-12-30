@@ -52,6 +52,7 @@ impl StreamingGifEncoder {
         })
     }
 
+    #[cfg(target_os = "windows")]
     pub fn dimensions(&self) -> (u32, u32) {
         (u32::from(self.out_w), u32::from(self.out_h))
     }
