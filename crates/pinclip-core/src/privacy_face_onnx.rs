@@ -299,8 +299,21 @@ impl LoadedFaceDetector {
     }
 }
 
-/// Returns None when no installed or bundled privacy pack contains YuNet.
+/// Runs YuNet face detection via the isolated `PinClip-PackWorker` child process.
+/// Returns `Ok(None)` immediately without spawning a worker when no face pack is installed.
 pub(crate) fn detect_faces(
+    image: PrivacyImage<'_>,
+    data_dir: &Path,
+    bundled_packs_dir: Option<&Path>,
+) -> Result<Option<Vec<PrivacyRegion>>, String> {
+    if privacy_pack::resolve_face_pack(data_dir, bundled_packs_dir).is_none() {
+        return Ok(None);
+    }
+    crate::pack_worker::privacy_face(image, data_dir, bundled_packs_dir)
+}
+
+/// In-process YuNet execution invoked inside `PinClip-PackWorker`.
+pub(crate) fn detect_faces_inprocess(
     image: PrivacyImage<'_>,
     data_dir: &Path,
     bundled_packs_dir: Option<&Path>,

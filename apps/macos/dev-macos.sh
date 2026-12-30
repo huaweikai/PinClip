@@ -42,14 +42,15 @@ fi
 
 # Stop ONLY previous dev instances launched from this workspace (never touches installed Release PinClip.app)
 pkill -f "$MACOS_DIR/.build/.*/PinClip Debug.app/Contents/MacOS/PinClipDebug" 2>/dev/null || true
+pkill -f "$MACOS_DIR/.build/.*/PinClip Debug.app/Contents/MacOS/PinClip-PackWorker" 2>/dev/null || true
 pkill -f "$MACOS_DIR/.build/.*/PinClipMac" 2>/dev/null || true
 
 if [[ "$SKIP_RUST" -eq 0 ]]; then
-    echo "==> [1/3] Building pinclip-ffi & pinclip-recorder ($CONFIGURATION, macOS >= $MACOSX_DEPLOYMENT_TARGET)..."
+    echo "==> [1/3] Building pinclip-ffi, pinclip-recorder & pinclip-pack-worker ($CONFIGURATION, macOS >= $MACOSX_DEPLOYMENT_TARGET)..."
     if [[ "$CONFIGURATION" == "release" ]]; then
-        cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi -p pinclip-recorder --release
+        cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi -p pinclip-recorder -p pinclip-pack-worker --release
     else
-        cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi -p pinclip-recorder
+        cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi -p pinclip-recorder -p pinclip-pack-worker
     fi
     mkdir -p "$MACOS_DIR/Vendor"
     cp -f "$ROOT_DIR/target/$CONFIGURATION/libpinclip_ffi.a" "$VENDOR_LIB"
@@ -76,6 +77,11 @@ if [[ -f "$RECORDER_BIN" ]]; then
     cp -f "$RECORDER_BIN" "$BIN_DIR/pinclip-recorder"
     chmod +x "$BIN_DIR/pinclip-recorder"
 fi
+PACK_WORKER_BIN="$ROOT_DIR/target/$CONFIGURATION/PinClip-PackWorker"
+if [[ -f "$PACK_WORKER_BIN" ]]; then
+    cp -f "$PACK_WORKER_BIN" "$BIN_DIR/PinClip-PackWorker"
+    chmod +x "$BIN_DIR/PinClip-PackWorker"
+fi
 
 # In Debug mode, wrap the executable in a lightweight .app bundle with its own
 # CFBundleIdentifier (`com.pinclip.app.debug`) so macOS TCC permissions, data dir,
@@ -88,6 +94,10 @@ if [[ "$CONFIGURATION" == "debug" ]]; then
     if [[ -f "$RECORDER_BIN" ]]; then
         cp -f "$RECORDER_BIN" "$DEBUG_APP/Contents/MacOS/pinclip-recorder"
         chmod +x "$DEBUG_APP/Contents/MacOS/pinclip-recorder"
+    fi
+    if [[ -f "$PACK_WORKER_BIN" ]]; then
+        cp -f "$PACK_WORKER_BIN" "$DEBUG_APP/Contents/MacOS/PinClip-PackWorker"
+        chmod +x "$DEBUG_APP/Contents/MacOS/PinClip-PackWorker"
     fi
 
     ICON_SRC="$ROOT_DIR/shared/icons/app/icon.icns"

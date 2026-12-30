@@ -1,0 +1,713 @@
+//! Isolated on-demand child process (`PinClip-PackWorker`) hosting all ONNX capability packs
+//! (`ocr-ppocr`, `privacy-ner`, and `privacy-face`).
+//!
+//! Benefits:
+//! - The main `PinClip` process never `dlopen`s `libonnxruntime` or allocates ONNX arenas/threads.
+//! - Installing or removing any capability pack immediately shuts down the old worker process so
+//!   both model weights and upgraded `libonnxruntime` versions hot-swap cleanly without restarting
+//!   PinClip (and without Windows DLL lock issues).
+//! - Exiting the worker after 60s idle lets the OS reclaim 100% of dynamic library & heap memory.
+
+use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use image::RgbaImage;
+use serde::{Deserialize, Serialize};
+
+use crate::ocr_onnx::OnnxOcrLine;
+use crate::privacy::PrivacyRegion;
+use crate::privacy_ner::NerDetections;
+use crate::privacy_scan::PrivacyImage;
+use crate::translate::ocr::OcrBlock;
+
+#[cfg(target_os = "windows")]
+pub const WORKER_BIN_NAME: &str = "PinClip-PackWorker.exe";
+#[cfg(not(target_os = "windows"))]
+pub const WORKER_BIN_NAME: &str = "PinClip-PackWorker";
+
+const MAX_HEADER_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PAYLOAD_BYTES: usize = 256 * 1024 * 1024;
+const WORKER_IDLE_EXIT_SECS: u64 = 60;
+const WORKER_SELF_IDLE_EXIT_SECS: u64 = 90;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum WorkerRequest {
+    Ping,
+    OcrRgba {
+        width: u32,
+        height: u32,
+        detailed: bool,
+        data_dir: String,
+        bundled_packs_dir: Option<String>,
+    },
+    PrivacyNer {
+        blocks: Vec<OcrBlock>,
+        data_dir: String,
+        bundled_packs_dir: Option<String>,
+    },
+    PrivacyFace {
+        width: u32,
+        height: u32,
+        data_dir: String,
+        bundled_packs_dir: Option<String>,
+    },
+    Shutdown,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum WorkerResponse {
+    Pong { pid: u32 },
+    OcrLines { lines: Option<Vec<OnnxOcrLine>> },
+    NerResult { result: Option<NerDetections> },
+    FaceResult { regions: Option<Vec<PrivacyRegion>> },
+    ShutdownAck,
+    Error { message: String },
+}
+
+fn write_frame<W: Write, T: Serialize>(
+    writer: &mut W,
+    header: &T,
+    payload: &[u8],
+) -> Result<(), String> {
+    let header_bytes =
+        serde_json::to_vec(header).map_err(|e| format!("序列化能力包请求失败: {e}"))?;
+    if header_bytes.len() > MAX_HEADER_BYTES {
+        return Err("能力包请求头过大".to_string());
+    }
+    if payload.len() > MAX_PAYLOAD_BYTES {
+        return Err("能力包图像载荷过大".to_string());
+    }
+    writer
+        .write_all(&(header_bytes.len() as u32).to_le_bytes())
+        .and_then(|_| writer.write_all(&header_bytes))
+        .and_then(|_| writer.write_all(&(payload.len() as u32).to_le_bytes()))
+        .and_then(|_| writer.write_all(payload))
+        .and_then(|_| writer.flush())
+        .map_err(|e| format!("写入能力包进程通信通道失败: {e}"))
+}
+
+fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(
+    reader: &mut R,
+) -> Result<Option<(T, Vec<u8>)>, String> {
+    let mut len_buf = [0u8; 4];
+    match reader.read_exact(&mut len_buf) {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(err) => return Err(format!("读取能力包进程响应头长度失败: {err}")),
+    }
+    let header_len = u32::from_le_bytes(len_buf) as usize;
+    if header_len == 0 || header_len > MAX_HEADER_BYTES {
+        return Err(format!("能力包进程响应头长度异常: {header_len}"));
+    }
+    let mut header_buf = vec![0u8; header_len];
+    reader
+        .read_exact(&mut header_buf)
+        .map_err(|e| format!("读取能力包进程响应头失败: {e}"))?;
+    let header: T =
+        serde_json::from_slice(&header_buf).map_err(|e| format!("解析能力包进程消息失败: {e}"))?;
+
+    reader
+        .read_exact(&mut len_buf)
+        .map_err(|e| format!("读取能力包进程载荷长度失败: {e}"))?;
+    let payload_len = u32::from_le_bytes(len_buf) as usize;
+    if payload_len > MAX_PAYLOAD_BYTES {
+        return Err(format!("能力包进程载荷过大: {payload_len}"));
+    }
+    let mut payload = vec![0u8; payload_len];
+    if payload_len > 0 {
+        reader
+            .read_exact(&mut payload)
+            .map_err(|e| format!("读取能力包进程载荷失败: {e}"))?;
+    }
+    Ok(Some((header, payload)))
+}
+
+/// Locates the bundled `PinClip-PackWorker` binary.
+pub fn resolve_worker_binary() -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("PINCLIP_PACK_WORKER_BIN") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            let cand = PathBuf::from(trimmed);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let sibling = exe_dir.join(WORKER_BIN_NAME);
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(contents) = exe_dir.parent() {
+                let helpers = contents.join("Helpers").join(WORKER_BIN_NAME);
+                if helpers.is_file() {
+                    return Some(helpers);
+                }
+            }
+            // Cargo unit tests execute from `target/<profile>/deps/`; sibling binaries sit one level up.
+            #[cfg(debug_assertions)]
+            if exe_dir.file_name().and_then(|n| n.to_str()) == Some("deps") {
+                if let Some(profile_dir) = exe_dir.parent() {
+                    let cand = profile_dir.join(WORKER_BIN_NAME);
+                    if cand.is_file() {
+                        return Some(cand);
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Some(dll_dir) = current_module_dir() {
+        let sibling = dll_dir.join(WORKER_BIN_NAME);
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn current_module_dir() -> Option<PathBuf> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::LibraryLoader::{
+        GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    };
+
+    unsafe {
+        let mut module = HMODULE::default();
+        let addr = current_module_dir as *const () as *const u16;
+        if GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            PCWSTR(addr),
+            &mut module,
+        )
+        .is_err()
+        {
+            return None;
+        }
+        let mut buf = vec![0u16; 4096];
+        let len = GetModuleFileNameW(module, &mut buf) as usize;
+        if len == 0 || len >= buf.len() {
+            return None;
+        }
+        let path = PathBuf::from(String::from_utf16_lossy(&buf[..len]));
+        path.parent().map(Path::to_path_buf)
+    }
+}
+
+// MARK: - Parent Process Client Manager
+
+struct WorkerConn {
+    stdin: BufWriter<ChildStdin>,
+    stdout: BufReader<ChildStdout>,
+    generation: u64,
+}
+
+struct WorkerProc {
+    child: Child,
+}
+
+struct WorkerManager {
+    /// Outer lock serializing RPC calls; always acquired before `proc_lock` when both are taken.
+    rpc_lock: Mutex<Option<WorkerConn>>,
+    /// Short-lived lock holding the `Child` handle so `shutdown_worker` can terminate an
+    /// in-flight worker immediately without waiting on blocked pipe I/O.
+    proc_lock: Mutex<Option<WorkerProc>>,
+    generation: AtomicU64,
+    last_used: Mutex<Instant>,
+    reaper_running: AtomicBool,
+}
+
+static MANAGER: OnceLock<WorkerManager> = OnceLock::new();
+
+fn manager() -> &'static WorkerManager {
+    MANAGER.get_or_init(|| WorkerManager {
+        rpc_lock: Mutex::new(None),
+        proc_lock: Mutex::new(None),
+        generation: AtomicU64::new(1),
+        last_used: Mutex::new(Instant::now()),
+        reaper_running: AtomicBool::new(false),
+    })
+}
+
+impl WorkerManager {
+    fn touch_last_used(&self) {
+        if let Ok(mut guard) = self.last_used.lock() {
+            *guard = Instant::now();
+        }
+        self.ensure_idle_reaper();
+    }
+
+    fn ensure_idle_reaper(&self) {
+        if self.reaper_running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let spawned = std::thread::Builder::new()
+            .name("pinclip-pack-worker-idle".to_string())
+            .spawn(|| {
+                let mgr = manager();
+                loop {
+                    let sleep_dur = {
+                        let has_proc = mgr
+                            .proc_lock
+                            .lock()
+                            .map(|g| g.is_some())
+                            .unwrap_or(false);
+                        if !has_proc {
+                            mgr.reaper_running.store(false, Ordering::SeqCst);
+                            return;
+                        }
+                        let elapsed = mgr
+                            .last_used
+                            .lock()
+                            .map(|t| t.elapsed())
+                            .unwrap_or_default();
+                        let ttl = Duration::from_secs(WORKER_IDLE_EXIT_SECS);
+                        if elapsed >= ttl {
+                            mgr.shutdown_graceful_if_idle(ttl);
+                            let still_alive = mgr
+                                .proc_lock
+                                .lock()
+                                .map(|g| g.is_some())
+                                .unwrap_or(false);
+                            if !still_alive {
+                                mgr.reaper_running.store(false, Ordering::SeqCst);
+                                return;
+                            }
+                            Duration::from_secs(5)
+                        } else {
+                            (ttl - elapsed).min(Duration::from_secs(10))
+                        }
+                    };
+                    std::thread::sleep(sleep_dur);
+                }
+            });
+        if spawned.is_err() {
+            self.reaper_running.store(false, Ordering::SeqCst);
+        }
+    }
+
+    fn shutdown_graceful_if_idle(&self, ttl: Duration) {
+        let Ok(mut conn_guard) = self.rpc_lock.try_lock() else {
+            return;
+        };
+        let elapsed = self
+            .last_used
+            .lock()
+            .map(|t| t.elapsed())
+            .unwrap_or_default();
+        if elapsed < ttl {
+            return;
+        }
+        if let Some(mut conn) = conn_guard.take() {
+            let _ = write_frame(&mut conn.stdin, &WorkerRequest::Shutdown, &[]);
+            let _ = read_frame::<_, WorkerResponse>(&mut conn.stdout);
+            drop(conn);
+        }
+        self.reap_child_locked(false);
+    }
+
+    /// Immediately shuts down and reaps any active `PinClip-PackWorker` child process.
+    /// Safe to invoke concurrently with an in-flight request (e.g. during pack install/upgrade
+    /// or app exit): killing the child breaks the pipe and unblocks any pending read cleanly.
+    fn shutdown_now(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+
+        // Step 1: terminate running child without holding `rpc_lock` so blocked reads unblock.
+        if let Ok(mut proc_guard) = self.proc_lock.lock() {
+            if let Some(proc) = proc_guard.as_mut() {
+                let _ = proc.child.kill();
+            }
+        }
+
+        // Step 2: drop connection pipes under `rpc_lock`, then reap child under `proc_lock`.
+        if let Ok(mut conn_guard) = self.rpc_lock.lock() {
+            if let Some(conn) = conn_guard.take() {
+                drop(conn);
+            }
+            self.reap_child_locked(true);
+        }
+    }
+
+    fn reap_child_locked(&self, force_kill: bool) {
+        let child_opt = self
+            .proc_lock
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        if let Some(mut proc) = child_opt {
+            if force_kill {
+                let _ = proc.child.kill();
+            }
+            // Wait briefly for clean exit; kill if it somehow ignored EOF/Shutdown.
+            for _ in 0..30 {
+                match proc.child.try_wait() {
+                    Ok(Some(_)) => return,
+                    Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                    Err(_) => return,
+                }
+            }
+            let _ = proc.child.kill();
+            let _ = proc.child.wait();
+        }
+    }
+
+    fn spawn_locked(&self, conn_slot: &mut Option<WorkerConn>) -> Result<(), String> {
+        let bin = resolve_worker_binary()
+            .ok_or_else(|| format!("未找到能力包辅助进程 ({WORKER_BIN_NAME})"))?;
+
+        // Clean up any stale exited child before spawning a fresh one.
+        self.reap_child_locked(true);
+
+        let mut cmd = Command::new(&bin);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("启动能力包辅助进程失败 ({}): {e}", bin.display()))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "无法打开能力包进程标准输入".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "无法打开能力包进程标准输出".to_string())?;
+        let generation = self.generation.load(Ordering::SeqCst);
+
+        if let Ok(mut proc_guard) = self.proc_lock.lock() {
+            *proc_guard = Some(WorkerProc { child });
+        }
+
+        *conn_slot = Some(WorkerConn {
+            stdin: BufWriter::new(stdin),
+            stdout: BufReader::new(stdout),
+            generation,
+        });
+        self.touch_last_used();
+        Ok(())
+    }
+
+    fn call(
+        &self,
+        request: &WorkerRequest,
+        payload: &[u8],
+    ) -> Result<WorkerResponse, String> {
+        let mut last_err = String::new();
+        for attempt in 0..2 {
+            let mut conn_guard = self
+                .rpc_lock
+                .lock()
+                .map_err(|_| "能力包进程锁异常".to_string())?;
+
+            let current_gen = self.generation.load(Ordering::SeqCst);
+            let needs_respawn = conn_guard
+                .as_ref()
+                .is_none_or(|c| c.generation != current_gen);
+            if needs_respawn {
+                conn_guard.take();
+                self.spawn_locked(&mut conn_guard)?;
+            }
+
+            let conn = conn_guard.as_mut().expect("worker connection spawned");
+            let io_result = write_frame(&mut conn.stdin, request, payload)
+                .and_then(|_| read_frame::<_, WorkerResponse>(&mut conn.stdout));
+
+            match io_result {
+                Ok(Some((response, _))) => {
+                    self.touch_last_used();
+                    return Ok(response);
+                }
+                Ok(None) => {
+                    last_err = "能力包辅助进程意外退出".to_string();
+                }
+                Err(err) => {
+                    last_err = err;
+                }
+            }
+
+            // Tear down broken connection & child; retry once on a fresh worker process.
+            conn_guard.take();
+            self.reap_child_locked(true);
+            drop(conn_guard);
+            if attempt == 0 {
+                continue;
+            }
+        }
+        Err(last_err)
+    }
+}
+
+/// Immediately stops and reaps the `PinClip-PackWorker` child process.
+/// Called before replacing/removing capability packs and on app shutdown.
+pub fn shutdown_worker() {
+    manager().shutdown_now();
+}
+
+/// Pings the worker (spawning it on demand) and returns its OS PID.
+pub fn ping_worker() -> Result<u32, String> {
+    match manager().call(&WorkerRequest::Ping, &[])? {
+        WorkerResponse::Pong { pid } => Ok(pid),
+        WorkerResponse::Error { message } => Err(message),
+        other => Err(format!("能力包进程返回异常响应: {other:?}")),
+    }
+}
+
+pub(crate) fn ocr_rgba(
+    img: &RgbaImage,
+    detailed: bool,
+    data_dir: &Path,
+    bundled_packs_dir: Option<&Path>,
+) -> Result<Option<Vec<OnnxOcrLine>>, String> {
+    let req = WorkerRequest::OcrRgba {
+        width: img.width(),
+        height: img.height(),
+        detailed,
+        data_dir: data_dir.to_string_lossy().to_string(),
+        bundled_packs_dir: bundled_packs_dir.map(|p| p.to_string_lossy().to_string()),
+    };
+    match manager().call(&req, img.as_raw())? {
+        WorkerResponse::OcrLines { lines } => Ok(lines),
+        WorkerResponse::Error { message } => Err(message),
+        other => Err(format!("能力包进程 OCR 响应异常: {other:?}")),
+    }
+}
+
+pub(crate) fn privacy_ner(
+    blocks: &[OcrBlock],
+    data_dir: &Path,
+    bundled_packs_dir: Option<&Path>,
+) -> Result<Option<NerDetections>, String> {
+    let req = WorkerRequest::PrivacyNer {
+        blocks: blocks.to_vec(),
+        data_dir: data_dir.to_string_lossy().to_string(),
+        bundled_packs_dir: bundled_packs_dir.map(|p| p.to_string_lossy().to_string()),
+    };
+    match manager().call(&req, &[])? {
+        WorkerResponse::NerResult { result } => Ok(result),
+        WorkerResponse::Error { message } => Err(message),
+        other => Err(format!("能力包进程 NER 响应异常: {other:?}")),
+    }
+}
+
+pub(crate) fn privacy_face(
+    image: PrivacyImage<'_>,
+    data_dir: &Path,
+    bundled_packs_dir: Option<&Path>,
+) -> Result<Option<Vec<PrivacyRegion>>, String> {
+    let req = WorkerRequest::PrivacyFace {
+        width: image.width(),
+        height: image.height(),
+        data_dir: data_dir.to_string_lossy().to_string(),
+        bundled_packs_dir: bundled_packs_dir.map(|p| p.to_string_lossy().to_string()),
+    };
+    match manager().call(&req, image.bytes())? {
+        WorkerResponse::FaceResult { regions } => Ok(regions),
+        WorkerResponse::Error { message } => Err(message),
+        other => Err(format!("能力包进程人脸检测响应异常: {other:?}")),
+    }
+}
+
+// MARK: - Child Worker Server Loop (executed only by `PinClip-PackWorker`)
+
+/// Runs the length-prefixed stdin/stdout server loop inside `PinClip-PackWorker`.
+/// Exits cleanly on EOF (parent exit/crash), explicit `Shutdown`, or idle timeout.
+pub fn run_worker_stdio_loop() -> Result<(), String> {
+    let last_activity = Arc::new(Mutex::new(Instant::now()));
+    let busy = Arc::new(AtomicBool::new(false));
+
+    // Self-exit watchdog so a forgotten worker never lingers even if parent never closes stdin.
+    {
+        let last_activity = Arc::clone(&last_activity);
+        let busy = Arc::clone(&busy);
+        let _ = std::thread::Builder::new()
+            .name("pinclip-pack-worker-watchdog".to_string())
+            .spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(10));
+                if busy.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let idle = last_activity
+                    .lock()
+                    .map(|t| t.elapsed())
+                    .unwrap_or_default();
+                if idle >= Duration::from_secs(WORKER_SELF_IDLE_EXIT_SECS) {
+                    std::process::exit(0);
+                }
+            });
+    }
+
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut reader = BufReader::new(stdin.lock());
+    let mut writer = BufWriter::new(stdout.lock());
+
+    // Parent closing stdin or exiting yields Ok(None) -> exit immediately so OS reclaims all memory.
+    while let Some((request, payload)) = read_frame::<_, WorkerRequest>(&mut reader)? {
+        busy.store(true, Ordering::SeqCst);
+        let is_shutdown = matches!(request, WorkerRequest::Shutdown);
+        let response = handle_worker_request(request, payload);
+        if let Ok(mut t) = last_activity.lock() {
+            *t = Instant::now();
+        }
+        busy.store(false, Ordering::SeqCst);
+
+        write_frame(&mut writer, &response, &[])?;
+        if is_shutdown {
+            break;
+        }
+    }
+
+    crate::ocr_onnx::unload_engine();
+    crate::privacy_ner::unload_engine();
+    crate::privacy_face_onnx::unload_engine();
+    Ok(())
+}
+
+fn handle_worker_request(request: WorkerRequest, payload: Vec<u8>) -> WorkerResponse {
+    match request {
+        WorkerRequest::Ping => WorkerResponse::Pong {
+            pid: std::process::id(),
+        },
+        WorkerRequest::Shutdown => {
+            crate::ocr_onnx::unload_engine();
+            crate::privacy_ner::unload_engine();
+            crate::privacy_face_onnx::unload_engine();
+            WorkerResponse::ShutdownAck
+        }
+        WorkerRequest::OcrRgba {
+            width,
+            height,
+            detailed,
+            data_dir,
+            bundled_packs_dir,
+        } => {
+            let data_path = PathBuf::from(data_dir);
+            let bundled = bundled_packs_dir.map(PathBuf::from);
+            let Some(pack) = crate::ocr_pack::resolve_pack(&data_path, bundled.as_deref()) else {
+                crate::ocr_onnx::unload_engine();
+                return WorkerResponse::OcrLines { lines: None };
+            };
+            let Some(img) = RgbaImage::from_raw(width, height, payload) else {
+                return WorkerResponse::Error {
+                    message: format!("OCR 图像尺寸与缓冲区长度不匹配 ({width}x{height})"),
+                };
+            };
+            match crate::ocr_onnx::recognize_rgba_inprocess(&img, detailed, &pack, &data_path) {
+                Ok(lines) => WorkerResponse::OcrLines { lines: Some(lines) },
+                Err(message) => WorkerResponse::Error { message },
+            }
+        }
+        WorkerRequest::PrivacyNer {
+            blocks,
+            data_dir,
+            bundled_packs_dir,
+        } => {
+            let data_path = PathBuf::from(data_dir);
+            let bundled = bundled_packs_dir.map(PathBuf::from);
+            match crate::privacy_ner::detect_entities_inprocess(
+                &blocks,
+                &data_path,
+                bundled.as_deref(),
+            ) {
+                Ok(result) => WorkerResponse::NerResult { result },
+                Err(message) => WorkerResponse::Error { message },
+            }
+        }
+        WorkerRequest::PrivacyFace {
+            width,
+            height,
+            data_dir,
+            bundled_packs_dir,
+        } => {
+            let data_path = PathBuf::from(data_dir);
+            let bundled = bundled_packs_dir.map(PathBuf::from);
+            let image = match PrivacyImage::from_bgra(&payload, width, height) {
+                Ok(img) => img,
+                Err(message) => return WorkerResponse::Error { message },
+            };
+            match crate::privacy_face_onnx::detect_faces_inprocess(
+                image,
+                &data_path,
+                bundled.as_deref(),
+            ) {
+                Ok(regions) => WorkerResponse::FaceResult { regions },
+                Err(message) => WorkerResponse::Error { message },
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_roundtrip_preserves_header_and_binary_payload() {
+        let req = WorkerRequest::OcrRgba {
+            width: 2,
+            height: 1,
+            detailed: true,
+            data_dir: "/tmp/pinclip".to_string(),
+            bundled_packs_dir: Some("/tmp/packs".to_string()),
+        };
+        let payload = vec![10u8, 20, 30, 255, 40, 50, 60, 255];
+        let mut wire = Vec::new();
+        write_frame(&mut wire, &req, &payload).expect("write frame");
+
+        let mut cursor = io::Cursor::new(wire);
+        let (decoded, decoded_payload) = read_frame::<_, WorkerRequest>(&mut cursor)
+            .expect("read frame")
+            .expect("some frame");
+        assert_eq!(decoded_payload, payload);
+        match decoded {
+            WorkerRequest::OcrRgba {
+                width,
+                height,
+                detailed,
+                data_dir,
+                bundled_packs_dir,
+            } => {
+                assert_eq!((width, height, detailed), (2, 1, true));
+                assert_eq!(data_dir, "/tmp/pinclip");
+                assert_eq!(bundled_packs_dir.as_deref(), Some("/tmp/packs"));
+            }
+            other => panic!("unexpected variant: {other:?}"),
+        }
+
+        // Subsequent read hits clean EOF -> Ok(None)
+        assert!(read_frame::<_, WorkerRequest>(&mut cursor)
+            .expect("eof")
+            .is_none());
+    }
+
+    #[test]
+    fn worker_binary_name_contains_pinclip() {
+        assert!(
+            WORKER_BIN_NAME.to_ascii_lowercase().contains("pinclip"),
+            "worker process name must contain pinclip: {WORKER_BIN_NAME}"
+        );
+    }
+}

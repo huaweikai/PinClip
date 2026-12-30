@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Tensor;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokenizers::{Encoding, Tokenizer};
 
 use crate::ort_runtime;
@@ -258,6 +258,7 @@ fn chunk_ranges_with_overlap(text: &str, chunk_chars: usize, overlap_chars: usiz
     ranges
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct NerMatch {
     pub block_idx: usize,
     pub start: usize,
@@ -502,13 +503,27 @@ pub fn unload_engine() {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct NerDetections {
     pub matches: Vec<NerMatch>,
     pub failed: bool,
 }
 
-/// Returns None when the optional NER pack is unavailable. Keeps matches from completed batches.
+/// Runs NER detection via the isolated `PinClip-PackWorker` child process.
+/// Returns `Ok(None)` immediately without spawning a worker when no NER pack is installed.
 pub(crate) fn detect_entities(
+    blocks: &[OcrBlock],
+    data_dir: &Path,
+    bundled_packs_dir: Option<&Path>,
+) -> Result<Option<NerDetections>, String> {
+    if privacy_pack::resolve_pack(data_dir, bundled_packs_dir).is_none() {
+        return Ok(None);
+    }
+    crate::pack_worker::privacy_ner(blocks, data_dir, bundled_packs_dir)
+}
+
+/// In-process NER execution invoked inside `PinClip-PackWorker`.
+pub(crate) fn detect_entities_inprocess(
     blocks: &[OcrBlock],
     data_dir: &Path,
     bundled_packs_dir: Option<&Path>,

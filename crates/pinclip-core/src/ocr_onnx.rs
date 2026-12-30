@@ -7,6 +7,7 @@ use image::{imageops, Rgba, RgbaImage};
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Tensor;
+use serde::{Deserialize, Serialize};
 
 use crate::ocr_pack::{self, OcrPackConfig, DET_MODEL_FILE, DICT_FILE, REC_MODEL_FILE};
 use crate::ort_runtime;
@@ -25,7 +26,7 @@ const DET_MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const DET_STD: [f32; 3] = [0.229, 0.224, 0.225];
 
 /// Raw OCR line returned by the local PP-OCR ONNX engine in normalized (0..1) top-left coordinates.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct OnnxOcrLine {
     pub spans: Vec<OcrSpan>,
     pub text: String,
@@ -689,8 +690,8 @@ impl LoadedOcr {
     }
 }
 
-/// Runs the selected PP-OCR pack on an RGBA image.
-pub(crate) fn recognize_rgba(
+/// Runs the selected PP-OCR pack in-process (invoked inside `PinClip-PackWorker` and unit tests).
+pub(crate) fn recognize_rgba_inprocess(
     img: &RgbaImage,
     detailed: bool,
     pack: &ResolvedPack,
@@ -834,7 +835,7 @@ mod tests {
         let t0 = Instant::now();
         let pack = crate::ocr_pack::resolve_pack(&temp_data, Some(Path::new(&packs_root)))
             .expect("OCR pack");
-        let lines = recognize_rgba(&img, false, &pack, &temp_data).expect("OCR succeeds");
+        let lines = recognize_rgba_inprocess(&img, false, &pack, &temp_data).expect("OCR succeeds");
         let elapsed = t0.elapsed();
         println!("PP-OCRv5 recognized {} lines in {:?}", lines.len(), elapsed);
         for line in &lines {

@@ -4,6 +4,7 @@ members = [
     "crates/pinclip-core",
     "crates/pinclip-ffi",
     "crates/pinclip-recorder",
+    "crates/pinclip-pack-worker",
 ]
 
 [workspace.package]

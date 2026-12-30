@@ -141,7 +141,7 @@ pub unsafe extern "C" fn pinclip_destroy(handle: *mut PinClipHandle) {
     recorder::cancel_active();
     boxed.core.scroll.cancel(None);
     boxed.core.translate.cancel_stream();
-    boxed.core.stop_clipboard_watcher();
+    boxed.core.shutdown();
     if let Ok(mut guard) = boxed.callback.lock() {
         *guard = None;
     };

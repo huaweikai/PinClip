@@ -6,6 +6,7 @@ pub mod imaging;
 pub mod ocr_onnx;
 pub mod ocr_pack;
 pub mod ort_runtime;
+pub mod pack_worker;
 pub mod packs;
 pub mod privacy;
 pub mod privacy_scan;
@@ -190,6 +191,12 @@ impl PinClipCore {
                 handle.stop();
             }
         }
+    }
+
+    /// Shuts down background workers (including the isolated `PinClip-PackWorker` child process).
+    pub fn shutdown(&self) {
+        self.stop_clipboard_watcher();
+        crate::pack_worker::shutdown_worker();
     }
 
     /// Manual backup (WebDAV or iCloud Drive, per `backup_config.json`): snapshot

@@ -34,14 +34,16 @@
     <Resource Include="..\..\..\shared\icons\app\app-icon.png" Link="Assets\app-icon.png" />
   </ItemGroup>
 
-  <!-- Register compiled Rust pinclip_ffi.dll and built-in pinclip-recorder.exe helper as publish content
-       so PublishSingleFile embeds both inside PinClip.exe (Full & Lite) with 0 idle RAM for recording -->
+  <!-- Register compiled Rust pinclip_ffi.dll, pinclip-recorder.exe, and PinClip-PackWorker.exe as publish content
+       so PublishSingleFile embeds them inside PinClip.exe (Full & Lite) with 0 idle RAM -->
   <PropertyGroup>
     <RustTargetDir>$(MSBuildThisFileDirectory)..\..\..\target</RustTargetDir>
     <ReleaseFfiDll>$(RustTargetDir)\release\pinclip_ffi.dll</ReleaseFfiDll>
     <DebugFfiDll>$(RustTargetDir)\debug\pinclip_ffi.dll</DebugFfiDll>
     <ReleaseRecorderExe>$(RustTargetDir)\release\pinclip-recorder.exe</ReleaseRecorderExe>
     <DebugRecorderExe>$(RustTargetDir)\debug\pinclip-recorder.exe</DebugRecorderExe>
+    <ReleasePackWorkerExe>$(RustTargetDir)\release\PinClip-PackWorker.exe</ReleasePackWorkerExe>
+    <DebugPackWorkerExe>$(RustTargetDir)\debug\PinClip-PackWorker.exe</DebugPackWorkerExe>
   </PropertyGroup>
 
   <ItemGroup>
@@ -94,6 +96,31 @@
              CopyToPublishDirectory="PreserveNewest"
              ExcludeFromSingleFile="false"
              Condition="'$(Configuration)' == 'Debug' And !Exists('$(DebugRecorderExe)') And Exists('$(ReleaseRecorderExe)')" />
+
+    <Content Include="$(ReleasePackWorkerExe)"
+             Link="PinClip-PackWorker.exe"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="false"
+             Condition="'$(Configuration)' != 'Debug' And Exists('$(ReleasePackWorkerExe)')" />
+    <Content Include="$(DebugPackWorkerExe)"
+             Link="PinClip-PackWorker.exe"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="false"
+             Condition="'$(Configuration)' != 'Debug' And !Exists('$(ReleasePackWorkerExe)') And Exists('$(DebugPackWorkerExe)')" />
+    <Content Include="$(DebugPackWorkerExe)"
+             Link="PinClip-PackWorker.exe"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="false"
+             Condition="'$(Configuration)' == 'Debug' And Exists('$(DebugPackWorkerExe)')" />
+    <Content Include="$(ReleasePackWorkerExe)"
+             Link="PinClip-PackWorker.exe"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="false"
+             Condition="'$(Configuration)' == 'Debug' And !Exists('$(DebugPackWorkerExe)') And Exists('$(ReleasePackWorkerExe)')" />
   </ItemGroup>
 
 </Project>

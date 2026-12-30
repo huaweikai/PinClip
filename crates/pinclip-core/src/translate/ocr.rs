@@ -320,15 +320,18 @@ fn recognize_with_backend(
     data_dir: &Path,
     bundled_packs_dir: Option<&Path>,
 ) -> Result<Vec<RawOcrBlock>, String> {
-    let Some(pack) = crate::ocr_pack::resolve_pack(data_dir, bundled_packs_dir) else {
+    if crate::ocr_pack::resolve_pack(data_dir, bundled_packs_dir).is_none() {
         return input.recognize_system(detailed);
-    };
+    }
     let rgba = input.rgba()?;
-    let recognize = || crate::ocr_onnx::recognize_rgba(&rgba, detailed, &pack, data_dir);
-    let lines = if matches!(input, OcrInput::Selection(_)) {
+    let recognize = || crate::pack_worker::ocr_rgba(&rgba, detailed, data_dir, bundled_packs_dir);
+    let maybe_lines = if matches!(input, OcrInput::Selection(_)) {
         trace_stage("ppocr", recognize)?
     } else {
         recognize()?
+    };
+    let Some(lines) = maybe_lines else {
+        return input.recognize_system(detailed);
     };
     Ok(lines
         .into_iter()

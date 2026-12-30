@@ -1,0 +1,12 @@
+[package]
+name = "pinclip-pack-worker"
+version.workspace = true
+edition.workspace = true
+description = "Isolated on-demand capability pack worker process for PinClip (ONNX OCR / Privacy NER / Face)"
+
+[[bin]]
+name = "PinClip-PackWorker"
+path = "src/main.rs"
+
+[dependencies]
+pinclip-core = { path = "../pinclip-core" }

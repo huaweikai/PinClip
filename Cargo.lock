@@ -2073,6 +2073,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pinclip-pack-worker"
+version = "0.4.0"
+dependencies = [
+ "pinclip-core",
+]
+
+[[package]]
 name = "pinclip-recorder"
 version = "0.4.0"
 dependencies = [

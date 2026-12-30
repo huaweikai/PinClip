@@ -55,6 +55,7 @@ PRIVACY_PACK_ZIP="$DIST_DIR/pinclip-privacy-ner-${APP_VERSION}-macos-universal.z
 OCR_PACK_OUT="$ROOT_DIR/target/privacy-pack/ocr-ppocr-macos-universal"
 OCR_PACK_ZIP="$DIST_DIR/pinclip-ocr-ppocr-${APP_VERSION}-macos-universal.zip"
 RECORDER_HELPER="$ROOT_DIR/target/release/pinclip-recorder-universal"
+PACK_WORKER_HELPER="$ROOT_DIR/target/release/PinClip-PackWorker-universal"
 
 mkdir -p "$VENDOR_DIR" "$DIST_DIR"
 
@@ -97,9 +98,9 @@ if [[ "$MODE" == "universal" ]]; then
         exit 1
     fi
 
-    echo "==> [1/4] Building pinclip-ffi & pinclip-recorder (arm64 + x86_64, macOS >= $MACOSX_DEPLOYMENT_TARGET)..."
-    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi -p pinclip-recorder --release --target aarch64-apple-darwin
-    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi -p pinclip-recorder --release --target x86_64-apple-darwin
+    echo "==> [1/4] Building pinclip-ffi, pinclip-recorder & pinclip-pack-worker (arm64 + x86_64, macOS >= $MACOSX_DEPLOYMENT_TARGET)..."
+    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi -p pinclip-recorder -p pinclip-pack-worker --release --target aarch64-apple-darwin
+    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi -p pinclip-recorder -p pinclip-pack-worker --release --target x86_64-apple-darwin
 
     echo "==> [2/4] Creating universal binaries via lipo..."
     lipo -create \
@@ -114,6 +115,12 @@ if [[ "$MODE" == "universal" ]]; then
         "$ROOT_DIR/target/x86_64-apple-darwin/release/pinclip-recorder" \
         -output "$RECORDER_HELPER"
     lipo -info "$RECORDER_HELPER"
+
+    lipo -create \
+        "$ROOT_DIR/target/aarch64-apple-darwin/release/PinClip-PackWorker" \
+        "$ROOT_DIR/target/x86_64-apple-darwin/release/PinClip-PackWorker" \
+        -output "$PACK_WORKER_HELPER"
+    lipo -info "$PACK_WORKER_HELPER"
 
     echo "==> [3/4] Building PinClipMac (Swift Universal: arm64 + x86_64)..."
     cd "$MACOS_DIR"
@@ -131,10 +138,11 @@ if [[ "$MODE" == "universal" ]]; then
     swift build -c release --arch arm64 --arch x86_64
 else
     HOST_ARCH="$(uname -m)"
-    echo "==> [1/4] Building pinclip-ffi & pinclip-recorder ($HOST_ARCH, macOS >= $MACOSX_DEPLOYMENT_TARGET)..."
-    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi -p pinclip-recorder --release
+    echo "==> [1/4] Building pinclip-ffi, pinclip-recorder & pinclip-pack-worker ($HOST_ARCH, macOS >= $MACOSX_DEPLOYMENT_TARGET)..."
+    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p pinclip-ffi -p pinclip-recorder -p pinclip-pack-worker --release
     cp -f "$ROOT_DIR/target/release/libpinclip_ffi.a" "$VENDOR_LIB"
     RECORDER_HELPER="$ROOT_DIR/target/release/pinclip-recorder"
+    PACK_WORKER_HELPER="$ROOT_DIR/target/release/PinClip-PackWorker"
 
     echo "==> [2/4] Skipping lipo (--host mode)..."
     echo "==> [3/4] Building PinClipMac ($HOST_ARCH release)..."
@@ -168,6 +176,10 @@ strip -x "$APP_BUNDLE/Contents/MacOS/PinClip" 2>/dev/null || true
 cp "$RECORDER_HELPER" "$APP_BUNDLE/Contents/MacOS/pinclip-recorder"
 chmod +x "$APP_BUNDLE/Contents/MacOS/pinclip-recorder"
 strip -x "$APP_BUNDLE/Contents/MacOS/pinclip-recorder" 2>/dev/null || true
+
+cp "$PACK_WORKER_HELPER" "$APP_BUNDLE/Contents/MacOS/PinClip-PackWorker"
+chmod +x "$APP_BUNDLE/Contents/MacOS/PinClip-PackWorker"
+strip -x "$APP_BUNDLE/Contents/MacOS/PinClip-PackWorker" 2>/dev/null || true
 
 ICON_SRC="$ROOT_DIR/shared/icons/app/icon.icns"
 if [[ -f "$ICON_SRC" ]]; then
@@ -231,6 +243,7 @@ if [[ "$LITE_MODE" -eq 0 ]]; then
     done
 fi
 codesign --force --sign "$CODESIGN_IDENTITY" "$APP_BUNDLE/Contents/MacOS/pinclip-recorder"
+codesign --force --sign "$CODESIGN_IDENTITY" "$APP_BUNDLE/Contents/MacOS/PinClip-PackWorker"
 codesign --force --sign "$CODESIGN_IDENTITY" "$APP_BUNDLE"
 if [[ "$LITE_MODE" -eq 0 ]]; then
     for PACK_DIR in "$APP_BUNDLE/Contents/Resources/Packs"/*; do
@@ -243,10 +256,11 @@ echo ""
 echo "==> Verification:"
 lipo -info "$APP_BUNDLE/Contents/MacOS/PinClip"
 lipo -info "$APP_BUNDLE/Contents/MacOS/pinclip-recorder"
+lipo -info "$APP_BUNDLE/Contents/MacOS/PinClip-PackWorker"
 echo "==> Code signature designated requirement:"
 codesign -d -r - "$APP_BUNDLE" 2>&1 || true
 echo "==> Linked dynamic libraries (should only be /System or /usr/lib):"
-for BIN_CHECK in "$APP_BUNDLE/Contents/MacOS/PinClip" "$APP_BUNDLE/Contents/MacOS/pinclip-recorder"; do
+for BIN_CHECK in "$APP_BUNDLE/Contents/MacOS/PinClip" "$APP_BUNDLE/Contents/MacOS/pinclip-recorder" "$APP_BUNDLE/Contents/MacOS/PinClip-PackWorker"; do
     OTOOL_OUT="$(otool -L "$BIN_CHECK")"
     echo "$OTOOL_OUT"
     # Universal binaries can have a header for each architecture. Only dependency rows are indented.
