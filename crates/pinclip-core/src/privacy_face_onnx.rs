@@ -14,7 +14,7 @@ use crate::privacy_pack::{self, FACE_MODEL_FILE};
 
 const INPUT_SIZE: usize = 640;
 const NMS_IOU_THRESHOLD: f32 = 0.30;
-const IDLE_UNLOAD_SECS: u64 = 300;
+const IDLE_UNLOAD_SECS: u64 = 60;
 
 struct LoadedFaceDetector {
     version: String,
@@ -61,8 +61,11 @@ fn ensure_idle_reaper(state: &mut EngineState) {
                 let elapsed = guard.last_used.elapsed();
                 let ttl = Duration::from_secs(IDLE_UNLOAD_SECS);
                 if elapsed >= ttl {
-                    guard.loaded = None;
+                    let dropped = guard.loaded.take();
                     guard.reaper_running = false;
+                    drop(guard);
+                    drop(dropped);
+                    ort_runtime::reclaim_os_memory();
                     return;
                 }
                 (ttl - elapsed).min(Duration::from_secs(15))
@@ -76,28 +79,22 @@ fn ensure_idle_reaper(state: &mut EngineState) {
 
 /// Drops the cached YuNet ONNX session immediately (used on pack install/remove and idle expiry).
 pub fn unload_engine() {
-    if let Ok(mut guard) = engine_lock().lock() {
-        guard.loaded = None;
+    let dropped = engine_lock().lock().ok().and_then(|mut guard| guard.loaded.take());
+    if dropped.is_some() {
+        drop(dropped);
+        ort_runtime::reclaim_os_memory();
     }
 }
 
 fn load_engine(pack: &ResolvedPack, data_dir: &Path) -> Result<LoadedFaceDetector, String> {
     let model_path = pack.dir.join(FACE_MODEL_FILE);
-    if !model_path.is_file() {
-        return Err(format!("缺少人脸检测模型: {}", model_path.display()));
-    }
     let env = ort_runtime::ensure_environment_for_pack(&pack.dir, data_dir)?;
-    let threads = ort_runtime::default_intra_threads();
-    let session = Session::builder(env)
-        .map_err(|e| format!("创建 YuNet ONNX Session 失败: {e}"))?
-        .with_optimization_level(GraphOptimizationLevel::Level1)
-        .map_err(|e| format!("设置 YuNet 优化级别失败: {e}"))?
-        .with_intra_threads(threads)
-        .map_err(|e| format!("设置 YuNet 线程数失败: {e}"))?
-        .with_inter_threads(1)
-        .map_err(|e| format!("设置 YuNet 线程数失败: {e}"))?
-        .commit_from_file(&model_path)
-        .map_err(|e| format!("加载 YuNet 人脸模型失败: {e}"))?;
+    let session = ort_runtime::create_low_memory_session(
+        env,
+        &model_path,
+        GraphOptimizationLevel::Level1,
+        "YuNet",
+    )?;
 
     let input_name = session
         .inputs()
@@ -324,6 +321,8 @@ pub(crate) fn detect_faces(
     let result = guard.loaded.as_mut().expect("loaded YuNet session").detect(image);
     guard.last_used = Instant::now();
     ensure_idle_reaper(&mut guard);
+    drop(guard);
+    ort_runtime::reclaim_os_memory();
     result.map(Some)
 }
 

@@ -3,7 +3,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use ort::environment::Environment;
+use ort::environment::{Environment, GlobalThreadPoolOptions};
+use ort::session::builder::GraphOptimizationLevel;
+use ort::session::Session;
 #[cfg(target_os = "windows")]
 use sha2::{Digest, Sha256};
 
@@ -61,15 +63,63 @@ pub fn ensure_environment_for_pack(
     }
     let builder =
         ort::init_from(&lib_path).map_err(|e| format!("加载 ONNX Runtime 运行库失败: {e}"))?;
+    let thread_pool = GlobalThreadPoolOptions::default()
+        .with_intra_threads(default_intra_threads())
+        .and_then(|o| o.with_inter_threads(1))
+        .and_then(|o| o.with_spin_control(false))
+        .map_err(|e| format!("初始化 ONNX 线程池失败: {e}"))?;
     let env = builder
         .with_name("pinclip")
         .with_telemetry(false)
+        .with_global_thread_pool(thread_pool)
         .build()
         .map_err(|e| format!("初始化 ONNX Runtime 环境失败: {e}"))?;
     let _ = ORT_ENV.set(env);
     ORT_ENV
         .get()
         .ok_or_else(|| "初始化 ONNX Runtime 环境失败".to_string())
+}
+
+/// Builds an ONNX session configured for low peak & resident RAM on variable-size desktop inputs:
+/// - Disables CPU BFCArena so intermediate tensors are returned immediately after each run
+///   instead of being retained indefinitely in power-of-two slabs.
+/// - Disables memory pattern planning (which over-allocates on dynamic image/text shapes).
+/// - Shares the process-wide non-spinning thread pool created in `ensure_environment_for_pack`.
+pub fn create_low_memory_session(
+    env: &Environment,
+    model_path: &Path,
+    opt_level: GraphOptimizationLevel,
+    label: &str,
+) -> Result<Session, String> {
+    if !model_path.is_file() {
+        return Err(format!("缺少 {label} 模型文件: {}", model_path.display()));
+    }
+    Session::builder(env)
+        .map_err(|e| format!("创建 {label} ONNX Session 失败: {e}"))?
+        .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
+        .map_err(|e| format!("配置 {label} CPU 执行提供器失败: {e}"))?
+        .with_optimization_level(opt_level)
+        .map_err(|e| format!("设置 {label} 优化级别失败: {e}"))?
+        .with_memory_pattern(false)
+        .map_err(|e| format!("设置 {label} 内存模式失败: {e}"))?
+        .with_parallel_execution(false)
+        .map_err(|e| format!("设置 {label} 并行模式失败: {e}"))?
+        .commit_from_file(model_path)
+        .map_err(|e| format!("加载 {label} 模型失败 ({}): {e}", model_path.display()))
+}
+
+/// Asks the OS allocator to release unused freed pages back to the kernel after heavy inference
+/// or model unload (prevents Darwin libmalloc from retaining hundreds of MB of freed pages).
+pub fn reclaim_os_memory() {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        unsafe {
+            malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        }
+    }
 }
 
 #[cfg(target_os = "windows")]

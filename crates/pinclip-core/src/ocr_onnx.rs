@@ -18,8 +18,8 @@ const DET_LIMIT_STANDARD: u32 = 960;
 const DET_LIMIT_DETAILED: u32 = 1600;
 const REC_IMG_H: u32 = 48;
 const REC_MAX_W: u32 = 1280;
-const REC_BATCH_SIZE: usize = 8;
-const IDLE_UNLOAD_SECS: u64 = 300;
+const REC_BATCH_SIZE: usize = 2;
+const IDLE_UNLOAD_SECS: u64 = 60;
 
 const DET_MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const DET_STD: [f32; 3] = [0.229, 0.224, 0.225];
@@ -94,8 +94,11 @@ fn ensure_idle_reaper(state: &mut EngineState) {
                 let elapsed = guard.last_used.elapsed();
                 let ttl = Duration::from_secs(IDLE_UNLOAD_SECS);
                 if elapsed >= ttl {
-                    guard.loaded = None;
+                    let dropped = guard.loaded.take();
                     guard.reaper_running = false;
+                    drop(guard);
+                    drop(dropped);
+                    ort_runtime::reclaim_os_memory();
                     return;
                 }
                 (ttl - elapsed).min(Duration::from_secs(15))
@@ -109,8 +112,10 @@ fn ensure_idle_reaper(state: &mut EngineState) {
 
 /// Drops the cached PP-OCR ONNX sessions immediately (used on pack install/remove and idle expiry).
 pub fn unload_engine() {
-    if let Ok(mut guard) = engine_lock().lock() {
-        guard.loaded = None;
+    let dropped = engine_lock().lock().ok().and_then(|mut guard| guard.loaded.take());
+    if dropped.is_some() {
+        drop(dropped);
+        ort_runtime::reclaim_os_memory();
     }
 }
 
@@ -134,21 +139,13 @@ fn load_dictionary(path: &Path) -> Result<Vec<String>, String> {
 fn build_session(
     env: &ort::environment::Environment,
     model_path: &Path,
-    threads: usize,
 ) -> Result<(Session, String, String), String> {
-    if !model_path.is_file() {
-        return Err(format!("缺少 OCR 模型文件: {}", model_path.display()));
-    }
-    let session = Session::builder(env)
-        .map_err(|e| format!("创建 ONNX Session 失败: {e}"))?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .map_err(|e| format!("设置 ONNX 优化级别失败: {e}"))?
-        .with_intra_threads(threads)
-        .map_err(|e| format!("设置 ONNX 线程数失败: {e}"))?
-        .with_inter_threads(1)
-        .map_err(|e| format!("设置 ONNX 线程数失败: {e}"))?
-        .commit_from_file(model_path)
-        .map_err(|e| format!("加载 OCR 模型失败 ({}): {e}", model_path.display()))?;
+    let session = ort_runtime::create_low_memory_session(
+        env,
+        model_path,
+        GraphOptimizationLevel::Level2,
+        "OCR",
+    )?;
 
     let input_name = session
         .inputs()
@@ -165,12 +162,11 @@ fn build_session(
 
 fn load_engine(pack: &ResolvedPack, data_dir: &Path) -> Result<LoadedOcr, String> {
     let env = ort_runtime::ensure_environment_for_pack(&pack.dir, data_dir)?;
-    let threads = ort_runtime::default_intra_threads();
 
     let (det_session, det_input_name, det_output_name) =
-        build_session(env, &pack.dir.join(DET_MODEL_FILE), threads)?;
+        build_session(env, &pack.dir.join(DET_MODEL_FILE))?;
     let (rec_session, rec_input_name, rec_output_name) =
-        build_session(env, &pack.dir.join(REC_MODEL_FILE), threads)?;
+        build_session(env, &pack.dir.join(REC_MODEL_FILE))?;
     let dict = load_dictionary(&pack.dir.join(DICT_FILE))?;
     let config = ocr_pack::parse_config(&pack.manifest);
 
@@ -728,6 +724,8 @@ pub(crate) fn recognize_rgba(
     };
     guard.last_used = Instant::now();
     ensure_idle_reaper(&mut guard);
+    drop(guard);
+    ort_runtime::reclaim_os_memory();
     Ok(lines)
 }
 

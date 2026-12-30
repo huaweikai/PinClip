@@ -2,7 +2,7 @@ use std::{fs::File, io::BufReader, path::Path};
 
 use crate::privacy_scan::PrivacyImage;
 
-const MAX_EDGE: u32 = 2048;
+const MAX_EDGE: u32 = 1600;
 
 /// Clipboard PNGs use ordinary scanlines. Sample those rows into a bounded, top-down BGRA image.
 pub(super) fn recognize(

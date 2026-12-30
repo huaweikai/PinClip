@@ -168,9 +168,10 @@ impl PinClipCore {
             .map_err(Clone::clone)
     }
 
-    /// Reclaims transient caches (e.g. SQLite page cache) when the app transitions to idle.
+    /// Reclaims transient caches (e.g. SQLite page cache & freed OS heap pages) when idle.
     pub fn trim_memory(&self) {
         self.clipboard.shrink_memory();
+        crate::ort_runtime::reclaim_os_memory();
     }
 
     pub fn start_clipboard_watcher(&self) {

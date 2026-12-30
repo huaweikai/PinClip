@@ -18,7 +18,7 @@ use crate::translate::ocr::OcrBlock;
 const MAX_SEQ_LEN: usize = 512;
 const CHUNK_CHARS: usize = 280;
 const CHUNK_OVERLAP: usize = 40;
-const IDLE_UNLOAD_SECS: u64 = 300;
+const IDLE_UNLOAD_SECS: u64 = 60;
 
 struct LoadedNer {
     version: String,
@@ -71,8 +71,11 @@ fn ensure_idle_reaper(state: &mut EngineState) {
                 let elapsed = guard.last_used.elapsed();
                 let ttl = Duration::from_secs(IDLE_UNLOAD_SECS);
                 if elapsed >= ttl {
-                    guard.loaded = None;
+                    let dropped = guard.loaded.take();
                     guard.reaper_running = false;
+                    drop(guard);
+                    drop(dropped);
+                    ort_runtime::reclaim_os_memory();
                     return;
                 }
                 (ttl - elapsed).min(Duration::from_secs(15))
@@ -113,21 +116,13 @@ fn load_engine(pack: &ResolvedPack, data_dir: &Path) -> Result<LoadedNer, String
         }
     }
 
-    let threads = ort_runtime::default_intra_threads();
     let model_path = pack.dir.join(MODEL_FILE);
-    if !model_path.is_file() {
-        return Err(format!("缺少模型文件: {}", model_path.display()));
-    }
-    let session = Session::builder(env)
-        .map_err(|e| format!("创建 ONNX Session 失败: {e}"))?
-        .with_optimization_level(GraphOptimizationLevel::Level1)
-        .map_err(|e| format!("设置 ONNX 优化级别失败: {e}"))?
-        .with_intra_threads(threads)
-        .map_err(|e| format!("设置 ONNX 线程数失败: {e}"))?
-        .with_inter_threads(1)
-        .map_err(|e| format!("设置 ONNX 线程数失败: {e}"))?
-        .commit_from_file(&model_path)
-        .map_err(|e| format!("加载 AstrLink 模型失败: {e}"))?;
+    let session = ort_runtime::create_low_memory_session(
+        env,
+        &model_path,
+        GraphOptimizationLevel::Level1,
+        "AstrLink",
+    )?;
 
     Ok(LoadedNer {
         version: pack.manifest.version.clone(),
@@ -500,8 +495,10 @@ impl LoadedNer {
 
 /// Drops the cached NER session immediately (used on pack install/remove and idle expiry).
 pub fn unload_engine() {
-    if let Ok(mut guard) = engine_lock().lock() {
-        guard.loaded = None;
+    let dropped = engine_lock().lock().ok().and_then(|mut guard| guard.loaded.take());
+    if dropped.is_some() {
+        drop(dropped);
+        ort_runtime::reclaim_os_memory();
     }
 }
 
@@ -541,6 +538,8 @@ pub(crate) fn detect_entities(
         .detect_blocks_packed(blocks, &mut matches);
     guard.last_used = Instant::now();
     ensure_idle_reaper(&mut guard);
+    drop(guard);
+    ort_runtime::reclaim_os_memory();
     let failed = if let Err(err) = result {
         eprintln!("[privacy-ner] {err}");
         true

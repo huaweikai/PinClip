@@ -38,7 +38,21 @@ pub struct PasteStackPasteResult {
 }
 
 pub type ChangeCallback = Arc<dyn Fn() + Send + Sync>;
-type OcrIndexQueue = Arc<(Mutex<VecDeque<(i64, String)>>, Condvar)>;
+
+#[derive(Debug, Clone)]
+struct OcrIndexJob {
+    id: i64,
+    image_path: String,
+    is_backfill: bool,
+}
+
+type OcrIndexQueue = Arc<(Mutex<VecDeque<OcrIndexJob>>, Condvar)>;
+
+/// Pacing for background clipboard image OCR so startup backfill and rapid screenshot bursts
+/// trickle gently in the background without spiking CPU or RAM.
+const OCR_BACKFILL_INITIAL_DELAY: Duration = Duration::from_secs(3);
+const OCR_BACKFILL_INTERVAL: Duration = Duration::from_secs(4);
+const OCR_LIVE_INTERVAL: Duration = Duration::from_secs(1);
 
 pub struct ClipboardManager {
     store: Mutex<ClipboardStore>,
@@ -188,7 +202,7 @@ impl ClipboardManager {
             }
         }
 
-        // Backfill recent unindexed images (newest first, capped at 25 to keep startup light)
+        // Backfill recent unindexed images slowly in the background (newest first, capped at 25)
         let pending = self
             .store
             .lock()
@@ -196,7 +210,7 @@ impl ClipboardManager {
             .and_then(|store| store.list_unindexed_images(25).ok())
             .unwrap_or_default();
         for (id, path) in pending {
-            self.enqueue_ocr_job(id, path);
+            self.enqueue_ocr_job(id, path, true);
         }
     }
 
@@ -218,7 +232,7 @@ impl ClipboardManager {
         }
     }
 
-    fn enqueue_ocr_job(&self, id: i64, image_path: String) {
+    fn enqueue_ocr_job(&self, id: i64, image_path: String, is_backfill: bool) {
         if !self.index_image_ocr() || self.ocr_stop.load(Ordering::Relaxed) {
             return;
         }
@@ -227,11 +241,25 @@ impl ClipboardManager {
             if !self.index_image_ocr() || self.ocr_stop.load(Ordering::SeqCst) {
                 return;
             }
-            if !q.iter().any(|(existing, _)| *existing == id) {
+            if !q.iter().any(|existing| existing.id == id) {
                 if q.len() >= 64 {
                     q.pop_back();
                 }
-                q.push_back((id, image_path));
+                let job = OcrIndexJob {
+                    id,
+                    image_path,
+                    is_backfill,
+                };
+                if is_backfill {
+                    q.push_back(job);
+                } else {
+                    // Prioritize freshly copied images ahead of historical backfill items.
+                    let insert_pos = q
+                        .iter()
+                        .position(|existing| existing.is_backfill)
+                        .unwrap_or(q.len());
+                    q.insert(insert_pos, job);
+                }
                 cv.notify_one();
             }
         }
@@ -333,7 +361,7 @@ impl ClipboardManager {
         };
         self.set_last_hash(hash);
         if let Some(path) = unindexed_path {
-            self.enqueue_ocr_job(id, path);
+            self.enqueue_ocr_job(id, path, false);
         }
         let stack_changed = self
             .paste_stack
@@ -815,18 +843,47 @@ fn with_ocr_autoreleasepool<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+fn wait_interruptible(
+    lock: &Mutex<VecDeque<OcrIndexJob>>,
+    cv: &Condvar,
+    stop_flag: &AtomicBool,
+    duration: Duration,
+    wake_on_live_job: bool,
+) -> bool {
+    let deadline = Instant::now() + duration;
+    let Ok(mut q) = lock.lock() else {
+        return false;
+    };
+    while !stop_flag.load(Ordering::SeqCst) {
+        if wake_on_live_job && q.front().is_some_and(|job| !job.is_backfill) {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return true;
+        }
+        let Ok((next, _)) = cv.wait_timeout(q, deadline - now) else {
+            return false;
+        };
+        q = next;
+    }
+    false
+}
+
 fn ocr_indexer_loop(
     weak_mgr: std::sync::Weak<ClipboardManager>,
     queue_pair: OcrIndexQueue,
     stop_flag: Arc<AtomicBool>,
 ) {
     let (lock, cv) = &*queue_pair;
+    let mut backfill_settled = false;
     loop {
         let job = {
             let Ok(mut q) = lock.lock() else {
                 break;
             };
             while q.is_empty() && !stop_flag.load(Ordering::Relaxed) {
+                backfill_settled = false;
                 let Ok(next) = cv.wait(q) else {
                     return;
                 };
@@ -839,10 +896,24 @@ fn ocr_indexer_loop(
                 mgr.ocr_worker_running.store(false, Ordering::SeqCst);
                 return;
             }
-            q.pop_front().map(|(id, path)| (id, path, mgr.ocr_generation.load(Ordering::SeqCst)))
+            let should_delay_backfill =
+                !backfill_settled && q.front().is_some_and(|job| job.is_backfill);
+            if should_delay_backfill {
+                drop(q);
+                backfill_settled = true;
+                if !wait_interruptible(lock, cv, &stop_flag, OCR_BACKFILL_INITIAL_DELAY, true) {
+                    if let Some(mgr) = weak_mgr.upgrade() {
+                        mgr.ocr_worker_running.store(false, Ordering::SeqCst);
+                    }
+                    return;
+                }
+                continue;
+            }
+            q.pop_front()
+                .map(|job| (job, mgr.ocr_generation.load(Ordering::SeqCst)))
         };
 
-        let Some((id, image_path, generation)) = job else {
+        let Some((job, generation)) = job else {
             continue;
         };
         let Some(mgr) = weak_mgr.upgrade() else {
@@ -857,7 +928,9 @@ fn ocr_indexer_loop(
             continue;
         }
 
-        let result = with_ocr_autoreleasepool(|| ocr_index::recognize(Path::new(&image_path), is_current));
+        let result = with_ocr_autoreleasepool(|| {
+            ocr_index::recognize(Path::new(&job.image_path), is_current)
+        });
         if let Ok(blocks) = result {
             let extracted = blocks
                 .into_iter()
@@ -866,15 +939,26 @@ fn ocr_indexer_loop(
                 .join(" ");
             let wrote_text = mgr.store.lock().ok().is_some_and(|mut store| {
                 is_current()
-                    && store.get_unindexed_image(id).ok().flatten().is_some_and(|(_, path)| path == image_path)
-                    && store.set_image_ocr_text(id, &extracted).unwrap_or(false)
+                    && store
+                        .get_unindexed_image(job.id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|(_, path)| path == job.image_path)
+                    && store.set_image_ocr_text(job.id, &extracted).unwrap_or(false)
             });
             if wrote_text {
                 mgr.notify_changed();
             }
         }
-        if !stop_flag.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(150));
+        crate::ort_runtime::reclaim_os_memory();
+
+        let cooldown = if job.is_backfill {
+            OCR_BACKFILL_INTERVAL
+        } else {
+            OCR_LIVE_INTERVAL
+        };
+        if !wait_interruptible(lock, cv, &stop_flag, cooldown, job.is_backfill) {
+            break;
         }
     }
 
@@ -1187,5 +1271,94 @@ mod tests {
             name: "Safari".to_string(),
         };
         assert!(!matches_ignored_app(&safari, &rules));
+    }
+
+    #[test]
+    fn live_ocr_jobs_prioritize_ahead_of_backfill_and_deduplicate() {
+        let dir = std::env::temp_dir().join(format!(
+            "pinclip_ocr_queue_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let settings = ClipboardSettings {
+            index_image_ocr: true,
+            ..Default::default()
+        };
+        let mgr = ClipboardManager::new(&dir, &settings).expect("manager");
+
+        mgr.enqueue_ocr_job(1, "backfill_1.png".into(), true);
+        mgr.enqueue_ocr_job(2, "backfill_2.png".into(), true);
+        mgr.enqueue_ocr_job(3, "live_1.png".into(), false);
+        mgr.enqueue_ocr_job(4, "live_2.png".into(), false);
+        // Duplicate IDs should be ignored
+        mgr.enqueue_ocr_job(3, "live_1_dup.png".into(), false);
+        mgr.enqueue_ocr_job(1, "backfill_1_dup.png".into(), true);
+
+        let ids: Vec<(i64, bool)> = mgr
+            .ocr_queue
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|j| (j.id, j.is_backfill))
+            .collect();
+        assert_eq!(ids, vec![(3, false), (4, false), (1, true), (2, true)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wait_interruptible_wakes_immediately_on_stop_or_live_job() {
+        let queue: OcrIndexQueue = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+
+        // Live job wakes a backfill cooldown immediately
+        let q_clone = queue.clone();
+        let stop_clone = stop.clone();
+        let start = Instant::now();
+        let handle = std::thread::spawn(move || {
+            wait_interruptible(
+                &q_clone.0,
+                &q_clone.1,
+                &stop_clone,
+                Duration::from_secs(10),
+                true,
+            )
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        {
+            let mut q = queue.0.lock().unwrap();
+            q.push_front(OcrIndexJob {
+                id: 99,
+                image_path: "live.png".into(),
+                is_backfill: false,
+            });
+            queue.1.notify_one();
+        }
+        assert!(handle.join().unwrap());
+        assert!(start.elapsed() < Duration::from_secs(1));
+
+        // Stop flag wakes immediately and returns false
+        queue.0.lock().unwrap().clear();
+        let q_clone = queue.clone();
+        let stop_clone = stop.clone();
+        let start = Instant::now();
+        let handle = std::thread::spawn(move || {
+            wait_interruptible(
+                &q_clone.0,
+                &q_clone.1,
+                &stop_clone,
+                Duration::from_secs(10),
+                false,
+            )
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        {
+            let _q = queue.0.lock().unwrap();
+            stop.store(true, Ordering::SeqCst);
+            queue.1.notify_all();
+        }
+        assert!(!handle.join().unwrap());
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 }
