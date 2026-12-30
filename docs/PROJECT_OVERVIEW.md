@@ -78,7 +78,6 @@ PinClip/
 │   ├── design-overhaul.md                # Vivid Glass 视觉与动效规范 + 决策记录
 │   ├── TRANSLATOR_PLUGIN_SPEC.md         # 自定义翻译插件 JSON Schema (v1)
 │   └── releases/v0.3.0.md                # 当前版本更新日志
-└── src-tauri/ & src/                     # 旧版 Tauri v2 实现（仅作参考，不再作为开发目标）
 ```
 
 ---

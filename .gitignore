@@ -1,15 +1,9 @@
-# Dependencies
-node_modules/
-
 # Build outputs
 dist/
-dist-ssr/
 *.local
 
-# Rust / Tauri / Native Apps
+# Rust & Native Apps
 target/
-src-tauri/target/
-src-tauri/gen/
 apps/windows/*/bin/
 apps/windows/*/obj/
 apps/windows/dist/
@@ -19,7 +13,6 @@ apps/macos/dist/
 
 # Logs
 *.log
-npm-debug.log*
 
 # OS & Editors
 .DS_Store

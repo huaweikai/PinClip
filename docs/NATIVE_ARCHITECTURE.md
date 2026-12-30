@@ -191,4 +191,4 @@ flowchart TB
 - **Windows 平台差异**　图片翻译走 `TranslateWindow`，剪贴板原图只读借用，传 `ownsTempFile: false`。编辑器修改副本。截图前立即隐藏面板也应走统一清理入口。长截图退出时先执行 `ShutdownAndDrain()`，再释放核心句柄。
 - **Rust**　沿用 `clipboard/`、`translate/` 等领域。先保留 `TranslateManager` 的对外 API，后续按测试边界拆 `translate/stream.rs`、`translate/glossary.rs` 和 `translate/http_adapter/{auth,template,response}.rs`。HTTP 协议解析与翻译任务生命周期分开。FFI 保留创建、调用、销毁和事件 ABI，按领域迁移 action 处理函数。
 - **后续大文件**　截图遮罩将选区交互、标注输入、浮动工具栏分开。设置页按现有七个分区拆子视图。剪贴板优先提取快速预览，保留现有 AppKit 单表与单个跟踪区域。每次只拆一个拥有明确输入、输出和测试边界的部分。
-- **保持原位**　`shared/`、`VERSION`、静态库链接方式、旧版 `src/` 与 `src-tauri/` 不随这次调整迁移。
+- **保持原位**　`shared/`、`VERSION`、静态库链接方式不随这次调整迁移。

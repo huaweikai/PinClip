@@ -161,9 +161,6 @@ chmod +x "$APP_BUNDLE/Contents/MacOS/pinclip-recorder"
 strip -x "$APP_BUNDLE/Contents/MacOS/pinclip-recorder" 2>/dev/null || true
 
 ICON_SRC="$ROOT_DIR/shared/icons/app/icon.icns"
-if [[ ! -f "$ICON_SRC" ]]; then
-    ICON_SRC="$ROOT_DIR/src-tauri/icons/icon.icns"
-fi
 if [[ -f "$ICON_SRC" ]]; then
     cp "$ICON_SRC" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 fi

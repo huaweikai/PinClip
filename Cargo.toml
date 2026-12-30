@@ -5,7 +5,6 @@ members = [
     "crates/pinclip-ffi",
     "crates/pinclip-recorder",
 ]
-exclude = ["src-tauri"]
 
 [workspace.package]
 # Synchronized from root VERSION via `python3 shared/gen-resources.py`

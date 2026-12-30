@@ -2,7 +2,7 @@
 
 轻量级跨平台（macOS / Windows）一体效率工具：**截图标注与贴图（Pin） + 插件式翻译（含划词 / 截图翻译与翻译历史） + 键盘流剪贴板历史**。
 
-当前主线为原生桌面实现：共享纯 Rust 核心（`pinclip-core` / `pinclip-ffi`）+ 原生客户端（macOS SwiftUI / AppKit、Windows .NET 10 WPF），常驻菜单栏 / 系统托盘，窗口按需唤起、关闭即释放内存。跨平台文案、设计 Token、图标与插件模板统一维护在 `shared/`。`src-tauri/` 与 `src/` 为旧版 Tauri v2 实现，仅作参考。
+当前主线为原生桌面实现：共享纯 Rust 核心（`pinclip-core` / `pinclip-ffi`）+ 原生客户端（macOS SwiftUI / AppKit、Windows .NET 10 WPF），常驻菜单栏 / 系统托盘，窗口按需唤起、关闭即释放内存。跨平台文案、设计 Token、图标与插件模板统一维护在 `shared/`。
 
 ## 功能速览
 

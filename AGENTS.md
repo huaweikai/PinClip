@@ -9,7 +9,6 @@ This repository implements **PinClip**, a high-performance, low-memory native de
 - `apps/macos` — Native **macOS 13.0+** client (**SwiftUI + AppKit**, unidirectional **MVVM + Coordinator**), statically linked against `apps/macos/Vendor/libpinclip_ffi.a`.
 - `apps/windows` — Native **Windows (.NET 10 WPF)** client with Win11 Mica/Acrylic chrome.
 - `shared/` — **Single Source of Truth** for cross-platform i18n text, design tokens, icons, plugin templates, and future animations.
-- `src-tauri/` & `src/` — Legacy Tauri v2 version (reference only; active development happens in `crates/`, `shared/`, and `apps/`).
 
 ---
 

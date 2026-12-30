@@ -91,9 +91,6 @@ if [[ "$CONFIGURATION" == "debug" ]]; then
     fi
 
     ICON_SRC="$ROOT_DIR/shared/icons/app/icon.icns"
-    if [[ ! -f "$ICON_SRC" ]]; then
-        ICON_SRC="$ROOT_DIR/src-tauri/icons/icon.icns"
-    fi
     if [[ -f "$ICON_SRC" && ! -f "$DEBUG_APP/Contents/Resources/AppIcon.icns" ]]; then
         cp -f "$ICON_SRC" "$DEBUG_APP/Contents/Resources/AppIcon.icns"
     fi
