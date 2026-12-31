@@ -469,6 +469,7 @@ impl PinClipCore {
         passphrase: Option<&str>,
         version: Option<&str>,
     ) -> Result<BackupRestoreResult, String> {
+        let _run = self.backup.lock_run();
         let cfg = self.backup.get_config();
         cfg.validate()?;
         let file_name = version
@@ -509,19 +510,27 @@ impl PinClipCore {
 
         // Validate every entry before touching live data.
         let settings_src = workspace.join("app_settings.json");
-        if extracted.has_app_settings {
+        let settings = if extracted.has_app_settings {
             let raw = fs::read_to_string(&settings_src).map_err(|e| e.to_string())?;
-            serde_json::from_str::<settings::AppSettings>(&raw)
+            let mut settings = serde_json::from_str::<settings::AppSettings>(&raw)
                 .map_err(|e| format!("Backup contains invalid app settings: {e}"))?;
-        }
+            settings::normalize_loaded(&mut settings);
+            Some(settings)
+        } else {
+            None
+        };
         let shortcuts_src = workspace.join("shortcuts.json");
-        if extracted.has_shortcuts {
+        let shortcuts = if extracted.has_shortcuts {
             let raw = fs::read_to_string(&shortcuts_src).map_err(|e| e.to_string())?;
             let parsed: shortcuts::ShortcutConfig = serde_json::from_str(&raw)
                 .map_err(|e| format!("Backup contains invalid shortcuts: {e}"))?;
-            shortcuts::migrate_and_validate_loaded(parsed)
-                .ok_or_else(|| "Backup contains invalid shortcuts".to_string())?;
-        }
+            Some(
+                shortcuts::migrate_and_validate_loaded(parsed)
+                    .ok_or_else(|| "Backup contains invalid shortcuts".to_string())?,
+            )
+        } else {
+            None
+        };
         if extracted.has_plugin_state {
             let raw = fs::read_to_string(workspace.join("plugin_state.json"))
                 .map_err(|e| e.to_string())?;
@@ -564,107 +573,152 @@ impl PinClipCore {
             }
         }
 
-        // Best-effort local safety copy of the current data so a restore can be undone.
-        let safety_path = self
-            .save_restore_safety()
-            .ok()
-            .map(|p| p.to_string_lossy().to_string());
-        let mut result = BackupRestoreResult {
-            safety_path,
-            ..Default::default()
-        };
-
-        if extracted.has_app_settings {
-            fs::copy(&settings_src, self.data_dir.join("app_settings.json"))
-                .map_err(|e| format!("Failed to restore settings: {e}"))?;
-            let reloaded = self.settings.reload_from_disk()?;
-            let _ = self.clipboard.apply_settings(&reloaded.clipboard);
-            result.restored_settings = true;
-        }
-        if extracted.has_shortcuts {
-            fs::copy(&shortcuts_src, self.data_dir.join("shortcuts.json"))
-                .map_err(|e| format!("Failed to restore shortcuts: {e}"))?;
-            self.shortcuts.reload_from_disk()?;
-            result.restored_shortcuts = true;
+        let mut old_paths = Vec::new();
+        let mut new_paths = Vec::new();
+        for (name, present) in [
+            ("app_settings.json", extracted.has_app_settings),
+            ("shortcuts.json", extracted.has_shortcuts),
+            ("plugin_state.json", extracted.has_plugin_state),
+        ] {
+            if present {
+                let path = PathBuf::from(name);
+                if self.data_dir.join(&path).try_exists().map_err(|e| e.to_string())? {
+                    old_paths.push(path.clone());
+                }
+                new_paths.push(path);
+            }
         }
         if extracted.has_plugins() {
             let plugins_dir = self.data_dir.join("plugins");
-            fs::create_dir_all(&plugins_dir)
-                .map_err(|e| format!("Failed to create plugins dir: {e}"))?;
-            // Replace custom plugin definitions with the backup's set.
-            if let Ok(entries) = fs::read_dir(&plugins_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.is_file() {
-                        let _ = fs::remove_file(path);
-                    }
-                }
+            fs::create_dir_all(&plugins_dir).map_err(|e| e.to_string())?;
+            for name in filenames_in(&plugins_dir).map_err(|e| e.to_string())? {
+                old_paths.push(Path::new("plugins").join(name));
             }
             if extracted.has_plugin_files {
-                if let Ok(entries) = fs::read_dir(&restored_plugins_dir) {
-                    for entry in entries.flatten() {
-                        let path = entry.path();
-                        if path.is_file() {
-                            fs::copy(&path, plugins_dir.join(entry.file_name()))
-                                .map_err(|e| format!("Failed to restore plugin file: {e}"))?;
-                        }
-                    }
+                for name in filenames_in(&restored_plugins_dir).map_err(|e| e.to_string())? {
+                    new_paths.push(Path::new("plugins").join(name));
                 }
             }
-            if extracted.has_plugin_state {
-                fs::copy(
-                    workspace.join("plugin_state.json"),
-                    self.data_dir.join("plugin_state.json"),
-                )
-                .map_err(|e| format!("Failed to restore plugin state: {e}"))?;
+        }
+
+        let safety = self.save_restore_safety(workspace)?;
+        let displaced = workspace.join("original");
+        fs::create_dir_all(displaced.join("plugins")).map_err(|e| e.to_string())?;
+        let mut moved = Vec::new();
+        let mut installed = Vec::new();
+        let result = (|| {
+            // Move every old name first so case-only renames work on case-insensitive volumes.
+            for path in old_paths {
+                let live = self.data_dir.join(&path);
+                if !live.is_file() {
+                    return Err(format!("Restore target is not a file: {}", live.display()));
+                }
+                fs::rename(&live, displaced.join(&path)).map_err(|e| e.to_string())?;
+                moved.push(path);
             }
-            self.translate.reload_from_disk()?;
-            result.restored_plugins = true;
-        }
-        if extracted.has_clipboard_db {
-            let restored_images_dir = workspace.join("clipboard_images");
-            let images_source = if extracted.image_files > 0 {
-                Some(restored_images_dir.as_path())
+            for path in new_paths {
+                let live = self.data_dir.join(&path);
+                if live.try_exists().map_err(|e| e.to_string())? {
+                    return Err(format!("Restore target already exists: {}", live.display()));
+                }
+                fs::rename(workspace.join(&path), &live).map_err(|e| e.to_string())?;
+                installed.push(path);
+            }
+            if extracted.has_plugins() {
+                self.translate.reload_from_disk()?;
+            }
+            let mut restored_images = 0;
+            if extracted.has_clipboard_db {
+                let images = workspace.join("clipboard_images");
+                let source = (extracted.image_files > 0).then_some(images.as_path());
+                restored_images = self.clipboard.restore_database_from(&restored_db, source)?;
+            }
+            if let Some(settings) = settings {
+                let clipboard = settings.clipboard.clone();
+                self.settings.replace_loaded(settings);
+                let _ = self
+                    .clipboard
+                    .apply_restored_settings(&clipboard, extracted.has_clipboard_db);
+            }
+            if let Some(shortcuts) = shortcuts {
+                self.shortcuts.replace_loaded(shortcuts);
+            }
+            Ok(BackupRestoreResult {
+                restored_settings: extracted.has_app_settings,
+                restored_shortcuts: extracted.has_shortcuts,
+                restored_plugins: extracted.has_plugins(),
+                restored_clipboard: extracted.has_clipboard_db,
+                restored_images,
+                safety_path: Some(safety.to_string_lossy().into_owned()),
+            })
+        })();
+
+        result.map_err(|error| {
+            let mut rollback_errors = Vec::new();
+            for path in installed.into_iter().rev() {
+                if let Err(error) = fs::remove_file(self.data_dir.join(&path)) {
+                    rollback_errors.push(format!("{}: {error}", path.display()));
+                }
+            }
+            for path in moved.into_iter().rev() {
+                if let Err(error) = fs::rename(displaced.join(&path), self.data_dir.join(&path)) {
+                    rollback_errors.push(format!("{}: {error}", path.display()));
+                }
+            }
+            if extracted.has_plugins() {
+                rollback_errors.extend(self.translate.reload_from_disk().err());
+            }
+            if rollback_errors.is_empty() {
+                error
             } else {
-                None
-            };
-            let restored_images = self
-                .clipboard
-                .restore_database_from(&restored_db, images_source)?;
-            result.restored_clipboard = true;
-            result.restored_images = restored_images;
-        }
-        Ok(result)
+                format!(
+                    "{error}. Restore rollback failed: {}. Safety snapshot: {}",
+                    rollback_errors.join(", "),
+                    safety.display()
+                )
+            }
+        })
     }
 
-    /// Copies the current settings/plugins and a clipboard db snapshot into `restore_safety/`.
-    fn save_restore_safety(&self) -> Result<PathBuf, String> {
-        let dir = self.data_dir.join("restore_safety");
-        fs::create_dir_all(&dir).map_err(|e| format!("Failed to create safety folder: {e}"))?;
+    /// Publishes a complete safety snapshot before making any changes to live data.
+    fn save_restore_safety(&self, workspace: &Path) -> Result<PathBuf, String> {
+        let staged = workspace.join("safety");
+        fs::create_dir_all(staged.join("plugins")).map_err(|e| e.to_string())?;
         for name in ["app_settings.json", "shortcuts.json", "plugin_state.json"] {
             let src = self.data_dir.join(name);
-            if src.exists() {
-                let _ = fs::copy(&src, dir.join(name));
+            if src.is_file() {
+                fs::copy(&src, staged.join(name)).map_err(|e| e.to_string())?;
             }
         }
-        let safety_plugins = dir.join("plugins");
-        let _ = fs::create_dir_all(&safety_plugins);
-        if let Ok(entries) = fs::read_dir(&safety_plugins) {
-            for entry in entries.flatten() {
-                if entry.path().is_file() {
-                    let _ = fs::remove_file(entry.path());
-                }
+        let plugins = self.data_dir.join("plugins");
+        if plugins.exists() {
+            for name in filenames_in(&plugins).map_err(|e| e.to_string())? {
+                fs::copy(plugins.join(&name), staged.join("plugins").join(name))
+                    .map_err(|e| e.to_string())?;
             }
         }
-        if let Ok(entries) = fs::read_dir(self.data_dir.join("plugins")) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() {
-                    let _ = fs::copy(&path, safety_plugins.join(entry.file_name()));
-                }
-            }
+        self.clipboard.snapshot_for_restore(&staged)?;
+
+        let dir = self.data_dir.join("restore_safety");
+        let previous = self
+            .data_dir
+            .join(format!(".restore_safety_{}", unique_stamp()));
+        let had_previous = dir.try_exists().map_err(|e| e.to_string())?;
+        if had_previous {
+            fs::rename(&dir, &previous).map_err(|e| format!("Failed to move old snapshot: {e}"))?;
         }
-        let _ = self.clipboard.snapshot_database_to(&dir.join("clipboard.db"));
+        if let Err(e) = fs::rename(&staged, &dir) {
+            if had_previous && fs::rename(&previous, &dir).is_err() {
+                return Err(format!(
+                    "Failed to save snapshot: {e}. Previous snapshot: {}",
+                    previous.display()
+                ));
+            }
+            return Err(format!("Failed to save snapshot: {e}"));
+        }
+        if had_previous {
+            let _ = fs::remove_dir_all(previous);
+        }
         Ok(dir)
     }
 
@@ -675,6 +729,17 @@ impl PinClipCore {
             screen_recording: imaging::check_screen_recording(prompt_screen),
         }
     }
+}
+
+fn filenames_in(dir: &Path) -> std::io::Result<Vec<std::ffi::OsString>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.path().is_file() {
+            files.push(entry.file_name());
+        }
+    }
+    Ok(files)
 }
 
 fn unique_stamp() -> u128 {
@@ -710,4 +775,109 @@ pub fn default_data_dir() -> PathBuf {
         }
     }
     std::env::temp_dir().join("com.pinclip.app")
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+    use crate::clipboard::{ClipQuery, ClipboardStore};
+
+    #[test]
+    fn failed_restore_preserves_live_data_and_can_be_retried() {
+        let root = std::env::temp_dir().join(format!("pinclip-restore-test-{}", unique_stamp()));
+        let live = root.join("live");
+        let source = root.join("source");
+        let rgba = [42, 10, 0, 255];
+        let mut old = ClipboardStore::open(&live).unwrap();
+        let (id, _) = old.upsert_image(1, 1, &rgba, None).unwrap();
+        let image = old.list(&ClipQuery::default()).unwrap().remove(0);
+        let image_path = PathBuf::from(image.image_path.unwrap());
+        let old_png = fs::read(&image_path).unwrap();
+        old.upsert_text("old clipboard entry", None).unwrap();
+        drop(old);
+
+        let mut new = ClipboardStore::open(&source).unwrap();
+        new.upsert_image(1, 1, &rgba, None).unwrap();
+        new.upsert_text("restored clipboard entry", None).unwrap();
+        let valid_db = root.join("valid.db");
+        new.vacuum_into(&valid_db).unwrap();
+        drop(new);
+        let malformed_db = root.join("malformed.db");
+        rusqlite::Connection::open(&malformed_db)
+            .unwrap()
+            .execute_batch("CREATE TABLE clipboard_items (id INTEGER PRIMARY KEY)")
+            .unwrap();
+        let restored_settings = settings::AppSettings {
+            language: "zh-CN".into(),
+            clipboard: settings::ClipboardSettings {
+                max_items: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        fs::write(
+            source.join("app_settings.json"),
+            serde_json::to_vec(&restored_settings).unwrap(),
+        )
+        .unwrap();
+        fs::create_dir(source.join("plugins")).unwrap();
+        fs::write(source.join("plugins/new.json"), "{}").unwrap();
+        fs::write(source.join("plugins/RENAMED.json"), r#"{"version":2}"#).unwrap();
+
+        let core = PinClipCore::new(&live).unwrap();
+        fs::write(live.join("plugins/old.json"), "{}").unwrap();
+        fs::write(live.join("plugins/renamed.json"), r#"{"version":1}"#).unwrap();
+        core.settings.set_language("en").unwrap();
+        let old_settings = fs::read(live.join("app_settings.json")).unwrap();
+        let failed_workspace = root.join("failed");
+        fs::create_dir(&failed_workspace).unwrap();
+        let (bad_zip, _) = backup::build_archive(&source, &malformed_db, true, "test").unwrap();
+        let error = core
+            .apply_restored_backup(&bad_zip, &failed_workspace)
+            .unwrap_err();
+        assert!(error.contains("Failed to restore clipboard items"), "{error}");
+        assert_eq!(core.settings.get_all().language, "en");
+        assert_eq!(
+            fs::read(live.join("app_settings.json")).unwrap(),
+            old_settings
+        );
+        assert_eq!(fs::read(&image_path).unwrap(), old_png);
+        assert_eq!(fs::read_dir(live.join("clipboard_images")).unwrap().count(), 2);
+        assert!(live.join("plugins/old.json").is_file());
+        assert!(!live.join("plugins/new.json").exists());
+        assert_eq!(
+            fs::read_to_string(live.join("plugins/renamed.json")).unwrap(),
+            r#"{"version":1}"#
+        );
+        assert!(core
+            .clipboard
+            .list(&ClipQuery::default())
+            .unwrap()
+            .iter()
+            .any(|item| item.content == "old clipboard entry"));
+
+        let retry_workspace = root.join("retry");
+        fs::create_dir(&retry_workspace).unwrap();
+        let (good_zip, _) = backup::build_archive(&source, &valid_db, true, "test").unwrap();
+        let result = core.apply_restored_backup(&good_zip, &retry_workspace).unwrap();
+        assert_eq!(result.restored_images, 2);
+        assert_eq!(core.settings.get_all().language, "zh-CN");
+        assert!(live.join("plugins/new.json").is_file());
+        assert!(!live.join("plugins/old.json").exists());
+        let plugin_names = filenames_in(&live.join("plugins")).unwrap();
+        assert!(plugin_names.iter().any(|name| name == "RENAMED.json"));
+        assert!(!plugin_names.iter().any(|name| name == "renamed.json"));
+        let items = core.clipboard.list(&ClipQuery::default()).unwrap();
+        assert!(items.iter().any(|item| item.content == "restored clipboard entry"));
+        let image = items.iter().find(|item| item.id == id).unwrap();
+        let restored_path = Path::new(image.image_path.as_deref().unwrap());
+        assert_ne!(restored_path, image_path);
+        assert_eq!(fs::read(restored_path).unwrap(), old_png);
+        let saved = PathBuf::from(result.safety_path.unwrap());
+        assert!(saved.join("clipboard.db").is_file());
+        let saved_image = saved.join("clipboard_images").join(image_path.file_name().unwrap());
+        assert_eq!(fs::read(saved_image).unwrap(), old_png);
+        drop(core);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

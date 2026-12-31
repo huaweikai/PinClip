@@ -266,6 +266,22 @@ impl ClipboardManager {
     }
 
     pub fn apply_settings(self: &Arc<Self>, settings: &ClipboardSettings) -> Result<usize, String> {
+        self.update_settings(settings, true)
+    }
+
+    pub(crate) fn apply_restored_settings(
+        self: &Arc<Self>,
+        settings: &ClipboardSettings,
+        restored_history: bool,
+    ) -> Result<usize, String> {
+        self.update_settings(settings, !restored_history)
+    }
+
+    fn update_settings(
+        self: &Arc<Self>,
+        settings: &ClipboardSettings,
+        prune: bool,
+    ) -> Result<usize, String> {
         self.ignore_concealed
             .store(settings.ignore_concealed, Ordering::Relaxed);
         self.ignore_secrets
@@ -275,7 +291,12 @@ impl ClipboardManager {
         }
         let (deleted, start_indexer) = {
             let mut store = self.store.lock().map_err(|_| "Clipboard store lock poisoned")?;
-            let deleted = store.set_retention(settings.max_items, settings.retention_days)?;
+            let deleted = if prune {
+                store.set_retention(settings.max_items, settings.retention_days)?
+            } else {
+                store.configure_retention(settings.max_items, settings.retention_days);
+                0
+            };
             let prev_ocr = self.index_image_ocr.swap(settings.index_image_ocr, Ordering::SeqCst);
             if prev_ocr && !settings.index_image_ocr {
                 self.invalidate_ocr_jobs(true);
@@ -441,6 +462,13 @@ impl ClipboardManager {
         store.vacuum_into(dest)
     }
 
+    pub(crate) fn snapshot_for_restore(&self, dir: &Path) -> Result<(), String> {
+        self.store
+            .lock()
+            .map_err(|_| "Clipboard store lock poisoned")?
+            .snapshot_for_restore(dir)
+    }
+
     /// Replaces clipboard items (and translation history) with a restored database snapshot.
     /// When `images_source` is provided, `clipboard_images/` is replaced with its files.
     pub fn restore_database_from(
@@ -452,13 +480,15 @@ impl ClipboardManager {
             .store
             .lock()
             .map_err(|_| "Clipboard store lock poisoned")?;
-        self.invalidate_ocr_jobs(false);
         let image_count = match images_source {
-            Some(dir) => store.replace_images_from(dir)?,
-            None => 0,
+            Some(dir) => store.restore_with_images(source_db, dir)?,
+            None => {
+                store.import_from_database(source_db)?;
+                0
+            }
         };
-        store.import_from_database(source_db)?;
-        let latest = store.latest_hash()?;
+        self.invalidate_ocr_jobs(false);
+        let latest = store.latest_hash().unwrap_or_default();
         drop(store);
         if let Ok(mut guard) = self.last_hash.lock() {
             *guard = latest;

@@ -11,7 +11,8 @@
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -33,6 +34,8 @@ const MAX_HEADER_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PAYLOAD_BYTES: usize = 256 * 1024 * 1024;
 const WORKER_IDLE_EXIT_SECS: u64 = 60;
 const WORKER_SELF_IDLE_EXIT_SECS: u64 = 90;
+const WORKER_PING_TIMEOUT: Duration = Duration::from_secs(5);
+const WORKER_INFERENCE_TIMEOUT: Duration = Duration::from_secs(60);
 
 // NOTE: Keep `WorkerRequest` and `WorkerResponse` externally tagged (never `#[serde(tag = ...)]`).
 // `pinclip-core` enables `serde_json`'s `arbitrary_precision` feature, which breaks `f64`
@@ -221,6 +224,12 @@ struct WorkerProc {
     child: Child,
 }
 
+enum WorkerIoError {
+    Timeout,
+    Disconnected(String),
+    Watchdog(String),
+}
+
 struct WorkerManager {
     /// Outer lock serializing RPC calls; always acquired before `proc_lock` when both are taken.
     rpc_lock: Mutex<Option<WorkerConn>>,
@@ -228,6 +237,7 @@ struct WorkerManager {
     /// in-flight worker immediately without waiting on blocked pipe I/O.
     proc_lock: Mutex<Option<WorkerProc>>,
     generation: AtomicU64,
+    pack_changes: AtomicUsize,
     last_used: Mutex<Instant>,
     reaper_running: AtomicBool,
 }
@@ -235,16 +245,21 @@ struct WorkerManager {
 static MANAGER: OnceLock<WorkerManager> = OnceLock::new();
 
 fn manager() -> &'static WorkerManager {
-    MANAGER.get_or_init(|| WorkerManager {
-        rpc_lock: Mutex::new(None),
-        proc_lock: Mutex::new(None),
-        generation: AtomicU64::new(1),
-        last_used: Mutex::new(Instant::now()),
-        reaper_running: AtomicBool::new(false),
-    })
+    MANAGER.get_or_init(WorkerManager::new)
 }
 
 impl WorkerManager {
+    fn new() -> Self {
+        Self {
+            rpc_lock: Mutex::new(None),
+            proc_lock: Mutex::new(None),
+            generation: AtomicU64::new(1),
+            pack_changes: AtomicUsize::new(0),
+            last_used: Mutex::new(Instant::now()),
+            reaper_running: AtomicBool::new(false),
+        }
+    }
+
     fn touch_last_used(&self) {
         if let Ok(mut guard) = self.last_used.lock() {
             *guard = Instant::now();
@@ -333,11 +348,8 @@ impl WorkerManager {
         if elapsed < ttl {
             return;
         }
-        if let Some(mut conn) = conn_guard.take() {
-            let _ = write_frame(&mut conn.stdin, &WorkerRequest::Shutdown, &[]);
-            let _ = read_frame::<_, WorkerResponse>(&mut conn.stdout);
-            drop(conn);
-        }
+        // Closing stdin asks the worker to exit normally without waiting for an acknowledgement.
+        drop(conn_guard.take());
         self.reap_child_locked(false);
     }
 
@@ -351,14 +363,11 @@ impl WorkerManager {
     /// Terminates and reaps any active worker, then holds `rpc_lock` until the returned guard
     /// drops so no concurrent request can respawn a worker while pack files are mid-rename.
     fn begin_pack_change(&'static self) -> PackChangeGuard {
+        self.pack_changes.fetch_add(1, Ordering::SeqCst);
         self.generation.fetch_add(1, Ordering::SeqCst);
 
         // Step 1: terminate running child without holding `rpc_lock` so blocked reads unblock.
-        if let Ok(mut proc_guard) = self.proc_lock.lock() {
-            if let Some(proc) = proc_guard.as_mut() {
-                let _ = proc.child.kill();
-            }
-        }
+        self.kill_child();
 
         // Step 2: acquire `rpc_lock`, drop pipes, reap child, and keep `rpc_lock` held across swap.
         let conn_guard = self.rpc_lock.lock().ok().map(|mut guard| {
@@ -368,7 +377,17 @@ impl WorkerManager {
             self.reap_child_locked(true);
             guard
         });
-        PackChangeGuard { _guard: conn_guard }
+        PackChangeGuard {
+            manager: self,
+            guard: conn_guard,
+        }
+    }
+
+    fn kill_child(&self) {
+        let mut proc_guard = self.proc_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(proc) = proc_guard.as_mut() {
+            let _ = proc.child.kill();
+        }
     }
 
     fn reap_child_locked(&self, force_kill: bool) {
@@ -394,7 +413,7 @@ impl WorkerManager {
         }
     }
 
-    fn spawn_locked(&self, conn_slot: &mut Option<WorkerConn>) -> Result<(), String> {
+    fn spawn_locked(&self, generation: u64) -> Result<WorkerConn, String> {
         let bin = resolve_worker_binary()
             .ok_or_else(|| format!("未找到能力包辅助进程 ({WORKER_BIN_NAME})"))?;
 
@@ -413,6 +432,11 @@ impl WorkerManager {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
+        // A concurrent pack change can kill this child as soon as it is published.
+        let mut proc_guard = self.proc_lock.lock().map_err(|_| "能力包进程锁异常")?;
+        if self.pack_changes.load(Ordering::SeqCst) != 0 {
+            return Err("能力包正在更新".to_string());
+        }
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("启动能力包辅助进程失败 ({}): {e}", bin.display()))?;
@@ -424,19 +448,12 @@ impl WorkerManager {
             .stdout
             .take()
             .ok_or_else(|| "无法打开能力包进程标准输出".to_string())?;
-        let generation = self.generation.load(Ordering::SeqCst);
-
-        if let Ok(mut proc_guard) = self.proc_lock.lock() {
-            *proc_guard = Some(WorkerProc { child });
-        }
-
-        *conn_slot = Some(WorkerConn {
+        *proc_guard = Some(WorkerProc { child });
+        Ok(WorkerConn {
             stdin: BufWriter::new(stdin),
             stdout: BufReader::new(stdout),
             generation,
-        });
-        self.touch_last_used();
-        Ok(())
+        })
     }
 
     fn call(
@@ -444,55 +461,107 @@ impl WorkerManager {
         request: &WorkerRequest,
         payload: &[u8],
     ) -> Result<WorkerResponse, String> {
-        let mut last_err = String::new();
-        for attempt in 0..2 {
-            let mut conn_guard = self
-                .rpc_lock
-                .lock()
-                .map_err(|_| "能力包进程锁异常".to_string())?;
+        let timeout = match request {
+            WorkerRequest::Ping => WORKER_PING_TIMEOUT,
+            _ => WORKER_INFERENCE_TIMEOUT,
+        };
+        self.call_with_timeout(request, payload, timeout)
+    }
 
-            let current_gen = self.generation.load(Ordering::SeqCst);
-            let needs_respawn = conn_guard
+    fn call_with_timeout(
+        &self,
+        request: &WorkerRequest,
+        payload: &[u8],
+        timeout: Duration,
+    ) -> Result<WorkerResponse, String> {
+        let mut conn_guard = self.rpc_lock.lock().map_err(|_| "能力包进程锁异常")?;
+        if self.pack_changes.load(Ordering::SeqCst) != 0 {
+            return Err("能力包正在更新".to_string());
+        }
+        let generation = self.generation.load(Ordering::SeqCst);
+        let mut last_err = String::new();
+        for _ in 0..2 {
+            if conn_guard
                 .as_ref()
-                .is_none_or(|c| c.generation != current_gen);
-            if needs_respawn {
-                conn_guard.take();
-                self.spawn_locked(&mut conn_guard)?;
+                .is_none_or(|conn| conn.generation != generation)
+            {
+                drop(conn_guard.take());
+                *conn_guard = Some(self.spawn_locked(generation)?);
             }
 
             let conn = conn_guard.as_mut().expect("worker connection spawned");
-            let io_result = write_frame(&mut conn.stdin, request, payload)
-                .and_then(|_| read_frame::<_, WorkerResponse>(&mut conn.stdout));
-
-            match io_result {
-                Ok(Some((response, _))) => {
+            let error = match self.exchange(conn, request, payload, timeout) {
+                Ok(response) => {
                     self.touch_last_used();
                     return Ok(response);
                 }
-                Ok(None) => {
-                    last_err = "能力包辅助进程意外退出".to_string();
-                }
-                Err(err) => {
-                    last_err = err;
-                }
-            }
+                Err(error) => error,
+            };
 
-            // Tear down broken connection & child; retry once on a fresh worker process.
-            conn_guard.take();
+            drop(conn_guard.take());
             self.reap_child_locked(true);
-            drop(conn_guard);
-            if attempt == 0 {
-                continue;
+            if self.generation.load(Ordering::SeqCst) != generation {
+                return Err("能力包进程已停止".to_string());
+            }
+            match error {
+                WorkerIoError::Timeout => return Err("能力包进程响应超时".to_string()),
+                WorkerIoError::Watchdog(error) => return Err(error),
+                WorkerIoError::Disconnected(error) => last_err = error,
             }
         }
         Err(last_err)
+    }
+
+    fn exchange(
+        &self,
+        conn: &mut WorkerConn,
+        request: &WorkerRequest,
+        payload: &[u8],
+        timeout: Duration,
+    ) -> Result<WorkerResponse, WorkerIoError> {
+        // A timeout covers writes as well as reads. Killing the child closes both pipes and
+        // interrupts blocked I/O on Windows and macOS without copying the image payload.
+        std::thread::scope(|scope| {
+            let (done, wait) = mpsc::channel::<()>();
+            let watchdog = std::thread::Builder::new()
+                .name("pinclip-pack-rpc-timeout".to_string())
+                .spawn_scoped(scope, move || {
+                    let timed_out = wait.recv_timeout(timeout) == Err(RecvTimeoutError::Timeout);
+                    if timed_out {
+                        self.kill_child();
+                    }
+                    timed_out
+                })
+                .map_err(|e| WorkerIoError::Watchdog(format!("无法启动能力包请求计时器: {e}")))?;
+            let result = write_frame(&mut conn.stdin, request, payload)
+                .and_then(|_| read_frame::<_, WorkerResponse>(&mut conn.stdout));
+            drop(done);
+            if watchdog
+                .join()
+                .map_err(|_| WorkerIoError::Watchdog("能力包请求计时器异常".to_string()))?
+            {
+                return Err(WorkerIoError::Timeout);
+            }
+            result
+                .map_err(WorkerIoError::Disconnected)?
+                .map(|(response, _)| response)
+                .ok_or_else(|| WorkerIoError::Disconnected("能力包辅助进程意外退出".to_string()))
+        })
     }
 }
 
 /// RAII guard returned by `begin_pack_change()`: guarantees no `PinClip-PackWorker`
 /// process is running or can be spawned until the pack directory swap/removal finishes.
 pub(crate) struct PackChangeGuard {
-    _guard: Option<std::sync::MutexGuard<'static, Option<WorkerConn>>>,
+    manager: &'static WorkerManager,
+    guard: Option<std::sync::MutexGuard<'static, Option<WorkerConn>>>,
+}
+
+impl Drop for PackChangeGuard {
+    fn drop(&mut self) {
+        self.manager.pack_changes.fetch_sub(1, Ordering::SeqCst);
+        drop(self.guard.take());
+    }
 }
 
 /// Shuts down and reaps any active worker and blocks respawns until the returned guard drops.
@@ -727,6 +796,48 @@ fn handle_worker_request(request: WorkerRequest, payload: Vec<u8>) -> WorkerResp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn silent_worker_times_out_and_is_reaped() {
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new("powershell.exe");
+            command.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep -Seconds 30",
+            ]);
+            command
+        };
+        #[cfg(not(windows))]
+        let mut command = {
+            let mut command = Command::new("sleep");
+            command.arg("30");
+            command
+        };
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let conn = WorkerConn {
+            stdin: BufWriter::new(child.stdin.take().unwrap()),
+            stdout: BufReader::new(child.stdout.take().unwrap()),
+            generation: 1,
+        };
+        let manager = WorkerManager::new();
+        *manager.rpc_lock.lock().unwrap() = Some(conn);
+        *manager.proc_lock.lock().unwrap() = Some(WorkerProc { child });
+        let started = Instant::now();
+        let error = manager
+            .call_with_timeout(&WorkerRequest::Ping, &[], Duration::from_millis(100))
+            .unwrap_err();
+        assert_eq!(error, "能力包进程响应超时");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(manager.rpc_lock.lock().unwrap().is_none());
+        assert!(manager.proc_lock.lock().unwrap().is_none());
+    }
 
     #[test]
     fn frame_roundtrip_preserves_header_and_binary_payload() {

@@ -112,16 +112,7 @@ impl AppSettingsManager {
             AppSettings::default()
         };
 
-        if !is_supported_language(&settings.language) {
-            settings.language = "auto".to_string();
-        }
-        if !is_supported_theme(&settings.theme) {
-            settings.theme = "auto".to_string();
-        }
-        if !is_supported_motion_level(&settings.motion_level) {
-            settings.motion_level = "full".to_string();
-        }
-        settings.clipboard.ignored_apps = sanitize_ignored_apps(settings.clipboard.ignored_apps);
+        normalize_loaded(&mut settings);
 
         Ok(Arc::new(Self {
             config_path,
@@ -218,20 +209,15 @@ impl AppSettingsManager {
             .map_err(|e| format!("Failed to read app settings: {e}"))?;
         let mut settings: AppSettings = serde_json::from_str(&raw)
             .map_err(|e| format!("Invalid app settings file: {e}"))?;
-        if !is_supported_language(&settings.language) {
-            settings.language = "auto".to_string();
-        }
-        if !is_supported_theme(&settings.theme) {
-            settings.theme = "auto".to_string();
-        }
-        if !is_supported_motion_level(&settings.motion_level) {
-            settings.motion_level = "full".to_string();
-        }
-        settings.clipboard.ignored_apps = sanitize_ignored_apps(settings.clipboard.ignored_apps);
-        if let Ok(mut guard) = self.settings.write() {
-            *guard = settings.clone();
-        }
+        normalize_loaded(&mut settings);
+        self.replace_loaded(settings.clone());
         Ok(settings)
+    }
+
+    pub(crate) fn replace_loaded(&self, settings: AppSettings) {
+        if let Ok(mut guard) = self.settings.write() {
+            *guard = settings;
+        }
     }
 
     fn persist(&self, next: AppSettings) -> Result<(), String> {
@@ -239,11 +225,23 @@ impl AppSettingsManager {
             .map_err(|e| format!("Failed to serialize app settings: {e}"))?;
         fs::write(&self.config_path, json)
             .map_err(|e| format!("Failed to save app settings: {e}"))?;
-        if let Ok(mut guard) = self.settings.write() {
-            *guard = next;
-        }
+        self.replace_loaded(next);
         Ok(())
     }
+}
+
+pub(crate) fn normalize_loaded(settings: &mut AppSettings) {
+    if !is_supported_language(&settings.language) {
+        settings.language = "auto".to_string();
+    }
+    if !is_supported_theme(&settings.theme) {
+        settings.theme = "auto".to_string();
+    }
+    if !is_supported_motion_level(&settings.motion_level) {
+        settings.motion_level = "full".to_string();
+    }
+    settings.clipboard.ignored_apps =
+        sanitize_ignored_apps(std::mem::take(&mut settings.clipboard.ignored_apps));
 }
 
 pub fn sanitize_ignored_apps(apps: Vec<String>) -> Vec<String> {

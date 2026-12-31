@@ -1,5 +1,6 @@
+use std::collections::HashMap;
 use std::fs;
-use std::io::BufWriter;
+use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -158,23 +159,28 @@ impl ClipboardStore {
         ensure_column(&conn, "clipboard_items", "ocr_text", "TEXT")?;
         ensure_column(&conn, "clipboard_items", "note", "TEXT")?;
         ensure_column(&conn, "clipboard_items", "is_template", "INTEGER NOT NULL DEFAULT 0")?;
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_clip_source_updated
+             ON clipboard_items(source_app, source_app_name, updated_at DESC);",
+        )
+        .map_err(|e| format!("Failed to initialize clipboard source index: {e}"))?;
 
-        let store = Self {
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        Self::backfill_pinyin_index(&tx)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(Self {
             conn,
             images_dir,
             max_unpinned_items: DEFAULT_MAX_UNPINNED_ITEMS,
             retention_days: DEFAULT_RETENTION_DAYS,
-        };
-        store.backfill_pinyin_index()?;
-        Ok(store)
+        })
     }
 
     /// Computes `pinyin_index` for rows that have never been indexed (legacy databases and
     /// backups created before the column existed).
-    fn backfill_pinyin_index(&self) -> Result<(), String> {
+    fn backfill_pinyin_index(conn: &Connection) -> Result<(), String> {
         let rows: Vec<(i64, String)> = {
-            let mut stmt = self
-                .conn
+            let mut stmt = conn
                 .prepare(
                     "SELECT id, content FROM clipboard_items \
                      WHERE pinyin_index IS NULL AND kind != 'image'",
@@ -193,27 +199,24 @@ impl ClipboardStore {
             return Ok(());
         }
 
-        let tx = self
-            .conn
-            .unchecked_transaction()
+        let mut stmt = conn
+            .prepare("UPDATE clipboard_items SET pinyin_index = ?1 WHERE id = ?2")
             .map_err(|e| e.to_string())?;
-        {
-            let mut stmt = tx
-                .prepare("UPDATE clipboard_items SET pinyin_index = ?1 WHERE id = ?2")
+        for (id, content) in &rows {
+            stmt.execute(params![build_pinyin_index(content), id])
                 .map_err(|e| e.to_string())?;
-            for (id, content) in &rows {
-                stmt.execute(params![build_pinyin_index(content), id])
-                    .map_err(|e| e.to_string())?;
-            }
         }
-        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
     pub fn set_retention(&mut self, max_items: u32, retention_days: u32) -> Result<usize, String> {
+        self.configure_retention(max_items, retention_days);
+        self.prune_old_unpinned()
+    }
+
+    pub(super) fn configure_retention(&mut self, max_items: u32, retention_days: u32) {
         self.max_unpinned_items = max_items;
         self.retention_days = retention_days;
-        self.prune_old_unpinned()
     }
 
     /// Asks SQLite to release as much cached page memory as possible while idle.
@@ -561,38 +564,77 @@ impl ClipboardStore {
         Ok(())
     }
 
-    /// Replaces the contents of `clipboard_images/` with every file from `src_dir`.
-    pub fn replace_images_from(&mut self, src_dir: &Path) -> Result<usize, String> {
-        fs::create_dir_all(&self.images_dir)
-            .map_err(|e| format!("Failed to create images dir: {e}"))?;
-        if let Ok(entries) = fs::read_dir(&self.images_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() {
-                    let _ = fs::remove_file(path);
+    /// Snapshots the database and its image files while the caller holds the store lock.
+    pub(super) fn snapshot_for_restore(&self, dir: &Path) -> Result<(), String> {
+        self.vacuum_into(&dir.join("clipboard.db"))?;
+        let images = dir.join("clipboard_images");
+        fs::create_dir(&images).map_err(|e| format!("Failed to create image snapshot: {e}"))?;
+        for entry in regular_files(&self.images_dir)? {
+            let source = entry.path();
+            let target = images.join(entry.file_name());
+            // Clipboard images are immutable once their database row is published.
+            if fs::hard_link(&source, &target).is_err() {
+                fs::copy(&source, &target)
+                    .map_err(|e| format!("Failed to snapshot clipboard image: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn restore_with_images(
+        &mut self,
+        source_db: &Path,
+        source_images: &Path,
+    ) -> Result<usize, String> {
+        let old_images = regular_files(&self.images_dir)?;
+        let mut staged = HashMap::new();
+        let stamp = crate::unique_stamp();
+        let result = (|| {
+            for (index, entry) in regular_files(source_images)?.into_iter().enumerate() {
+                let name = entry.file_name();
+                let name = name.to_str().ok_or("Invalid restored image filename")?;
+                let mut source = fs::File::open(entry.path())
+                    .map_err(|e| format!("Failed to read restored image: {e}"))?;
+                let mut target = self.images_dir.join(name);
+                let mut output = match fs::File::create_new(&target) {
+                    Ok(file) => Ok(file),
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                        // Use a fresh name so the old database can still read its image.
+                        target = self.images_dir.join(format!("restored-{stamp}-{index}.png"));
+                        fs::File::create_new(&target)
+                    }
+                    Err(e) => Err(e),
                 }
+                .map_err(|e| format!("Failed to stage restored image: {e}"))?;
+                staged.insert(name.to_owned(), target);
+                io::copy(&mut source, &mut output)
+                    .and_then(|_| output.sync_all())
+                    .map_err(|e| format!("Failed to write restored image: {e}"))?;
             }
-        }
-        let mut copied = 0usize;
-        let entries = fs::read_dir(src_dir).map_err(|e| format!("Failed to read restored images: {e}"))?;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
+            self.import_database(source_db, Some(&staged))
+        })();
+
+        if let Err(error) = result {
+            for path in staged.values() {
+                let _ = fs::remove_file(path);
             }
-            let target = self.images_dir.join(entry.file_name());
-            fs::copy(&path, &target).map_err(|e| format!("Failed to restore image file: {e}"))?;
-            copied += 1;
+            return Err(error);
         }
-        Ok(copied)
+        for entry in old_images {
+            let _ = fs::remove_file(entry.path());
+        }
+        Ok(staged.len())
     }
 
     /// Points every stored image path at this data directory's `clipboard_images/` (basename only),
     /// so a database restored on another machine or OS still resolves its images.
-    pub fn rewrite_image_paths(&mut self) -> Result<(), String> {
+    fn rewrite_image_paths(
+        conn: &Connection,
+        images_dir: &Path,
+        staged: Option<&HashMap<String, PathBuf>>,
+    ) -> Result<(), String> {
         let rows = {
-            let mut stmt = self
-                .conn
+            let mut stmt = conn
                 .prepare("SELECT id, image_path, thumbnail_path FROM clipboard_items WHERE image_path IS NOT NULL OR thumbnail_path IS NOT NULL")
                 .map_err(|e| e.to_string())?;
             let mapped = stmt
@@ -608,20 +650,20 @@ impl ClipboardStore {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| e.to_string())?
         };
+        let restore_path = |path: Option<String>| {
+            let name = path.as_deref().and_then(path_basename)?;
+            let path = match staged {
+                Some(files) => files.get(&name)?.clone(),
+                None => images_dir.join(name),
+            };
+            Some(path.to_string_lossy().into_owned())
+        };
+        let mut update = conn
+            .prepare("UPDATE clipboard_items SET image_path = ?1, thumbnail_path = ?2 WHERE id = ?3")
+            .map_err(|e| e.to_string())?;
         for (id, image_path, thumbnail_path) in rows {
-            let new_image = image_path
-                .as_deref()
-                .and_then(path_basename)
-                .map(|name| self.images_dir.join(name).to_string_lossy().to_string());
-            let new_thumb = thumbnail_path
-                .as_deref()
-                .and_then(path_basename)
-                .map(|name| self.images_dir.join(name).to_string_lossy().to_string());
-            self.conn
-                .execute(
-                    "UPDATE clipboard_items SET image_path = ?1, thumbnail_path = ?2 WHERE id = ?3",
-                    params![new_image, new_thumb, id],
-                )
+            update
+                .execute(params![restore_path(image_path), restore_path(thumbnail_path), id])
                 .map_err(|e| format!("Failed to rewrite restored image paths: {e}"))?;
         }
         Ok(())
@@ -630,18 +672,28 @@ impl ClipboardStore {
     /// Replaces clipboard items (and translation history, when present) with the rows of
     /// another PinClip `clipboard.db` without closing the live connection.
     pub fn import_from_database(&mut self, source_db: &Path) -> Result<(), String> {
+        self.import_database(source_db, None)
+    }
+
+    fn import_database(
+        &mut self,
+        source_db: &Path,
+        staged: Option<&HashMap<String, PathBuf>>,
+    ) -> Result<(), String> {
         let source = source_db.to_string_lossy().to_string();
         self.conn
             .execute("ATTACH DATABASE ?1 AS restored", params![source])
             .map_err(|e| format!("Failed to open restored database: {e}"))?;
 
-        let result = self.import_attached_rows();
+        let result = self.import_attached_rows(staged);
         let _ = self.conn.execute("DETACH DATABASE restored", []);
-        result?;
-        self.rewrite_image_paths()
+        result
     }
 
-    fn import_attached_rows(&mut self) -> Result<(), String> {
+    fn import_attached_rows(
+        &mut self,
+        staged: Option<&HashMap<String, PathBuf>>,
+    ) -> Result<(), String> {
         let has_items: i64 = self
             .conn
             .query_row(
@@ -752,9 +804,9 @@ impl ClipboardStore {
             )
             .map_err(|e| format!("Failed to reset translation history id sequence: {e}"))?;
         }
-        tx.commit().map_err(|e| e.to_string())?;
-        self.backfill_pinyin_index()?;
-        Ok(())
+        Self::backfill_pinyin_index(&tx)?;
+        Self::rewrite_image_paths(&tx, &self.images_dir, staged)?;
+        tx.commit().map_err(|e| e.to_string())
     }
 
     pub fn list(&self, req: &ClipQuery) -> Result<Vec<ClipItem>, String> {
@@ -764,10 +816,36 @@ impl ClipboardStore {
         let parsed = parse_search_query(req.query.as_deref().unwrap_or(""));
 
         let mut sql = String::from(
-            "SELECT id, kind, content, image_path, thumbnail_path, image_width, image_height, pinned, created_at, updated_at, source_app, source_app_name, ocr_text, note, is_template
-             FROM clipboard_items WHERE 1=1",
+            "SELECT clipboard_items.id, kind, content, image_path, thumbnail_path, image_width,
+                    image_height, pinned, created_at, updated_at, source_app, source_app_name,
+                    ocr_text, note, is_template",
         );
-        let mut like_params: Vec<String> = Vec::new();
+        let mut params = Vec::new();
+        if parsed.app_terms.is_empty() {
+            sql.push_str(" FROM clipboard_items WHERE 1=1");
+        } else {
+            let apps = self.matching_apps(&parsed.app_terms)?;
+            match apps.as_slice() {
+                [] => return Ok(Vec::new()),
+                [[id, name]] => {
+                    sql.push_str(
+                        " FROM clipboard_items WHERE source_app IS ?1 AND source_app_name IS ?2",
+                    );
+                    params.extend([id.clone(), name.clone()]);
+                }
+                _ => {
+                    // Drive the join from the matching identities so each can use the source index.
+                    sql.push_str(
+                        " FROM json_each(?1) AS app CROSS JOIN clipboard_items
+                          WHERE source_app IS json_extract(app.value, '$[0]')
+                            AND source_app_name IS json_extract(app.value, '$[1]')",
+                    );
+                    params.push(Some(
+                        serde_json::to_string(&apps).map_err(|e| e.to_string())?,
+                    ));
+                }
+            }
+        }
 
         match filter {
             "text" => sql.push_str(" AND kind = 'text'"),
@@ -789,19 +867,19 @@ impl ClipboardStore {
             sql.push_str(" AND pinned = 1");
         }
         for term in &parsed.like_terms {
-            like_params.push(format!("%{}%", escape_like(term)));
-            let idx = like_params.len();
+            params.push(Some(format!("%{}%", escape_like(term))));
+            let idx = params.len();
             sql.push_str(&format!(
                 " AND (content LIKE ?{idx} ESCAPE '\\' OR pinyin_index LIKE ?{idx} ESCAPE '\\' OR ocr_text LIKE ?{idx} ESCAPE '\\' OR note LIKE ?{idx} ESCAPE '\\')"
             ));
         }
         for tag in &parsed.tag_terms {
-            like_params.push(format!("%#{}%", escape_like(tag)));
-            let idx = like_params.len();
+            params.push(Some(format!("%#{}%", escape_like(tag))));
+            let idx = params.len();
             sql.push_str(&format!(" AND note LIKE ?{idx} ESCAPE '\\'"));
         }
-        let has_post_filter = !parsed.visual_kinds.is_empty() || !parsed.app_terms.is_empty();
-        sql.push_str(" ORDER BY updated_at DESC");
+        let has_post_filter = !parsed.visual_kinds.is_empty();
+        sql.push_str(" ORDER BY updated_at DESC, clipboard_items.id");
         if !has_post_filter {
             sql.push_str(&format!(" LIMIT {limit}"));
         }
@@ -812,18 +890,6 @@ impl ClipboardStore {
         let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Option<ClipItem>> {
             let source_app: Option<String> = row.get(10)?;
             let source_app_name: Option<String> = row.get(11)?;
-            if !parsed.app_terms.is_empty() {
-                let name = source_app_name.as_deref().unwrap_or("").to_lowercase();
-                let id = source_app.as_deref().unwrap_or("").to_lowercase();
-                if !parsed
-                    .app_terms
-                    .iter()
-                    .all(|term| name.contains(term) || id.contains(term))
-                {
-                    return Ok(None);
-                }
-            }
-
             let kind_str: String = row.get(1)?;
             let kind = ClipKind::from_str(&kind_str);
             let raw_content: String = row.get(2)?;
@@ -908,7 +974,7 @@ impl ClipboardStore {
         // The SQL cursor already visits newest rows first. Count only accepted
         // rows towards the limit so sparse filters can reach older matches.
         let mut rows = stmt
-            .query(rusqlite::params_from_iter(&like_params))
+            .query(rusqlite::params_from_iter(&params))
             .map_err(|e| e.to_string())?;
         let mut items = Vec::new();
         while items.len() < limit {
@@ -921,6 +987,49 @@ impl ClipboardStore {
         }
 
         Ok(items)
+    }
+
+    fn matching_apps(&self, terms: &[String]) -> Result<Vec<[Option<String>; 2]>, String> {
+        // Seek the next distinct ID and name with the source index. An ordinary DISTINCT
+        // still visits every history row, even when there are only a few source apps.
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "WITH RECURSIVE app_ids(id) AS (
+                    SELECT min(source_app) FROM clipboard_items
+                    UNION ALL
+                    SELECT (SELECT min(source_app) FROM clipboard_items WHERE source_app > app_ids.id)
+                    FROM app_ids WHERE id IS NOT NULL
+                 ), identities(app_id, app_name) AS (
+                    SELECT id, (SELECT min(source_app_name) FROM clipboard_items WHERE source_app IS app_ids.id)
+                    FROM app_ids
+                    UNION ALL
+                    SELECT app_id, (SELECT min(source_app_name) FROM clipboard_items
+                                    WHERE source_app IS identities.app_id AND source_app_name > identities.app_name)
+                    FROM identities WHERE app_name IS NOT NULL
+                 )
+                 SELECT app_id, app_name FROM identities
+                 WHERE app_name IS NOT NULL OR (app_id IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM clipboard_items WHERE source_app IS identities.app_id AND source_app_name IS NULL
+                 ))",
+            )
+            .map_err(|e| e.to_string())?;
+        let identities = stmt
+            .query_map([], |row| Ok([row.get(0)?, row.get(1)?]))
+            .map_err(|e| e.to_string())?;
+        let mut matches = Vec::new();
+        for identity in identities {
+            let identity: [Option<String>; 2] = identity.map_err(|e| e.to_string())?;
+            // SQLite's built-in lower() only handles ASCII. Normalize each distinct identity
+            // in Rust to keep the existing Unicode substring semantics for names and IDs.
+            let [id, name] = identity
+                .each_ref()
+                .map(|s| s.as_deref().unwrap_or("").to_lowercase());
+            if terms.iter().all(|term| id.contains(term) || name.contains(term)) {
+                matches.push(identity);
+            }
+        }
+        Ok(matches)
     }
 
     /// Returns distinct source apps observed in clipboard history, ordered by most recent use.
@@ -1264,6 +1373,20 @@ impl ClipboardStore {
 
         Ok(deleted)
     }
+}
+
+fn regular_files(dir: &Path) -> Result<Vec<fs::DirEntry>, String> {
+    let result = (|| -> io::Result<_> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_file() {
+                files.push(entry);
+            }
+        }
+        Ok(files)
+    })();
+    result.map_err(|e| format!("Failed to read files in {}: {e}", dir.display()))
 }
 
 fn ensure_column(conn: &Connection, table: &str, column: &str, decl: &str) -> Result<(), String> {
@@ -2082,7 +2205,7 @@ mod tests {
             .upsert_text("https://example.test/new", Some(&editor))
             .unwrap();
         store.upsert_text("plain text", Some(&editor)).unwrap();
-        store
+        let (other_id, _) = store
             .upsert_text("https://example.test/other", Some(&other))
             .unwrap();
         store
@@ -2109,6 +2232,11 @@ mod tests {
         assert_eq!(ids(&query), vec![new]);
         query.limit = Some(2);
         assert_eq!(ids(&query), vec![new, old]);
+        store.conn
+            .execute("UPDATE clipboard_items SET source_app = NULL WHERE id = ?1", [other_id])
+            .unwrap();
+        query.query = Some("https app:ÉDITEUR".into());
+        assert_eq!(ids(&query), vec![other_id, new]);
         drop(store);
         let _ = fs::remove_file(dir.join("clipboard.db"));
         let _ = fs::remove_dir(dir.join("clipboard_images"));

@@ -262,10 +262,14 @@ impl ShortcutStore {
             .map_err(|e| format!("Invalid shortcuts file: {e}"))?;
         let canonical = migrate_and_validate_loaded(parsed)
             .ok_or_else(|| "Invalid shortcuts file".to_string())?;
-        if let Ok(mut guard) = self.config.write() {
-            *guard = canonical.clone();
-        }
+        self.replace_loaded(canonical.clone());
         Ok(canonical)
+    }
+
+    pub(crate) fn replace_loaded(&self, config: ShortcutConfig) {
+        if let Ok(mut guard) = self.config.write() {
+            *guard = config;
+        }
     }
 }
 
