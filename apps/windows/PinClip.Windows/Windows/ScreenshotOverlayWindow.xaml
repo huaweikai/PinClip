@@ -28,6 +28,9 @@
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PinCaptureHoverBrush}" />
+                            </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="#2AFFFFFF" />
                             </Trigger>
@@ -258,7 +261,28 @@
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.45" Color="#000000" />
                 </Border.Effect>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <WrapPanel x:Name="ActionTools" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="CopyBtn" Style="{StaticResource HudPrimaryButtonStyle}" Click="CopyBtn_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE73E;" FontFamily="{StaticResource PinIconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,5,0" />
+                            <TextBlock x:Name="CopyBtnLabel" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="SaveBtn" Style="{StaticResource HudToolButtonStyle}" Click="SaveBtn_Click">
+                        <TextBlock Text="&#xE74E;" FontFamily="{StaticResource PinIconFont}" FontSize="{StaticResource PinTypeBodySize}" />
+                    </Button>
+                    <Button x:Name="PinBtn" Style="{StaticResource HudToolButtonStyle}" Click="PinBtn_Click">
+                        <TextBlock Text="&#xE718;" FontFamily="{StaticResource PinIconFont}" FontSize="{StaticResource PinTypeBodySize}" />
+                    </Button>
+                    <Button x:Name="MoreBtn" Style="{StaticResource HudToolButtonStyle}" Width="Auto" Click="MoreBtn_Click">
+                        <Border Padding="{StaticResource PinSpace1Thickness}">
+                            <TextBlock x:Name="MoreBtnLabel" FontSize="{StaticResource PinTypeBodySize}" />
+                        </Border>
+                    </Button>
+                    <Button x:Name="CancelBtn" Style="{StaticResource HudToolButtonStyle}" Foreground="{DynamicResource PinCaptureAlertBrush}" Click="CancelBtn_Click">
+                        <TextBlock Text="&#xE711;" FontFamily="{StaticResource PinIconFont}" FontSize="{StaticResource PinTypeBodySize}" />
+                    </Button>
+
                     <!-- Inline Annotation Tools -->
                     <Button x:Name="ToolRectBtn" Style="{StaticResource HudToolButtonStyle}" Tag="rect" Click="ToolBtn_Click">
                         <TextBlock Text="&#xE739;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
@@ -307,40 +331,13 @@
                     <Button x:Name="BeautifyBtn" Style="{StaticResource HudToolButtonStyle}" Click="BeautifyBtn_Click" PreviewMouseRightButtonUp="BeautifyBtn_RightClick">
                         <TextBlock Text="&#xE734;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
                     </Button>
-                    <Button x:Name="QrBtn" Style="{StaticResource HudToolButtonStyle}" Click="QrBtn_Click">
-                        <TextBlock Text="&#xED14;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
-                    </Button>
                     <Button x:Name="PrivacyBtn" Style="{StaticResource HudToolButtonStyle}" Click="PrivacyBtn_Click" PreviewMouseRightButtonUp="PrivacyBtn_RightClick">
                         <controls:PinVectorIcon IconName="redact" IconSize="13" />
-                    </Button>
-                    <Button x:Name="RecordBtn" Style="{StaticResource HudToolButtonStyle}" Click="RecordBtn_Click">
-                        <TextBlock Text="&#xE714;" FontFamily="{StaticResource PinIconFont}" FontSize="13" Foreground="#F87171" />
-                    </Button>
-                    <Button x:Name="ScrollBtn" Style="{StaticResource HudToolButtonStyle}" Click="ScrollBtn_Click">
-                        <TextBlock Text="{x:Static gen:PinClipIcons.ScrollCapture}" FontFamily="{StaticResource PinIconFont}" FontSize="{StaticResource PinTypeBodySize}" Foreground="{DynamicResource PinCaptureSuccessBrush}" />
-                    </Button>
-                    <Button x:Name="PinBtn" Style="{StaticResource HudToolButtonStyle}" Click="PinBtn_Click">
-                        <TextBlock Text="&#xE718;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
                     </Button>
                     <Button x:Name="OcrBtn" Style="{StaticResource HudToolButtonStyle}" Click="OcrBtn_Click" PreviewMouseRightButtonUp="OcrBtn_RightClick">
                         <TextBlock Text="&#xE8B4;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
                     </Button>
-                    <Button x:Name="TranslateBtn" Style="{StaticResource HudToolButtonStyle}" Click="TranslateBtn_Click">
-                        <TextBlock Text="&#xE8C1;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
-                    </Button>
-                    <Button x:Name="SaveBtn" Style="{StaticResource HudToolButtonStyle}" Click="SaveBtn_Click">
-                        <TextBlock Text="&#xE74E;" FontFamily="{StaticResource PinIconFont}" FontSize="13" />
-                    </Button>
-                    <Button x:Name="CancelBtn" Style="{StaticResource HudToolButtonStyle}" Foreground="#FCA5A5" Click="CancelBtn_Click">
-                        <TextBlock Text="&#xE711;" FontFamily="{StaticResource PinIconFont}" FontSize="11.5" />
-                    </Button>
-                    <Button x:Name="CopyBtn" Style="{StaticResource HudPrimaryButtonStyle}" Click="CopyBtn_Click">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="&#xE73E;" FontFamily="{StaticResource PinIconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,5,0" />
-                            <TextBlock x:Name="CopyBtnLabel" Text="复制" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
+                </WrapPanel>
             </Border>
 
             <!-- Secondary Style Pill (Colors + Stroke Presets, visible when an annotation tool is active) -->
@@ -354,11 +351,11 @@
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.4" Color="#000000" />
                 </Border.Effect>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <StackPanel x:Name="ColorSwatchesPanel" Orientation="Horizontal" VerticalAlignment="Center" />
                     <Border Width="1" Height="14" Background="#2EFFFFFF" Margin="6,0,8,0" />
                     <StackPanel x:Name="StrokePresetsPanel" Orientation="Horizontal" VerticalAlignment="Center" />
-                </StackPanel>
+                </WrapPanel>
             </Border>
         </Canvas>
     </Grid>

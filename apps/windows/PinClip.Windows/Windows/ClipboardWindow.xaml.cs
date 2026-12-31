@@ -50,6 +50,8 @@ public partial class ClipboardWindow : Window
     private (string Left, string Right, bool Semantic)? _diffInput;
     private List<DiffCandidate> _diffCandidates = [];
     private long _reloadGeneration;
+    private enum ResultsState { Loading, Ready, Failed }
+    private ResultsState _resultsState = ResultsState.Loading;
 
     private sealed record DiffCandidate(long Id, string Label, string PreviewContent, bool ContentTruncated)
     {
@@ -84,9 +86,7 @@ public partial class ClipboardWindow : Window
         FilterSegment.SelectionChanged += key =>
         {
             if (_suppressFilterEvents) return;
-            _activeFilter = key;
-            _suppressArrivalCue = true;
-            if (IsLoaded) ReloadItems();
+            ApplyFilter(key);
         };
 
         _searchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
@@ -188,7 +188,12 @@ public partial class ClipboardWindow : Window
 
     public void RefreshLocalizedText()
     {
-        SearchPlaceholder.Text = L10n.ClipboardSearchPlaceholder;
+        SearchPlaceholder.Text = L10n.ClipboardSearchField;
+        SearchBox.ToolTip = L10n.ClipboardSearchPlaceholder;
+        System.Windows.Automation.AutomationProperties.SetName(SearchBox, L10n.ClipboardSearchField);
+        System.Windows.Automation.AutomationProperties.SetHelpText(SearchBox, L10n.ClipboardSearchPlaceholder);
+        System.Windows.Automation.AutomationProperties.SetName(ClearSearchBtn, L10n.ClipboardClearSearch);
+        ClearSearchBtn.ToolTip = L10n.ClipboardClearSearch;
         RefreshFilterLabels();
         UpdateEmptyState();
         HintPaste.Text = L10n.ClipboardFooterPaste;
@@ -246,6 +251,7 @@ public partial class ClipboardWindow : Window
         FilterSegment.SelectedKey = "all";
         _suppressFilterEvents = false;
         PositionNearCursor();
+        InvalidateResults();
         ReloadItems();
         Show();
         Win32Interop.ApplyWin11Chrome(this, ThemeService.IsDark, Win32Interop.DWMSBT_TRANSIENTWINDOW);
@@ -284,6 +290,8 @@ public partial class ClipboardWindow : Window
     private void HidePanel(bool immediately = false)
     {
         _searchDebounce.Stop();
+        _pasteHideTimer.Stop();
+        _pendingPaste = null;
         _reloadGeneration++;
         ClosePreview();
         CloseEdit();
@@ -339,6 +347,7 @@ public partial class ClipboardWindow : Window
 
     private async Task ReloadItemsAsync()
     {
+        _searchDebounce.Stop();
         long gen = ++_reloadGeneration;
         string? queryText = string.IsNullOrWhiteSpace(SearchBox.Text) ? null : SearchBox.Text.Trim();
         string filter = _activeFilter;
@@ -358,7 +367,13 @@ public partial class ClipboardWindow : Window
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[ClipboardWindow] ListClipboardAsync failed: {ex}");
-            rawItems = [];
+            if (gen != _reloadGeneration) return;
+            _rows = [];
+            ClipListBox.ItemsSource = _rows;
+            ClosePreview();
+            _resultsState = ResultsState.Failed;
+            UpdateEmptyState();
+            return;
         }
 
         if (gen != _reloadGeneration) return;
@@ -374,6 +389,7 @@ public partial class ClipboardWindow : Window
             built.Add(card);
         }
         _rows = built;
+        _resultsState = ResultsState.Ready;
         _knownIds = new HashSet<long>(built.Select(r => r.Id));
 
         // Only ids we have never seen in ANY filter count as a new clipboard
@@ -384,9 +400,6 @@ public partial class ClipboardWindow : Window
         _seenIds.UnionWith(_knownIds);
 
         ClipListBox.ItemsSource = _rows;
-        CountBadge.Text = _rows.Count.ToString();
-        CountPill.Visibility = _rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-
         UpdateEmptyState();
 
         if (_rows.Count > 0)
@@ -435,24 +448,58 @@ public partial class ClipboardWindow : Window
 
     private void UpdateEmptyState()
     {
-        bool hasQuery = !string.IsNullOrWhiteSpace(SearchBox.Text);
-        if (_rows.Count == 0)
+        bool filtered = _activeFilter != "all" || !string.IsNullOrWhiteSpace(SearchBox.Text);
+        bool ready = _resultsState == ResultsState.Ready;
+        bool showEmpty = _rows.Count == 0;
+        bool showMessage = showEmpty && _resultsState != ResultsState.Loading;
+        bool showEntrance = showMessage && EmptyStateHost.Visibility != Visibility.Visible;
+        ClipListBox.IsEnabled = ready;
+        CountPill.Visibility = _resultsState == ResultsState.Loading || (ready && !showEmpty)
+            ? Visibility.Visible : Visibility.Collapsed;
+        CountBadge.Text = ready ? _rows.Count.ToString() : L10n.ClipboardLoading;
+        EmptyStateHost.Visibility = showMessage ? Visibility.Visible : Visibility.Collapsed;
+        if (_resultsState == ResultsState.Failed)
         {
-            EmptyState.Visibility = Visibility.Visible;
-            if (hasQuery)
-            {
-                EmptyState.SetContent("\uE721", L10n.ClipboardNoResult, L10n.ClipboardNoResultHint);
-            }
-            else
-            {
-                EmptyState.SetContent("\uF0E3", L10n.ClipboardEmpty, L10n.ClipboardEmptyHint, "Enter");
-            }
-            EmptyState.PlayEntrance();
+            EmptyState.SetContent("\uE783", L10n.ClipboardLoadFailed, L10n.ClipboardLoadFailedHint);
+            EmptyStateAction.Content = L10n.ClipboardRetry;
+        }
+        else if (filtered)
+        {
+            EmptyState.SetContent("\uE721", L10n.ClipboardNoResult, L10n.ClipboardNoResultHint);
+            EmptyStateAction.Content = L10n.ClipboardClearFilters;
         }
         else
         {
-            EmptyState.Visibility = Visibility.Collapsed;
+            EmptyState.SetContent("\uF0E3", L10n.ClipboardEmpty, L10n.ClipboardEmptyHint);
         }
+        EmptyStateAction.Visibility = filtered || _resultsState == ResultsState.Failed
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (showEntrance) EmptyState.PlayEntrance();
+    }
+
+    private void InvalidateResults()
+    {
+        _reloadGeneration++;
+        _resultsState = ResultsState.Loading;
+        _pasteHideTimer.Stop();
+        _pendingPaste = null;
+        if (_previewCard is not null) ClosePreview();
+        UpdateEmptyState();
+    }
+
+    private void EmptyStateAction_Click(object sender, RoutedEventArgs e)
+    {
+        if (_resultsState == ResultsState.Failed)
+        {
+            InvalidateResults();
+            ReloadItems();
+        }
+        else
+        {
+            SearchBox.Clear();
+            FilterSegment.SelectedKey = "all";
+        }
+        SearchBox.Focus();
     }
 
     /// <summary>First open: the first rows fade in with a stagger. Later opens stay instant.</summary>
@@ -635,7 +682,7 @@ public partial class ClipboardWindow : Window
 
     private void PasteCard(ClipCardItem? card, bool autoPaste = true)
     {
-        if (card is null) return;
+        if (card is null || _resultsState != ResultsState.Ready) return;
 
         long id = card.Id;
         if (PinMotion.IsOff)
@@ -891,10 +938,12 @@ public partial class ClipboardWindow : Window
         }
 
         QuickLookOverlay.Visibility = Visibility.Visible;
+        if (IsVisible && !QuickLookOverlay.IsKeyboardFocusWithin) PreviewPasteBtn.Focus();
     }
 
     private void ClosePreview()
     {
+        bool restoreSearchFocus = QuickLookOverlay.IsKeyboardFocusWithin;
         _previewGeneration++;
         _previewCard = null;
         _previewOriginalText = string.Empty;
@@ -904,6 +953,7 @@ public partial class ClipboardWindow : Window
         PreviewFullImage.Source = null;
         PreviewContentTextBox.Text = string.Empty;
         QuickLookOverlay.Visibility = Visibility.Collapsed;
+        if (restoreSearchFocus && IsActive) SearchBox.Focus();
     }
 
     private void ClearPreviewDevTools()
@@ -1771,6 +1821,7 @@ public partial class ClipboardWindow : Window
 
     private void PreviewPasteBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_resultsState != ResultsState.Ready || _previewCard is null) return;
         if (_previewActiveTransformId is not null)
         {
             string text = GetActivePreviewText();
@@ -1855,21 +1906,25 @@ public partial class ClipboardWindow : Window
             return;
         }
 
-        if (e.Key == Key.Down)
+        bool fromSearch = SearchBox.IsKeyboardFocusWithin;
+        bool fromList = ClipListBox.IsKeyboardFocusWithin &&
+            Keyboard.FocusedElement is not System.Windows.Controls.Primitives.ButtonBase;
+        if (fromSearch && e.Key == Key.Down)
         {
             e.Handled = true;
             MoveSelection(+1);
             return;
         }
-        if (e.Key == Key.Up)
+        if (fromSearch && e.Key == Key.Up)
         {
             e.Handled = true;
             MoveSelection(-1);
             return;
         }
-        if (e.Key == Key.Enter)
+        if (e.Key == Key.Enter && (fromSearch || fromList))
         {
             e.Handled = true;
+            if (_resultsState != ResultsState.Ready) return;
             var target = _previewCard ?? SelectedCard;
             if (Keyboard.Modifiers == ModifierKeys.Shift && target is { IsFile: true })
             {
@@ -1885,7 +1940,9 @@ public partial class ClipboardWindow : Window
             PasteCard(target, autoPaste: true);
             return;
         }
-        if (e.Key == Key.Tab)
+        if (e.Key == Key.Tab &&
+            (Keyboard.Modifiers == ModifierKeys.Control ||
+             Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)))
         {
             e.Handled = true;
             CycleFilter(reverse: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
@@ -1894,6 +1951,7 @@ public partial class ClipboardWindow : Window
 
         // Space triggers Quick Look when search box is empty (and not selecting text in preview)
         if (e.Key == Key.Space
+            && fromSearch
             && Keyboard.Modifiers == ModifierKeys.None
             && string.IsNullOrEmpty(SearchBox.Text)
             && !ReferenceEquals(Keyboard.FocusedElement, PreviewContentTextBox))
@@ -1906,6 +1964,7 @@ public partial class ClipboardWindow : Window
         if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.Q)
         {
             e.Handled = true;
+            if (_resultsState != ResultsState.Ready) return;
             if (SelectedCard is { } queueCard)
             {
                 try
@@ -1934,6 +1993,7 @@ public partial class ClipboardWindow : Window
                 return;
             }
 
+            if (_resultsState != ResultsState.Ready) return;
             if (e.Key == Key.E)
             {
                 e.Handled = true;
@@ -1954,7 +2014,7 @@ public partial class ClipboardWindow : Window
                 e.Handled = true;
                 TogglePreviewForSelected();
             }
-            else if (e.Key == Key.Back && SelectedCard is { } delCard)
+            else if (e.Key == Key.Back && fromList && SelectedCard is { } delCard)
             {
                 e.Handled = true;
                 AnimateDelete(delCard);
@@ -1977,7 +2037,7 @@ public partial class ClipboardWindow : Window
 
     private void MoveSelection(int delta)
     {
-        if (_rows.Count == 0) return;
+        if (_resultsState != ResultsState.Ready || _rows.Count == 0) return;
         int current = ClipListBox.SelectedIndex;
         int next = current < 0 ? 0 : Math.Clamp(current + delta, 0, _rows.Count - 1);
         ClipListBox.SelectedIndex = next;
@@ -1999,9 +2059,16 @@ public partial class ClipboardWindow : Window
         FilterSegment.SelectedKey = order[nextIdx];
         _suppressFilterEvents = false;
 
-        _activeFilter = order[nextIdx];
+        ApplyFilter(order[nextIdx]);
+    }
+
+    private void ApplyFilter(string key)
+    {
+        if (_activeFilter == key) return;
+        _activeFilter = key;
         _suppressArrivalCue = true;
-        if (IsLoaded) ReloadItems();
+        InvalidateResults();
+        ReloadItems();
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -2010,6 +2077,8 @@ public partial class ClipboardWindow : Window
         SearchPlaceholder.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         ClearSearchBtn.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
         EscKeycapHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        if (_searchDebounce is null) return;
+        InvalidateResults();
         _searchDebounce.Stop();
         _searchDebounce.Start();
     }
@@ -2045,7 +2114,7 @@ public partial class ClipboardWindow : Window
 
     private void ClipListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (IsVisible && _previewCard is null && !SearchBox.IsFocused)
+        if (IsVisible && _previewCard is null && !SearchBox.IsFocused && Mouse.LeftButton == MouseButtonState.Pressed)
         {
             SearchBox.Focus();
         }

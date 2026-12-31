@@ -301,6 +301,12 @@ enum L10n {
         static let glossarySaved = L10nText(zh: "术语表已保存", en: "Glossary saved")
         static let pluginEditJson = L10nText(zh: "编辑 JSON", en: "Edit JSON")
         static let pluginEditJsonLoaded = L10nText(zh: "已加载到下方插件 JSON 编辑器，修改后点击「安装 / 更新」即可生效", en: "Loaded into the Plugin JSON Editor below — edit and click Install / Update to apply")
+        static let unsavedChanges = L10nText(zh: "有未保存的更改", en: "Unsaved changes")
+        static let discardChangesTitle = L10nText(zh: "放弃未保存的更改？", en: "Discard unsaved changes?")
+        static let discardChangesMessage = L10nText(zh: "关闭窗口后，未保存的设置将丢失。", en: "Your unsaved settings will be lost if you close this window.")
+        static let backupSaveSettings = L10nText(zh: "保存备份设置", en: "Save backup settings")
+        static let backupSettingsSaved = L10nText(zh: "已保存备份设置", en: "Backup settings saved")
+        static let backupSaveDestinationFirst = L10nText(zh: "请先保存新的备份位置，再进行恢复。", en: "Save the new backup location before restoring.")
     }
 
     enum Clipboard {
@@ -311,7 +317,7 @@ enum L10n {
         static let filterFile = L10nText(zh: "文件", en: "File")
         static let filterPinned = L10nText(zh: "置顶", en: "Pinned")
         static let empty = L10nText(zh: "暂无剪贴板记录", en: "No clipboard history yet")
-        static let footerHint = L10nText(zh: "↵ 粘贴 · ↑↓ 选择 · Tab 分类 · ⌘P 置顶 · Esc 关闭", en: "↵ Paste · ↑↓ Select · Tab Filter · ⌘P Pin · Esc Hide")
+        static let footerHint = L10nText(zh: "↵ 粘贴 · ↑↓ 选择 · ⌃Tab 分类 · ⌘P 置顶 · Esc 关闭", en: "↵ Paste · ↑↓ Select · ⌃Tab Filter · ⌘P Pin · Esc Hide")
         static let clearUnpinned = L10nText(zh: "清空未置顶", en: "Clear")
         static let kindImage = L10nText(zh: "图片", en: "Image")
         static let kindColor = L10nText(zh: "颜色", en: "Color")
@@ -375,11 +381,18 @@ enum L10n {
         static let deleted = L10nText(zh: "已删除", en: "Deleted")
         static let emptyHint = L10nText(zh: "复制任意内容，历史记录会出现在这里", en: "Copy anything — your history shows up here")
         static let noResult = L10nText(zh: "没有匹配的记录", en: "No matching items")
-        static let noResultHint = L10nText(zh: "没有匹配的记录，换个关键词试试", en: "No matching items — try another keyword")
+        static let noResultHint = L10nText(zh: "试试其他关键词，或清除筛选。", en: "Try another query or clear the filters.")
         static let pinText = L10nText(zh: "贴到屏幕", en: "Pin to Screen")
         static let annotateImage = L10nText(zh: "标注 / 隐私打码", en: "Annotate / Redact")
         static let annotateTooltipMac = L10nText(zh: "打开标注编辑器 / 一键隐私打码 (⌘E)", en: "Open annotation editor / privacy redact (⌘E)")
         static let annotateTooltipWin = L10nText(zh: "打开标注编辑器 / 一键隐私打码 (Ctrl+E)", en: "Open annotation editor / privacy redact (Ctrl+E)")
+        static let loading = L10nText(zh: "正在搜索历史…", en: "Searching history…")
+        static let loadFailed = L10nText(zh: "无法加载剪贴板历史", en: "Couldn’t load clipboard history")
+        static let loadFailedHint = L10nText(zh: "请重试。", en: "Try loading it again.")
+        static let retry = L10nText(zh: "重试", en: "Retry")
+        static let clearFilters = L10nText(zh: "清除搜索和筛选", en: "Clear search and filters")
+        static let searchField = L10nText(zh: "搜索剪贴板历史", en: "Search clipboard history")
+        static let clearSearch = L10nText(zh: "清除搜索", en: "Clear search")
     }
 
     enum Translate {
@@ -581,6 +594,10 @@ enum L10n {
         static let hintSilentOcr = L10nText(zh: "截图提字 (OCR)：单击窗口或拖拽框选 · 松手即识别并复制 · Esc 取消", en: "Screenshot OCR: Click window or drag to select · Auto-copies text · Esc to cancel")
         static let ocrCopiedPrefix = L10nText(zh: "已识别并复制 ", en: "OCR copied ")
         static let ocrCopiedSuffix = L10nText(zh: " 段文字", en: " text blocks")
+        static let actionMore = L10nText(zh: "更多", en: "More")
+        static let actionOcrTable = L10nText(zh: "提取表格", en: "Extract table")
+        static let actionPrivacyOptions = L10nText(zh: "隐私遮挡选项", en: "Privacy options")
+        static let actionBeautifyPresets = L10nText(zh: "背景预设", en: "Background presets")
     }
 
     enum About {

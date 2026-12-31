@@ -124,6 +124,11 @@
 
                 <!-- Sidebar Footer -->
                 <StackPanel DockPanel.Dock="Bottom" VerticalAlignment="Bottom">
+                    <TextBlock x:Name="UnsavedDraftStatus" Visibility="Collapsed"
+                               Margin="{StaticResource PinSpace1Thickness}" TextWrapping="Wrap"
+                               FontSize="{StaticResource PinTypeCaptionSize}"
+                               Foreground="{DynamicResource PinTextPrimaryBrush}"
+                               AutomationProperties.LiveSetting="Polite" />
                     <Border x:Name="FeedbackPill"
                             Visibility="Collapsed"
                             CornerRadius="8"
@@ -748,8 +753,7 @@
                                       Content="启用自动备份"
                                       FontSize="13"
                                       FontWeight="SemiBold"
-                                      Foreground="{DynamicResource PinTextPrimaryBrush}"
-                                      Click="BackupAutoCheck_Click" />
+                                      Foreground="{DynamicResource PinTextPrimaryBrush}" />
                             <TextBlock x:Name="BackupAutoDesc"
                                        Text="应用运行期间定时检查；仅在到期且数据有变化时执行"
                                        FontSize="11.5"
@@ -764,11 +768,11 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
                                     <TextBlock x:Name="BackupIntervalTitle" Text="检查频率" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PinTextPrimaryBrush}" />
-                                    <ComboBox x:Name="BackupIntervalCombo" Margin="0,6,0,0" SelectionChanged="BackupPreferenceCombo_SelectionChanged" />
+                                    <ComboBox x:Name="BackupIntervalCombo" Margin="0,6,0,0" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
                                     <TextBlock x:Name="BackupVersionsTitle" Text="历史版本" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PinTextPrimaryBrush}" />
-                                    <ComboBox x:Name="BackupVersionsCombo" Margin="0,6,0,0" SelectionChanged="BackupPreferenceCombo_SelectionChanged" />
+                                    <ComboBox x:Name="BackupVersionsCombo" Margin="0,6,0,0" />
                                 </StackPanel>
                             </Grid>
                             <TextBlock x:Name="BackupAutoUnencryptedHint"
@@ -815,8 +819,7 @@
                                       FontSize="13"
                                       FontWeight="SemiBold"
                                       Margin="0,12,0,0"
-                                      Foreground="{DynamicResource PinTextPrimaryBrush}"
-                                      Click="BackupSavePassphraseCheck_Click" />
+                                      Foreground="{DynamicResource PinTextPrimaryBrush}" />
                             <TextBlock x:Name="BackupSavePassphraseDesc"
                                        FontSize="11.5"
                                        TextWrapping="Wrap"
@@ -825,10 +828,13 @@
                         </StackPanel>
                     </Border>
 
-                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
-                        <Button x:Name="BackupRunBtn" Style="{StaticResource PrimaryButtonStyle}" Content="立即备份" Click="BackupRunBtn_Click" />
-                        <Button x:Name="BackupRestoreBtn" Style="{StaticResource SecondaryButtonStyle}" Content="从备份恢复" Margin="8,0,0,0" Click="BackupRestoreBtn_Click" />
-                    </StackPanel>
+                    <WrapPanel Orientation="Horizontal" Margin="0,16,0,0">
+                        <Button x:Name="SaveBackupBtn" Style="{StaticResource PrimaryButtonStyle}"
+                                Click="SaveBackupBtn_Click" />
+                        <Button x:Name="BackupRunBtn" Style="{StaticResource SecondaryButtonStyle}" Content="立即备份" Margin="8,0,0,0" Click="BackupRunBtn_Click" />
+                        <Button x:Name="BackupRestoreBtn" Style="{StaticResource SecondaryButtonStyle}" Content="从备份恢复" Margin="8,0,0,0"
+                                ToolTipService.ShowOnDisabled="True" Click="BackupRestoreBtn_Click" />
+                    </WrapPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,12,0,0" VerticalAlignment="Center">
                         <TextBlock x:Name="BackupRestoreVersionTitle"
                                    Text="恢复版本"

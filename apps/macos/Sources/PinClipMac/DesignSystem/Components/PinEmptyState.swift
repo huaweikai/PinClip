@@ -10,6 +10,7 @@ final class PinEmptyStateView: NSView {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
+    private let actionButton = NSButton()
     private var wasHidden = true
 
     override init(frame frameRect: NSRect) {
@@ -51,7 +52,15 @@ final class PinEmptyStateView: NSView {
 
         stackContainer.addSubview(iconBadge)
         stackContainer.addSubview(titleLabel)
-        stackContainer.addSubview(subtitleLabel)
+        actionButton.bezelStyle = .rounded
+        actionButton.isHidden = true
+        let details = NSStackView(views: [subtitleLabel, actionButton])
+        details.orientation = .vertical
+        details.alignment = .centerX
+        details.spacing = DesignTokens.Space.s2
+        details.detachesHiddenViews = true
+        details.translatesAutoresizingMaskIntoConstraints = false
+        stackContainer.addSubview(details)
 
         NSLayoutConstraint.activate([
             stackContainer.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -70,10 +79,10 @@ final class PinEmptyStateView: NSView {
             titleLabel.leadingAnchor.constraint(equalTo: stackContainer.leadingAnchor),
             titleLabel.trailingAnchor.constraint(equalTo: stackContainer.trailingAnchor),
 
-            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
-            subtitleLabel.leadingAnchor.constraint(equalTo: stackContainer.leadingAnchor),
-            subtitleLabel.trailingAnchor.constraint(equalTo: stackContainer.trailingAnchor),
-            subtitleLabel.bottomAnchor.constraint(equalTo: stackContainer.bottomAnchor)
+            details.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
+            details.leadingAnchor.constraint(equalTo: stackContainer.leadingAnchor),
+            details.trailingAnchor.constraint(equalTo: stackContainer.trailingAnchor),
+            details.bottomAnchor.constraint(equalTo: stackContainer.bottomAnchor)
         ])
 
         refreshAppearance()
@@ -102,6 +111,13 @@ final class PinEmptyStateView: NSView {
         iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
         titleLabel.stringValue = title
         subtitleLabel.stringValue = subtitle
+    }
+
+    func setAction(title: String?, target: AnyObject? = nil, action: Selector? = nil) {
+        actionButton.title = title ?? ""
+        actionButton.target = target
+        actionButton.action = action
+        actionButton.isHidden = title == nil
     }
 
     func setVisible(_ visible: Bool) {

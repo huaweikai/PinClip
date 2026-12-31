@@ -21,6 +21,7 @@ final class ClipboardListContainerView: NSView {
 
     private let scrollView = NSScrollView()
     private let table = HoverTrackingTableView()
+    var isTableFocused: Bool { window?.firstResponder === table }
     private let coordinator: Coordinator
 
     /// ⭐2 Selection is a SINGLE overlay layer above the table — never painted per cell.

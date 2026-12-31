@@ -109,12 +109,14 @@ struct ClipboardDiffInput {
 
 final class ClipboardViewModel: ObservableObject {
     static let filterOrder = ["all", "text", "image", "file", "pinned"]
+    enum ResultsState: Equatable { case loading, ready, failed }
 
     @Published var query: String = "" {
         didSet {
             if query != oldValue {
                 pendingArrivalCheck = false
-                scheduleReload(debounced: true)
+                invalidateResults()
+                scheduleReload()
             }
         }
     }
@@ -122,11 +124,13 @@ final class ClipboardViewModel: ObservableObject {
         didSet {
             if filter != oldValue {
                 pendingArrivalCheck = false
+                invalidateResults()
                 reloadNow()
             }
         }
     }
     @Published private(set) var rows: [ClipRowPresentation] = []
+    @Published private(set) var resultsState: ResultsState = .loading
     @Published var selectedId: Int64?
     @Published private(set) var focusSearchTrigger: Int = 0
     @Published private(set) var isEditing: Bool = false
@@ -166,6 +170,7 @@ final class ClipboardViewModel: ObservableObject {
     private var pendingColdStagger = false
     private var pendingArrivalCheck = false
     private var isPasting = false
+    private var pendingFlashPaste: UUID?
     private var pendingFilePaste: UUID?
     private var deletingIds: Set<Int64> = []
 
@@ -198,7 +203,7 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func prepareForOpen() {
-        debounceWorkItem?.cancel()
+        invalidateResults()
         closePreview()
         isEditing = false
         isDiffOpen = false
@@ -214,7 +219,10 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func handleWillHide() {
+        debounceWorkItem?.cancel()
+        reloadGeneration &+= 1
         closePreview()
+        pendingFlashPaste = nil
         pendingFilePaste = nil
         isEditing = false
         isDiffOpen = false
@@ -226,12 +234,31 @@ final class ClipboardViewModel: ObservableObject {
         reloadNow()
     }
 
-    func scheduleReload(debounced: Bool) {
+    private func invalidateResults() {
         debounceWorkItem?.cancel()
-        if !debounced {
-            reloadNow()
-            return
+        reloadGeneration &+= 1
+        if pendingFlashPaste != nil || pendingFilePaste != nil {
+            pendingFlashPaste = nil
+            pendingFilePaste = nil
+            isPasting = false
         }
+        resultsState = .loading
+        if previewRow != nil { closePreview() }
+    }
+
+    func clearSearchAndFilters() {
+        query = ""
+        filter = "all"
+        focusSearchTrigger &+= 1
+    }
+
+    func retrySearch() {
+        invalidateResults()
+        reloadNow()
+        focusSearchTrigger &+= 1
+    }
+
+    private func scheduleReload() {
         let work = DispatchWorkItem { [weak self] in
             self?.reloadNow()
         }
@@ -249,13 +276,21 @@ final class ClipboardViewModel: ObservableObject {
         let clientRef = client
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let nextItems = (try? clientRef.listClipboard(query: q, filter: f, limit: 200, summaryOnly: true)) ?? []
+            let nextItems = try? clientRef.listClipboard(query: q, filter: f, limit: 200, summaryOnly: true)
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-            let built = nextItems.enumerated().map { idx, item in
+            let built = nextItems?.enumerated().map { idx, item in
                 Self.makePresentation(for: item, index: idx, nowMs: nowMs, highlightTerms: terms)
             }
             DispatchQueue.main.async {
                 guard let self, self.reloadGeneration == gen else { return }
+                guard let built else {
+                    self.rows = []
+                    self.selectedId = nil
+                    self.closePreview()
+                    self.pendingArrivalCheck = false
+                    self.resultsState = .failed
+                    return
+                }
                 let incomingIds = Set(built.map(\.id))
                 let shouldCheckArrival = self.pendingArrivalCheck && self.hasCompletedInitialLoad
                 let newIds: Set<Int64> = shouldCheckArrival ? incomingIds.subtracting(self.seenIds) : []
@@ -277,6 +312,7 @@ final class ClipboardViewModel: ObservableObject {
                         self.closePreview()
                     }
                 }
+                self.resultsState = .ready
 
                 if shouldColdStagger {
                     self.onColdStartLoaded?()
@@ -288,7 +324,7 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func moveSelection(delta: Int) {
-        guard !rows.isEmpty else { return }
+        guard resultsState == .ready, !rows.isEmpty else { return }
         guard let currentId = selectedId,
               let idx = rows.firstIndex(where: { $0.id == currentId }) else {
             selectedId = rows.first?.id
@@ -322,17 +358,20 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func paste(item: ClipItem) {
-        guard !isPasting else { return }
+        guard resultsState == .ready, !isPasting else { return }
         if item.isFile {
             pasteFiles(item)
             return
         }
         isPasting = true
+        let request = UUID()
+        pendingFlashPaste = request
         closePreview()
         PinMotion.haptic(.levelChange)
 
         let finishPaste: () -> Void = { [weak self] in
-            guard let self else { return }
+            guard let self, self.pendingFlashPaste == request else { return }
+            self.pendingFlashPaste = nil
             self.isPasting = false
             self.onDismiss(false)
             DispatchQueue.global(qos: .userInitiated).async { [weak client = self.client] in
@@ -584,7 +623,7 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func delete(item: ClipItem) {
-        guard !deletingIds.contains(item.id) else { return }
+        guard resultsState == .ready, !deletingIds.contains(item.id) else { return }
         deletingIds.insert(item.id)
 
         let commitDelete: () -> Void = { [weak self] in
@@ -669,7 +708,7 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     func pasteFilePaths(item: ClipItem) {
-        guard !isPasting, item.isFile else { return }
+        guard resultsState == .ready, !isPasting, item.isFile else { return }
         isPasting = true
         closePreview()
         PinMotion.haptic(.levelChange)
@@ -699,7 +738,7 @@ final class ClipboardViewModel: ObservableObject {
 
     /// Pastes user-edited text into the active app without touching history.
     func pasteEditedText(_ text: String) {
-        guard !isPasting, !text.isEmpty else { return }
+        guard resultsState == .ready, !isPasting, !text.isEmpty else { return }
         isPasting = true
         closePreview()
         PinMotion.haptic(.levelChange)
@@ -756,7 +795,8 @@ final class ClipboardViewModel: ObservableObject {
     }
 
     private var selectedRow: ClipRowPresentation? {
-        rows.first(where: { $0.id == selectedId }) ?? rows.first
+        guard resultsState == .ready else { return nil }
+        return rows.first(where: { $0.id == selectedId }) ?? rows.first
     }
 
     // MARK: - Smart Content Classification (computed once per reload, zero work in SwiftUI body)

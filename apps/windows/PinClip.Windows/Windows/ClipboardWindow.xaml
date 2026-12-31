@@ -65,7 +65,7 @@
                            VerticalAlignment="Center"
                            IsHitTestVisible="False"
                            FontSize="14"
-                           Foreground="{DynamicResource PinTextTertiaryBrush}"
+                         Foreground="{DynamicResource PinTextSecondaryBrush}"
                            Text="搜索剪贴板历史..." />
 
                 <Border x:Name="EscKeycapHint"
@@ -443,9 +443,14 @@
             </ListBox.ItemTemplate>
         </ListBox>
 
-        <controls:PinEmptyState x:Name="EmptyState"
-                                Grid.Row="2"
-                                Visibility="Collapsed" />
+        <StackPanel x:Name="EmptyStateHost" Grid.Row="2"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Visibility="Collapsed">
+            <controls:PinEmptyState x:Name="EmptyState" />
+            <Button x:Name="EmptyStateAction" Style="{StaticResource SecondaryButtonStyle}"
+                    HorizontalAlignment="Center" Margin="0,8,0,0"
+                    Click="EmptyStateAction_Click" />
+        </StackPanel>
 
         <!-- Minimal Keycap Footer -->
         <Border Grid.Row="3"
@@ -458,27 +463,35 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
-                    <Border Height="19" CornerRadius="4" Background="{DynamicResource PinKeycapBrush}" BorderBrush="{DynamicResource PinBorderBrush}" BorderThickness="1" Padding="5,0" Margin="0,0,4,0" VerticalAlignment="Center">
-                        <TextBlock Text="↵" FontSize="10.5" FontWeight="Medium" FontFamily="{StaticResource PinUiFont}" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource PinTextSecondaryBrush}" />
-                    </Border>
-                    <TextBlock x:Name="HintPaste" Text="粘贴" FontSize="10.5" Foreground="{DynamicResource PinTextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,9,0" />
+                <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <StackPanel Orientation="Horizontal">
+                        <Border Height="19" CornerRadius="4" Background="{DynamicResource PinKeycapBrush}" BorderBrush="{DynamicResource PinBorderBrush}" BorderThickness="1" Padding="5,0" Margin="0,0,4,0" VerticalAlignment="Center">
+                            <TextBlock Text="↵" FontSize="10.5" FontWeight="Medium" FontFamily="{StaticResource PinUiFont}" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                        </Border>
+                        <TextBlock x:Name="HintPaste" Text="粘贴" FontSize="10.5" Foreground="{DynamicResource PinTextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,9,0" />
+                    </StackPanel>
 
-                    <Border Height="19" CornerRadius="4" Background="{DynamicResource PinKeycapBrush}" BorderBrush="{DynamicResource PinBorderBrush}" BorderThickness="1" Padding="5,0" Margin="0,0,4,0" VerticalAlignment="Center">
-                        <TextBlock Text="Ctrl+1-9" FontSize="10" FontWeight="Medium" FontFamily="{StaticResource PinUiFont}" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource PinTextSecondaryBrush}" />
-                    </Border>
-                    <TextBlock x:Name="HintQuick" Text="秒贴" FontSize="10.5" Foreground="{DynamicResource PinTextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,9,0" />
+                    <StackPanel Orientation="Horizontal">
+                        <Border Height="19" CornerRadius="4" Background="{DynamicResource PinKeycapBrush}" BorderBrush="{DynamicResource PinBorderBrush}" BorderThickness="1" Padding="5,0" Margin="0,0,4,0" VerticalAlignment="Center">
+                            <TextBlock Text="Ctrl+1-9" FontSize="10" FontWeight="Medium" FontFamily="{StaticResource PinUiFont}" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                        </Border>
+                        <TextBlock x:Name="HintQuick" Text="秒贴" FontSize="10.5" Foreground="{DynamicResource PinTextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,9,0" />
+                    </StackPanel>
 
-                    <Border Height="19" CornerRadius="4" Background="{DynamicResource PinKeycapBrush}" BorderBrush="{DynamicResource PinBorderBrush}" BorderThickness="1" Padding="5,0" Margin="0,0,4,0" VerticalAlignment="Center">
-                        <TextBlock Text="Ctrl+Y" FontSize="10" FontWeight="Medium" FontFamily="{StaticResource PinUiFont}" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource PinTextSecondaryBrush}" />
-                    </Border>
-                    <TextBlock x:Name="HintLook" Text="预览" FontSize="10.5" Foreground="{DynamicResource PinTextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,9,0" />
+                    <StackPanel Orientation="Horizontal">
+                        <Border Height="19" CornerRadius="4" Background="{DynamicResource PinKeycapBrush}" BorderBrush="{DynamicResource PinBorderBrush}" BorderThickness="1" Padding="5,0" Margin="0,0,4,0" VerticalAlignment="Center">
+                            <TextBlock Text="Ctrl+Y" FontSize="10" FontWeight="Medium" FontFamily="{StaticResource PinUiFont}" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                        </Border>
+                        <TextBlock x:Name="HintLook" Text="预览" FontSize="10.5" Foreground="{DynamicResource PinTextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,9,0" />
+                    </StackPanel>
 
-                    <Border Height="19" CornerRadius="4" Background="{DynamicResource PinKeycapBrush}" BorderBrush="{DynamicResource PinBorderBrush}" BorderThickness="1" Padding="5,0" Margin="0,0,4,0" VerticalAlignment="Center">
-                        <TextBlock Text="Tab" FontSize="10" FontWeight="Medium" FontFamily="{StaticResource PinUiFont}" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource PinTextSecondaryBrush}" />
-                    </Border>
-                    <TextBlock x:Name="HintTab" Text="分类" FontSize="10.5" Foreground="{DynamicResource PinTextSecondaryBrush}" VerticalAlignment="Center" />
-                </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <Border Height="19" CornerRadius="4" Background="{DynamicResource PinKeycapBrush}" BorderBrush="{DynamicResource PinBorderBrush}" BorderThickness="1" Padding="5,0" Margin="0,0,4,0" VerticalAlignment="Center">
+                            <TextBlock Text="Ctrl+Tab" FontSize="10" FontWeight="Medium" FontFamily="{StaticResource PinUiFont}" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource PinTextSecondaryBrush}" />
+                        </Border>
+                        <TextBlock x:Name="HintTab" Text="分类" FontSize="10.5" Foreground="{DynamicResource PinTextSecondaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </WrapPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Button x:Name="PasteStackBtn"
@@ -501,7 +514,7 @@
         </Border>
 
         <!-- Quick Look Preview Overlay -->
-        <Grid x:Name="QuickLookOverlay"
+        <Grid x:Name="QuickLookOverlay" KeyboardNavigation.TabNavigation="Cycle"
               Grid.RowSpan="4"
               Visibility="Collapsed"
               Panel.ZIndex="20">

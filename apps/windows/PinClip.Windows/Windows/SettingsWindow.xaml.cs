@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.ComponentModel;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -37,6 +38,11 @@ public partial class SettingsWindow : Window
     private List<PackStatus> _packs = [];
     private bool _packsBusy;
     private bool _backupUiLoading;
+    private ClipboardSettings? _savedClipboardSettings;
+    private ShortcutConfig? _savedShortcuts;
+    private BackupConfig? _savedBackupSettings;
+    private long _backupVersionsRequest;
+    private bool _closeConfirmed;
     private List<string> _ignoredApps = [];
     private List<KnownAppItem> _knownApps = [];
     private List<GlossaryEntry> _glossaryEntries = [];
@@ -93,6 +99,8 @@ public partial class SettingsWindow : Window
         LoadAllState();
         RefreshLocalizedText();
         LoadBackupConfigIntoUi();
+        TrackDraftChanges();
+        UpdateDraftIndicators();
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -115,6 +123,93 @@ public partial class SettingsWindow : Window
         StopRecorderPulse();
         StopAboutAuroraFlow();
         base.OnClosed(e);
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_closeConfirmed && !ConfirmClose()) e.Cancel = true;
+        base.OnClosing(e);
+    }
+
+    internal bool ConfirmClose() =>
+        !HasUnsavedChanges || System.Windows.MessageBox.Show(
+            this, L10n.SettingsDiscardChangesMessage, L10n.SettingsDiscardChangesTitle,
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+
+    internal void CloseAfterConfirmation()
+    {
+        _closeConfirmed = true;
+        Close();
+    }
+
+    private bool HasUnsavedChanges => ClipboardDraftChanged || ShortcutsDraftChanged || BackupDraftChanged;
+
+    private bool ClipboardDraftChanged => _savedClipboardSettings is { } saved &&
+        ((IgnoreConcealedCheck.IsChecked == true) != saved.IgnoreConcealed ||
+         (IgnoreSecretsCheck.IsChecked == true) != saved.IgnoreSecrets ||
+         (IndexImageOcrCheck.IsChecked == true) != saved.IndexImageOcr ||
+         !_ignoredApps.SequenceEqual(saved.IgnoredApps ?? []) ||
+         !string.IsNullOrWhiteSpace(IgnoredAppInputBox.Text) ||
+         MaxItemsBox.Text.Trim() != saved.MaxItems.ToString() ||
+         RetentionDaysBox.Text.Trim() != saved.RetentionDays.ToString());
+
+    private bool ShortcutsDraftChanged => _savedShortcuts is { } saved &&
+        (ScClipboardBox.Text.Trim() != saved.Clipboard || ScTranslateBox.Text.Trim() != saved.Translate ||
+         ScShotAnnotateBox.Text.Trim() != saved.Screenshot || ScPinClipboardBox.Text.Trim() != saved.PinClipboard);
+
+    private bool BackupDraftChanged
+    {
+        get
+        {
+            if (_savedBackupSettings is not { } saved) return false;
+            var draft = ReadBackupConfigFromUi();
+            return !SameBackupDestination(draft, saved) || draft.IncludeImages != saved.IncludeImages ||
+                   draft.AutoEnabled != saved.AutoEnabled || draft.AutoIntervalMinutes != saved.AutoIntervalMinutes ||
+                   draft.VersionCount != saved.VersionCount || draft.SavePassphrase != saved.SavePassphrase ||
+                   (draft.SavePassphrase && !string.IsNullOrEmpty(BackupPassphraseBox.Password));
+        }
+    }
+
+    private bool BackupDestinationChanged => _savedBackupSettings is { } saved &&
+        !SameBackupDestination(ReadBackupConfigFromUi(), saved);
+
+    private static bool SameBackupDestination(BackupConfig left, BackupConfig right) =>
+        left.Url == right.Url && left.Username == right.Username &&
+        left.Password == right.Password && left.RemoteDir == right.RemoteDir;
+
+    private void TrackDraftChanges()
+    {
+        foreach (var field in new[] { MaxItemsBox, RetentionDaysBox, IgnoredAppInputBox,
+                     ScClipboardBox, ScTranslateBox, ScShotAnnotateBox, ScPinClipboardBox,
+                     BackupUrlBox, BackupUserBox, BackupRemoteDirBox })
+            field.TextChanged += (_, _) => UpdateDraftIndicators();
+
+        foreach (var field in new[] { BackupPasswordBox, BackupPassphraseBox })
+            field.PasswordChanged += (_, _) => UpdateDraftIndicators();
+
+        foreach (var check in new[] { IgnoreConcealedCheck, IgnoreSecretsCheck, IndexImageOcrCheck,
+                     BackupImagesCheck, BackupAutoCheck, BackupSavePassphraseCheck })
+        {
+            check.Checked += (_, _) => UpdateDraftIndicators();
+            check.Unchecked += (_, _) => UpdateDraftIndicators();
+        }
+
+        foreach (var combo in new[] { BackupIntervalCombo, BackupVersionsCombo })
+            combo.SelectionChanged += (_, _) => UpdateDraftIndicators();
+
+        BackupAutoCheck.Click += (_, _) => RefreshBackupStateUi();
+        BackupSavePassphraseCheck.Click += (_, _) => RefreshBackupStateUi();
+    }
+
+    private void UpdateDraftIndicators()
+    {
+        if (_suppressEvents || _backupUiLoading) return;
+        UnsavedDraftStatus.Visibility = HasUnsavedChanges ? Visibility.Visible : Visibility.Collapsed;
+        SaveBackupBtn.IsEnabled = BackupDraftChanged && !_backupBusy;
+        bool changedDestination = BackupDestinationChanged;
+        BackupRestoreVersionCombo.IsEnabled = !changedDestination && !_backupBusy;
+        BackupRestoreBtn.IsEnabled = !changedDestination && !_backupBusy;
+        BackupRestoreBtn.ToolTip = changedDestination ? L10n.SettingsBackupSaveDestinationFirst : null;
     }
 
     private void RefreshNavBadges()
@@ -321,6 +416,8 @@ public partial class SettingsWindow : Window
         RefreshBackupStateUi();
         BackupRunBtn.Content = L10n.SettingsBackupRun;
         BackupRestoreBtn.Content = L10n.SettingsBackupRestore;
+        SaveBackupBtn.Content = L10n.SettingsBackupSaveSettings;
+        UnsavedDraftStatus.Text = L10n.SettingsUnsavedChanges;
 
         AboutHeading.Text = L10n.SettingsTabAbout;        AboutVersionBadgeText.Text = displayVersion;
         AboutTaglineText.Text = L10n.AboutTagline;
@@ -370,6 +467,8 @@ public partial class SettingsWindow : Window
 
     private void LoadAllState()
     {
+        bool keepClipboardDraft = ClipboardDraftChanged;
+        bool keepShortcutsDraft = ShortcutsDraftChanged;
         _suppressEvents = true;
         var appSettings = _core.GetAppSettings();
         AutostartCheck.IsChecked = Win32Interop.GetAutostartEnabled();
@@ -377,32 +476,42 @@ public partial class SettingsWindow : Window
         PrivacyAvatarsCheck.IsChecked = appSettings.PrivacyRedactAvatars;
         PopulateCombos(appSettings);
 
-        IgnoreConcealedCheck.IsChecked = appSettings.Clipboard.IgnoreConcealed;
-        IgnoreSecretsCheck.IsChecked = appSettings.Clipboard.IgnoreSecrets;
-        IndexImageOcrCheck.IsChecked = appSettings.Clipboard.IndexImageOcr;
-        _ignoredApps = appSettings.Clipboard.IgnoredApps?.ToList() ?? [];
-        MaxItemsBox.Text = appSettings.Clipboard.MaxItems.ToString();
-        RetentionDaysBox.Text = appSettings.Clipboard.RetentionDays.ToString();
+        _savedClipboardSettings = appSettings.Clipboard;
+        if (!keepClipboardDraft)
+        {
+            IgnoreConcealedCheck.IsChecked = appSettings.Clipboard.IgnoreConcealed;
+            IgnoreSecretsCheck.IsChecked = appSettings.Clipboard.IgnoreSecrets;
+            IndexImageOcrCheck.IsChecked = appSettings.Clipboard.IndexImageOcr;
+            _ignoredApps = appSettings.Clipboard.IgnoredApps?.ToList() ?? [];
+            MaxItemsBox.Text = appSettings.Clipboard.MaxItems.ToString();
+            RetentionDaysBox.Text = appSettings.Clipboard.RetentionDays.ToString();
+        }
         RefreshKnownAppsAndChips();
 
-        ApplyShortcutsToUi(_core.GetShortcuts());
+        ApplyShortcutsToUi(_core.GetShortcuts(), keepShortcutsDraft);
         RenderPlugins(_core.ListTranslatorPlugins());
         RefreshPluginDebugLogs();
         RefreshPacks();
         _suppressEvents = false;
+        UpdateDraftIndicators();
     }
 
-    private void ApplyShortcutsToUi(ShortcutConfig shortcuts)
+    private void ApplyShortcutsToUi(ShortcutConfig shortcuts, bool keepDraft = false)
     {
-        ScClipboardBox.Text = shortcuts.Clipboard;
-        ScTranslateBox.Text = shortcuts.Translate;
-        ScShotAnnotateBox.Text = shortcuts.Screenshot;
-        ScPinClipboardBox.Text = shortcuts.PinClipboard;
+        _savedShortcuts = shortcuts;
+        if (!keepDraft)
+        {
+            ScClipboardBox.Text = shortcuts.Clipboard;
+            ScTranslateBox.Text = shortcuts.Translate;
+            ScShotAnnotateBox.Text = shortcuts.Screenshot;
+            ScPinClipboardBox.Text = shortcuts.PinClipboard;
+        }
 
         QuickClipHint.Text = shortcuts.Clipboard;
         QuickTransHint.Text = shortcuts.Translate;
         QuickShotTransHint.Text = "OCR";
         QuickShotHint.Text = shortcuts.Screenshot;
+        UpdateDraftIndicators();
     }
 
     private void PopulateCombos(AppSettingsSnapshot settings)
@@ -465,7 +574,7 @@ public partial class SettingsWindow : Window
         {
             RefreshHistory();
         }
-        if (tag == "backup")
+        if (tag == "backup" && _savedBackupSettings is null)
         {
             LoadBackupConfigIntoUi();
         }
@@ -681,6 +790,7 @@ public partial class SettingsWindow : Window
             btn.Click += (_, _) => ToggleKnownAppIgnored(captured);
             KnownAppsWrap.Children.Add(btn);
         }
+        UpdateDraftIndicators();
     }
 
     private void AddIgnoredAppBtn_Click(object sender, RoutedEventArgs e)
@@ -719,6 +829,7 @@ public partial class SettingsWindow : Window
                 MaxItems = maxItems,
                 RetentionDays = retentionDays
             });
+            _savedClipboardSettings = saved;
             IgnoreConcealedCheck.IsChecked = saved.IgnoreConcealed;
             IgnoreSecretsCheck.IsChecked = saved.IgnoreSecrets;
             IndexImageOcrCheck.IsChecked = saved.IndexImageOcr;
@@ -776,6 +887,7 @@ public partial class SettingsWindow : Window
 
     private void ShortcutBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Tab && (Keyboard.Modifiers == ModifierKeys.None || Keyboard.Modifiers == ModifierKeys.Shift)) return;
         e.Handled = true;
         if (sender is not System.Windows.Controls.TextBox tb) return;
 
@@ -1279,7 +1391,10 @@ public partial class SettingsWindow : Window
             }
             finally { _backupUiLoading = false; }
             PopulateBackupPreferenceCombos(cfg.AutoIntervalMinutes, cfg.VersionCount);
+            _savedBackupSettings = ReadBackupConfigFromUi();
+            UpdateDraftIndicators();
             RefreshBackupStateUi();
+            ResetBackupRestoreVersions();
             RefreshBackupRestoreVersionsAsync();
         }
         catch { /* backup config is best-effort UI state */ }
@@ -1339,15 +1454,17 @@ public partial class SettingsWindow : Window
 
     private async void RefreshBackupRestoreVersionsAsync()
     {
+        long request = ++_backupVersionsRequest;
         try
         {
             var versions = await _core.ListBackupVersionsAsync();
+            if (request != _backupVersionsRequest) return;
             var prevSuppress = _suppressEvents;
             _suppressEvents = true;
             try
             {
-                BackupRestoreVersionCombo.Items.Clear();
-                BackupRestoreVersionCombo.Items.Add(new ChoiceItem("", L10n.SettingsBackupPickVersionLatest));
+                string selectedVersion = (BackupRestoreVersionCombo.SelectedItem as ChoiceItem)?.Value ?? "";
+                ResetBackupRestoreVersions();
                 foreach (var v in versions)
                 {
                     if (v.Latest) continue;
@@ -1357,7 +1474,7 @@ public partial class SettingsWindow : Window
                     if (v.Size.HasValue) label += $" · {FormatBackupBytes(v.Size.Value)}";
                     BackupRestoreVersionCombo.Items.Add(new ChoiceItem(v.Name, label));
                 }
-                BackupRestoreVersionCombo.SelectedIndex = 0;
+                SelectComboByValue(BackupRestoreVersionCombo, selectedVersion);
             }
             finally { _suppressEvents = prevSuppress; }
         }
@@ -1367,9 +1484,14 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private BackupConfig SaveBackupConfigFromUi()
+    private void ResetBackupRestoreVersions()
     {
-        var cfg = new BackupConfig
+        BackupRestoreVersionCombo.Items.Clear();
+        BackupRestoreVersionCombo.Items.Add(new ChoiceItem("", L10n.SettingsBackupPickVersionLatest));
+        BackupRestoreVersionCombo.SelectedIndex = 0;
+    }
+
+    private BackupConfig ReadBackupConfigFromUi() => new()
         {
             Url = BackupUrlBox.Text.Trim(),
             Username = BackupUserBox.Text.Trim(),
@@ -1381,6 +1503,11 @@ public partial class SettingsWindow : Window
             AutoIntervalMinutes = uint.TryParse((BackupIntervalCombo.SelectedItem as ChoiceItem)?.Value, out var iv) ? iv : 1440u,
             VersionCount = uint.TryParse((BackupVersionsCombo.SelectedItem as ChoiceItem)?.Value, out var vc) ? vc : 5u,
         };
+
+    private BackupConfig SaveBackupConfigFromUi()
+    {
+        var cfg = ReadBackupConfigFromUi();
+        bool changedDestination = _savedBackupSettings is not { } previous || !SameBackupDestination(cfg, previous);
         var passphrase = string.IsNullOrEmpty(BackupPassphraseBox.Password) ? null : BackupPassphraseBox.Password;
         var saved = _core.SaveBackupConfig(cfg, passphrase);
         if (saved.SavePassphrase && !string.IsNullOrEmpty(BackupPassphraseBox.Password))
@@ -1395,36 +1522,26 @@ public partial class SettingsWindow : Window
         BackupAutoCheck.IsChecked = saved.AutoEnabled;
         BackupSavePassphraseCheck.IsChecked = saved.SavePassphrase;
         PopulateBackupPreferenceCombos(saved.AutoIntervalMinutes, saved.VersionCount);
+        _savedBackupSettings = ReadBackupConfigFromUi();
+        if (changedDestination)
+        {
+            ResetBackupRestoreVersions();
+            RefreshBackupRestoreVersionsAsync();
+        }
+        UpdateDraftIndicators();
         RefreshBackupStateUi();
         return saved;
     }
 
-    private void BackupAutoCheck_Click(object sender, RoutedEventArgs e)
+    private void SaveBackupBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_backupUiLoading || _backupBusy) return;
-        PersistBackupPreferencesFromUi();
-    }
-
-    private void BackupPreferenceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_backupUiLoading || _suppressEvents) return;
-        PersistBackupPreferencesFromUi();
-    }
-
-    private void BackupSavePassphraseCheck_Click(object sender, RoutedEventArgs e)
-    {
-        if (_backupUiLoading || _backupBusy) return;
-        PersistBackupPreferencesFromUi();
-        if (BackupSavePassphraseCheck.IsChecked == true && !string.IsNullOrEmpty(BackupPassphraseBox.Password))
+        if (_backupBusy) return;
+        try
         {
-            BackupPassphraseBox.Password = "";
+            SaveBackupConfigFromUi();
+            BackupStatusText.Text = L10n.SettingsBackupSettingsSaved;
+            ShowStatus(L10n.SettingsBackupSettingsSaved);
         }
-        RefreshBackupStateUi();
-    }
-
-    private void PersistBackupPreferencesFromUi()
-    {
-        try { SaveBackupConfigFromUi(); }
         catch (Exception ex)
         {
             BackupStatusText.Text = L10n.SettingsBackupErrorPrefix + ex.Message;
@@ -1458,8 +1575,8 @@ public partial class SettingsWindow : Window
         }
 
         _backupBusy = true;
+        UpdateDraftIndicators();
         BackupRunBtn.IsEnabled = false;
-        BackupRestoreBtn.IsEnabled = false;
         BackupStatusText.Text = L10n.SettingsBackupStatusRunning;
         try
         {
@@ -1479,22 +1596,15 @@ public partial class SettingsWindow : Window
         finally
         {
             _backupBusy = false;
+            UpdateDraftIndicators();
             BackupRunBtn.IsEnabled = true;
-            BackupRestoreBtn.IsEnabled = true;
         }
     }
 
     private async void BackupRestoreBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_backupBusy) return;
-        BackupConfig cfg;
-        try { cfg = SaveBackupConfigFromUi(); }
-        catch (Exception ex)
-        {
-            BackupStatusText.Text = L10n.SettingsBackupRestoreErrorPrefix + ex.Message;
-            return;
-        }
-        if (string.IsNullOrWhiteSpace(cfg.Url))
+        if (_backupBusy || BackupDestinationChanged) return;
+        if (string.IsNullOrWhiteSpace(BackupUrlBox.Text))
         {
             BackupStatusText.Text = L10n.SettingsBackupErrorNoUrl;
             return;
@@ -1507,10 +1617,16 @@ public partial class SettingsWindow : Window
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes) return;
+        try { SaveBackupConfigFromUi(); }
+        catch (Exception ex)
+        {
+            BackupStatusText.Text = L10n.SettingsBackupRestoreErrorPrefix + ex.Message;
+            return;
+        }
 
         _backupBusy = true;
+        UpdateDraftIndicators();
         BackupRunBtn.IsEnabled = false;
-        BackupRestoreBtn.IsEnabled = false;
         BackupStatusText.Text = L10n.SettingsBackupStatusRestoring;
         try
         {
@@ -1536,8 +1652,8 @@ public partial class SettingsWindow : Window
         finally
         {
             _backupBusy = false;
+            UpdateDraftIndicators();
             BackupRunBtn.IsEnabled = true;
-            BackupRestoreBtn.IsEnabled = true;
         }
     }
 

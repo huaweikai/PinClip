@@ -256,7 +256,7 @@ public static class L10n
     public static string ClipboardFilterFile => I18n.T("文件", "File");
     public static string ClipboardFilterPinned => I18n.T("置顶", "Pinned");
     public static string ClipboardEmpty => I18n.T("暂无剪贴板记录", "No clipboard history yet");
-    public static string ClipboardFooterHint => I18n.T("↵ 粘贴 · ↑↓ 选择 · Tab 分类 · ⌘P 置顶 · Esc 关闭", "↵ Paste · ↑↓ Select · Tab Filter · ⌘P Pin · Esc Hide");
+    public static string ClipboardFooterHint => I18n.T("↵ 粘贴 · ↑↓ 选择 · ⌃Tab 分类 · ⌘P 置顶 · Esc 关闭", "↵ Paste · ↑↓ Select · ⌃Tab Filter · ⌘P Pin · Esc Hide");
     public static string ClipboardClearUnpinned => I18n.T("清空未置顶", "Clear");
     public static string ClipboardKindImage => I18n.T("图片", "Image");
     public static string ClipboardKindColor => I18n.T("颜色", "Color");
@@ -413,7 +413,7 @@ public static class L10n
     public static string ClipboardDeleted => I18n.T("已删除", "Deleted");
     public static string ClipboardEmptyHint => I18n.T("复制任意内容，历史记录会出现在这里", "Copy anything — your history shows up here");
     public static string ClipboardNoResult => I18n.T("没有匹配的记录", "No matching items");
-    public static string ClipboardNoResultHint => I18n.T("没有匹配的记录，换个关键词试试", "No matching items — try another keyword");
+    public static string ClipboardNoResultHint => I18n.T("试试其他关键词，或清除筛选。", "Try another query or clear the filters.");
     public static string SettingsMotionTitle => I18n.T("动效强度", "Motion Intensity");
     public static string SettingsMotionDesc => I18n.T("调节窗口弹出、指示器滑动与微动效强度", "Adjust window springs, indicator slides, and micro-interactions");
     public static string SettingsMotionFull => I18n.T("完整", "Full");
@@ -657,9 +657,20 @@ public static class L10n
     public static string ClipboardAnnotateImage => I18n.T("标注 / 隐私打码", "Annotate / Redact");
     public static string ClipboardAnnotateTooltipMac => I18n.T("打开标注编辑器 / 一键隐私打码 (⌘E)", "Open annotation editor / privacy redact (⌘E)");
     public static string ClipboardAnnotateTooltipWin => I18n.T("打开标注编辑器 / 一键隐私打码 (Ctrl+E)", "Open annotation editor / privacy redact (Ctrl+E)");
+    public static string ClipboardLoading => I18n.T("正在搜索历史…", "Searching history…");
+    public static string ClipboardLoadFailed => I18n.T("无法加载剪贴板历史", "Couldn’t load clipboard history");
+    public static string ClipboardLoadFailedHint => I18n.T("请重试。", "Try loading it again.");
+    public static string ClipboardRetry => I18n.T("重试", "Retry");
+    public static string ClipboardClearFilters => I18n.T("清除搜索和筛选", "Clear search and filters");
+    public static string ClipboardSearchField => I18n.T("搜索剪贴板历史", "Search clipboard history");
+    public static string ClipboardClearSearch => I18n.T("清除搜索", "Clear search");
     public static string CaptureHintSilentOcr => I18n.T("截图提字 (OCR)：单击窗口或拖拽框选 · 松手即识别并复制 · Esc 取消", "Screenshot OCR: Click window or drag to select · Auto-copies text · Esc to cancel");
     public static string CaptureOcrCopiedPrefix => I18n.T("已识别并复制 ", "OCR copied ");
     public static string CaptureOcrCopiedSuffix => I18n.T(" 段文字", " text blocks");
+    public static string CaptureActionMore => I18n.T("更多", "More");
+    public static string CaptureActionOcrTable => I18n.T("提取表格", "Extract table");
+    public static string CaptureActionPrivacyOptions => I18n.T("隐私遮挡选项", "Privacy options");
+    public static string CaptureActionBeautifyPresets => I18n.T("背景预设", "Background presets");
     public static string TranslateSpeakSource => I18n.T("朗读原文", "Speak Source");
     public static string TranslateSpeakResult => I18n.T("朗读译文", "Speak Result");
     public static string TranslateSpeakStop => I18n.T("停止朗读", "Stop Speaking");
@@ -697,6 +708,12 @@ public static class L10n
     public static string TranslateStreaming => I18n.T("正在流式输出...", "Streaming...");
     public static string SettingsPluginEditJson => I18n.T("编辑 JSON", "Edit JSON");
     public static string SettingsPluginEditJsonLoaded => I18n.T("已加载到下方插件 JSON 编辑器，修改后点击「安装 / 更新」即可生效", "Loaded into the Plugin JSON Editor below — edit and click Install / Update to apply");
+    public static string SettingsUnsavedChanges => I18n.T("有未保存的更改", "Unsaved changes");
+    public static string SettingsDiscardChangesTitle => I18n.T("放弃未保存的更改？", "Discard unsaved changes?");
+    public static string SettingsDiscardChangesMessage => I18n.T("关闭窗口后，未保存的设置将丢失。", "Your unsaved settings will be lost if you close this window.");
+    public static string SettingsBackupSaveSettings => I18n.T("保存备份设置", "Save backup settings");
+    public static string SettingsBackupSettingsSaved => I18n.T("已保存备份设置", "Backup settings saved");
+    public static string SettingsBackupSaveDestinationFirst => I18n.T("请先保存新的备份位置，再进行恢复。", "Save the new backup location before restoring.");
 }
 
 public static class DesignTokens

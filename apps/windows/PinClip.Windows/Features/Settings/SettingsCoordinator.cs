@@ -31,5 +31,6 @@ internal sealed class SettingsCoordinator(PinClipClient core, GlobalHotkeyServic
 
     public void RefreshLocalizedText() => _window?.RefreshLocalizedText();
 
-    public void Close() => _window?.Close();
+    public bool ConfirmClose() => _window?.ConfirmClose() ?? true;
+    public void Close() => _window?.CloseAfterConfirmation();
 }

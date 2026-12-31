@@ -58,6 +58,7 @@ final class ClipboardPanelController {
             locale: locale
         )
         panel.contentView = contentView
+        panel.autorecalculatesKeyViewLoop = true
         panel.onEscape = { [weak self] in
             self?.viewModel?.handleEscape()
         }
@@ -177,6 +178,8 @@ final class ClipboardPanelController {
                 return event
             }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let fromSearch = self.rootView?.isSearchFocused == true
+            let fromTable = self.rootView?.isTableFocused == true
 
             // ⌘1 - ⌘9 instant paste of top 9 visible items
             if mods == .command {
@@ -192,19 +195,20 @@ final class ClipboardPanelController {
             }
 
             switch Int(event.keyCode) {
-            case kVK_DownArrow:
+            case kVK_DownArrow where fromSearch:
                 vm.moveSelection(delta: 1)
                 return nil
-            case kVK_UpArrow:
+            case kVK_UpArrow where fromSearch:
                 vm.moveSelection(delta: -1)
                 return nil
-            case kVK_Tab:
+            case kVK_Tab where mods == .control || mods == [.control, .shift]:
                 vm.cycleFilter(reverse: mods.contains(.shift))
                 return nil
             case kVK_Escape:
                 vm.handleEscape()
                 return nil
-            case kVK_Return, kVK_ANSI_KeypadEnter:
+            case kVK_Return where fromSearch || fromTable,
+                 kVK_ANSI_KeypadEnter where fromSearch || fromTable:
                 let returnModifiers = mods.intersection([.shift, .command, .option, .control])
                 if returnModifiers == .shift, vm.pasteSelectedFilePaths() {
                     return nil
@@ -223,7 +227,7 @@ final class ClipboardPanelController {
             case kVK_ANSI_Y where mods.contains(.command):
                 vm.togglePreviewForSelected()
                 return nil
-            case kVK_Space where mods.isEmpty && vm.query.isEmpty:
+            case kVK_Space where fromSearch && mods.isEmpty && vm.query.isEmpty:
                 if let editor = self.panel?.firstResponder as? NSTextView, !editor.string.isEmpty {
                     return event
                 }
@@ -238,7 +242,7 @@ final class ClipboardPanelController {
             case kVK_ANSI_P where mods.contains(.command):
                 vm.togglePinSelected()
                 return nil
-            case kVK_Delete where mods.contains(.command):
+            case kVK_Delete where fromTable && mods == .command:
                 vm.deleteSelected()
                 return nil
             default:

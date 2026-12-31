@@ -60,6 +60,8 @@ static class Program
     {
         CheckEditableAnnotationGeometry();
         CheckPrivacyMaskCopyAndExport();
+        CheckCompactCaptureToolbar(core);
+        CheckSettingsDraftNavigation(core);
         await CheckCoreEventDispatchAsync(core);
         await RunClipboardTestsAsync(core);
         CheckRejectedPinOwnership(core, tempDir);
@@ -225,6 +227,24 @@ static class Program
         var rows = Enumerable.Range(1, 32).Select(i => ClipCardItem.Create(
             new ClipItem { Id = i, Content = $"row{i}", ContentTruncated = i == 1 },
             i - 1, DateTimeOffset.UtcNow, cache)).ToList();
+
+        Task Reload() => (Task)type.GetMethod("ReloadItemsAsync", flags)!.Invoke(window, [])!;
+        await Reload();
+        type.GetField("_rows", flags)!.SetValue(window, rows);
+        Control<TextBox>("SearchBox").Text = "query with no fixture matches";
+        Check(!Control<ListBox>("ClipListBox").IsEnabled, "Old rows stayed interactive during search");
+        Invoke("PasteAtIndex", 0);
+        ((DispatcherTimer)type.GetField("_pasteHideTimer", flags)!.GetValue(window)!).Stop();
+        Check(type.GetField("_pendingPaste", flags)!.GetValue(window) is null, "Search queued a paste from stale rows");
+        Control<TextBox>("SearchBox").Clear();
+        Control<PinSegmented>("FilterSegment").SelectedKey = "image";
+        await Reload();
+        Check(Equals(Control<Button>("EmptyStateAction").Content, PinClip.Windows.Generated.L10n.ClipboardClearFilters),
+            "An empty image filter did not offer to clear filters");
+        Control<Button>("EmptyStateAction").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Reload();
+        Check(Control<PinSegmented>("FilterSegment").SelectedKey == "all", "Empty-state action did not reset the filter");
+
         type.GetField("_rows", flags)!.SetValue(window, rows);
         var copy = Control<Button>("DiffCopyBtn");
         var pin = Control<Button>("DiffPinBtn");
@@ -277,7 +297,14 @@ static class Program
         window.ShowActivated = false;
         window.Show();
         Invoke("OpenPreview", rows[0]);
+        var pendingPaste = type.GetField("_pendingPaste", flags)!;
+        var pasteTimer = (DispatcherTimer)type.GetField("_pasteHideTimer", flags)!.GetValue(window)!;
+        pendingPaste.SetValue(window, (rows[0].Id, true, (string?)null));
+        pasteTimer.Start();
         window.HideForCapture();
+        bool pasteCanceled = !pasteTimer.IsEnabled && pendingPaste.GetValue(window) is null;
+        pasteTimer.Stop();
+        Check(pasteCanceled, "Hiding the clipboard left a delayed paste active");
         var trim = (DispatcherTimer)type.GetField("_hideTrimTimer", flags)!.GetValue(window)!;
         var cleanup = (DispatcherTimer)type.GetField("_idleCleanupTimer", flags)!.GetValue(window)!;
         Check(!window.IsVisible && Control<Grid>("QuickLookOverlay").Visibility == Visibility.Collapsed,
@@ -285,6 +312,53 @@ static class Program
         Check(trim.IsEnabled && cleanup.IsEnabled, "Capture hide must schedule clipboard cleanup");
         window.Close();
         Check(!trim.IsEnabled && !cleanup.IsEnabled, "Closing the clipboard left cleanup timers active");
+    }
+
+    static void CheckCompactCaptureToolbar(PinClipClient core)
+    {
+        const double width = 360;
+        const double height = 480;
+        var bitmap = new WriteableBitmap(360, 480, 96, 96, PixelFormats.Bgra32, null);
+        var overlay = new ScreenshotOverlayWindow(core,
+            new FrozenMonitorCapture(IntPtr.Zero, 0, 0, 360, 480, bitmap), [], "annotate");
+        overlay.UpdateFloatingToolbars(new Rect(80, 50, 150, 120), width, height);
+        var root = (Grid)overlay.FindName("RootGrid");
+        root.Measure(new Size(width, height));
+        root.Arrange(new Rect(0, 0, width, height));
+        foreach (var name in new[] { "CopyBtn", "SaveBtn", "PinBtn", "MoreBtn", "OcrBtn" })
+        {
+            var button = (Button)overlay.FindName(name);
+            var position = button.TranslatePoint(new Point(), root);
+            Check(button.ActualWidth > 0 && position.X >= 0 && position.X + button.ActualWidth <= width,
+                $"{name} is cut off on a narrow capture surface");
+        }
+        overlay.Close();
+    }
+
+    static void CheckSettingsDraftNavigation(PinClipClient core)
+    {
+        using var hotkeys = new GlobalHotkeyService();
+        var window = new SettingsWindow(core, hotkeys);
+        var backup = (RadioButton)window.FindName("NavBackup");
+        var general = (RadioButton)window.FindName("NavGeneral");
+        var address = (TextBox)window.FindName("BackupUrlBox");
+        var unsaved = (TextBlock)window.FindName("UnsavedDraftStatus");
+        var save = (Button)window.FindName("SaveBackupBtn");
+        var restore = (Button)window.FindName("BackupRestoreBtn");
+        var versions = (ComboBox)window.FindName("BackupRestoreVersionCombo");
+        string original = address.Text;
+        backup.IsChecked = true;
+        address.Text = "https://example.invalid/backup-draft";
+        general.IsChecked = true;
+        backup.IsChecked = true;
+        Check(address.Text == "https://example.invalid/backup-draft" && core.GetBackupConfig().Url == original,
+            "Backup draft was lost or saved simply by changing pages");
+        Check(unsaved.Visibility == Visibility.Visible && save.IsEnabled, "Backup draft has no save feedback");
+        Check(!restore.IsEnabled && !versions.IsEnabled, "A changed backup server still offered previous restore versions");
+        address.Text = original;
+        Check(unsaved.Visibility == Visibility.Collapsed && !save.IsEnabled, "Restoring saved values left a stale draft");
+        Check(restore.IsEnabled && versions.IsEnabled, "Reverting the connection did not restore version selection");
+        window.Close();
     }
 
     sealed class FakeScrollBackend(string tempDir) : IScrollCaptureBackend

@@ -338,7 +338,7 @@ public partial class App : System.Windows.Application
 
     public void ExitApplication()
     {
-        if (_isExiting) return;
+        if (_isExiting || _settings?.ConfirmClose() == false) return;
         _isExiting = true;
         Core.PasteStackChanged -= OnPasteStackChanged;
         _autoBackupTimer?.Dispose();

@@ -43,7 +43,7 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     private let footerPasteHint = FooterHintView(key: "↵")
     private let footerQuickHint = FooterHintView(key: "⌘1-9")
     private let footerLookHint = FooterHintView(key: "⌘Y")
-    private let footerFilterHint = FooterHintView(key: "Tab")
+    private let footerFilterHint = FooterHintView(key: "⌃Tab")
     private let pasteStackButton = NSButton()
     private let clearUnpinnedButton = NSButton()
 
@@ -92,6 +92,9 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
         guard vm?.isDiffOpen != true else { return }
         window?.makeFirstResponder(searchField)
     }
+
+    var isSearchFocused: Bool { searchField.currentEditor() != nil || window?.firstResponder === searchField }
+    var isTableFocused: Bool { listView.isTableFocused }
 
     func teardown() {
         cancellables.removeAll()
@@ -502,6 +505,12 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
             }
             .store(in: &cancellables)
 
+        vm.$resultsState
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.syncListAndCounts() }
+            .store(in: &cancellables)
+
         vm.$selectedId
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -746,8 +755,9 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     private func syncListAndCounts() {
         guard let vm else { return }
         let rows = vm.rows
-        countPill.setCount(rows.count)
-        let isEmpty = rows.isEmpty
+        let ready = vm.resultsState == .ready
+        countPill.setCount(ready ? rows.count : 0)
+        let isEmpty = rows.isEmpty || !ready
         if isEmpty {
             updateEmptyStateCopy()
         }
@@ -762,22 +772,39 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     }
 
     private func updateEmptyStateCopy() {
-        let isSearchingOrFiltering = !(vm?.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-            || (vm?.filter ?? "all") != "all"
-        if isSearchingOrFiltering {
+        guard let vm else { return }
+        let isSearchingOrFiltering = !vm.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || vm.filter != "all"
+        switch vm.resultsState {
+        case .loading:
+            emptyStateView.configure(symbol: PinClipIcons.search, title: locale.str(L10n.Clipboard.loading), subtitle: "")
+            emptyStateView.setAction(title: nil)
+        case .failed:
+            emptyStateView.configure(
+                symbol: PinClipIcons.search,
+                title: locale.str(L10n.Clipboard.loadFailed),
+                subtitle: locale.str(L10n.Clipboard.loadFailedHint)
+            )
+            emptyStateView.setAction(title: locale.str(L10n.Clipboard.retry), target: self, action: #selector(retrySearch))
+        case .ready where isSearchingOrFiltering:
             emptyStateView.configure(
                 symbol: PinClipIcons.search,
                 title: locale.str(L10n.Clipboard.noResult),
                 subtitle: locale.str(L10n.Clipboard.noResultHint)
             )
-        } else {
+            emptyStateView.setAction(title: locale.str(L10n.Clipboard.clearFilters), target: self, action: #selector(clearSearchAndFilters))
+        case .ready:
             emptyStateView.configure(
                 symbol: PinClipIcons.clipboard,
                 title: locale.str(L10n.Clipboard.empty),
                 subtitle: locale.str(L10n.Clipboard.emptyHint)
             )
+            emptyStateView.setAction(title: nil)
         }
     }
+
+    @objc private func retrySearch() { vm?.retrySearch() }
+    @objc private func clearSearchAndFilters() { vm?.clearSearchAndFilters() }
 
     private func syncPreviewOverlay(
         row: ClipRowPresentation?,
@@ -911,7 +938,10 @@ final class ClipboardPanelNSView: NSView, NSTextFieldDelegate {
     }
 
     private func refreshLocalizedStrings() {
-        searchField.placeholderString = locale.str(L10n.Clipboard.searchPlaceholder)
+        searchField.placeholderString = locale.str(L10n.Clipboard.searchField)
+        searchField.toolTip = locale.str(L10n.Clipboard.searchPlaceholder)
+        searchField.setAccessibilityLabel(locale.str(L10n.Clipboard.searchField))
+        clearQueryButton.setAccessibilityLabel(locale.str(L10n.Clipboard.clearSearch))
         filterButtons["all"]?.setTitle(locale.str(L10n.Clipboard.filterAll))
         filterButtons["text"]?.setTitle(
             locale.str(L10n.Clipboard.filterText),

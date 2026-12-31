@@ -264,17 +264,19 @@ public partial class ScreenshotOverlayWindow : Window
         UndoBtn.ToolTip = L10n.EditorUndoWin;
         RedoBtn.ToolTip = L10n.EditorRedoWin;
         BeautifyBtn.ToolTip = L10n.CaptureActionBeautify;
-        QrBtn.ToolTip = L10n.CaptureActionQr;
         PrivacyBtn.ToolTip = L10n.CaptureActionPrivacy;
-        RecordBtn.ToolTip = L10n.CaptureActionRecord;
-        ScrollBtn.ToolTip = L10n.CaptureActionScroll;
         PinBtn.ToolTip = $"{L10n.CaptureActionPin} (P)";
         OcrBtn.ToolTip = L10n.CaptureActionOcr;
-        TranslateBtn.ToolTip = $"{L10n.CaptureActionTranslate} (T)";
         SaveBtn.ToolTip = $"{L10n.CaptureActionSave} (Ctrl+S)";
         CancelBtn.ToolTip = $"{L10n.CaptureActionCancel} (Esc)";
+        MoreBtnLabel.Text = L10n.CaptureActionMore;
+        MoreBtn.ToolTip = L10n.CaptureActionMore;
         CopyBtnLabel.Text = L10n.CaptureActionCopy;
         CopyBtn.ToolTip = $"{L10n.CaptureActionCopy} (Enter)";
+        foreach (var button in ActionTools.Children.OfType<Button>())
+        {
+            System.Windows.Automation.AutomationProperties.SetName(button, (string)button.ToolTip);
+        }
     }
 
     private void SeedInitialHoverState()
@@ -601,7 +603,7 @@ public partial class ScreenshotOverlayWindow : Window
         }
 
         UpdateResizeHandles(showHandles ? cutout : Rect.Empty);
-        UpdateFloatingToolbars(showToolbars ? cutout : Rect.Empty);
+        UpdateFloatingToolbars(showToolbars ? cutout : Rect.Empty, fullW, fullH);
 
         if (showMagnifier)
         {
@@ -703,7 +705,7 @@ public partial class ScreenshotOverlayWindow : Window
         }
     }
 
-    private void UpdateFloatingToolbars(Rect rect)
+    internal void UpdateFloatingToolbars(Rect rect, double fullW, double fullH)
     {
         if (rect.IsEmpty || rect.Width < 8 || rect.Height < 8)
         {
@@ -714,13 +716,13 @@ public partial class ScreenshotOverlayWindow : Window
             return;
         }
 
-        double fullW = Math.Max(1, ActualWidth);
-        double fullH = Math.Max(1, ActualHeight);
-
         bool actionBarAppearing = !_actionBarShown;
         ActionBar.Visibility = Visibility.Visible;
         _actionBarShown = true;
-        ActionBar.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        const double screenInset = DesignTokens.Space.S2;
+        var available = new System.Windows.Size(Math.Max(1, fullW - screenInset * 2), double.PositiveInfinity);
+        ActionBar.MaxWidth = available.Width;
+        ActionBar.Measure(available);
         double barW = ActionBar.DesiredSize.Width;
         double barH = ActionBar.DesiredSize.Height;
 
@@ -732,7 +734,8 @@ public partial class ScreenshotOverlayWindow : Window
         double styleH = 0;
         if (showStyle)
         {
-            StyleBar.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            StyleBar.MaxWidth = available.Width;
+            StyleBar.Measure(available);
             styleW = StyleBar.DesiredSize.Width;
             styleH = StyleBar.DesiredSize.Height;
         }
@@ -2282,14 +2285,14 @@ public partial class ScreenshotOverlayWindow : Window
     {
         e.Handled = true;
         var menu = new ContextMenu();
-        var tsv = new MenuItem { Header = L10n.PinCopyTableTsv };
-        tsv.Click += (_, _) => PerformOcrTable(markdown: false);
-        var md = new MenuItem { Header = L10n.PinCopyTableMd };
-        md.Click += (_, _) => PerformOcrTable(markdown: true);
-        menu.Items.Add(tsv);
-        menu.Items.Add(md);
-        menu.PlacementTarget = OcrBtn;
-        menu.IsOpen = true;
+        AddTableOcrItems(menu.Items);
+        OpenActionMenu(OcrBtn, menu);
+    }
+
+    private void AddTableOcrItems(ItemCollection items)
+    {
+        AddActionItem(items, L10n.PinCopyTableTsv, () => PerformOcrTable(markdown: false));
+        AddActionItem(items, L10n.PinCopyTableMd, () => PerformOcrTable(markdown: true));
     }
 
     private void PerformQrScan()
@@ -2459,25 +2462,29 @@ public partial class ScreenshotOverlayWindow : Window
     {
         e.Handled = true;
         if (_privacyBusy || _isClosing || _phase != OverlayPhase.Selected || _selectionRect.IsEmpty) return;
+        var menu = new ContextMenu();
+        AddPrivacyItems(menu.Items);
+        OpenActionMenu(PrivacyBtn, menu);
+    }
 
+    private void AddPrivacyItems(ItemCollection items)
+    {
         bool includeAvatarsDefault = true;
         try { includeAvatarsDefault = _core.GetAppSettings().PrivacyRedactAvatars; } catch { }
 
-        var menu = new ContextMenu();
-
         var allItem = new MenuItem { Header = L10n.CapturePrivacyMenuAll };
         allItem.Click += (_, _) => _ = PerformPrivacyRedactAsync(includeText: true, includeAvatars: true, replaceMasks: true);
-        menu.Items.Add(allItem);
+        items.Add(allItem);
 
         var textOnlyItem = new MenuItem { Header = L10n.CapturePrivacyMenuTextOnly };
         textOnlyItem.Click += (_, _) => _ = PerformPrivacyRedactAsync(includeText: true, includeAvatars: false, replaceMasks: true);
-        menu.Items.Add(textOnlyItem);
+        items.Add(textOnlyItem);
 
         var avatarsOnlyItem = new MenuItem { Header = L10n.CapturePrivacyMenuAvatarsOnly };
         avatarsOnlyItem.Click += (_, _) => _ = PerformPrivacyRedactAsync(includeText: false, includeAvatars: true, replaceMasks: true);
-        menu.Items.Add(avatarsOnlyItem);
+        items.Add(avatarsOnlyItem);
 
-        menu.Items.Add(new Separator());
+        items.Add(new Separator());
 
         var toggleDefault = new MenuItem
         {
@@ -2499,7 +2506,7 @@ public partial class ScreenshotOverlayWindow : Window
                 _ = PerformPrivacyRedactAsync(includeText: true, includeAvatars: next, replaceMasks: true);
             }
         };
-        menu.Items.Add(toggleDefault);
+        items.Add(toggleDefault);
 
         var solidMasks = new MenuItem
         {
@@ -2508,10 +2515,7 @@ public partial class ScreenshotOverlayWindow : Window
             IsChecked = _solidPrivacyMasks,
         };
         solidMasks.Click += (_, _) => ChangePrivacyMaskStyle(solidMasks.IsChecked);
-        menu.Items.Add(solidMasks);
-
-        menu.PlacementTarget = PrivacyBtn;
-        menu.IsOpen = true;
+        items.Add(solidMasks);
     }
 
     private void ChangePrivacyMaskStyle(bool solid)
@@ -2833,6 +2837,12 @@ public partial class ScreenshotOverlayWindow : Window
     {
         e.Handled = true;
         var menu = new ContextMenu();
+        AddBeautifyItems(menu.Items);
+        OpenActionMenu(BeautifyBtn, menu);
+    }
+
+    private void AddBeautifyItems(ItemCollection items)
+    {
         foreach (var preset in Enum.GetValues<BeautifyPreset>())
         {
             var captured = preset;
@@ -2850,18 +2860,48 @@ public partial class ScreenshotOverlayWindow : Window
                 UpdateToolButtonHighlight();
                 ShowPrivacyToast($"{L10n.CaptureBeautifyOn} · {BeautifyPresetLabel(captured)}");
             };
-            menu.Items.Add(item);
+            items.Add(item);
         }
-        menu.PlacementTarget = BeautifyBtn;
+    }
+
+    private void MoreBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        AddActionItem(menu.Items, $"{L10n.CaptureActionTranslate} (T)", PerformTranslate);
+        AddActionItem(menu.Items, L10n.CaptureActionQr, PerformQrScan);
+        AddActionItem(menu.Items, L10n.CaptureActionScroll, PerformScrollCapture);
+        AddActionItem(menu.Items, L10n.CaptureActionRecord, PerformRecord);
+        menu.Items.Add(new Separator());
+
+        var ocr = new MenuItem { Header = L10n.CaptureActionOcrTable };
+        AddTableOcrItems(ocr.Items);
+        menu.Items.Add(ocr);
+        var privacy = new MenuItem { Header = L10n.CaptureActionPrivacyOptions, IsEnabled = !_privacyBusy };
+        if (!_privacyBusy) AddPrivacyItems(privacy.Items);
+        menu.Items.Add(privacy);
+        var beautify = new MenuItem { Header = L10n.CaptureActionBeautifyPresets };
+        AddBeautifyItems(beautify.Items);
+        menu.Items.Add(beautify);
+        OpenActionMenu(MoreBtn, menu);
+    }
+
+    private static void AddActionItem(ItemCollection items, string label, Action action)
+    {
+        var item = new MenuItem { Header = label };
+        item.Click += (_, _) => action();
+        items.Add(item);
+    }
+
+    private static void OpenActionMenu(Button button, ContextMenu menu)
+    {
+        menu.PlacementTarget = button;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
         menu.IsOpen = true;
     }
-    private void QrBtn_Click(object sender, RoutedEventArgs e) => PerformQrScan();
+
     private async void PrivacyBtn_Click(object sender, RoutedEventArgs e) => await PerformPrivacyRedactAsync();
-    private void RecordBtn_Click(object sender, RoutedEventArgs e) => PerformRecord();
-    private void ScrollBtn_Click(object sender, RoutedEventArgs e) => PerformScrollCapture();
     private void PinBtn_Click(object sender, RoutedEventArgs e) => PerformPin();
     private void OcrBtn_Click(object sender, RoutedEventArgs e) => PerformOcr();
-    private void TranslateBtn_Click(object sender, RoutedEventArgs e) => PerformTranslate();
     private void SaveBtn_Click(object sender, RoutedEventArgs e) => PerformSave();
     private void CancelBtn_Click(object sender, RoutedEventArgs e) => CloseWithFade();
     private void CopyBtn_Click(object sender, RoutedEventArgs e) => PerformCopy();
@@ -2871,8 +2911,10 @@ public partial class ScreenshotOverlayWindow : Window
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (_inlineTextBox is not null) return;
+        if (Keyboard.FocusedElement is MenuItem) return;
 
         var mods = Keyboard.Modifiers;
+        if (e.Key == Key.Enter && mods == ModifierKeys.None && Keyboard.FocusedElement is Button) return;
 
         if (e.Key == Key.Escape)
         {
